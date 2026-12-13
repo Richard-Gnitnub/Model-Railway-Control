@@ -230,6 +230,7 @@ pub enum ShuntingResult {
     RecoveryRequired,
     EmergencyStopActive,
     SignalHeld,
+    PointProofHeld,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -647,28 +648,31 @@ impl<'a> Simulation<'a> {
     }
 
     pub(crate) fn advance_tick(&mut self) {
-        self.advance_movements(true, None);
+        self.advance_movements(true, &[]);
     }
 
     pub(crate) fn advance_tick_holding_routes(&mut self) {
-        self.advance_movements(false, None);
+        self.advance_movements(false, &[]);
     }
 
-    pub(crate) fn advance_tick_protecting_signal(
+    pub(crate) fn advance_tick_protecting_entrances(
         &mut self,
-        locomotive: &str,
-        entrance_mm: u64,
+        barriers: &[Option<(&str, u64)>],
         release_arrivals: bool,
     ) {
-        self.advance_movements(release_arrivals, Some((locomotive, entrance_mm)));
+        self.advance_movements(release_arrivals, barriers);
     }
 
-    fn advance_movements(&mut self, release_arrivals: bool, red_signal: Option<(&str, u64)>) {
+    fn advance_movements(&mut self, release_arrivals: bool, barriers: &[Option<(&str, u64)>]) {
         self.tick += 1;
         for train in &mut self.trains {
-            let protected_limit = red_signal
+            let protected_limit = barriers
+                .iter()
+                .flatten()
                 .filter(|(locomotive, _)| *locomotive == train.config.id)
-                .and_then(|(_, entrance)| {
+                .map(|(_, entrance)| *entrance)
+                .min()
+                .and_then(|entrance| {
                     let head = train.movement.as_ref()?.station.position_mm;
                     Some(entrance.saturating_sub(1).max(head))
                 });
@@ -700,6 +704,35 @@ impl<'a> Simulation<'a> {
 
     pub(crate) fn tick(&self) -> u64 {
         self.tick
+    }
+
+    pub(crate) fn point_position(&self, point: &str) -> Option<PointPosition> {
+        self.points.get(point).copied()
+    }
+
+    pub(crate) fn route_point_position(&self, route: &str, point: &str) -> Option<PointPosition> {
+        self.layout
+            .routes
+            .get(route)?
+            .points
+            .iter()
+            .find_map(|entry| (entry.id == point).then_some(entry.position))
+    }
+
+    pub(crate) fn point_lock_owner(&self, point: &str) -> Option<&str> {
+        self.locks
+            .get(&format!("point:{point}"))
+            .map(|lock| lock.locomotive.as_str())
+    }
+
+    pub(crate) fn approaching_point(&self, locomotive: &str, point: &str) -> Option<u64> {
+        let movement = self.trains[self.train_index(locomotive).ok()?]
+            .movement
+            .as_ref()?;
+        movement.route.points.iter().find_map(|entry| {
+            (entry.id == point && movement.station.position_mm <= entry.entrance_mm)
+                .then_some(entry.entrance_mm)
+        })
     }
 
     pub(crate) fn route_uses_signal(&self, route: &str, approach: &str, protected: &str) -> bool {
@@ -771,9 +804,9 @@ impl<'a> Simulation<'a> {
                         .get(resource)
                         .is_some_and(|lock| lock.locomotive == locomotive && lock.route == route.id)
                 }) && route
-                    .point_positions
+                    .points
                     .iter()
-                    .all(|(point, position)| self.points.get(*point) == Some(position))
+                    .all(|point| self.points.get(point.id) == Some(&point.position))
             }),
             speed_limit_mm_per_tick: movement.map(|movement| movement.speed_limit_mm_per_tick),
             profiled_motion: train.config.motion_profile.is_some(),
@@ -846,8 +879,8 @@ impl<'a> Simulation<'a> {
             &request.locomotive,
             route.id,
         );
-        for (point, position) in &route.point_positions {
-            self.points.insert((*point).to_owned(), *position);
+        for point in &route.points {
+            self.points.insert(point.id.to_owned(), point.position);
         }
         Ok(self.trains[index].start_route(route, start_stopped))
     }

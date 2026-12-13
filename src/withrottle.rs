@@ -511,6 +511,20 @@ impl Client {
             {
                 return Err("Detector feedback must be fresh and acknowledged");
             }
+            Some(Outcome::NoAuthority)
+                if matches!(command, ThrottleCommand::Speed(1..))
+                    && step.state.point_proof.as_ref().is_some_and(|proof| {
+                        proof.holds_movement
+                            && step
+                                .state
+                                .railway
+                                .locks
+                                .get(&format!("point:{}", proof.point))
+                                .is_some_and(|lock| lock.locomotive == entry.locomotive)
+                    }) =>
+            {
+                return Err("Point feedback must match and be acknowledged");
+            }
             outcome => return Err(alert_for(outcome)),
         }
         Ok(())

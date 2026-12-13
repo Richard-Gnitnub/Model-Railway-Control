@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    passing_loop::RouteRequest,
+    passing_loop::{PointPosition, RouteRequest},
     shunting::{
         Direction, ShuntingCommand, ShuntingDecision, ShuntingEvent, ShuntingLocomotive,
         ShuntingResult, ShuntingState, ShuntingTrack, Simulation, with_simulation,
@@ -23,6 +23,14 @@ pub struct HandoverScenario {
     pub events: Vec<HandoverEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<SignalConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_proof: Option<PointProofConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointProofConfig {
+    pub point: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -92,6 +100,15 @@ pub enum HandoverEvent {
     },
     AcknowledgeDetector {
         block: String,
+    },
+    PointFeedbackFailed {
+        point: String,
+    },
+    RestorePointFeedback {
+        point: String,
+    },
+    AcknowledgePointProof {
+        point: String,
     },
     EmergencyStop {},
     ResetEmergencyStop {
@@ -192,6 +209,28 @@ pub struct HandoverState {
     pub emergency_stop_id: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<SignalObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_proof: Option<PointProofObservation>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointProofObservation {
+    pub point: String,
+    pub commanded: PointPosition,
+    pub observed: Option<PointPosition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_tick: Option<u64>,
+    pub status: PointProofStatus,
+    pub holds_movement: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointProofStatus {
+    Proved,
+    Disagreement,
+    AwaitingAcknowledgement,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -291,6 +330,23 @@ pub fn with_session<T>(
                 ));
             }
         }
+        let point_proof = scenario
+            .point_proof
+            .as_ref()
+            .map(|config| {
+                let position = simulation.point_position(&config.point).ok_or_else(|| {
+                    format!("point proof refers to unknown point {}", config.point)
+                })?;
+                Ok::<_, String>(PointProof {
+                    point: config.point.clone(),
+                    sample: Some(PointSample {
+                        position,
+                        tick: simulation.tick(),
+                    }),
+                    status: PointProofStatus::Proved,
+                })
+            })
+            .transpose()?;
         let leases = scenario
             .locomotives
             .iter()
@@ -316,6 +372,7 @@ pub fn with_session<T>(
                 config,
                 clear_sample_tick: None,
             }),
+            point_proof,
         })
     })?
 }
@@ -384,11 +441,24 @@ pub struct Session<'a> {
     recovery_required: bool,
     emergency_stop: Option<(usize, EmergencyStopState)>,
     signal: Option<Signal>,
+    point_proof: Option<PointProof>,
 }
 
 struct Signal {
     config: SignalConfig,
     clear_sample_tick: Option<u64>,
+}
+
+struct PointProof {
+    point: String,
+    sample: Option<PointSample>,
+    status: PointProofStatus,
+}
+
+#[derive(Clone, Copy)]
+struct PointSample {
+    position: PointPosition,
+    tick: u64,
 }
 
 impl Session<'_> {
@@ -442,6 +512,20 @@ impl Session<'_> {
                     clear_sample_tick: signal.clear_sample_tick,
                 }
             }),
+            point_proof: self
+                .point_proof
+                .as_ref()
+                .map(|proof| PointProofObservation {
+                    point: proof.point.clone(),
+                    commanded: self
+                        .simulation
+                        .point_position(&proof.point)
+                        .expect("a proved point is configured on the track"),
+                    observed: proof.sample.map(|sample| sample.position),
+                    observed_tick: proof.sample.map(|sample| sample.tick),
+                    status: proof.status,
+                    holds_movement: !self.point_proof_is_proven(proof),
+                }),
         }
     }
 
@@ -487,7 +571,7 @@ impl Session<'_> {
                 None
             }
             HandoverEvent::Tick {} => {
-                self.protect_red_signal(&mut effects);
+                self.protect_movements(&mut effects);
                 self.advance_tick();
                 None
             }
@@ -524,12 +608,19 @@ impl Session<'_> {
             }
             HandoverEvent::DetectorFresh { block } => Some(self.refresh_detector(block)),
             HandoverEvent::AcknowledgeDetector { block } => Some(self.acknowledge_detector(block)),
+            HandoverEvent::PointFeedbackFailed { point } => Some(self.fail_point_feedback(point)),
+            HandoverEvent::RestorePointFeedback { point } => {
+                Some(self.restore_point_feedback(point))
+            }
+            HandoverEvent::AcknowledgePointProof { point } => {
+                Some(self.acknowledge_point_proof(point))
+            }
             HandoverEvent::EmergencyStop {} => Some(self.latch_emergency_stop(&mut effects)),
             HandoverEvent::ResetEmergencyStop { stop_id } => {
                 Some(self.reset_emergency_stop(*stop_id))
             }
         };
-        self.protect_red_signal(&mut effects);
+        self.protect_movements(&mut effects);
         HandoverStep {
             sequence: self.sequence,
             route_decisions,
@@ -543,12 +634,23 @@ impl Session<'_> {
     fn advance_tick(&mut self) {
         let protected = self.signal.as_ref().and_then(|signal| {
             let entrance = self.signal_entrance(&signal.config)?;
-            (!self.signal_route_is_proven(signal)).then_some((&signal.config.locomotive, entrance))
+            (!self.signal_route_is_proven(signal))
+                .then_some((signal.config.locomotive.as_str(), entrance))
         });
-        if let Some((locomotive, entrance)) = protected {
-            self.simulation.advance_tick_protecting_signal(
-                locomotive,
-                entrance,
+        let unproved = self.point_proof.as_ref().and_then(|proof| {
+            let owner = self.unproved_point_owner(proof)?;
+            let entrance = self.simulation.approaching_point(owner, &proof.point)?;
+            Some((owner, entrance))
+        });
+        if protected.is_some() || unproved.is_some() {
+            let unproved = unproved.map(|(owner, entrance)| (owner.to_owned(), entrance));
+            self.simulation.advance_tick_protecting_entrances(
+                &[
+                    protected,
+                    unproved
+                        .as_ref()
+                        .map(|(owner, entrance)| (owner.as_str(), *entrance)),
+                ],
                 self.emergency_stop.is_none(),
             );
         } else if self.emergency_stop.is_some() {
@@ -556,6 +658,7 @@ impl Session<'_> {
         } else {
             self.simulation.advance_tick();
         }
+        self.sample_point_feedback();
         self.sample_signal_feedback();
         if let Some((id, _)) = self.emergency_stop {
             let state = if self.all_stopped_and_reconciled() {
@@ -589,10 +692,16 @@ impl Session<'_> {
 
     fn signal_route_is_proven(&self, signal: &Signal) -> bool {
         self.signal_feedback_is_proven(signal)
+            && !self.point_holds_movement(&signal.config.locomotive)
             && self
                 .simulation
                 .control_observation(&signal.config.locomotive)
                 .is_some_and(|observed| observed.route_locked && observed.position_reconciled)
+    }
+
+    fn protect_movements(&mut self, effects: &mut Effects) {
+        self.protect_unproved_point(effects);
+        self.protect_red_signal(effects);
     }
 
     fn sample_signal_feedback(&mut self) {
@@ -626,6 +735,135 @@ impl Session<'_> {
                     .expect("the approaching train has an active route"),
             );
         }
+    }
+
+    fn point_sample_matches(&self, proof: &PointProof) -> bool {
+        proof.sample.is_some_and(|sample| {
+            sample.tick == self.simulation.tick()
+                && Some(sample.position) == self.simulation.point_position(&proof.point)
+        })
+    }
+
+    fn point_proof_is_proven(&self, proof: &PointProof) -> bool {
+        proof.status == PointProofStatus::Proved && self.point_sample_matches(proof)
+    }
+
+    fn unproved_point_owner(&self, proof: &PointProof) -> Option<&str> {
+        if self.point_proof_is_proven(proof) {
+            return None;
+        }
+        self.simulation.point_lock_owner(&proof.point)
+    }
+
+    fn point_holds_movement(&self, locomotive: &str) -> bool {
+        self.point_proof
+            .as_ref()
+            .is_some_and(|proof| self.unproved_point_owner(proof) == Some(locomotive))
+    }
+
+    fn sample_point_feedback(&mut self) {
+        if let Some(proof) = &mut self.point_proof
+            && proof.status != PointProofStatus::Disagreement
+        {
+            // A healthy virtual actuator follows the command and reports its
+            // end position. A failed one leaves its separate sample latched.
+            proof.sample = self
+                .simulation
+                .point_position(&proof.point)
+                .map(|position| PointSample {
+                    position,
+                    tick: self.simulation.tick(),
+                });
+        }
+    }
+
+    fn protect_unproved_point(&mut self, effects: &mut Effects) {
+        if let Some(locomotive) = self
+            .point_proof
+            .as_ref()
+            .and_then(|proof| self.unproved_point_owner(proof))
+            .map(str::to_owned)
+            && self
+                .simulation
+                .control_observation(&locomotive)
+                .is_some_and(|observed| observed.requested_speed_mm_per_tick != 0)
+        {
+            effects.record(
+                self.simulation
+                    .set_handover_speed(&locomotive, 0)
+                    .expect("the point lock owner has an active route"),
+            );
+        }
+    }
+
+    fn fail_point_feedback(&mut self, point: &str) -> Outcome {
+        let Some(proof) = self
+            .point_proof
+            .as_mut()
+            .filter(|proof| proof.point == point)
+        else {
+            return Outcome::NoAuthority;
+        };
+        if self
+            .simulation
+            .point_lock_owner(point)
+            .is_some_and(|owner| self.simulation.approaching_point(owner, point).is_none())
+        {
+            return Outcome::NoAuthority;
+        }
+        let commanded = self
+            .simulation
+            .point_position(point)
+            .expect("a configured point");
+        proof.sample = Some(PointSample {
+            position: match commanded {
+                PointPosition::Normal => PointPosition::Reverse,
+                PointPosition::Reverse => PointPosition::Normal,
+            },
+            tick: self.simulation.tick(),
+        });
+        proof.status = PointProofStatus::Disagreement;
+        Outcome::Applied
+    }
+
+    fn restore_point_feedback(&mut self, point: &str) -> Outcome {
+        let Some(proof) = self
+            .point_proof
+            .as_mut()
+            .filter(|proof| proof.point == point)
+        else {
+            return Outcome::NoAuthority;
+        };
+        if proof.status != PointProofStatus::Disagreement {
+            return Outcome::Unreconciled;
+        }
+        proof.status = PointProofStatus::AwaitingAcknowledgement;
+        self.sample_point_feedback();
+        Outcome::Applied
+    }
+
+    fn acknowledge_point_proof(&mut self, point: &str) -> Outcome {
+        let Some(proof) = self
+            .point_proof
+            .as_ref()
+            .filter(|proof| proof.point == point)
+        else {
+            return Outcome::NoAuthority;
+        };
+        if proof.status != PointProofStatus::AwaitingAcknowledgement
+            || !self.point_sample_matches(proof)
+            || self
+                .simulation
+                .point_lock_owner(point)
+                .is_some_and(|owner| !self.stopped_and_reconciled(owner))
+        {
+            return Outcome::Unreconciled;
+        }
+        self.point_proof
+            .as_mut()
+            .expect("a configured point")
+            .status = PointProofStatus::Proved;
+        Outcome::Applied
     }
 
     fn latch_emergency_stop(&mut self, effects: &mut Effects) -> Outcome {
@@ -685,6 +923,14 @@ impl Session<'_> {
                 .route_uses_block(&request.route, &hold.block)
         }) {
             ShuntingResult::DetectorHeld
+        } else if self.point_proof.as_ref().is_some_and(|proof| {
+            !self.point_proof_is_proven(proof)
+                && self
+                    .simulation
+                    .route_point_position(&request.route, &proof.point)
+                    .is_some()
+        }) {
+            ShuntingResult::PointProofHeld
         } else if self.signal.as_ref().is_some_and(|signal| {
             let config = &signal.config;
             (request.route != config.route || request.locomotive != config.locomotive)
@@ -698,10 +944,19 @@ impl Session<'_> {
         } else {
             let start_stopped = self.signal.as_ref().is_some_and(|signal| {
                 request.route == signal.config.route && !self.signal_feedback_is_proven(signal)
+            }) || self.point_proof.as_ref().is_some_and(|proof| {
+                self.simulation
+                    .route_point_position(&request.route, &proof.point)
+                    .is_some_and(|position| {
+                        proof
+                            .sample
+                            .is_none_or(|sample| sample.position != position)
+                    })
             });
             match self.simulation.reserve_movement(request, start_stopped) {
                 Ok(pair) => {
                     effects.record(pair);
+                    self.sample_point_feedback();
                     ShuntingResult::Granted
                 }
                 Err(result) => result,
@@ -941,6 +1196,12 @@ impl Session<'_> {
         if let Some(signal) = &mut self.signal {
             signal.clear_sample_tick = None;
         }
+        if let Some(proof) = &mut self.point_proof
+            && proof.status != PointProofStatus::Proved
+        {
+            proof.status = PointProofStatus::Disagreement;
+            proof.sample = None;
+        }
         if let Some((id, _)) = self.emergency_stop {
             self.emergency_stop = Some((id, EmergencyStopState::Stopping));
         }
@@ -1010,6 +1271,7 @@ impl Session<'_> {
                 return Outcome::EmergencyStopActive;
             }
             if self.recovery_required
+                || self.point_holds_movement(locomotive)
                 || self.detector_hold.as_ref().is_some_and(|hold| {
                     self.simulation.block_lock_owner(&hold.block) == Some(locomotive)
                 })
@@ -1049,8 +1311,7 @@ mod tests {
     use super::*;
     use crate::shunting::{BrakingApproach, MotionProfile, ShuntingScenario};
 
-    #[test]
-    fn red_signal_waits_for_fresh_proof_and_protects_the_boundary_even_after_late_loss() {
+    fn maryport_signal_scenario() -> HandoverScenario {
         let fixture: ShuntingScenario =
             serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
         let signal: SignalConfig = serde_json::from_str(include_str!(
@@ -1069,6 +1330,7 @@ mod tests {
                 .into(),
             events: Vec::new(),
             signal: Some(signal.clone()),
+            point_proof: None,
         };
         scenario.locomotives[1].motion_profile = Some(MotionProfile {
             acceleration_mm_per_tick_squared: 100,
@@ -1079,6 +1341,13 @@ mod tests {
                 observation_window_mm: 1200,
             },
         });
+        scenario
+    }
+
+    #[test]
+    fn red_signal_waits_for_fresh_proof_and_protects_the_boundary_even_after_late_loss() {
+        let scenario = maryport_signal_scenario();
+        let signal = scenario.signal.as_ref().unwrap();
         let route = |locomotive: &str| HandoverEvent::ReserveRoutes {
             requests: vec![RouteRequest {
                 locomotive: locomotive.to_owned(),
@@ -1163,6 +1432,107 @@ mod tests {
             let observed = entered.state.signal.unwrap();
             assert_eq!(observed.aspect, SignalAspect::Red);
             assert!(!observed.holds_movement);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn point_disagreement_requires_fresh_proof_and_standstill_before_acknowledgement() {
+        let mut scenario = maryport_signal_scenario();
+        let point = "xo2-up";
+        scenario.point_proof = Some(PointProofConfig {
+            point: point.to_owned(),
+        });
+        let signal = scenario.signal.as_ref().unwrap();
+        let route = HandoverEvent::ReserveRoutes {
+            requests: vec![RouteRequest {
+                locomotive: signal.locomotive.clone(),
+                route: signal.route.clone(),
+            }],
+        };
+        let drive = HandoverEvent::AutoSpeed {
+            locomotive: signal.locomotive.clone(),
+            epoch: 0,
+            speed_mm_per_tick: 480,
+        };
+        let tick = HandoverEvent::Tick {};
+        let acknowledge = HandoverEvent::AcknowledgePointProof {
+            point: point.to_owned(),
+        };
+
+        with_session(&scenario, |session| {
+            session.apply(&tick);
+            let reserved = session.apply(&route);
+            assert_eq!(reserved.route_decisions[0].result, ShuntingResult::Granted);
+            let locks = reserved.state.railway.locks;
+            assert_eq!(reserved.state.signal.unwrap().aspect, SignalAspect::Green);
+            assert_eq!(session.apply(&drive).outcome, Some(Outcome::Applied));
+            let approach = (0..40)
+                .map(|_| session.apply(&tick))
+                .find(|step| {
+                    let passenger = &step.state.railway.locomotives[1];
+                    passenger.block == signal.approach_block && passenger.position_mm <= 1200
+                })
+                .expect("passenger reaches the braking approach");
+            assert_eq!(approach.state.railway.locomotives[1].speed_mm_per_tick, 480);
+            let failed = session.apply(&HandoverEvent::PointFeedbackFailed {
+                point: point.to_owned(),
+            });
+            let observed = failed.state.point_proof.unwrap();
+            assert_eq!(observed.commanded, PointPosition::Reverse);
+            assert_eq!(observed.observed, Some(PointPosition::Normal));
+            assert_eq!(observed.status, PointProofStatus::Disagreement);
+            assert_eq!(failed.state.railway.points[point], PointPosition::Reverse);
+            assert_eq!(failed.state.signal.unwrap().aspect, SignalAspect::Red);
+            assert_eq!(
+                session.apply(&route).route_decisions[0].result,
+                ShuntingResult::PointProofHeld
+            );
+            assert_eq!(
+                session.apply(&acknowledge).outcome,
+                Some(Outcome::Unreconciled)
+            );
+
+            let restored = session.apply(&HandoverEvent::RestorePointFeedback {
+                point: point.to_owned(),
+            });
+            let observed = restored.state.point_proof.unwrap();
+            assert_eq!(observed.observed, Some(PointPosition::Reverse));
+            assert_eq!(observed.observed_tick, Some(restored.state.railway.tick));
+            assert_eq!(observed.status, PointProofStatus::AwaitingAcknowledgement);
+            assert_eq!(restored.state.signal.unwrap().aspect, SignalAspect::Red);
+            assert_eq!(
+                session.apply(&acknowledge).outcome,
+                Some(Outcome::Unreconciled)
+            );
+            assert_eq!(session.apply(&drive).outcome, Some(Outcome::NoAuthority));
+
+            for _ in 0..4 {
+                let braking = session.apply(&tick);
+                assert_eq!(braking.state.railway.locks, locks);
+                assert_eq!(
+                    braking.state.railway.locomotives[1].block,
+                    signal.approach_block
+                );
+            }
+            let stopped = session.state().railway;
+            assert_eq!(stopped.locomotives[1].speed_mm_per_tick, 0);
+            assert!(stopped.locomotives[1].position_mm > 0);
+
+            let acknowledged = session.apply(&acknowledge);
+            assert_eq!(acknowledged.outcome, Some(Outcome::Applied));
+            assert_eq!(
+                acknowledged.state.signal.unwrap().aspect,
+                SignalAspect::Green
+            );
+            assert_eq!(session.apply(&drive).outcome, Some(Outcome::Applied));
+            let entered = session.apply(&tick);
+            assert_eq!(
+                entered.state.railway.locomotives[1].block,
+                signal.protected_block
+            );
+            assert_eq!(entered.state.signal.unwrap().aspect, SignalAspect::Red);
             Ok(())
         })
         .unwrap();

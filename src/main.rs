@@ -47,7 +47,8 @@ Usage:
   model-railway-control benchmark-scenario <16|32|64>
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
-      [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>] [--signal-pilot]
+      [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
+      [--signal-pilot | --point-proof-pilot]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -277,6 +278,8 @@ fn run() -> Result<(), String> {
             live_cli::run(JsonInput::read(source)?.parse()?)
         }
         [command, display, address, tick_ms, options @ ..] if command == "serve-maryport" => {
+            use model_railway_control::maryport_live::MaryportPilot;
+
             let (withrottle, flags) = match options {
                 [port, flags @ ..] if !port.as_encoded_bytes().starts_with(b"--") => {
                     (Some(port), flags)
@@ -285,7 +288,7 @@ fn run() -> Result<(), String> {
             };
             let mut checkpoint = None;
             let mut braking_profile = None;
-            let mut signal_pilot = false;
+            let mut pilot = None;
             let mut flags = flags.iter();
             while let Some(flag) = flags.next() {
                 match flag {
@@ -297,7 +300,12 @@ fn run() -> Result<(), String> {
                         let file = flags.next().ok_or("expected a braking profile file")?;
                         braking_profile = Some(JsonInput::read(file)?.parse()?);
                     }
-                    flag if flag == "--signal-pilot" && !signal_pilot => signal_pilot = true,
+                    flag if flag == "--signal-pilot" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::Signal);
+                    }
+                    flag if flag == "--point-proof-pilot" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::PointProof);
+                    }
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
             }
@@ -330,7 +338,7 @@ fn run() -> Result<(), String> {
                 withrottle,
                 checkpoint,
                 braking_profile,
-                signal_pilot,
+                pilot,
             )
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {
