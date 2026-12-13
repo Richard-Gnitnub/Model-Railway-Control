@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod handover;
 mod loop_simulation;
+pub mod natural_language;
 pub mod passing_loop;
 mod route_locking;
 pub mod shunting;

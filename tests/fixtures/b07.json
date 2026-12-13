@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "natural_language": {
+    "blocks": [
+      {"id": "upper-west", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "upper-middle", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "upper-east", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "lower-west", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "lower-middle", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "lower-east", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "west-diagonal", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "east-diagonal", "length_mm": 1000, "speed_limit_mm_per_tick": 500}
+    ],
+    "points": [
+      {
+        "id": "west-upper",
+        "approach": {"block": "upper-west", "end": "b"},
+        "normal": {"block": "upper-middle", "end": "a"},
+        "reverse": {"block": "west-diagonal", "end": "a"}
+      },
+      {
+        "id": "west-lower",
+        "approach": {"block": "lower-middle", "end": "a"},
+        "normal": {"block": "lower-west", "end": "b"},
+        "reverse": {"block": "west-diagonal", "end": "b"}
+      },
+      {
+        "id": "east-lower",
+        "approach": {"block": "lower-middle", "end": "b"},
+        "normal": {"block": "lower-east", "end": "a"},
+        "reverse": {"block": "east-diagonal", "end": "a"}
+      },
+      {
+        "id": "east-upper",
+        "approach": {"block": "upper-east", "end": "a"},
+        "normal": {"block": "upper-middle", "end": "b"},
+        "reverse": {"block": "east-diagonal", "end": "b"}
+      }
+    ],
+    "routes": [
+      {"id": "double-crossover-east", "blocks": ["upper-west", "west-diagonal", "lower-middle", "east-diagonal", "upper-east"]},
+      {"id": "upper-straight-west", "blocks": ["upper-middle", "upper-west"]},
+      {"id": "upper-straight-east", "blocks": ["upper-west", "upper-middle", "upper-east"]},
+      {"id": "lower-straight-east", "blocks": ["lower-west", "lower-middle", "lower-east"]}
+    ]
+  },
+  "locomotives": [
+    {"id": "A", "start_block": "upper-west", "start_facing": "b", "length_mm": 600, "cruise_speed_mm_per_tick": 500},
+    {"id": "B", "start_block": "upper-middle", "start_facing": "a", "length_mm": 600, "cruise_speed_mm_per_tick": 500}
+  ],
+  "operators": ["dispatcher"],
+  "events": [
+    {"type": "command", "operator": "dispatcher", "observed_sequence": 0, "text": "Please send train A via route double-crossover-east."},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "command", "operator": "dispatcher", "observed_sequence": 3, "text": "Move B via upper-straight-west"},
+    {"type": "command", "operator": "dispatcher", "observed_sequence": 4, "text": "Reverse train A"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "command", "operator": "dispatcher", "observed_sequence": 11, "text": "Send train B via route upper-straight-west"},
+    {"type": "tick"},
+    {"type": "tick"}
+  ]
+}
