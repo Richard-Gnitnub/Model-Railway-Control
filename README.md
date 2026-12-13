@@ -23,6 +23,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport restart recovery drill | Passing | A restarted simulator restores the lift-out hold and route locks. Fresh feedback and cab acknowledgement are required before motion. | [Drill](#run-the-restart-recovery-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport braking pilot | Passing | A profiled passenger train obeys an approach speed cap and brakes short of the Up lift-out under lock. | [Pilot and TV](#run-the-braking-pilot) · [Profile](tests/fixtures/maryport-braking-profile.json) · [Motion](src/shunting.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport emergency-stop drill | Passing | The browser cab stops both virtual trains under lock. TV shows the latch until an operator resets it after verified standstill. | [Drill](#run-the-emergency-stop-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport Up lift-out signal | Passing | The TV signal clears for a proved route, returns to red on detector loss, and protects the lift-out until recovery. | [Signal drill](#run-the-up-lift-out-signal-drill) · [Signal configuration](tests/fixtures/maryport-up-liftout-signal.json) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -182,6 +183,22 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 Stock WiThrottle can continue to use port `12093`. The layout-wide stop and reset are browser cab actions. Positive speed requests, new leases and routes are inhibited while the latch is active. For Engine Driver over USB, forward the port with `adb reverse tcp:12093 tcp:12093`.
 
 The latch applies to the running virtual session. If a detector checkpoint is active at restart, the saved emergency stop remains latched and the controller verifies standstill again.
+
+## Run the Up lift-out signal drill
+
+Build the live bundle as above, then start the signal pilot.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8780 650 127.0.0.1:12094 --signal-pilot
+```
+
+1. Open the [browser cab](http://127.0.0.1:8780/cab) and [TV](http://127.0.0.1:8780/tv). Choose **Start signal drill**. The Up lift-out signal starts red. It clears once the passenger has its route locked, the points align and fresh virtual feedback confirms the lift-out clear.
+2. When detector feedback is lost on the approach, the signal returns to red and the passenger brakes short under its route locks.
+3. Choose **Restore feedback** to take a fresh sample. The signal stays red until standstill and **Acknowledge recovery**. It then clears for the passenger and returns to red after the train passes.
+4. Download the recording when the session completes. Use `replay` to check the signal aspects, stop and passage.
+
+The pilot uses the example braking profile. Supply `--braking-profile <file>` to use different rates. Stock Engine Driver uses the standard WiThrottle listener on port `12094`. For Android over USB, forward it with `adb reverse tcp:12094 tcp:12094`.
 
 ## Benchmark timetable scalability
 

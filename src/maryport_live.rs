@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     handover::{
         EmergencyStopState, HandoverEvent, HandoverReport, HandoverScenario, HandoverState,
-        HandoverStep, Outcome, Owner, RosterEntry, Session, with_session,
+        HandoverStep, Outcome, Owner, RosterEntry, Session, SignalConfig, with_session,
     },
     passing_loop::RouteRequest,
     shunting::{
@@ -164,6 +164,33 @@ pub fn with_maryport_live_profile<T>(
     rates: Option<BrakingRates>,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_maryport_live_options(run_id, rates, false, run)
+}
+
+pub fn with_maryport_live_options<T>(
+    run_id: u64,
+    mut rates: Option<BrakingRates>,
+    signal_pilot: bool,
+    run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let signal: Option<SignalConfig> = if signal_pilot {
+        if rates.is_none() {
+            rates = Some(
+                serde_json::from_str(include_str!(
+                    "../tests/fixtures/maryport-braking-profile.json"
+                ))
+                .map_err(|error| format!("invalid Maryport braking profile: {error}"))?,
+            );
+        }
+        Some(
+            serde_json::from_str(include_str!(
+                "../tests/fixtures/maryport-up-liftout-signal.json"
+            ))
+            .map_err(|error| format!("invalid Maryport signal configuration: {error}"))?,
+        )
+    } else {
+        None
+    };
     let mut fixture: ShuntingScenario =
         serde_json::from_str(include_str!("../tests/fixtures/b11.json"))
             .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
@@ -199,6 +226,7 @@ pub fn with_maryport_live_profile<T>(
         ]
         .into(),
         events: Vec::new(),
+        signal,
     };
     with_session(&scenario, |session| {
         let initial = session.state();
@@ -464,7 +492,15 @@ impl MaryportLive<'_, '_> {
             self.resume_automation();
         }
         let state = self.state();
+        let signal_needs_sample = !recovering
+            && emergency_stop.is_none()
+            && state.detector_hold.is_none()
+            && state
+                .signal
+                .as_ref()
+                .is_some_and(|signal| signal.holds_movement && signal.clear_sample_tick.is_none());
         if emergency_stop == Some(EmergencyStopState::Stopping)
+            || signal_needs_sample
             || state.railway.locomotives.iter().any(|train| {
                 train.speed_mm_per_tick != 0
                     || state.leases[&train.id].requested_speed_mm_per_tick != 0
@@ -531,10 +567,15 @@ impl MaryportLive<'_, '_> {
                     .locks
                     .get(LIFT_OUT_RESOURCE)
                     .is_some_and(|lock| lock.locomotive == id);
+            let signal_blocks_movement = state
+                .signal
+                .as_ref()
+                .is_some_and(|signal| signal.locomotive == id && signal.holds_movement);
             if lease.owner == Owner::Automation
                 && lease.requested_speed_mm_per_tick == 0
                 && self.train(id).active_route.is_some()
                 && !detector_blocks_movement
+                && !signal_blocks_movement
             {
                 let cruise = self
                     .scenario
@@ -699,7 +740,84 @@ fn request(locomotive: &str, route: &str) -> RouteRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handover::replay_handover;
+    use crate::handover::{SignalAspect, replay_handover};
+
+    #[test]
+    fn signal_checkpoint_requires_a_new_clear_sample_after_restart() -> Result<(), String> {
+        let now = Instant::now();
+        let client = "signal-cab";
+        let recorded = with_maryport_live_options(1, None, true, |live| {
+            live.command(
+                CabRequest::StartDrill {
+                    run_id: 1,
+                    client: client.into(),
+                },
+                now,
+            )?;
+            for _ in 0..60 {
+                live.tick(now);
+                if live.state().detector_hold.is_some()
+                    && live.train(PASSENGER).speed_mm_per_tick == 0
+                {
+                    break;
+                }
+            }
+            assert_eq!(live.train(PASSENGER).position_mm, 89);
+            assert_eq!(
+                live.command(
+                    CabRequest::RestoreFeedback {
+                        run_id: 1,
+                        client: client.into()
+                    },
+                    now
+                )?,
+                Outcome::Applied,
+            );
+            let signal = live.state().signal.as_ref().unwrap();
+            assert_eq!(signal.aspect, SignalAspect::Red);
+            assert!(signal.clear_sample_tick.is_some());
+            Ok(live.report())
+        })?;
+        with_maryport_live_options(2, None, true, |live| {
+            live.restore_checkpoint(recorded)?;
+            let signal = live.state().signal.as_ref().unwrap();
+            assert_eq!(signal.aspect, SignalAspect::Red);
+            assert_eq!(signal.clear_sample_tick, None);
+            let acknowledge = || CabRequest::AcknowledgeDetector {
+                run_id: 2,
+                client: client.into(),
+            };
+            assert_eq!(live.command(acknowledge(), now)?, Outcome::Unreconciled);
+            assert_eq!(
+                live.command(
+                    CabRequest::RestoreFeedback {
+                        run_id: 2,
+                        client: client.into()
+                    },
+                    now
+                )?,
+                Outcome::Applied,
+            );
+            assert_eq!(
+                live.state().signal.as_ref().unwrap().aspect,
+                SignalAspect::Red
+            );
+            assert_eq!(live.command(acknowledge(), now)?, Outcome::Applied);
+            assert_eq!(
+                live.state().signal.as_ref().unwrap().aspect,
+                SignalAspect::Green
+            );
+            live.tick(now);
+            assert_eq!(live.train(PASSENGER).block, LIFT_OUT);
+            assert_eq!(
+                live.state().signal.as_ref().unwrap().aspect,
+                SignalAspect::Red
+            );
+            assert!(live.state().railway.locks.contains_key(LIFT_OUT_RESOURCE));
+            assert_eq!(replay_handover(&live.report())?, live.report());
+            Ok(())
+        })
+    }
 
     #[test]
     fn emergency_stop_and_detector_checkpoint_each_require_recovery() -> Result<(), String> {
