@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use model_railway_control::{
     handover::{
         DetectorHold, DetectorStatus, EmergencyStopState, HandoverEvent, HandoverReport,
-        HandoverState, Outcome, Owner, SignalAspect,
+        HandoverState, Outcome, Owner, PointProofStatus, SignalAspect,
     },
     passing_loop::{PointPosition, RouteLock},
     shunting::{ShuntingCommand, ShuntingObservation},
@@ -765,6 +765,145 @@ fn maryport_lift_out_signal_stops_proceeds_and_returns_to_red() {
     );
     assert_eq!(replayed.stdout, recording);
     report.steps[loss].state.signal.as_mut().unwrap().aspect = SignalAspect::Green;
+    let tampered = replay(&serde_json::to_vec(&report).unwrap());
+    assert!(!tampered.status.success());
+    assert!(String::from_utf8_lossy(&tampered.stderr).contains("replay mismatch"));
+}
+
+#[test]
+fn maryport_point_disagreement_stops_under_red_until_fresh_proof_is_acknowledged() {
+    let mut command = server_command(None);
+    command.arg("--point-proof-pilot");
+    let server = Server::start(command);
+    let initial = server.state();
+    let run = initial.run_id;
+    let aspect = |state: &HandoverState| state.signal.as_ref().expect("lift-out signal").aspect;
+    assert_eq!(aspect(&initial.state), SignalAspect::Red);
+    assert_eq!(initial.state.point_proof.as_ref().unwrap().point, "xo2-up");
+
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    cab.send("NPoint proof cab\nHUmaryport-point-proof-test\n");
+    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
+    let clear = server.wait_for(|snapshot| {
+        aspect(&snapshot.state) == SignalAspect::Green
+            && snapshot.state.leases[PASSENGER].requested_speed_mm_per_tick == 480
+    });
+    let proof = clear.state.point_proof.as_ref().unwrap();
+    assert_eq!(proof.status, PointProofStatus::Proved);
+    assert_eq!(proof.commanded, PointPosition::Reverse);
+    assert_eq!(proof.observed, Some(PointPosition::Reverse));
+    let locks = passenger_locks(&clear.state);
+    assert_eq!(locks.len(), 18);
+    assert!(locks.contains_key("point:xo2-up"));
+
+    cab.send("M0+S4<;>Epassenger\n");
+    cab.expect("M0+S4<;>");
+    cab.expect("M0AS4<;>V101");
+    cab.expect("M0AS4<;>V0");
+    let halted = server.wait_for(|snapshot| {
+        snapshot.state.point_proof.as_ref().unwrap().status == PointProofStatus::Disagreement
+            && passenger(&snapshot.state).speed_mm_per_tick == 0
+    });
+    let stopped = passenger(&halted.state);
+    let proof = halted.state.point_proof.as_ref().unwrap();
+    assert_eq!(proof.commanded, PointPosition::Reverse);
+    assert_eq!(proof.observed, Some(PointPosition::Normal));
+    assert_eq!(
+        halted.state.railway.points["xo2-up"],
+        PointPosition::Reverse
+    );
+    assert_eq!(halted.state.detector_hold, None);
+    assert_eq!(aspect(&halted.state), SignalAspect::Red);
+    assert_eq!(stopped.block, "up-east");
+    assert_eq!(stopped.position_mm, 89);
+    assert_eq!(halted.state.railway.occupancy[LIFT_OUT], None);
+    assert_eq!(passenger_locks(&halted.state), locks);
+
+    assert_eq!(
+        server.command(run, "acknowledge_point_proof"),
+        Outcome::Unreconciled
+    );
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("HMPoint feedback must match and be acknowledged");
+    let restored = server
+        .cab_reply(json!({"action":"restore_point_feedback", "run_id":run, "client":"drill-desk"}));
+    assert_eq!(restored.outcome, Outcome::Applied);
+    let proof = restored.snapshot.state.point_proof.as_ref().unwrap();
+    assert_eq!(proof.status, PointProofStatus::AwaitingAcknowledgement);
+    assert_eq!(proof.commanded, PointPosition::Reverse);
+    assert_eq!(proof.observed, Some(PointPosition::Reverse));
+    assert_eq!(
+        proof.observed_tick,
+        Some(restored.snapshot.state.railway.tick)
+    );
+    assert_eq!(aspect(&restored.snapshot.state), SignalAspect::Red);
+    assert_eq!(passenger(&restored.snapshot.state), stopped);
+    assert_eq!(passenger_locks(&restored.snapshot.state), locks);
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("HMPoint feedback must match and be acknowledged");
+
+    let acknowledged = server.cab_reply(
+        json!({"action":"acknowledge_point_proof", "run_id":run, "client":"drill-desk"}),
+    );
+    assert_eq!(acknowledged.outcome, Outcome::Applied);
+    assert_eq!(
+        acknowledged
+            .snapshot
+            .state
+            .point_proof
+            .as_ref()
+            .unwrap()
+            .status,
+        PointProofStatus::Proved
+    );
+    assert_eq!(aspect(&acknowledged.snapshot.state), SignalAspect::Green);
+    assert_eq!(passenger(&acknowledged.snapshot.state), stopped);
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("M0AS4<;>V101");
+    let crossing = server.wait_for(|snapshot| passenger(&snapshot.state).block == LIFT_OUT);
+    assert_eq!(aspect(&crossing.state), SignalAspect::Red);
+    assert_eq!(passenger_locks(&crossing.state), locks);
+    server.wait_for(|snapshot| passenger(&snapshot.state).speed_mm_per_tick == 480);
+    cab.send("M0-S4<;>r\n");
+    cab.expect("M0-S4<;>");
+    let complete = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert_eq!(aspect(&complete.state), SignalAspect::Red);
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let fault = report
+        .scenario
+        .events
+        .iter()
+        .position(|event| matches!(event, HandoverEvent::PointFeedbackFailed { point } if point == "xo2-up"))
+        .expect("record the XO2 Up discrepancy");
+    let acknowledgement = report
+        .scenario
+        .events
+        .iter()
+        .rposition(|event| matches!(event, HandoverEvent::AcknowledgePointProof { point } if point == "xo2-up"))
+        .expect("record the acknowledgement");
+    assert_eq!(aspect(&report.steps[fault - 1].state), SignalAspect::Green);
+    for step in &report.steps[fault..acknowledgement] {
+        assert_eq!(aspect(&step.state), SignalAspect::Red);
+        assert_eq!(passenger(&step.state).block, "up-east");
+        assert_eq!(passenger_locks(&step.state), locks);
+    }
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+    report.steps[fault]
+        .state
+        .point_proof
+        .as_mut()
+        .unwrap()
+        .observed = Some(PointPosition::Reverse);
     let tampered = replay(&serde_json::to_vec(&report).unwrap());
     assert!(!tampered.status.success());
     assert!(String::from_utf8_lossy(&tampered.stderr).contains("replay mismatch"));

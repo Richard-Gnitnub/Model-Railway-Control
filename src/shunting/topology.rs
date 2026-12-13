@@ -13,8 +13,14 @@ pub(super) struct Layout<'a> {
 pub(super) struct PlannedRoute<'a> {
     pub id: &'a str,
     pub segments: Vec<RouteSegment<'a>>,
-    pub point_positions: Vec<(&'a str, PointPosition)>,
+    pub points: Vec<PlannedPoint<'a>>,
     pub resources: Vec<String>,
+}
+
+pub(super) struct PlannedPoint<'a> {
+    pub id: &'a str,
+    pub position: PointPosition,
+    pub entrance_mm: u64,
 }
 
 impl<'a> PlannedRoute<'a> {
@@ -150,7 +156,7 @@ fn plan_route<'a>(
     let mut point_positions = Vec::new();
     let mut visited_points = BTreeSet::new();
     let mut required_exit = None;
-    for pair in blocks.windows(2) {
+    for (index, pair) in blocks.windows(2).enumerate() {
         let from = &pair[0].id;
         let to = &pair[1].id;
         let mut matches = track
@@ -179,7 +185,7 @@ fn plan_route<'a>(
             if !visited_points.insert(point) {
                 return Err(format!("route {id} repeats point {point}"));
             }
-            point_positions.push((point, position));
+            point_positions.push((point, position, index));
         }
         if required_exit.is_some_and(|exit| connection.exit != exit) {
             return Err(format!("route {id} reverses implicitly in block {from}"));
@@ -203,20 +209,24 @@ fn plan_route<'a>(
         });
         start_mm = end_mm;
     }
+    let points: Vec<_> = point_positions
+        .into_iter()
+        .map(|(id, position, index)| PlannedPoint {
+            id,
+            position,
+            entrance_mm: segments[index].end_mm,
+        })
+        .collect();
     let resources = segments
         .iter()
         .map(|segment| format!("block:{}", segment.block.id))
-        .chain(
-            point_positions
-                .iter()
-                .map(|(point, _)| format!("point:{point}")),
-        )
+        .chain(points.iter().map(|point| format!("point:{}", point.id)))
         .collect();
 
     Ok(PlannedRoute {
         id,
         segments,
-        point_positions,
+        points,
         resources,
     })
 }

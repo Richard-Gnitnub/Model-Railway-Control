@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     handover::{
         EmergencyStopState, HandoverEvent, HandoverReport, HandoverScenario, HandoverState,
-        HandoverStep, Outcome, Owner, RosterEntry, Session, SignalConfig, with_session,
+        HandoverStep, Outcome, Owner, PointProofConfig, PointProofStatus, RosterEntry, Session,
+        SignalConfig, with_session,
     },
     passing_loop::RouteRequest,
     shunting::{
@@ -25,6 +26,7 @@ const PASSENGER_UP: &str = "passenger-via-up";
 const PASSENGER_DOWN: &str = "passenger-via-down";
 const LIFT_OUT: &str = "up-ne-liftout";
 const LIFT_OUT_RESOURCE: &str = "block:up-ne-liftout";
+const XO2_UP: &str = "xo2-up";
 const DRILL_APPROACH_MM: u32 = 1_200;
 const CAB_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -44,6 +46,14 @@ pub enum CabRequest {
         client: String,
     },
     AcknowledgeDetector {
+        run_id: u64,
+        client: String,
+    },
+    RestorePointFeedback {
+        run_id: u64,
+        client: String,
+    },
+    AcknowledgePointProof {
         run_id: u64,
         client: String,
     },
@@ -89,6 +99,8 @@ impl CabRequest {
             | Self::StartDrill { run_id, client }
             | Self::RestoreFeedback { run_id, client }
             | Self::AcknowledgeDetector { run_id, client }
+            | Self::RestorePointFeedback { run_id, client }
+            | Self::AcknowledgePointProof { run_id, client }
             | Self::EmergencyStop { run_id, client }
             | Self::ResetEmergencyStop { run_id, client, .. }
             | Self::Reset { run_id, client }
@@ -131,6 +143,12 @@ pub struct BrakingRates {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MaryportPilot {
+    Signal,
+    PointProof,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum PassengerLeg {
     Waiting,
     ViaUp,
@@ -149,7 +167,7 @@ pub struct MaryportLive<'track, 'run> {
     passenger_leg: PassengerLeg,
     shunter_to_siding: bool,
     last_cab_contact: Option<Instant>,
-    detector_drill_armed: bool,
+    approach_drill_armed: bool,
 }
 
 pub fn with_maryport_live<T>(
@@ -169,11 +187,25 @@ pub fn with_maryport_live_profile<T>(
 
 pub fn with_maryport_live_options<T>(
     run_id: u64,
-    mut rates: Option<BrakingRates>,
+    rates: Option<BrakingRates>,
     signal_pilot: bool,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let signal: Option<SignalConfig> = if signal_pilot {
+    with_maryport_live_pilot(
+        run_id,
+        rates,
+        signal_pilot.then_some(MaryportPilot::Signal),
+        run,
+    )
+}
+
+pub fn with_maryport_live_pilot<T>(
+    run_id: u64,
+    mut rates: Option<BrakingRates>,
+    pilot: Option<MaryportPilot>,
+    run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let signal: Option<SignalConfig> = if pilot.is_some() {
         if rates.is_none() {
             rates = Some(
                 serde_json::from_str(include_str!(
@@ -227,6 +259,9 @@ pub fn with_maryport_live_options<T>(
         .into(),
         events: Vec::new(),
         signal,
+        point_proof: (pilot == Some(MaryportPilot::PointProof)).then(|| PointProofConfig {
+            point: XO2_UP.to_owned(),
+        }),
     };
     with_session(&scenario, |session| {
         let initial = session.state();
@@ -242,7 +277,7 @@ pub fn with_maryport_live_options<T>(
             passenger_leg: PassengerLeg::Waiting,
             shunter_to_siding: false,
             last_cab_contact: None,
-            detector_drill_armed: false,
+            approach_drill_armed: false,
         })
     })
 }
@@ -387,6 +422,18 @@ impl MaryportLive<'_, '_> {
                     "Up lift-out recovery acknowledged. Passenger movement authorised."
                 },
             )),
+            CabRequest::RestorePointFeedback { .. } => Some((
+                HandoverEvent::RestorePointFeedback {
+                    point: XO2_UP.to_owned(),
+                },
+                "XO2 Up now reports the commanded position. Cab acknowledgement required.",
+            )),
+            CabRequest::AcknowledgePointProof { .. } => Some((
+                HandoverEvent::AcknowledgePointProof {
+                    point: XO2_UP.to_owned(),
+                },
+                "XO2 Up point recovery acknowledged.",
+            )),
             CabRequest::EmergencyStop { .. } => Some((
                 HandoverEvent::EmergencyStop {},
                 if self.state().emergency_stop == Some(EmergencyStopState::StandstillVerified) {
@@ -492,13 +539,16 @@ impl MaryportLive<'_, '_> {
             self.resume_automation();
         }
         let state = self.state();
+        let point_needs_sample = state
+            .point_proof
+            .as_ref()
+            .is_some_and(|proof| proof.status == PointProofStatus::Proved && proof.holds_movement);
         let signal_needs_sample = !recovering
             && emergency_stop.is_none()
             && state.detector_hold.is_none()
-            && state
-                .signal
-                .as_ref()
-                .is_some_and(|signal| signal.holds_movement && signal.clear_sample_tick.is_none());
+            && state.signal.as_ref().is_some_and(|signal| {
+                signal.holds_movement && (signal.clear_sample_tick.is_none() || point_needs_sample)
+            });
         if emergency_stop == Some(EmergencyStopState::Stopping)
             || signal_needs_sample
             || state.railway.locomotives.iter().any(|train| {
@@ -509,7 +559,7 @@ impl MaryportLive<'_, '_> {
             self.record(HandoverEvent::Tick {});
         }
         if !recovering {
-            self.trigger_detector_drill();
+            self.trigger_approach_drill();
         }
         if emergency_stop == Some(EmergencyStopState::Stopping)
             && self.state().emergency_stop == Some(EmergencyStopState::StandstillVerified)
@@ -521,7 +571,7 @@ impl MaryportLive<'_, '_> {
         }
     }
 
-    fn start(&mut self, detector_drill_armed: bool) -> Result<Outcome, String> {
+    fn start(&mut self, approach_drill_armed: bool) -> Result<Outcome, String> {
         if self.status != LiveStatus::Ready {
             return Err("The Maryport session has already started.".to_owned());
         }
@@ -537,7 +587,7 @@ impl MaryportLive<'_, '_> {
             return Err("The Maryport opening routes were not reconciled.".to_owned());
         }
         self.status = LiveStatus::Running;
-        self.detector_drill_armed = detector_drill_armed;
+        self.approach_drill_armed = approach_drill_armed;
         self.activity = "Shunter headed for the headshunt. Passenger waiting for XO1.";
         Ok(Outcome::Applied)
     }
@@ -571,11 +621,20 @@ impl MaryportLive<'_, '_> {
                 .signal
                 .as_ref()
                 .is_some_and(|signal| signal.locomotive == id && signal.holds_movement);
+            let point_blocks_movement = state.point_proof.as_ref().is_some_and(|point| {
+                point.holds_movement
+                    && state
+                        .railway
+                        .locks
+                        .get(&format!("point:{}", point.point))
+                        .is_some_and(|lock| lock.locomotive == id)
+            });
             if lease.owner == Owner::Automation
                 && lease.requested_speed_mm_per_tick == 0
                 && self.train(id).active_route.is_some()
                 && !detector_blocks_movement
                 && !signal_blocks_movement
+                && !point_blocks_movement
             {
                 let cruise = self
                     .scenario
@@ -596,21 +655,33 @@ impl MaryportLive<'_, '_> {
         }
     }
 
-    fn trigger_detector_drill(&mut self) {
+    fn trigger_approach_drill(&mut self) {
         let train = self.train(PASSENGER);
-        if self.detector_drill_armed
+        if self.approach_drill_armed
             && train.active_route.as_deref() == Some(PASSENGER_UP)
             && train.block == "up-east"
             && train.facing == BlockEnd::A
             && train.position_mm <= DRILL_APPROACH_MM
         {
-            self.detector_drill_armed = false;
-            let loss = self.record(HandoverEvent::DetectorLost {
-                block: LIFT_OUT.to_owned(),
-            });
+            self.approach_drill_armed = false;
+            let (failure, activity) = if self.scenario.point_proof.is_some() {
+                (
+                    HandoverEvent::PointFeedbackFailed {
+                        point: XO2_UP.to_owned(),
+                    },
+                    "XO2 Up feedback disagrees. Passenger stop requested under the retained route.",
+                )
+            } else {
+                (
+                    HandoverEvent::DetectorLost {
+                        block: LIFT_OUT.to_owned(),
+                    },
+                    "Up lift-out detector unknown. Passenger stop requested; route locks retained.",
+                )
+            };
+            let loss = self.record(failure);
             debug_assert_eq!(loss.outcome, Some(Outcome::Applied));
-            self.activity =
-                "Up lift-out detector unknown. Passenger stop requested; route locks retained.";
+            self.activity = activity;
         }
     }
 
@@ -741,6 +812,104 @@ fn request(locomotive: &str, route: &str) -> RouteRequest {
 mod tests {
     use super::*;
     use crate::handover::{SignalAspect, replay_handover};
+
+    #[test]
+    fn checkpoint_restart_requires_point_and_detector_recovery_independently() -> Result<(), String>
+    {
+        let pilot = Some(MaryportPilot::PointProof);
+        let now = Instant::now();
+        let client = "cab";
+        let recorded = with_maryport_live_pilot(1, None, pilot, |live| {
+            live.command(
+                CabRequest::StartDrill {
+                    run_id: 1,
+                    client: client.into(),
+                },
+                now,
+            )?;
+            for _ in 0..60 {
+                live.tick(now);
+                if live.state().point_proof.as_ref().unwrap().holds_movement
+                    && live.train(PASSENGER).speed_mm_per_tick == 0
+                {
+                    break;
+                }
+            }
+            assert_eq!(live.train(PASSENGER).position_mm, 89);
+            assert!(live.state().point_proof.as_ref().unwrap().holds_movement);
+            assert_eq!(
+                live.record(HandoverEvent::DetectorLost {
+                    block: LIFT_OUT.to_owned()
+                })
+                .outcome,
+                Some(Outcome::Applied),
+            );
+            for request in [
+                CabRequest::RestorePointFeedback {
+                    run_id: 1,
+                    client: client.into(),
+                },
+                CabRequest::RestoreFeedback {
+                    run_id: 1,
+                    client: client.into(),
+                },
+            ] {
+                assert_eq!(live.command(request, now)?, Outcome::Applied);
+            }
+            assert!(live.checkpoint_revision().is_some());
+            Ok(live.report())
+        })?;
+        with_maryport_live_pilot(2, None, pilot, |live| {
+            live.restore_checkpoint(recorded)?;
+            let proof = live.state().point_proof.as_ref().unwrap();
+            assert!(proof.holds_movement);
+            assert_eq!(proof.observed, None);
+            let acknowledge_point = || CabRequest::AcknowledgePointProof {
+                run_id: 2,
+                client: client.into(),
+            };
+            assert_eq!(
+                live.command(acknowledge_point(), now)?,
+                Outcome::Unreconciled
+            );
+            assert_eq!(
+                live.command(
+                    CabRequest::RestorePointFeedback {
+                        run_id: 2,
+                        client: client.into()
+                    },
+                    now
+                )?,
+                Outcome::Applied,
+            );
+            assert_eq!(live.command(acknowledge_point(), now)?, Outcome::Applied);
+            assert!(!live.state().point_proof.as_ref().unwrap().holds_movement);
+            assert_eq!(
+                live.state().signal.as_ref().unwrap().aspect,
+                SignalAspect::Red
+            );
+            assert!(live.state().recovery_required);
+            assert_eq!(live.train(PASSENGER).speed_mm_per_tick, 0);
+            for request in [
+                CabRequest::RestoreFeedback {
+                    run_id: 2,
+                    client: client.into(),
+                },
+                CabRequest::AcknowledgeDetector {
+                    run_id: 2,
+                    client: client.into(),
+                },
+            ] {
+                assert_eq!(live.command(request, now)?, Outcome::Applied);
+            }
+            assert_eq!(
+                live.state().signal.as_ref().unwrap().aspect,
+                SignalAspect::Green
+            );
+            assert_eq!(replay_handover(&live.report())?, live.report());
+            Ok(())
+        })
+    }
 
     #[test]
     fn signal_checkpoint_requires_a_new_clear_sample_after_restart() -> Result<(), String> {

@@ -90,6 +90,17 @@
   .signal-status[data-aspect="red"] .signal-aspect { color: var(--signal-red); }
   .signal-status[data-aspect="green"] .signal-aspect { color: var(--signal-green); }
   .signal-status:is([data-aspect="red"], [data-aspect="green"]) .signal-aspect::before { background: currentColor; }
+  .point-proof { display: grid; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: #12232c; }
+  .point-proof[data-status="disagreement"] { border-color: #a45b63; background: #302027; }
+  .point-proof[data-status="awaiting_acknowledgement"] { border-color: #8f754d; }
+  .point-proof-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+  .point-proof-heading strong { font-size: clamp(.87rem, 1.1vw, 1.1rem); }
+  .point-proof-heading span { color: var(--muted); font-size: clamp(.76rem, .94vw, .95rem); }
+  .point-proof[data-status="disagreement"] #point-proof-status { color: var(--signal-red); }
+  .point-proof[data-status="awaiting_acknowledgement"] #point-proof-status { color: var(--amber); }
+  .point-proof dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
+  .point-proof dt { color: var(--muted); font-size: clamp(.73rem, .93vw, .9rem); }
+  .point-proof dd { margin: 2px 0 0; color: var(--white); font: 680 clamp(.76rem, 1vw, 1.08rem)/1.25 var(--mono); }
   #arrivals { color: var(--muted); font: 650 clamp(.71rem, .9vw, .86rem)/1.2 var(--mono); }
   .trains { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
   .train { border: 1px solid #263e49; background: #12232c; border-radius: 7px; min-width: 0; overflow: hidden; display: grid; grid-template-columns: 5px 1fr; }
@@ -235,6 +246,13 @@
       <section id="signal-status" class="signal-status" role="status" aria-atomic="true" hidden>
         <strong id="signal-name"></strong><span id="signal-aspect" class="signal-aspect"></span>
       </section>
+      <section id="point-proof" class="point-proof" role="status" aria-atomic="true" hidden>
+        <div class="point-proof-heading"><strong id="point-proof-name"></strong><span id="point-proof-status"></span></div>
+        <dl>
+          <div><dt>Commanded</dt><dd id="point-proof-commanded"></dd></div>
+          <div><dt>Observed</dt><dd id="point-proof-observed"></dd></div>
+        </dl>
+      </section>
       <div class="roster-heading"><h2 id="train-title">Trains</h2><output id="arrivals" aria-live="off" hidden></output></div>
       <ul id="trains" class="trains"></ul>
       <section id="detector-status" class="detector-status" role="status" aria-live="polite" hidden>
@@ -279,6 +297,8 @@
         <button type="button" id="live-start-drill" disabled>Start detector-loss drill</button>
         <button type="button" class="cab-primary" id="live-restore-feedback" hidden disabled>Restore feedback</button>
         <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
+        <button type="button" class="cab-primary" id="live-restore-point-feedback" hidden disabled>Restore point feedback</button>
+        <button type="button" id="live-acknowledge-point-proof" hidden disabled>Acknowledge point recovery</button>
         <button type="button" id="live-reset" hidden disabled>New session</button>
         <a id="live-recording" href="/api/replay" download="maryport-live-report.json" hidden>Download replay</a>
       </div>
@@ -318,6 +338,7 @@
     "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "unknown-key",
     "emergency-status", "emergency-headline", "emergency-detail",
     "signal-status", "signal-name", "signal-aspect",
+    "point-proof", "point-proof-name", "point-proof-status", "point-proof-commanded", "point-proof-observed",
     "detector-status", "detector-headline", "detector-detail", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
   ].map((id) => [id, byId(id)]));
@@ -456,7 +477,7 @@
   }
 
   function liveFrameFrom(snapshot) {
-    const { railway, leases, detector_hold: detector, recovery_required: recoveryRequired, emergency_stop: emergencyStop, signal } = snapshot.state;
+    const { railway, leases, detector_hold: detector, recovery_required: recoveryRequired, emergency_stop: emergencyStop, signal, point_proof: pointProof } = snapshot.state;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
     const trains = {};
@@ -486,7 +507,7 @@
     const points = Object.fromEntries(maryport.points.map(({ id }) => [
       id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
     ]));
-    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector, recoveryRequired, emergencyStop, signal };
+    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector, recoveryRequired, emergencyStop, signal, pointProof };
   }
 
   function strokePath(path, color, width, dash = []) {
@@ -648,8 +669,17 @@
       const [x, y] = fit(point.at);
       const radius = Math.max(4, widthUnit * .9);
       const state = frame.points?.[point.id];
+      const disagreement = frame.pointProof?.point === point.id
+        && frame.pointProof.status === "disagreement";
       context.save();
       context.translate(x, y);
+      if (disagreement) {
+        context.strokeStyle = "#ff8c93";
+        context.lineWidth = 2;
+        context.beginPath();
+        context.arc(0, 0, radius * 1.8, 0, Math.PI * 2);
+        context.stroke();
+      }
       context.rotate(Math.PI / 4);
       context.fillStyle = owner(state?.lock) ? "#ffca77" : "#dcecf1";
       context.fillRect(-radius, -radius, radius * 2, radius * 2);
@@ -878,6 +908,7 @@
     }).join(". ");
     renderEmergencyStatus(frame);
     renderSignal(scenario, frame.signal);
+    renderPointProof(scenario, frame.pointProof);
     renderDetectorStatus(scenario, frame);
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
@@ -905,6 +936,28 @@
     const aspect = { red: "Red · Stop", green: "Green · Proceed" }[signal.aspect] ?? "Unavailable";
     if (elements["signal-name"].textContent !== name) elements["signal-name"].textContent = name;
     if (elements["signal-aspect"].textContent !== aspect) elements["signal-aspect"].textContent = aspect;
+  }
+
+  function renderPointProof(scenario, proof) {
+    const panel = elements["point-proof"];
+    panel.hidden = !proof;
+    if (!proof) return;
+    panel.dataset.status = proof.status;
+    const positions = { normal: "Normal", reverse: "Reverse" };
+    const statuses = {
+      proved: "Position proved",
+      disagreement: "Point disagreement",
+      awaiting_acknowledgement: "Awaiting acknowledgement",
+      unavailable: "Feedback unavailable",
+    };
+    for (const [id, value] of Object.entries({
+      "point-proof-name": displayLabel(proof.point, scenario.points) + " point",
+      "point-proof-status": statuses[proof.status] ?? "Unproved",
+      "point-proof-commanded": positions[proof.commanded] ?? "Unknown",
+      "point-proof-observed": proof.status === "unavailable" ? "Unavailable" : positions[proof.observed] ?? "Unknown",
+    })) {
+      if (elements[id].textContent !== value) elements[id].textContent = value;
+    }
   }
 
   function renderDetectorStatus(scenario, frame) {
@@ -996,6 +1049,8 @@
     const startDrill = byId("live-start-drill");
     const restore = byId("live-restore-feedback");
     const acknowledge = byId("live-acknowledge-detector");
+    const restorePoint = byId("live-restore-point-feedback");
+    const acknowledgePoint = byId("live-acknowledge-point-proof");
     const reset = byId("live-reset");
     const emergencyStop = byId("live-emergency-stop");
     const resetEmergencyStop = byId("live-reset-emergency-stop");
@@ -1067,13 +1122,24 @@
       const stopped = recoveryRequired ? liveSnapshot.state.railway.locomotives.every((item) =>
         item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0
       ) : holdStopped;
-      start.hidden = completed || Boolean(detector) || recoveryRequired;
+      const proof = liveSnapshot?.state.point_proof;
+      const pointHeld = proof && proof.status !== "proved";
+      const pointOwner = proof && (owner(liveSnapshot.state.railway.locks[`point:${proof.point}`])
+        ?? liveSnapshot.state.signal?.locomotive);
+      const pointTrain = pointOwner && liveSnapshot.state.railway.locomotives.find((item) => item.id === pointOwner);
+      const pointStopped = !pointOwner || (pointTrain?.speed_mm_per_tick === 0
+        && liveSnapshot.state.leases[pointOwner]?.requested_speed_mm_per_tick === 0);
+      start.hidden = completed || Boolean(detector) || recoveryRequired || Boolean(pointHeld);
       start.disabled = !available || status !== "ready" || recoveryRequired;
       startDrill.hidden = status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
       restore.hidden = acknowledge.hidden = !detector;
       restore.disabled = !available || detector?.status !== "unknown";
       acknowledge.disabled = !available || detector?.status !== "awaiting_acknowledgement" || !stopped;
+      restorePoint.hidden = !pointHeld;
+      restorePoint.disabled = !available || proof?.status !== "disagreement";
+      acknowledgePoint.hidden = !pointHeld;
+      acknowledgePoint.disabled = !available || proof?.status !== "awaiting_acknowledgement" || !pointStopped;
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       emergencyStop.hidden = !running || stopLatched;
@@ -1109,6 +1175,7 @@
       const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
       const emergencyChanged = liveSnapshot?.state.emergency_stop !== snapshot.state.emergency_stop;
       const signalDrill = Boolean(snapshot.state.signal);
+      const pointDrill = Boolean(snapshot.state.point_proof);
       const changed = runChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
@@ -1125,8 +1192,9 @@
         if (isCab) setThrottle(0);
       }
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
-      if (Boolean(liveSnapshot?.state.signal) !== signalDrill || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
-        startDrill.textContent = signalDrill ? "Start signal drill"
+      if (Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
+        || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
+        startDrill.textContent = pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
           : snapshot.braking_pilot ? "Start braking pilot" : "Start detector-loss drill";
       }
       liveSnapshot = snapshot;
@@ -1147,8 +1215,13 @@
       online = false;
       modeStatus.textContent = "Connection lost";
       modeStatus.setAttribute("data-offline", "");
-      if (liveFrame?.signal && liveFrame.signal.aspect !== "unavailable") {
-        liveFrame = { ...liveFrame, signal: { ...liveFrame.signal, aspect: "unavailable" } };
+      if ((liveFrame?.signal && liveFrame.signal.aspect !== "unavailable")
+        || (liveFrame?.pointProof && liveFrame.pointProof.status !== "unavailable")) {
+        liveFrame = {
+          ...liveFrame,
+          signal: liveFrame.signal && { ...liveFrame.signal, aspect: "unavailable" },
+          pointProof: liveFrame.pointProof && { ...liveFrame.pointProof, status: "unavailable" },
+        };
         render();
       }
       if (isCab) message("Live connection lost. Retrying.", true);
@@ -1198,10 +1271,13 @@
           acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
           applied: {
             speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
-            start_drill: liveSnapshot.state.signal ? "Signal drill started."
+            start_drill: liveSnapshot.state.point_proof ? "Point-proof drill started."
+              : liveSnapshot.state.signal ? "Signal drill started."
               : liveSnapshot.braking_pilot ? "Braking pilot started." : "Detector-loss drill started.",
             restore_feedback: "Fresh detector feedback received.",
             acknowledge_detector: "Recovery acknowledged.",
+            restore_point_feedback: "Fresh point feedback received.",
+            acknowledge_point_proof: "Point recovery acknowledged.",
             emergency_stop: "Emergency stop latched.",
             reset_emergency_stop: "Emergency stop reset.",
           }[action],
@@ -1213,6 +1289,8 @@
           unreconciled: {
             restore_feedback: "Fresh detector feedback did not confirm the lift-out clear.",
             acknowledge_detector: "Recovery requires fresh feedback and a confirmed stop.",
+            restore_point_feedback: "Fresh feedback did not confirm the commanded point position.",
+            acknowledge_point_proof: "Point recovery requires matching feedback and a confirmed stop.",
             reset_emergency_stop: "Wait for verified standstill before resetting the emergency stop.",
           }[action] ?? "Wait for the observed and requested speeds to agree.",
           invalid_speed: "Choose a throttle step from 0 to 126.",
@@ -1271,6 +1349,8 @@
       startDrill.addEventListener("click", () => command("start_drill"));
       restore.addEventListener("click", () => command("restore_feedback"));
       acknowledge.addEventListener("click", () => command("acknowledge_detector"));
+      restorePoint.addEventListener("click", () => command("restore_point_feedback"));
+      acknowledgePoint.addEventListener("click", () => command("acknowledge_point_proof"));
       reset.addEventListener("click", () => command("reset"));
       emergencyStop.addEventListener("click", () => command("emergency_stop"));
       resetEmergencyStop.addEventListener("click", () => command("reset_emergency_stop", {

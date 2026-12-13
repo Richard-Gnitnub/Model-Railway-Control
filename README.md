@@ -24,6 +24,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport braking pilot | Passing | A profiled passenger train obeys an approach speed cap and brakes short of the Up lift-out under lock. | [Pilot and TV](#run-the-braking-pilot) · [Profile](tests/fixtures/maryport-braking-profile.json) · [Motion](src/shunting.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport emergency-stop drill | Passing | The browser cab stops both virtual trains under lock. TV shows the latch until an operator resets it after verified standstill. | [Drill](#run-the-emergency-stop-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport Up lift-out signal | Passing | The TV signal clears for a proved route, returns to red on detector loss, and protects the lift-out until recovery. | [Signal drill](#run-the-up-lift-out-signal-drill) · [Signal configuration](tests/fixtures/maryport-up-liftout-signal.json) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport XO2 Up point-proof drill | Passing | Commanded and observed point positions appear on TV. Disagreement holds the signal at red and stops the passenger under lock. | [Point-proof drill](#run-the-xo2-up-point-proof-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -199,6 +200,22 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 4. Download the recording when the session completes. Use `replay` to check the signal aspects, stop and passage.
 
 The pilot uses the example braking profile. Supply `--braking-profile <file>` to use different rates. Stock Engine Driver uses the standard WiThrottle listener on port `12094`. For Android over USB, forward it with `adb reverse tcp:12094 tcp:12094`.
+
+## Run the XO2 Up point-proof drill
+
+Build the live bundle as above, then start the point-proof pilot. It uses the Up lift-out signal and example braking profile.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8783 650 127.0.0.1:12095 --point-proof-pilot
+```
+
+1. Open the [browser cab](http://127.0.0.1:8783/cab) and [TV](http://127.0.0.1:8783/tv). Choose **Start point-proof drill**. XO2 Up is commanded to reverse for the passenger route.
+2. On the approach, the simulated point reports normal. The TV shows both positions and the signal goes red. The passenger brakes short with the route locks held.
+3. Choose **Restore point feedback** to take a fresh matching sample. The signal stays red. After verified standstill, choose **Acknowledge point recovery**. The signal clears for passage when the rest of the route is proved.
+4. Download the completed recording. Use `replay` to check the disagreement, stop, acknowledgement and passage.
+
+Stock Engine Driver uses standard WiThrottle on port `12095`. For Android over USB, forward it with `adb reverse tcp:12095 tcp:12095`. The browser cab provides the point recovery controls.
 
 ## Benchmark timetable scalability
 
