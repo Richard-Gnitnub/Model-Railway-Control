@@ -390,7 +390,7 @@ def make_frame(report, step, previous, blocks, points, routes, train_metadata):
     }
 
 
-def make_scenario(identifier, binary, fixtures):
+def make_scenario(identifier, binary, fixtures, live_maryport):
     title, description, track, point_labels, train_labels = SCHEMATICS[identifier]
     fixture = fixtures / f"{identifier}.json"
     raw = subprocess.check_output([str(binary), "simulate", str(fixture)])
@@ -462,6 +462,14 @@ def make_scenario(identifier, binary, fixtures):
     if joins:
         display["joins"] = joins
     if identifier == "b11":
+        live_maryport["routes"] = {
+            identifier: {"blocks": route_blocks, "directions": directions}
+            for identifier, (route_blocks, directions) in routes.items()
+        }
+        live_maryport["cruiseSpeeds"] = {
+            train["id"]: train["cruise_speed_mm_per_tick"]
+            for train in report["scenario"]["locomotives"]
+        }
         display["landmarks"] = [
             {"label": "Carlisle end", "at": (96, 40)},
             {"label": "Workington end", "at": (118, 461)},
@@ -477,8 +485,12 @@ def main():
     parser.add_argument("--output", type=Path, help="Write the JSON data separately")
     parser.add_argument("--html", type=Path, help="Write a standalone HTML replay display")
     options = parser.parse_args()
-    scenarios = [make_scenario(identifier, options.binary.resolve(), options.fixtures.resolve()) for identifier in SCHEMATICS]
-    result = {"viewBox": [0, 0, 1000, 500], "scenarios": scenarios}
+    live_maryport = {}
+    scenarios = [
+        make_scenario(identifier, options.binary.resolve(), options.fixtures.resolve(), live_maryport)
+        for identifier in SCHEMATICS
+    ]
+    result = {"viewBox": [0, 0, 1000, 500], "scenarios": scenarios, "liveMaryport": live_maryport}
     data = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     if options.output or not options.html:
         output = options.output or Path(__file__).with_name("data.json")

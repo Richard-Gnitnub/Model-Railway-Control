@@ -37,6 +37,7 @@ use serde::{
 };
 
 mod live_cli;
+mod maryport_http;
 
 const USAGE: &str = "\
 Usage:
@@ -44,6 +45,7 @@ Usage:
   model-railway-control replay <report.json>
   model-railway-control benchmark-scenario <16|32|64>
   model-railway-control benchmark-timetable <scenario.json>
+  model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -271,6 +273,20 @@ fn run() -> Result<(), String> {
                 );
             }
             live_cli::run(JsonInput::read(source)?.parse()?)
+        }
+        [command, display, address, tick_ms] if command == "serve-maryport" => {
+            let address: SocketAddr = address
+                .to_str()
+                .and_then(|address| address.parse().ok())
+                .ok_or_else(|| "expected a loopback address such as 127.0.0.1:8766".to_owned())?;
+            let tick_ms: u64 = tick_ms
+                .to_str()
+                .and_then(|interval| interval.parse().ok())
+                .filter(|interval| (1..=60_000).contains(interval))
+                .ok_or_else(|| {
+                    "tick interval must be between 1 and 60000 milliseconds".to_owned()
+                })?;
+            maryport_http::serve(Path::new(display), address, Duration::from_millis(tick_ms))
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {
             let address: SocketAddr = address
