@@ -1,6 +1,7 @@
 //! Deterministic timetable dispatch through the shared route-locking simulator.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,13 @@ pub struct TimetableReport {
     pub steps: Vec<TimetableStep>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct TimetableBenchmark {
+    pub report: TimetableReport,
+    pub tick_elapsed_ns: Vec<u128>,
+    pub command_ack_elapsed_ns: Vec<u128>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimetableStep {
@@ -101,6 +109,38 @@ pub struct MovementState {
 }
 
 pub fn simulate_timetable(scenario: TimetableScenario) -> Result<TimetableReport, String> {
+    run_timetable(scenario, |dispatcher, sequence| {
+        dispatcher.tick(sequence, Simulation::reserve)
+    })
+}
+
+pub fn benchmark_timetable(scenario: TimetableScenario) -> Result<TimetableBenchmark, String> {
+    let mut tick_elapsed_ns = Vec::with_capacity(scenario.events.len());
+    let mut command_ack_elapsed_ns = Vec::with_capacity(scenario.timetable.movements.len());
+    let report = run_timetable(scenario, |dispatcher, sequence| {
+        let tick_started = Instant::now();
+        let step = dispatcher.tick(sequence, |simulation, request| {
+            let request_started = Instant::now();
+            let result = simulation.reserve(request);
+            if result.is_ok() {
+                command_ack_elapsed_ns.push(request_started.elapsed().as_nanos());
+            }
+            result
+        });
+        tick_elapsed_ns.push(tick_started.elapsed().as_nanos());
+        step
+    })?;
+    Ok(TimetableBenchmark {
+        report,
+        tick_elapsed_ns,
+        command_ack_elapsed_ns,
+    })
+}
+
+fn run_timetable(
+    scenario: TimetableScenario,
+    mut tick: impl FnMut(&mut Dispatcher<'_>, usize) -> TimetableStep,
+) -> Result<TimetableReport, String> {
     validate_schema_version(scenario.schema_version)?;
     let (initial, steps) =
         with_simulation(&scenario.track, &scenario.locomotives, |simulation| {
@@ -111,7 +151,7 @@ pub fn simulate_timetable(scenario: TimetableScenario) -> Result<TimetableReport
                 .iter()
                 .enumerate()
                 .map(|(index, event)| match event {
-                    TimetableEvent::Tick {} => dispatcher.tick(index + 1),
+                    TimetableEvent::Tick {} => tick(&mut dispatcher, index + 1),
                 })
                 .collect();
             Ok::<_, String>((initial, steps))
@@ -203,6 +243,8 @@ struct Dispatcher<'a> {
     progress: Vec<MovementState>,
 }
 
+type Reservation = Result<(ShuntingCommand, ShuntingCommand), ShuntingResult>;
+
 impl<'a> Dispatcher<'a> {
     fn new(simulation: Simulation<'a>, scenario: &'a TimetableScenario) -> Result<Self, String> {
         let schedule = sorted_movements(scenario)?;
@@ -214,7 +256,11 @@ impl<'a> Dispatcher<'a> {
         })
     }
 
-    fn tick(&mut self, sequence: usize) -> TimetableStep {
+    fn tick(
+        &mut self,
+        sequence: usize,
+        mut reserve: impl FnMut(&mut Simulation<'a>, &RouteRequest) -> Reservation,
+    ) -> TimetableStep {
         self.simulation.advance_tick();
         let mut railway = self.simulation.state();
         self.observe_arrivals(&railway);
@@ -250,7 +296,7 @@ impl<'a> Dispatcher<'a> {
             };
             let state = &mut self.progress[index];
             state.attempts += 1;
-            let result = match self.simulation.reserve(&request) {
+            let result = match reserve(&mut self.simulation, &request) {
                 Ok((command, acknowledgement)) => {
                     state.status = MovementStatus::Running;
                     state.departed_tick = Some(railway.tick);
