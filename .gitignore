@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.venv/
+.idea/
+node_modules/
+target/
+__pycache__/
+private/
+local-evidence/
