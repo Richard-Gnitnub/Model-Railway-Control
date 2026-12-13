@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Railway monitor · Simulation</title>
+<style>
+  :root {
+    font-family: system-ui, sans-serif;
+    color-scheme: dark;
+    color: #e8f1f4;
+    background: #0b141a;
+    --panel: #101e26;
+    --line: #2a424e;
+    --muted: #a9bbc4;
+    --accent: #74e3c7;
+    --amber: #ffca77;
+    --white: #e8f1f4;
+    --clear: #719aa9;
+    --mono: ui-monospace, "Cascadia Code", "DejaVu Sans Mono", monospace;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100dvh; }
+  button, select, input { font: inherit; }
+  button, select { border: 1px solid var(--line); border-radius: 7px; color: var(--white); background: #152731; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: #72a0af; background: #203743; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  button:disabled { opacity: .38; cursor: default; }
+  abbr[title] { text-decoration: none; }
+  #surface { max-width: 2250px; min-height: 100dvh; margin: 0 auto; padding: clamp(12px, 1.8vw, 36px); display: grid; grid-template-rows: auto minmax(400px, 1fr) auto; gap: clamp(10px, 1.2vw, 24px); }
+  .top { display: flex; align-items: center; gap: 20px; justify-content: space-between; }
+  .masthead { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  .identity { width: 38px; height: 38px; border: 1px solid #537481; border-radius: 8px; display: grid; place-items: center; color: var(--accent); flex: 0 0 auto; }
+  .identity::before { content: ""; width: 20px; height: 18px; border-block: 3px solid currentColor; background: repeating-linear-gradient(90deg, transparent 0 3px, currentColor 3px 5px, transparent 5px 8px); transform: skewY(-18deg); }
+  .masthead h1 { font-size: clamp(1.25rem, 2vw, 2.25rem); line-height: 1.05; margin: 0; letter-spacing: -.04em; }
+  .status { display: flex; gap: 10px; align-items: center; white-space: nowrap; font: 750 clamp(.72rem, 1vw, .95rem)/1.15 var(--mono); letter-spacing: .09em; color: var(--accent); }
+  .status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .toolbar { display: flex; gap: 10px; align-items: center; }
+  .toolbar label, .speed label { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: .95rem; font-weight: 650; }
+  select, .toolbar button { min-height: 43px; padding: 7px 12px; }
+  #scenario { max-width: min(38vw, 450px); font-size: clamp(.88rem, 1.15vw, 1.06rem); }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 24%); gap: clamp(10px, 1.2vw, 24px); min-height: 0; }
+  .diagram, .side, .transport { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+  .diagram { overflow: hidden; display: grid; grid-template-rows: auto minmax(260px, 1fr) auto; }
+  .diagram-head { padding: clamp(13px, 1.4vw, 26px); display: flex; justify-content: space-between; align-items: start; gap: 20px; }
+  .diagram-head h2 { margin: 0; font-size: clamp(1.45rem, 2.55vw, 2.9rem); letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
+  .diagram-head p { margin: 8px 0 0; color: var(--muted); font-size: clamp(.86rem, 1.2vw, 1.16rem); line-height: 1.35; }
+  .tick { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; padding-top: 2px; font-family: var(--mono); }
+  .tick span { color: var(--muted); text-transform: uppercase; letter-spacing: .09em; font-size: .79rem; font-weight: 700; }
+  .tick output { color: var(--accent); font-size: clamp(1.5rem, 3.1vw, 3rem); font-weight: 720; line-height: 1; font-variant-numeric: tabular-nums; }
+  .diagram-canvas { min-height: 0; position: relative; background: #0b1920; border-block: 1px solid #213742; }
+  canvas { width: 100%; height: 100%; position: absolute; inset: 0; display: block; }
+  .map-footer { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; min-height: 52px; padding: 12px clamp(13px, 1.4vw, 26px); }
+  .map-footer span { display: inline-flex; align-items: center; gap: 9px; font-size: clamp(.8rem, 1.08vw, 1.06rem); font-weight: 650; white-space: nowrap; color: var(--muted); }
+  .key { display: inline-block; width: 25px; height: 4px; background: var(--clear); border-radius: 2px; }
+  .key.occupied { background: var(--accent); box-shadow: 0 0 10px #74e3c755; }
+  .key.lock { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 9px); }
+  .key.point { width: 9px; height: 9px; margin-inline: 8px; border: 1.5px solid #dbeff5; background: transparent; transform: rotate(45deg); border-radius: 0; }
+  #source { margin-left: auto; font-family: var(--mono); font-size: .75rem; }
+  .side { display: flex; flex-direction: column; gap: 14px; padding: clamp(12px, 1.3vw, 24px); }
+  .side h2, .side h3 { margin: 0; font-size: clamp(1.15rem, 1.6vw, 1.55rem); letter-spacing: -.025em; }
+  .roster-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; }
+  #arrivals { color: var(--muted); font: 650 clamp(.71rem, .9vw, .86rem)/1.2 var(--mono); }
+  .trains { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .train { border: 1px solid #263e49; background: #12232c; border-radius: 7px; min-width: 0; overflow: hidden; display: grid; grid-template-columns: 5px 1fr; }
+  .train::before { content: ""; background: var(--train); }
+  .train-main { min-width: 0; padding: 9px 11px; }
+  .train-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .train-name { font-weight: 780; overflow-wrap: anywhere; font-size: clamp(.94rem, 1.18vw, 1.14rem); }
+  .train-speed { color: var(--white); font: 660 clamp(.72rem, .95vw, .95rem)/1.2 var(--mono); white-space: nowrap; }
+  .train-location { display: block; color: var(--muted); margin-top: 4px; font-size: clamp(.76rem, 1vw, .93rem); overflow-wrap: anywhere; }
+  .train[data-waiting] .train-speed { color: var(--amber); }
+  .side[data-dense="true"] { gap: 11px; }
+  .side[data-dense="true"] .trains, .side[data-dense="true"] .authority ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .side[data-dense="true"] .train-main { padding: 7px 9px; }
+  .side[data-dense="true"] .train-title { flex-wrap: wrap; gap: 2px 5px; }
+  .side[data-dense="true"] .train-name { font-size: clamp(.85rem, 1vw, 1.05rem); }
+  .side[data-dense="true"] .train-speed { font-size: clamp(.67rem, .83vw, .86rem); }
+  .authority { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .authority h3 { font-size: 1rem; }
+  .authority ul { flex: 1; display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
+  .authority li { background: #2b261e; border: 1px solid #59462e; color: #ffe0ae; padding: 7px 9px; border-radius: 6px; font-size: .86rem; overflow-wrap: anywhere; }
+  .authority p, #activity { color: var(--muted); font-size: clamp(.8rem, 1vw, 1rem); line-height: 1.35; margin: 0; }
+  #activity { margin-top: auto; border-top: 1px solid var(--line); padding-top: 10px; }
+  .transport { display: grid; grid-template-columns: auto minmax(80px, 1fr) auto; gap: clamp(10px, 1.25vw, 25px); align-items: center; padding: 12px clamp(12px, 1.4vw, 24px); min-width: 0; }
+  .buttons { display: flex; gap: 7px; }
+  .buttons button { width: 42px; height: 43px; padding: 0; display: grid; place-items: center; font-size: 1.43rem; line-height: 1; }
+  #play { color: #0b2920; border-color: var(--accent); background: var(--accent); width: 49px; }
+  #play:hover { background: #9ef0da; }
+  .timeline { min-width: 0; display: grid; gap: 5px; }
+  .timeline input { width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .timeline-info { display: flex; justify-content: space-between; gap: 4px; font: 650 .76rem/1.15 var(--mono); color: var(--muted); }
+  .timeline-info output { color: #d9e7ec; white-space: nowrap; }
+  .speed { display: grid; gap: 5px; }
+  .speed select { min-width: 4.8rem; min-height: 38px; padding: 4px 8px; }
+  .repeat { display: inline-flex; gap: 7px; align-items: center; color: var(--muted); white-space: nowrap; font-size: .85rem; }
+  .repeat input { margin: 0; accent-color: var(--accent); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  #load-error { margin: 2rem; }
+  @media (min-width: 1500px) {
+    .top { min-height: 66px; }
+    .toolbar { gap: 20px; }
+    .toolbar button, .toolbar select { min-height: 49px; }
+    .side { gap: 16px; }
+    .train-main { padding: 10px 13px; }
+    .map-footer { min-height: 60px; }
+    .buttons button { width: 48px; height: 48px; }
+    #play { width: 56px; }
+  }
+  @media (max-width: 900px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+    #surface { grid-template-rows: auto 1fr auto; }
+    .diagram-canvas { min-height: 315px; }
+    .trains { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+    #source { margin-left: 0; }
+  }
+  @media (max-width: 560px) {
+    #surface { padding: 9px; }
+    .top { flex-wrap: wrap; gap: 9px; }
+    .masthead { flex-basis: 100%; }
+    .status { margin-left: auto; }
+    #scenario { max-width: 53vw; }
+    .diagram-head { gap: 7px; }
+    .diagram-canvas { min-height: 285px; }
+    .transport { grid-template-columns: auto 1fr; gap: 10px; }
+    .timeline { grid-column: 1 / -1; grid-row: 2; }
+    .speed { justify-self: end; }
+    .toolbar label span { display: none; }
+  }
+</style>
+</head>
+<body>
+<main id="surface">
+  <header class="top">
+    <div class="masthead"><span class="identity" aria-hidden="true"></span><h1>Railway monitor</h1><span class="status">Simulation</span></div>
+    <div class="toolbar">
+      <label for="scenario"><span>Scenario</span><select id="scenario" aria-label="Scenario"></select></label>
+      <button id="fullscreen" type="button" title="Toggle fullscreen"><span aria-hidden="true">⛶</span> <span id="full-label">Fullscreen</span></button>
+    </div>
+  </header>
+  <div class="grid">
+    <section class="diagram" aria-labelledby="scenario-title">
+      <div class="diagram-head">
+        <div><h2 id="scenario-title"></h2><p id="scenario-description"></p></div>
+        <div class="tick"><span>Tick</span><output id="tick" aria-live="off"></output></div>
+      </div>
+      <div class="diagram-canvas">
+        <canvas id="diagram" role="img" aria-label="Track schematic showing the simulation at the selected tick"></canvas>
+        <p id="block-summary" class="sr-only"></p>
+      </div>
+      <div class="map-footer">
+        <span><i class="key" aria-hidden="true"></i>Clear</span>
+        <span><i class="key occupied" aria-hidden="true"></i>Occupied</span>
+        <span><i class="key lock" aria-hidden="true"></i>Route locked</span>
+        <span><i class="key point" aria-hidden="true"></i>Point</span>
+        <span id="source"></span>
+      </div>
+    </section>
+    <aside class="side" id="train-panel" aria-labelledby="train-title">
+      <div class="roster-heading"><h2 id="train-title">Trains</h2><output id="arrivals" aria-live="off" hidden></output></div>
+      <ul id="trains" class="trains"></ul>
+      <section class="authority" aria-labelledby="authority-title">
+        <h3 id="authority-title">Route locks</h3>
+        <ul id="locks"></ul>
+        <p id="no-locks">No route locks</p>
+      </section>
+      <p id="activity" hidden></p>
+    </aside>
+  </div>
+  <section class="transport" aria-label="Replay controls">
+    <div class="buttons">
+      <button type="button" id="restart" title="Restart" aria-label="Restart">↺</button>
+      <button type="button" id="prev" title="Previous frame" aria-label="Previous frame">‹</button>
+      <button type="button" id="play" title="Pause (Space)" aria-label="Pause"><span aria-hidden="true">Ⅱ</span></button>
+      <button type="button" id="next" title="Next frame" aria-label="Next frame">›</button>
+    </div>
+    <div class="timeline">
+      <label class="sr-only" for="scrub">Replay position</label>
+      <input type="range" id="scrub" min="0" max="0" value="0" step="1">
+      <div class="timeline-info"><span>Replay</span><output id="frame-position" aria-live="off"></output></div>
+    </div>
+    <div class="speed">
+      <label for="speed">Speed
+        <select id="speed">
+          <option value=".5">½×</option><option value="1" selected>1×</option>
+          <option value="2">2×</option><option value="4">4×</option>
+        </select>
+      </label>
+      <label class="repeat" for="repeat"><input id="repeat" type="checkbox" checked> Repeat</label>
+    </div>
+  </section>
+</main>
+<p id="load-error" role="alert" hidden></p>
+<script id="simulation-data" type="application/json">__SIMULATION_DATA__</script>
+<script>
+"use strict";
+
+(() => {
+  const byId = (id) => document.getElementById(id);
+  const elements = Object.fromEntries([
+    "surface", "scenario", "fullscreen", "full-label", "scenario-title", "scenario-description", "tick",
+    "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "restart", "prev",
+    "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
+  ].map((id) => [id, byId(id)]));
+  let scenarios;
+  try {
+    scenarios = JSON.parse(byId("simulation-data").textContent).scenarios;
+    if (!Array.isArray(scenarios) || !scenarios.length || scenarios.some((item) => !item.frames?.length)) {
+      throw new Error("No replay frames");
+    }
+  } catch {
+    elements.surface.hidden = true;
+    elements["load-error"].hidden = false;
+    elements["load-error"].textContent = "Replay data could not be loaded. Open the packaged simulation display.";
+    return;
+  }
+
+  const canvas = elements.diagram;
+  const context = canvas.getContext("2d");
+  const trainColors = ["#f9e0a0", "#a6d2ff", "#f8afba", "#c5b5ff", "#bce5a9", "#ffccaa", "#85dfd3", "#eeaadf"];
+  const monoFont = getComputedStyle(document.documentElement).getPropertyValue("--mono");
+  const viewport = { width: 1, height: 1, ratio: 1 };
+  let scenarioIndex = 0;
+  let frameIndex = 0;
+  let playing = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let playbackTimer;
+
+  for (const [index, item] of scenarios.entries()) {
+    const option = document.createElement("option");
+    option.value = index;
+    option.textContent = item.title;
+    elements.scenario.append(option);
+  }
+
+  const currentScenario = () => scenarios[scenarioIndex];
+  const currentFrame = () => currentScenario().frames[frameIndex];
+  const owner = (lock) => typeof lock === "string" ? lock : lock?.locomotive;
+  const displayLabel = (id, items) => items.find((item) => item.id === id)?.label ?? id;
+  const blockNames = (ids, scenario) => ids.map((id) => displayLabel(id, scenario.blocks));
+  const trackColor = (index) => trainColors[index % trainColors.length];
+
+  function pathLocation(path, ratio) {
+    if (path.length === 1) return { position: path[0], angle: 0 };
+    const lengths = path.slice(1).map((end, i) => Math.hypot(end[0] - path[i][0], end[1] - path[i][1]));
+    let distance = lengths.reduce((total, length) => total + length, 0) * Math.min(1, Math.max(0, ratio));
+    for (const [index, length] of lengths.entries()) {
+      if (distance <= length || index === lengths.length - 1) {
+        const [a, b] = [path[index], path[index + 1]];
+        const part = length ? Math.min(1, distance / length) : 0;
+        return {
+          position: [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part],
+          angle: Math.atan2(b[1] - a[1], b[0] - a[0]),
+        };
+      }
+      distance -= length;
+    }
+    return { position: path[0], angle: 0 };
+  }
+
+  function strokePath(path, color, width, dash = []) {
+    context.beginPath();
+    path.forEach(([x, y], i) => i ? context.lineTo(x, y) : context.moveTo(x, y));
+    context.strokeStyle = color;
+    context.lineWidth = width;
+    context.setLineDash(dash);
+    context.stroke();
+    context.setLineDash([]);
+  }
+
+  function fitPoint(point, horizontalScale, verticalScale, offsetX, offsetY) {
+    return [offsetX + point[0] * horizontalScale, offsetY + point[1] * verticalScale];
+  }
+
+  function paint() {
+    const scenario = currentScenario();
+    const frame = currentFrame();
+    const { width, height, ratio } = viewport;
+    if (width < 2 || height < 2) return;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+
+    const padX = width > 550 ? 24 : 10;
+    const padY = height > 350 ? 16 : 10;
+    const sx = (width - padX * 2) / 1000;
+    const sy = Math.min((height - padY * 2) / 500, sx * 1.8);
+    const yOffset = (height - sy * 500) / 2;
+    const fit = (point) => fitPoint(point, sx, sy, padX, yOffset);
+    const labelSize = Math.max(9, Math.min(19, width * .019));
+    const widthUnit = Math.max(3, Math.min(7.4, width * .007));
+    const tracks = scenario.blocks.map((block) => ({ ...block, screen: block.path.map(fit) }));
+
+    context.fillStyle = "#28424d";
+    for (let y = 18; y < height; y += 24) {
+      for (let x = 20; x < width; x += 24) context.fillRect(x, y, 1, 1);
+    }
+    context.lineJoin = "round";
+    context.lineCap = "round";
+    for (const track of tracks) {
+      strokePath(track.screen, "#071117", widthUnit + 8);
+    }
+    for (const track of tracks) {
+      const state = frame.blocks[track.id];
+      if (owner(state?.lock)) strokePath(track.screen, "#ffca77", widthUnit + 8, [8, 8]);
+    }
+    for (const track of tracks) {
+      const occupied = frame.blocks[track.id]?.occupants?.length;
+      strokePath(track.screen, occupied ? "#74e3c7" : "#719aa9", widthUnit);
+      const label = track.label ?? track.id;
+      const [x, y] = track.labelAt ? fit(track.labelAt) : pathLocation(track.screen, .5).position;
+      const labelY = track.labelAt ? y : y + labelSize * 1.5;
+      context.font = "650 " + labelSize + "px " + monoFont;
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      const textWidth = context.measureText(label).width;
+      context.fillStyle = "#0b1920";
+      context.fillRect(x - textWidth / 2 - 4, labelY - labelSize / 2 - 2, textWidth + 8, labelSize + 4);
+      context.fillStyle = occupied ? "#b1f6e6" : "#bed2dc";
+      context.fillText(label, x, labelY, Math.max(50, width / 2.4));
+    }
+
+    for (const point of scenario.points ?? []) {
+      const [x, y] = fit(point.at);
+      const radius = Math.max(4, widthUnit * .9);
+      const state = frame.points?.[point.id];
+      context.save();
+      context.translate(x, y);
+      context.rotate(Math.PI / 4);
+      context.fillStyle = owner(state?.lock) ? "#ffca77" : "#dcecf1";
+      context.fillRect(-radius, -radius, radius * 2, radius * 2);
+      context.fillStyle = "#142731";
+      context.fillRect(-radius / 2, -radius / 2, radius, radius);
+      context.restore();
+      if (point.labelAt) {
+        const [labelX, labelY] = fit(point.labelAt);
+        context.fillStyle = owner(state?.lock) ? "#ffdc9e" : "#cbdce5";
+        context.font = "650 " + labelSize + "px system-ui";
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        const position = state?.position;
+        context.fillText(position ? point.label + " · " + (position === "normal" ? "N" : "R") : point.label, labelX, labelY);
+      }
+    }
+
+    for (const [index, train] of scenario.trains.entries()) {
+      const state = frame.trains[train.id];
+      if (!state) continue;
+      const track = tracks.find((item) => item.id === state.block);
+      if (!track) continue;
+      const body = state.body.map(fit);
+      const [x, y] = pathLocation(body, .80).position;
+      const radians = state.angle * Math.PI / 180;
+      const angle = Math.atan2(Math.sin(radians) * sy, Math.cos(radians) * sx);
+      const length = Math.max(11, Math.min(26, width * .025));
+      const bodyHeight = Math.max(8, Math.min(17, width * .014));
+      const color = trackColor(index);
+      strokePath(body, "#08161c", widthUnit + 7);
+      strokePath(body, color, widthUnit + 3);
+      context.save();
+      context.translate(x, y);
+      context.rotate(angle);
+      context.fillStyle = "#071117";
+      context.fillRect(-length / 2 - 2, -bodyHeight / 2 - 2, length + 4, bodyHeight + 4);
+      context.fillStyle = color;
+      context.fillRect(-length / 2, -bodyHeight / 2, length, bodyHeight);
+      context.fillStyle = "#21353d";
+      context.fillRect(-length * .28, -bodyHeight * .29, length * .5, bodyHeight * .58);
+      context.restore();
+
+      const name = train.label ?? train.id;
+      const [centerX, centerY] = fit([state.labelAt.x, state.labelAt.y]);
+      const trackCenterY = pathLocation(track.screen, .5).position[1];
+      const below = track.trainLabelSide
+        ? track.trainLabelSide === "below"
+        : track.labelAt && fit(track.labelAt)[1] < trackCenterY;
+      const textOffset = bodyHeight / 2 + labelSize * .86;
+      const textY = Math.max(labelSize + 3, Math.min(height - labelSize - 2, centerY + (below ? textOffset : -textOffset)));
+      context.font = "800 " + labelSize + "px system-ui";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      const textWidth = Math.min(context.measureText(name).width, width * .42);
+      const textX = Math.min(width - textWidth / 2 - 7, Math.max(textWidth / 2 + 7, centerX));
+      context.fillStyle = "#0b1920";
+      context.fillRect(textX - textWidth / 2 - 5, textY - labelSize / 2 - 2, textWidth + 10, labelSize + 4);
+      context.fillStyle = color;
+      context.fillText(name, textX, textY, width * .42);
+    }
+  }
+
+  function renderTrainList(scenario, frame) {
+    const entries = scenario.trains.map((train, index) => {
+      const item = document.createElement("li");
+      item.className = "train";
+      item.style.setProperty("--train", trackColor(index));
+      const main = document.createElement("div");
+      main.className = "train-main";
+      const title = document.createElement("div");
+      title.className = "train-title";
+      const name = document.createElement("span");
+      name.className = "train-name";
+      name.textContent = train.label ?? train.id;
+      const speed = document.createElement("span");
+      speed.className = "train-speed";
+      const state = frame.trains[train.id];
+      const magnitude = Number.isFinite(state?.speed) ? Math.abs(state.speed) : null;
+      speed.textContent = magnitude === null ? "" : magnitude === 0 ? "Stopped" : magnitude + " mm/tick";
+      const waiting = magnitude === 0 && !state.activeRoute && scenario.timetable?.find(
+        (movement) => movement.locomotive === train.id && frame.movements[movement.id]?.status === "waiting",
+      );
+      if (waiting) {
+        item.dataset.waiting = "";
+        speed.textContent = "Waiting";
+        speed.title = frame.movements[waiting.id].last_result?.replaceAll("_", " ") ?? "";
+      }
+      const location = document.createElement("span");
+      location.className = "train-location";
+      const occupied = state?.occupied?.length ? state.occupied : state?.block ? [state.block] : [];
+      location.textContent = occupied.length ? blockNames(occupied, scenario).join(" / ") : "Position unavailable";
+      title.append(name, speed);
+      main.append(title, location);
+      item.append(main);
+      return item;
+    });
+    elements.trains.replaceChildren(...entries);
+  }
+
+  function renderLocks(scenario, frame) {
+    const locks = new Map();
+    for (const [entries, catalogue] of [[frame.blocks, scenario.blocks], [frame.points ?? {}, scenario.points ?? []]]) {
+      for (const [id, value] of Object.entries(entries)) {
+        const lockOwner = owner(value.lock);
+        if (!lockOwner) continue;
+        if (!locks.has(lockOwner)) locks.set(lockOwner, []);
+        locks.get(lockOwner).push(displayLabel(id, catalogue));
+      }
+    }
+    const list = [];
+    for (const [id, resources] of locks) {
+      const item = document.createElement("li");
+      const train = document.createElement("strong");
+      train.textContent = displayLabel(id, scenario.trains);
+      const details = resources.join(", ");
+      const route = scenario.trains.length > 4 ? frame.trains[id]?.routeLabel : null;
+      item.append(train, " · ", route ?? details);
+      if (route) item.title = details;
+      list.push(item);
+    }
+    elements.locks.replaceChildren(...list);
+    elements["no-locks"].hidden = list.length > 0;
+  }
+
+  function render() {
+    const scenario = currentScenario();
+    const frame = currentFrame();
+    elements["scenario-title"].textContent = scenario.title;
+    elements["scenario-description"].textContent = scenario.description ?? "";
+    elements["train-panel"].dataset.dense = String(scenario.trains.length > 4);
+    const services = Object.values(frame.movements ?? {});
+    elements.arrivals.hidden = services.length === 0;
+    elements.arrivals.value = services.filter((service) => service.arrived_tick !== null).length + " / " + services.length + " services arrived";
+    elements.source.textContent = scenario.id.toUpperCase();
+    elements.source.title = scenario.source ?? "";
+    elements.tick.value = frame.tick;
+    elements.scrub.max = scenario.frames.length - 1;
+    elements.scrub.value = frameIndex;
+    elements.scrub.setAttribute("aria-valuetext", "Tick " + frame.tick + ", frame " + (frameIndex + 1) + " of " + scenario.frames.length);
+    elements["frame-position"].value = (frameIndex + 1) + " / " + scenario.frames.length;
+    elements.prev.disabled = frameIndex === 0;
+    elements.next.disabled = frameIndex === scenario.frames.length - 1;
+    elements.play.firstElementChild.textContent = playing ? "Ⅱ" : "▶";
+    elements.play.setAttribute("aria-label", playing ? "Pause" : "Play");
+    elements.play.title = playing ? "Pause (Space)" : "Play (Space)";
+    const events = frame.activity?.length ? frame.activity : frame.event === "Railway tick" ? [] : [frame.event];
+    elements.activity.textContent = events.filter(Boolean).join(" · ");
+    elements.activity.hidden = !elements.activity.textContent;
+    elements["block-summary"].textContent = scenario.blocks.map((block) => {
+      const state = frame.blocks[block.id];
+      const occupants = state?.occupants?.map((id) => displayLabel(id, scenario.trains)) ?? [];
+      const lockOwner = owner(state?.lock);
+      return (block.label ?? block.id) + ": " + (occupants.length ? occupants.join(", ") : "clear") +
+        (lockOwner ? ", locked by " + displayLabel(lockOwner, scenario.trains) : "");
+    }).join(". ");
+    renderTrainList(scenario, frame);
+    renderLocks(scenario, frame);
+    paint();
+  }
+
+  function schedule() {
+    clearTimeout(playbackTimer);
+    if (!playing) return;
+    const finalFrame = frameIndex >= currentScenario().frames.length - 1;
+    const delay = (finalFrame ? 2300 : 950) / Number(elements.speed.value);
+    playbackTimer = setTimeout(() => {
+      if (!playing) return;
+      if (frameIndex < currentScenario().frames.length - 1) {
+        frameIndex++;
+      } else if (elements.repeat.checked) {
+        frameIndex = 0;
+      } else {
+        playing = false;
+      }
+      render();
+      schedule();
+    }, delay);
+  }
+
+  function seek(frame, pause) {
+    frameIndex = Math.max(0, Math.min(frame, currentScenario().frames.length - 1));
+    if (pause) playing = false;
+    render();
+    schedule();
+  }
+
+  elements.play.addEventListener("click", () => {
+    if (!playing && frameIndex === currentScenario().frames.length - 1) frameIndex = 0;
+    playing = !playing;
+    render();
+    schedule();
+  });
+  elements.scenario.addEventListener("change", () => {
+    scenarioIndex = Number(elements.scenario.value);
+    seek(0, false);
+  });
+  elements.restart.addEventListener("click", () => seek(0, false));
+  elements.prev.addEventListener("click", () => seek(frameIndex - 1, true));
+  elements.next.addEventListener("click", () => seek(frameIndex + 1, true));
+  elements.scrub.addEventListener("input", () => seek(Number(elements.scrub.value), true));
+  elements.speed.addEventListener("change", schedule);
+  elements.repeat.addEventListener("change", schedule);
+  elements.fullscreen.hidden = !document.fullscreenEnabled;
+  elements.fullscreen.addEventListener("click", () => {
+    const request = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    request.catch(() => {});
+  });
+  document.addEventListener("fullscreenchange", () => {
+    elements["full-label"].textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest("input, select, button")) return;
+    const control = { " ": elements.play, ArrowLeft: elements.prev, ArrowRight: elements.next }[event.key];
+    if (control) {
+      event.preventDefault();
+      control.click();
+    }
+  });
+
+  function resize() {
+    const { width, height } = canvas.getBoundingClientRect();
+    viewport.width = width;
+    viewport.height = height;
+    viewport.ratio = Math.max(1, window.devicePixelRatio);
+    canvas.width = Math.round(width * viewport.ratio);
+    canvas.height = Math.round(height * viewport.ratio);
+    paint();
+  }
+  new ResizeObserver(resize).observe(canvas);
+  render();
+  resize();
+  schedule();
+})();
+</script>
+</body>
+</html>

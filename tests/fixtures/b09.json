@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "track": {
+    "blocks": [
+      {"id": "ridge-west-a", "length_mm": 800, "speed_limit_mm_per_tick": 500},
+      {"id": "ridge-west-b", "length_mm": 900, "speed_limit_mm_per_tick": 500},
+      {"id": "ridge-main", "length_mm": 1200, "speed_limit_mm_per_tick": 500},
+      {"id": "ridge-east-a", "length_mm": 950, "speed_limit_mm_per_tick": 500},
+      {"id": "ridge-east-b", "length_mm": 900, "speed_limit_mm_per_tick": 500},
+      {"id": "ridge-vale-link", "length_mm": 700, "speed_limit_mm_per_tick": 500},
+      {"id": "vale-west-a", "length_mm": 750, "speed_limit_mm_per_tick": 500},
+      {"id": "vale-west-b", "length_mm": 850, "speed_limit_mm_per_tick": 500},
+      {"id": "vale-main", "length_mm": 1050, "speed_limit_mm_per_tick": 500},
+      {"id": "vale-east-a", "length_mm": 800, "speed_limit_mm_per_tick": 500},
+      {"id": "vale-east-b", "length_mm": 900, "speed_limit_mm_per_tick": 500},
+      {"id": "vale-heath-link", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "heath-west-a", "length_mm": 950, "speed_limit_mm_per_tick": 500},
+      {"id": "heath-west-b", "length_mm": 900, "speed_limit_mm_per_tick": 500},
+      {"id": "heath-main", "length_mm": 1350, "speed_limit_mm_per_tick": 500},
+      {"id": "heath-east-a", "length_mm": 1100, "speed_limit_mm_per_tick": 500},
+      {"id": "heath-east-b", "length_mm": 950, "speed_limit_mm_per_tick": 500},
+      {"id": "heath-brook-link", "length_mm": 750, "speed_limit_mm_per_tick": 500},
+      {"id": "brook-west-a", "length_mm": 850, "speed_limit_mm_per_tick": 500},
+      {"id": "brook-west-b", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "brook-main", "length_mm": 900, "speed_limit_mm_per_tick": 500},
+      {"id": "brook-east-a", "length_mm": 850, "speed_limit_mm_per_tick": 500},
+      {"id": "brook-east-b", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "brook-ridge-link", "length_mm": 1100, "speed_limit_mm_per_tick": 500}
+    ],
+    "points": [
+      {
+        "id": "ridge-arrival",
+        "approach": {"block": "brook-ridge-link", "end": "b"},
+        "normal": {"block": "ridge-west-a", "end": "a"},
+        "reverse": {"block": "ridge-west-b", "end": "a"}
+     },
+      {
+        "id": "ridge-west-throat",
+        "approach": {"block": "ridge-main", "end": "a"},
+        "normal": {"block": "ridge-west-a", "end": "b"},
+        "reverse": {"block": "ridge-west-b", "end": "b"}
+     },
+      {
+        "id": "ridge-east-throat",
+        "approach": {"block": "ridge-main", "end": "b"},
+        "normal": {"block": "ridge-east-a", "end": "a"},
+        "reverse": {"block": "ridge-east-b", "end": "a"}
+     },
+      {
+        "id": "ridge-departure",
+        "approach": {"block": "ridge-vale-link", "end": "a"},
+        "normal": {"block": "ridge-east-a", "end": "b"},
+        "reverse": {"block": "ridge-east-b", "end": "b"}
+     },
+      {
+        "id": "vale-arrival",
+        "approach": {"block": "ridge-vale-link", "end": "b"},
+        "normal": {"block": "vale-west-a", "end": "a"},
+        "reverse": {"block": "vale-west-b", "end": "a"}
+     },
+      {
+        "id": "vale-west-throat",
+        "approach": {"block": "vale-main", "end": "a"},
+        "normal": {"block": "vale-west-a", "end": "b"},
+        "reverse": {"block": "vale-west-b", "end": "b"}
+     },
+      {
+        "id": "vale-east-throat",
+        "approach": {"block": "vale-main", "end": "b"},
+        "normal": {"block": "vale-east-a", "end": "a"},
+        "reverse": {"block": "vale-east-b", "end": "a"}
+     },
+      {
+        "id": "vale-departure",
+        "approach": {"block": "vale-heath-link", "end": "a"},
+        "normal": {"block": "vale-east-a", "end": "b"},
+        "reverse": {"block": "vale-east-b", "end": "b"}
+     },
+      {
+        "id": "heath-arrival",
+        "approach": {"block": "vale-heath-link", "end": "b"},
+        "normal": {"block": "heath-west-a", "end": "a"},
+        "reverse": {"block": "heath-west-b", "end": "a"}
+     },
+      {
+        "id": "heath-west-throat",
+        "approach": {"block": "heath-main", "end": "a"},
+        "normal": {"block": "heath-west-a", "end": "b"},
+        "reverse": {"block": "heath-west-b", "end": "b"}
+     },
+      {
+        "id": "heath-east-throat",
+        "approach": {"block": "heath-main", "end": "b"},
+        "normal": {"block": "heath-east-a", "end": "a"},
+        "reverse": {"block": "heath-east-b", "end": "a"}
+     },
+      {
+        "id": "heath-departure",
+        "approach": {"block": "heath-brook-link", "end": "a"},
+        "normal": {"block": "heath-east-a", "end": "b"},
+        "reverse": {"block": "heath-east-b", "end": "b"}
+     },
+      {
+        "id": "brook-arrival",
+        "approach": {"block": "heath-brook-link", "end": "b"},
+        "normal": {"block": "brook-west-a", "end": "a"},
+        "reverse": {"block": "brook-west-b", "end": "a"}
+     },
+      {
+        "id": "brook-west-throat",
+        "approach": {"block": "brook-main", "end": "a"},
+        "normal": {"block": "brook-west-a", "end": "b"},
+        "reverse": {"block": "brook-west-b", "end": "b"}
+     },
+      {
+        "id": "brook-east-throat",
+        "approach": {"block": "brook-main", "end": "b"},
+        "normal": {"block": "brook-east-a", "end": "a"},
+        "reverse": {"block": "brook-east-b", "end": "a"}
+     },
+      {
+        "id": "brook-departure",
+        "approach": {"block": "brook-ridge-link", "end": "a"},
+        "normal": {"block": "brook-east-a", "end": "b"},
+        "reverse": {"block": "brook-east-b", "end": "b"}
+     }
+    ],
+    "routes": [
+      {"id": "ridge-platform-a", "blocks": ["ridge-west-a", "ridge-main", "ridge-east-a"]},
+      {"id": "ridge-platform-b", "blocks": ["ridge-west-b", "ridge-main", "ridge-east-b"]},
+      {"id": "ridge-to-vale", "blocks": ["ridge-east-a", "ridge-vale-link", "vale-west-b"]},
+      {"id": "vale-platform-a", "blocks": ["vale-west-a", "vale-main", "vale-east-a"]},
+      {"id": "vale-platform-b", "blocks": ["vale-west-b", "vale-main", "vale-east-b"]},
+      {"id": "vale-to-heath", "blocks": ["vale-east-a", "vale-heath-link", "heath-west-b"]},
+      {"id": "heath-platform-a", "blocks": ["heath-west-a", "heath-main", "heath-east-a"]},
+      {"id": "heath-platform-b", "blocks": ["heath-west-b", "heath-main", "heath-east-b"]},
+      {"id": "heath-to-brook", "blocks": ["heath-east-a", "heath-brook-link", "brook-west-b"]},
+      {"id": "brook-platform-a", "blocks": ["brook-west-a", "brook-main", "brook-east-a"]},
+      {"id": "brook-platform-b", "blocks": ["brook-west-b", "brook-main", "brook-east-b"]},
+      {"id": "brook-to-ridge", "blocks": ["brook-east-a", "brook-ridge-link", "ridge-west-b"]}
+    ]
+ },
+  "locomotives": [
+    {"id": "A", "start_block": "ridge-west-a", "start_facing": "b", "length_mm": 320, "cruise_speed_mm_per_tick": 450},
+    {"id": "B", "start_block": "ridge-west-b", "start_facing": "b", "length_mm": 360, "cruise_speed_mm_per_tick": 400},
+    {"id": "C", "start_block": "vale-west-a", "start_facing": "b", "length_mm": 290, "cruise_speed_mm_per_tick": 400},
+    {"id": "D", "start_block": "vale-west-b", "start_facing": "b", "length_mm": 400, "cruise_speed_mm_per_tick": 350},
+    {"id": "E", "start_block": "heath-west-a", "start_facing": "b", "length_mm": 420, "cruise_speed_mm_per_tick": 450},
+    {"id": "F", "start_block": "heath-west-b", "start_facing": "b", "length_mm": 310, "cruise_speed_mm_per_tick": 350},
+    {"id": "G", "start_block": "brook-west-a", "start_facing": "b", "length_mm": 300, "cruise_speed_mm_per_tick": 330},
+    {"id": "H", "start_block": "brook-west-b", "start_facing": "b", "length_mm": 410, "cruise_speed_mm_per_tick": 300}
+  ],
+  "timetable": {
+    "movements": [
+      {"id": "A0", "locomotive": "A", "route": "ridge-platform-a", "departure_tick": 1},
+      {"id": "B0", "locomotive": "B", "route": "ridge-platform-b", "departure_tick": 1},
+      {"id": "C0", "locomotive": "C", "route": "vale-platform-a", "departure_tick": 1},
+      {"id": "D0", "locomotive": "D", "route": "vale-platform-b", "departure_tick": 1},
+      {"id": "E0", "locomotive": "E", "route": "heath-platform-a", "departure_tick": 1},
+      {"id": "F0", "locomotive": "F", "route": "heath-platform-b", "departure_tick": 1},
+      {"id": "G0", "locomotive": "G", "route": "brook-platform-a", "departure_tick": 1},
+      {"id": "H0", "locomotive": "H", "route": "brook-platform-b", "departure_tick": 1},
+      {"id": "A1", "locomotive": "A", "route": "ridge-to-vale", "departure_tick": 4},
+      {"id": "C1", "locomotive": "C", "route": "vale-to-heath", "departure_tick": 5},
+      {"id": "E1", "locomotive": "E", "route": "heath-to-brook", "departure_tick": 7},
+      {"id": "G1", "locomotive": "G", "route": "brook-to-ridge", "departure_tick": 9}
+    ]
+ },
+  "events": [
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"}
+  ]
+}

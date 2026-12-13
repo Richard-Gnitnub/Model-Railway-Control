@@ -28,3 +28,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 sh firmware/bd4n-pico2/test.sh
 cargo build --release --locked
+
+target_dir=${CARGO_TARGET_DIR:-target}
+python3 tools/tv-display/build-data.py "$target_dir/release/model-railway-control" tests/fixtures \
+    --html "$target_dir/tv-display/index.html"
