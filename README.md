@@ -2,18 +2,32 @@
 
 An open-source model railway controller for headless simulation, manual throttles and automated operation. British Rail practice is the first reference for operating rules. The common control model supports separate operating policies.
 
-B00 runs one virtual locomotive in a terminal block, where it stops at the far boundary. B01 runs one virtual locomotive autonomously around a continuous loop. B02 runs two virtual locomotives through a passing loop with exclusive route locking. B03 adds the Maryport-style goods siding and headshunt. B04 adds a WiThrottle gateway for manual takeover of a moving virtual locomotive. B05 dispatches four virtual trains from a timetable. B06 exercises conflicting junction movements on double track with two crossovers. B07 accepts validated natural-language route and reversal commands in the simulator. The simulated command station acknowledges speed commands. Each explicit tick produces a position and speed observation. Speed is expressed in millimetres per tick.
+## Progress
+
+| Stage | Status | Outcome | In the repository |
+| --- | --- | --- | --- |
+| B00 | Passing | One virtual locomotive stops at the end of a terminal block. | [Scenario](tests/fixtures/b00.json) · [Tests](tests/b00_cli.rs) |
+| B01 | Passing | One virtual locomotive runs autonomously around a continuous loop. | [Scenario](tests/fixtures/b01.json) · [Tests](tests/b01_cli.rs) |
+| B02 | Passing | Two trains share a passing loop under exclusive route locks. | [Scenario](tests/fixtures/b02.json) · [Tests](tests/b02_cli.rs) |
+| B03 | Passing | A shunter reverses through a Maryport-style headshunt into a goods siding. | [Scenario](tests/fixtures/b03.json) · [Tests](tests/b03_cli.rs) |
+| B04 | Passing | WiThrottle takeover and return to automation preserve route locks. | [Scenario](tests/fixtures/b04.json) · [Tests](tests/b04_cli.rs) |
+| B05 | Passing | Four virtual trains run scheduled movements. | [Scenario](tests/fixtures/b05.json) · [Tests](tests/b05_cli.rs) |
+| B06 | Passing | Conflicting double-track crossover movements run in turn. | [Scenario](tests/fixtures/b06.json) · [Tests](tests/b06_cli.rs) |
+| B07 | Passing | Validated natural-language requests pass through the simulator's route lock and reversal checks. | [Scenario](tests/fixtures/b07.json) · [Tests](tests/b07_cli.rs) |
+| B08 | Parked | Offline bench software verified. Physical qualification awaits construction of the layout. | [Adapter](#b08-dcc-ex-adapter) · [Pico 2 monitor](firmware/bd4n-pico2/README.md) |
+| B09 | Passing | Eight virtual trains complete a timetable on a connected railway. | [Scenario](tests/fixtures/b09.json) · [Tests](tests/b09_cli.rs) · [TV display](#watch-the-simulation-on-a-tv) |
 
 ## System architecture
 
-B08 connects the Rust controller directly to an EX-CommandStation over the native DCC-EX TCP protocol. JMRI remains an optional integration target. B00–B07, including WiThrottle and natural-language scenarios, use the virtual railway.
+The simulation stages use the virtual railway. The B08 adapter targets EX-CommandStation directly over native DCC-EX TCP. JMRI remains an optional integration target.
 
 ```mermaid
 flowchart LR
-  subgraph SIM["B00–B07 · Simulation"]
+  subgraph SIM["B00–B07 and B09 · Simulation"]
     Scenario["Scenario, WiThrottle, or text intent"] --> Sim["Rust simulation controller"]
     Sim <--> Virtual["Virtual station and observations"]
     Sim --> Replay["Deterministic report and replay"]
+    Replay --> Display["Local TV display"]
   end
   subgraph BENCH["B08 · Supervised physical bench"]
     Operator["On-site operator"] -->|Typed intents and physical confirmation| Authority["Rust route authority"]
@@ -35,8 +49,8 @@ flowchart LR
 Install [rustup](https://rustup.rs/) and use the pinned toolchain in [rust-toolchain.toml](rust-toolchain.toml). Run from the repository root on Linux.
 
 ```sh
-cargo run --locked --quiet -- simulate tests/fixtures/b06.json > b06-report.json
-cargo run --locked --quiet -- replay b06-report.json
+cargo run --locked --quiet -- simulate tests/fixtures/b09.json > b09-report.json
+cargo run --locked --quiet -- replay b09-report.json
 ```
 
 The B03 fixture follows the Workington throat of Maryport R12 with synthetic lengths. The shunter runs from the Up main via the XO3 crossover lead into the headshunt under one route lock. It stops clear of the points, reverses, and runs back through the yard turnout into the goods siding. The reversal changes which end leads while the train stays in place. Each tick samples its position and occupied blocks. Locked resources stay held through a contained stop. The points and train observations are simulated.
@@ -45,7 +59,21 @@ The B05 timetable gives each movement a locomotive, route and earliest departure
 
 In the B06 fixture, train A runs east from the upper track through the west crossover, along the lower track, and back to the upper track through the east crossover. Train B requests a westbound route through the same west point in its normal setting. It waits through A's contained stop, including ticks when B's destination is visibly clear but the point is still locked. B departs on tick 9 and stops on tick 11. The straight routes on each track can run in parallel.
 
-The same commands accept the [B00 terminal block](tests/fixtures/b00.json), [B01 autonomous loop](tests/fixtures/b01.json), [B02 passing loop](tests/fixtures/b02.json), [B03 shunting](tests/fixtures/b03.json), [B04 handover](tests/fixtures/b04.json), and [B05 timetable](tests/fixtures/b05.json) fixtures. Reports contain the input scenario, initial state and per-event state. Replay rebuilds the report from a fresh simulation and exits nonzero if it differs. Use `-` in place of either input filename to read JSON from standard input.
+B09 uses a connected four-station ring with 24 blocks, 16 points and 12 routes. Eight initial services compete for four station throats. Four onward services use the links between stations. Train lengths range from 290 to 420 mm and cruise speeds from 300 to 450 mm per tick. The fixture uses 21 explicit ticks with no random inputs. All 12 services finish by tick 19.
+
+The same commands accept the simulation fixtures in the progress table. Reports contain the input scenario, initial state and per-event state. Each tick reports position in millimetres and speed in millimetres per tick. Replay rebuilds the report from a fresh simulation and exits nonzero if it differs. Use `-` in place of either input filename to read JSON from standard input.
+
+## Watch the simulation on a TV
+
+From the repository root, build the simulator and generate the standalone display with Python 3.
+
+```sh
+cargo build --release --locked
+python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures \
+  --html target/tv-display/index.html
+```
+
+Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. The eight-train timetable opens first. Use the scenario selector for the B03 Maryport shunt, B05 four-train timetable or B06 double-track crossover. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
 
 ## Issue natural-language commands
 
@@ -116,7 +144,7 @@ Use a dedicated command station for the isolated test district. The configured o
 
 ## Verify
 
-From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B07 and the B08 loopback checks, including broken detector leads and loss of independent track-power proof.
+From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests, release build and TV replay generation. This uses Python 3 to build the local HTML from verified Rust reports. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00–B07, B09 and the offline B08 loopback checks for broken detector leads and loss of independent track-power proof.
 
 See the [accepted architecture](docs/architecture/ADR-001.md), [contributing guidance](CONTRIBUTING.md), [private vulnerability reporting](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
