@@ -6,9 +6,12 @@ use std::{
     net::SocketAddr,
     path::Path,
     process::ExitCode,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use model_railway_control::dcc_ex::{
+    Adapter, BlockSensor, Command, FeedbackConfig, FeedbackSnapshot, PointSensors, StationEvent,
+};
 use model_railway_control::handover::{
     HandoverReport, HandoverScenario, replay_handover, simulate_handover,
 };
@@ -37,6 +40,7 @@ Usage:
   model-railway-control simulate <scenario.json>
   model-railway-control replay <report.json>
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
+  model-railway-control probe-dcc-ex <monitor.json>
 
 Use - to read JSON from standard input.
 ";
@@ -131,6 +135,58 @@ fn write_report(report: &impl Serialize) -> Result<(), String> {
         .map_err(|error| format!("cannot flush report: {error}"))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DccExMonitor {
+    endpoint: SocketAddr,
+    timeout_ms: u64,
+    max_feedback_age_ms: u64,
+    blocks: Vec<BlockSensor>,
+    points: Vec<PointSensors>,
+}
+
+#[derive(Serialize)]
+struct DccExReport {
+    events: Vec<StationEvent>,
+    feedback: FeedbackSnapshot,
+}
+
+fn probe_dcc_ex(monitor: DccExMonitor) -> Result<DccExReport, String> {
+    const MAX_EVENTS: usize = 512;
+    let timeout = Duration::from_millis(monitor.timeout_ms);
+    let feedback = FeedbackConfig {
+        blocks: monitor.blocks,
+        points: monitor.points,
+        max_age: Duration::from_millis(monitor.max_feedback_age_ms),
+    };
+    let mut adapter = Adapter::connect(monitor.endpoint, timeout, feedback, None)
+        .map_err(|error| format!("cannot open DCC-EX monitor: {error}"))?;
+    for command in [Command::QueryStatus, Command::QuerySensors] {
+        adapter
+            .send(command)
+            .map_err(|error| format!("DCC-EX query failed: {error}"))?;
+    }
+    let started = Instant::now();
+    let mut events = Vec::new();
+    while let Some(remaining) = timeout.checked_sub(started.elapsed()) {
+        if remaining.is_zero() {
+            break;
+        }
+        events.extend(
+            adapter
+                .receive(remaining)
+                .map_err(|error| format!("DCC-EX read failed: {error}"))?,
+        );
+        if events.len() > MAX_EVENTS {
+            return Err("DCC-EX monitor received too many events in one sample".to_owned());
+        }
+    }
+    Ok(DccExReport {
+        events,
+        feedback: adapter.feedback(),
+    })
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -185,6 +241,10 @@ fn run() -> Result<(), String> {
                     &input.parse::<NaturalLanguageReport>()?,
                 )?),
             }
+        }
+        [command, source] if command == "probe-dcc-ex" => {
+            let monitor = JsonInput::read(source)?.parse::<DccExMonitor>()?;
+            write_report(&probe_dcc_ex(monitor)?)
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {
             let address: SocketAddr = address

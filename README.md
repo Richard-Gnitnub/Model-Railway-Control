@@ -44,9 +44,37 @@ Connect a WiThrottle 2.0 client on the same machine directly to the displayed lo
 
 The gateway exposes a virtual roster, acquire and release, speed and direction queries, protected speed control, a per-locomotive stop, and heartbeats. Direction changes on the manual gateway, stealing, functions, accessory control, and discovery are outside this increment. [WiThrottle protocol](https://www.jmri.org/help/en/package/jmri/jmrit/withrottle/Protocol.shtml).
 
+## B08 DCC-EX adapter
+
+The Rust `dcc_ex::Adapter` uses the DCC-EX native TCP protocol. `probe-dcc-ex` opens a read-only session, sends status and sensor queries, and prints received events with the detector snapshot. Use the monitor with an authorised endpoint. This configuration illustrates a local test server and example detector IDs.
+
+```json
+{
+  "endpoint": "127.0.0.1:2560",
+  "timeout_ms": 1000,
+  "max_feedback_age_ms": 2000,
+  "blocks": [
+    {"block": "approach", "sensor": 10, "occupied_when_active": true}
+  ],
+  "points": [
+    {"id": 20, "normal": 11, "reverse": 12}
+  ]
+}
+```
+
+```sh
+cargo run --locked --quiet -- probe-dcc-ex monitor.json
+```
+
+The control API requires a configured TrackManager output, per-cab step limits and explicit arming. A nonzero step also requires a recent power-on report for that output. A point command disarms the session and discards that point's previous end-position samples. Reconcile fresh reports before rearming. The API has no track-power-on command. The railway controller supplies movement authority and owns route locks. The simulation commands continue to use the virtual station.
+
+TCP write success means the request bytes were sent. Cab, turnout and power reports describe command-station state. Block state comes from configured detector inputs, and a turnout position requires complementary physical end-sensor inputs. Host receipt age bounds the snapshot. The bench must establish the detectors' physical freshness and coverage, including the ability to prove train-tail clearance. Disconnects and malformed frames invalidate feedback and end the session. The adapter leaves reconnection and recovery to the caller.
+
+The protocol implementation was checked against the published 5.6.6 production source and exercised with controlled local TCP transcripts. Select and record the actual bench firmware and equipment before live qualification. [DCC-EX native protocol](https://dcc-ex.com/reference/developers/api.html), [command reference](https://dcc-ex.com/reference/software/command-summary-consolidated.html) and [firmware release](https://github.com/DCC-EX/CommandStation-EX/releases/tag/v5.6.6-Prod).
+
 ## Verify
 
-From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B07 without network access.
+From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B07 and the B08 loopback adapter checks without external network access.
 
 See the [accepted architecture](docs/architecture/ADR-001.md), [contributing guidance](CONTRIBUTING.md), [private vulnerability reporting](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
