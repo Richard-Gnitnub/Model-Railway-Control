@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,7 +17,7 @@ use model_railway_control::{
     shunting::ShuntingObservation,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -29,6 +31,41 @@ impl Drop for ServerProcess {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+struct ScratchDirectory(PathBuf);
+
+impl ScratchDirectory {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "mrc-restart-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&directory).expect("create checkpoint test directory");
+        Self(directory)
+    }
+}
+
+impl Drop for ScratchDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn server_command(checkpoint: Option<&Path>) -> Command {
+    let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
+    let mut command = Command::new(BINARY);
+    command
+        .arg("serve-maryport")
+        .arg(display)
+        .args(["127.0.0.1:0", "90", "127.0.0.1:0"])
+        .stdout(Stdio::piped());
+    if let Some(path) = checkpoint {
+        command.arg("--checkpoint").arg(path);
+    }
+    command
 }
 
 struct Server {
@@ -46,13 +83,12 @@ struct Snapshot {
 
 impl Server {
     fn spawn() -> Self {
-        let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
+        Self::spawn_with_checkpoint(None)
+    }
+
+    fn spawn_with_checkpoint(checkpoint: Option<&Path>) -> Self {
         let mut process = ServerProcess(
-            Command::new(BINARY)
-                .arg("serve-maryport")
-                .arg(display)
-                .args(["127.0.0.1:0", "90", "127.0.0.1:0"])
-                .stdout(Stdio::piped())
+            server_command(checkpoint)
                 .spawn()
                 .expect("start Maryport with WiThrottle"),
         );
@@ -88,6 +124,10 @@ impl Server {
     }
 
     fn request(&self, path: &str, command: Option<&str>) -> Vec<u8> {
+        self.request_with_status(path, command, 200)
+    }
+
+    fn request_with_status(&self, path: &str, command: Option<&str>, status: u16) -> Vec<u8> {
         let mut stream = connect(self.http);
         if let Some(body) = command {
             write!(
@@ -105,7 +145,7 @@ impl Server {
         let mut response = Vec::new();
         stream.read_to_end(&mut response).expect("read HTTP reply");
         assert!(
-            response.starts_with(b"HTTP/1.1 200 OK\r\n"),
+            response.starts_with(format!("HTTP/1.1 {status} ").as_bytes()),
             "{}",
             String::from_utf8_lossy(&response)
         );
@@ -369,4 +409,255 @@ fn maryport_detector_drill_shares_authority_with_withrottle_and_replays() {
     let tampered = replay(&serde_json::to_vec(&report).expect("encode missing lock"));
     assert!(!tampered.status.success());
     assert!(String::from_utf8_lossy(&tampered.stderr).contains("replay mismatch"));
+}
+
+#[test]
+fn maryport_restart_requires_new_feedback_and_a_new_cab_lease() {
+    let scratch = ScratchDirectory::new();
+    let checkpoint = scratch.0.join("checkpoint.json");
+    let server = Server::spawn_with_checkpoint(Some(&checkpoint));
+    let run = server.state().run_id;
+    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
+    server.wait_for(|snapshot| {
+        snapshot.state.detector_hold.is_some()
+            && snapshot.state.railway.locomotives.iter().all(|train| {
+                train.speed_mm_per_tick == 0
+                    && (train.id != "shunter" || train.active_route.is_none())
+            })
+    });
+
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    cab.send("NRestart cab\nHUrestart-test\nM0+S4<;>Epassenger\n");
+    cab.expect("M0+S4<;>");
+    cab.expect("M0AS4<;>V0");
+    assert_eq!(server.command(run, "restore_feedback"), Outcome::Applied);
+    let before = server.state();
+    assert_eq!(before.state.leases[PASSENGER].owner, Owner::Manual);
+    assert!(!before.state.recovery_required);
+    assert_eq!(
+        before.state.detector_hold.as_ref().unwrap().status,
+        DetectorStatus::AwaitingAcknowledgement
+    );
+    let stopped = passenger(&before.state);
+    assert_eq!(stopped.block, "up-east");
+    assert_eq!(stopped.position_mm, 969);
+    let locks = passenger_locks(&before.state);
+    assert_eq!(locks.len(), 18);
+    assert!(locks.contains_key("block:up-ne-liftout"));
+    assert_checkpoint_startup_failed(&checkpoint, "cannot open Maryport checkpoint");
+
+    let mut forged: Value =
+        serde_json::from_slice(&fs::read(&checkpoint).expect("read saved checkpoint"))
+            .expect("decode saved checkpoint");
+    let final_step = forged["recording"]["steps"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    assert!(
+        final_step["state"]["railway"]["locks"]
+            .as_object_mut()
+            .unwrap()
+            .remove("block:up-ne-liftout")
+            .is_some()
+    );
+    let forged_checkpoint = scratch.0.join("forged.json");
+    fs::write(&forged_checkpoint, serde_json::to_vec(&forged).unwrap()).unwrap();
+    assert_checkpoint_startup_failed(&forged_checkpoint, "recording diverges");
+
+    // Kill the process while the original throttle connection still holds its lease.
+    drop(server);
+    drop(cab);
+    let server = Server::spawn_with_checkpoint(Some(&checkpoint));
+    let recovered = server.state();
+    assert_ne!(recovered.run_id, run);
+    assert_eq!(recovered.status, "running");
+    assert!(recovered.state.recovery_required);
+    assert_eq!(recovered.state.railway, before.state.railway);
+    assert_eq!(recovered.state.leases[PASSENGER].owner, Owner::Automation);
+    assert!(recovered.state.leases[PASSENGER].epoch > before.state.leases[PASSENGER].epoch);
+    assert_eq!(
+        recovered.state.leases[PASSENGER].requested_speed_mm_per_tick,
+        0
+    );
+    assert_eq!(
+        recovered.state.detector_hold.as_ref().unwrap().status,
+        DetectorStatus::Unknown
+    );
+
+    let stale = json!({"action":"restore_feedback", "run_id":run, "client":"drill-desk"});
+    let stale = server.request_with_status("/api/cab", Some(&stale.to_string()), 409);
+    let stale: Value = serde_json::from_slice(&stale).unwrap();
+    assert_eq!(
+        stale["error"],
+        "This session has changed. Reload the cab state."
+    );
+
+    let run = recovered.run_id;
+    assert_eq!(
+        server.command(run, "acknowledge_detector"),
+        Outcome::Unreconciled
+    );
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    cab.send("NRestart cab\nHUrestart-test\nM0AS4<;>V126\n");
+    cab.expect("HMNo locomotive selected");
+    cab.send("M0+S4<;>Epassenger\n");
+    cab.read_until(
+        |line| line.starts_with("HM"),
+        "acquisition denied during recovery",
+    );
+
+    assert_eq!(server.command(run, "restore_feedback"), Outcome::Applied);
+    cab.send("M0+S4<;>S4\n");
+    cab.read_until(
+        |line| line.starts_with("HM"),
+        "acquisition denied before acknowledgement",
+    );
+    thread::sleep(Duration::from_millis(270));
+    let fresh = server.state();
+    assert!(fresh.state.recovery_required);
+    assert_eq!(fresh.state.railway, before.state.railway);
+    assert_eq!(
+        fresh.state.detector_hold.as_ref().unwrap().status,
+        DetectorStatus::AwaitingAcknowledgement
+    );
+
+    drop(server);
+    drop(cab);
+    let server = Server::spawn_with_checkpoint(Some(&checkpoint));
+    let recovered_again = server.state();
+    let run = recovered_again.run_id;
+    assert_ne!(run, recovered.run_id);
+    assert!(recovered_again.state.recovery_required);
+    assert_eq!(recovered_again.state.railway, before.state.railway);
+    assert_eq!(
+        recovered_again.state.detector_hold.as_ref().unwrap().status,
+        DetectorStatus::Unknown
+    );
+    assert_eq!(
+        server.command(run, "acknowledge_detector"),
+        Outcome::Unreconciled
+    );
+    assert_eq!(server.command(run, "restore_feedback"), Outcome::Applied);
+    assert_eq!(
+        server.command(run, "acknowledge_detector"),
+        Outcome::Applied
+    );
+    let resumed = server.wait_for(|snapshot| {
+        !snapshot.state.recovery_required && passenger(&snapshot.state).speed_mm_per_tick > 0
+    });
+    assert_eq!(passenger_locks(&resumed.state), locks);
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    cab.send("NRestart cab\nHUrestart-test\nM0+S4<;>S4\n");
+    cab.expect("M0+S4<;>");
+    cab.expect("M0AS4<;>V126");
+    let manual = server.state();
+    assert_eq!(manual.state.leases[PASSENGER].owner, Owner::Manual);
+    assert!(manual.state.leases[PASSENGER].epoch > recovered_again.state.leases[PASSENGER].epoch);
+    cab.send("M0-S4<;>r\n");
+    cab.expect("M0-S4<;>");
+    let complete = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert_eq!(passenger(&complete.state).block, "down-platform");
+    assert!(!checkpoint.exists());
+
+    let recording = server.request("/api/replay", None);
+    let report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let restarts = report
+        .scenario
+        .events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| {
+            matches!(event, HandoverEvent::RestartRecovery { block } if block == LIFT_OUT)
+                .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(restarts.len(), 2);
+    for &index in &restarts {
+        let restart = &report.steps[index];
+        assert_eq!(restart.outcome, Some(Outcome::Applied));
+        assert!(restart.state.recovery_required);
+        assert_eq!(restart.state.railway, before.state.railway);
+    }
+    let acquisitions = report
+        .scenario
+        .events
+        .iter()
+        .zip(&report.steps)
+        .skip(restarts[0])
+        .filter_map(|(event, step)| match event {
+            HandoverEvent::Acquire { locomotive, .. } if locomotive == PASSENGER => step.outcome,
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        acquisitions,
+        [
+            Outcome::NoAuthority,
+            Outcome::NoAuthority,
+            Outcome::Acquired
+        ]
+    );
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+}
+
+#[test]
+fn maryport_rejects_an_unreadable_restart_checkpoint() {
+    let scratch = ScratchDirectory::new();
+    let checkpoint = scratch.0.join("checkpoint.json");
+    let corrupt = b"{\"version\":1,\"recording\":";
+    fs::write(&checkpoint, corrupt).unwrap();
+    assert_checkpoint_startup_failed(&checkpoint, "cannot read Maryport checkpoint");
+    assert_eq!(fs::read(checkpoint).unwrap(), corrupt);
+}
+
+fn assert_checkpoint_startup_failed(checkpoint: &Path, expected: &str) {
+    let mut process = ServerProcess(
+        server_command(Some(checkpoint))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("attempt Maryport startup from checkpoint"),
+    );
+    let deadline = Instant::now() + TIMEOUT;
+    let status = loop {
+        if let Some(status) = process.0.try_wait().expect("poll Maryport startup") {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Maryport startup did not reject checkpoint"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    let mut stdout = String::new();
+    process
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
+    let mut stderr = String::new();
+    process
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(
+        !status.success(),
+        "Maryport startup did not reject checkpoint"
+    );
+    assert!(stderr.contains(expected), "{stderr}");
+    assert!(!stdout.contains("Live Maryport at "), "{stdout}");
 }

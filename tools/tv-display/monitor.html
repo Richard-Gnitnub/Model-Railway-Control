@@ -96,6 +96,8 @@
   .detector-status strong { color: #ffe0ae; font-size: .96rem; }
   .detector-status[data-status="unknown"] strong { color: var(--unknown); }
   .detector-status span { color: var(--muted); font-size: .83rem; }
+  .detector-status[data-recovery] { order: -1; border-color: #b88d57; background: #30251a; }
+  .detector-status[data-recovery] strong { color: var(--amber); font-size: clamp(1.15rem, 1.6vw, 1.55rem); }
   .authority { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
   .authority h3 { font-size: 1rem; }
   .authority ul { flex: 1; display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
@@ -421,7 +423,7 @@
   }
 
   function liveFrameFrom(snapshot) {
-    const { railway, leases, detector_hold: detector } = snapshot.state;
+    const { railway, leases, detector_hold: detector, recovery_required: recoveryRequired } = snapshot.state;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
     const trains = {};
@@ -447,7 +449,7 @@
     const points = Object.fromEntries(maryport.points.map(({ id }) => [
       id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
     ]));
-    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector };
+    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector, recoveryRequired };
   }
 
   function strokePath(path, color, width, dash = []) {
@@ -752,7 +754,17 @@
   function renderDetectorStatus(scenario, frame) {
     const detector = frame.detector;
     const panel = elements["detector-status"];
-    panel.hidden = !detector;
+    panel.hidden = !detector && !frame.recoveryRequired;
+    panel.toggleAttribute("data-recovery", Boolean(frame.recoveryRequired));
+    if (frame.recoveryRequired) {
+      const block = detector && displayLabel(detector.block, scenario.blocks);
+      const detail = detector?.status === "awaiting_acknowledgement"
+        ? block + " feedback is fresh. Cab acknowledgement required."
+        : detector ? block + " is Unknown. Fresh feedback required." : "Movement held.";
+      if (elements["detector-headline"].textContent !== "Recovery required") elements["detector-headline"].textContent = "Recovery required";
+      if (elements["detector-detail"].textContent !== detail) elements["detector-detail"].textContent = detail;
+      return;
+    }
     if (!detector) return;
     const unknown = detector.status === "unknown";
     panel.dataset.status = detector.status;
@@ -879,38 +891,43 @@
       const available = Boolean(client && online && !pending);
       const status = liveSnapshot?.status;
       const running = status === "running";
+      const recoveryRequired = Boolean(liveSnapshot?.state.recovery_required);
       const observed = train?.speed_mm_per_tick;
       const requested = lease?.requested_speed_mm_per_tick;
       const reconciled = observed === requested;
       const moving = Boolean(train?.active_route && observed > 0);
       const recoverable = lease?.owner === "suspended" && observed === 0 && reconciled;
-      const mayAcquire = running && (recoverable || (moving && lease?.owner === "automation"));
+      const mayAcquire = running && !recoveryRequired && (recoverable || (moving && lease?.owner === "automation"));
       const completed = status === "complete";
       const detector = liveSnapshot?.state.detector_hold;
       const heldBy = detector && owner(liveSnapshot.state.railway.locks[`block:${detector.block}`]);
       const heldTrain = heldBy && liveSnapshot.state.railway.locomotives.find((item) => item.id === heldBy);
       const holdStopped = !heldBy || (heldTrain?.speed_mm_per_tick === 0
         && liveSnapshot.state.leases[heldBy]?.requested_speed_mm_per_tick === 0);
-      start.hidden = completed || Boolean(detector);
-      start.disabled = !available || status !== "ready";
-      startDrill.hidden = status !== "ready";
-      startDrill.disabled = !available || status !== "ready";
+      const stopped = recoveryRequired ? liveSnapshot.state.railway.locomotives.every((item) =>
+        item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0
+      ) : holdStopped;
+      start.hidden = completed || Boolean(detector) || recoveryRequired;
+      start.disabled = !available || status !== "ready" || recoveryRequired;
+      startDrill.hidden = status !== "ready" || recoveryRequired;
+      startDrill.disabled = start.disabled;
       restore.hidden = acknowledge.hidden = !detector;
       restore.disabled = !available || detector?.status !== "unknown";
-      acknowledge.disabled = !available || detector?.status !== "awaiting_acknowledgement" || !holdStopped;
+      acknowledge.disabled = !available || detector?.status !== "awaiting_acknowledgement" || !stopped;
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       byId("live-recording").hidden = !online || !completed;
       acquire.disabled = !available || !mayAcquire;
       acquire.textContent = recoverable ? "Recover cab" : "Take over";
-      release.disabled = !available || !own || !reconciled;
-      throttle.disabled = !available || !own || !train?.active_route;
+      release.disabled = !available || !own || !reconciled || recoveryRequired;
+      throttle.disabled = !available || !own || !train?.active_route || recoveryRequired;
       byId("live-apply-speed").disabled = throttle.disabled;
       byId("live-stop").disabled = throttle.disabled;
-      byId("live-run-status").textContent = !online ? "Waiting for live data" : ({
-        ready: "Ready to start", running: "Simulation running", complete: "Session complete",
-      }[status] ?? "Session unavailable");
+      byId("live-run-status").textContent = !online ? "Waiting for live data"
+        : recoveryRequired ? "Recovery required"
+        : ({ ready: "Ready to start", running: "Simulation running", complete: "Session complete" }[status] ?? "Session unavailable");
       byId("live-owner").textContent = !online ? "Waiting for live data"
+        : recoveryRequired ? "Movement held for recovery"
         : own ? (reconciled ? "Manual control held here" : "Waiting for speed confirmation")
         : lease?.owner === "manual" ? "Cab held by another client"
         : recoverable ? "Stopped after cab disconnect"
@@ -923,18 +940,24 @@
 
     function applySnapshot(snapshot) {
       const wasOnline = online;
-      const changed = liveSnapshot?.run_id !== snapshot.run_id
+      const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
+      const changed = runChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
+        || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
         || liveSnapshot?.activity !== snapshot.activity;
       const previousEpoch = ownsCab() ? liveSnapshot.state.leases.shunter.epoch : null;
+      if (runChanged) {
+        queued = null;
+        if (isCab) setThrottle(0);
+      }
       if (changed || !liveFrame) liveFrame = liveFrameFrom(snapshot);
       liveSnapshot = snapshot;
       online = true;
       modeStatus.textContent = "Live simulation";
       modeStatus.removeAttribute("data-offline");
       if (!wasOnline && feedback.hasAttribute("data-error")) message("");
-      if (ownsCab() && snapshot.state.leases.shunter.epoch !== previousEpoch) {
+      if (ownsCab() && (runChanged || snapshot.state.leases.shunter.epoch !== previousEpoch)) {
         const requested = snapshot.state.leases.shunter.requested_speed_mm_per_tick;
         setThrottle(Math.min(126, Math.ceil(requested * 126 / speedScale)));
         lastHeartbeat = performance.now();

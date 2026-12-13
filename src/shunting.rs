@@ -160,6 +160,7 @@ pub enum ShuntingResult {
     RouteConflict,
     BlockOccupied,
     DetectorHeld,
+    RecoveryRequired,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]

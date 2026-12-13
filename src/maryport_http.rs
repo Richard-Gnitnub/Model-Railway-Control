@@ -16,8 +16,11 @@ use model_railway_control::{
 };
 use serde_json::{Value, json};
 
+use crate::maryport_checkpoint::CheckpointStore;
+
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
+const RUN_ID_LIMIT: u64 = 1 << 53; // Browser JSON parses integers as Number.
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const HTML: &str = "text/html; charset=utf-8";
@@ -29,10 +32,17 @@ pub fn serve(
     address: SocketAddr,
     interval: Duration,
     withrottle: Option<SocketAddr>,
+    checkpoint: Option<&Path>,
 ) -> Result<(), String> {
     if !address.ip().is_loopback() {
         return Err("the Maryport simulator requires a loopback address".to_owned());
     }
+    let checkpoint = checkpoint.map(CheckpointStore::open).transpose()?;
+    let mut saved = checkpoint
+        .as_ref()
+        .map(CheckpointStore::load)
+        .transpose()?
+        .flatten();
     let display = fs::read(display).map_err(|error| {
         format!(
             "cannot read Maryport display {}: {error}",
@@ -56,26 +66,29 @@ pub fn serve(
             })
         })
         .transpose()?;
-    println!("Live Maryport at {origin}");
-    if let Some(gateway) = &gateway {
-        let bound = gateway.local_addr().map_err(|error| error.to_string())?;
-        println!("WiThrottle listening on {bound}");
-    }
-    io::stdout().flush().map_err(|error| error.to_string())?;
-
     // The run ID scopes cab requests, including across restarts. Replay uses
     // the recorded simulation events and does not depend on the wall clock.
     let mut run_id = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|elapsed| u64::try_from(elapsed.as_micros()).ok())
+        .filter(|run_id| *run_id < RUN_ID_LIMIT)
         .ok_or("cannot allocate a Maryport run ID")?;
-    let server = Server {
+    if let Some(saved) = &saved {
+        let next = saved
+            .run_id
+            .checked_add(1)
+            .filter(|next| *next < RUN_ID_LIMIT)
+            .ok_or("invalid run ID in Maryport checkpoint")?;
+        run_id = run_id.max(next);
+    }
+    let mut server = Server {
         listener,
         display,
         host,
         origin,
         interval,
+        checkpoint,
     };
     let mut pending_reset: Option<TcpStream> = None;
     loop {
@@ -89,10 +102,25 @@ pub fn serve(
                     "200 OK",
                     json!({"snapshot": view(live, None), "outcome": "applied"}),
                 );
+            } else {
+                if let Some(saved) = saved.take() {
+                    live.restore_checkpoint(saved.recording)
+                        .map_err(|error| format!("cannot restore Maryport checkpoint: {error}"))?;
+                    server.persist(live)?;
+                }
+                println!("Live Maryport at {}", server.origin);
+                if let Some(gateway) = &gateway {
+                    let bound = gateway.local_addr().map_err(|error| error.to_string())?;
+                    println!("WiThrottle listening on {bound}");
+                }
+                io::stdout().flush().map_err(|error| error.to_string())?;
             }
             server.run(live, gateway.as_mut())
         })?);
-        run_id = run_id.checked_add(1).ok_or("Maryport run ID exhausted")?;
+        run_id = run_id
+            .checked_add(1)
+            .filter(|next| *next < RUN_ID_LIMIT)
+            .ok_or("Maryport run ID exhausted")?;
     }
 }
 
@@ -102,11 +130,19 @@ struct Server {
     host: String,
     origin: String,
     interval: Duration,
+    checkpoint: Option<CheckpointStore>,
 }
 
 impl Server {
+    fn persist(&mut self, live: &MaryportLive<'_, '_>) -> Result<(), String> {
+        if let Some(checkpoint) = &mut self.checkpoint {
+            checkpoint.sync(live)?;
+        }
+        Ok(())
+    }
+
     fn run(
-        &self,
+        &mut self,
         live: &mut MaryportLive<'_, '_>,
         mut gateway: Option<&mut Gateway>,
     ) -> Result<TcpStream, String> {
@@ -115,14 +151,16 @@ impl Server {
             let now = Instant::now();
             if now >= next_tick {
                 live.tick(now);
+                self.persist(live)?;
                 next_tick = now + self.interval;
             }
             if let Some(gateway) = &mut gateway {
                 gateway.poll(live)?;
+                self.persist(live)?;
             }
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(reset) = self.serve_request(stream, live) {
+                    if let Some(reset) = self.serve_request(stream, live)? {
                         return Ok(reset);
                     }
                 }
@@ -136,17 +174,22 @@ impl Server {
     }
 
     fn serve_request(
-        &self,
+        &mut self,
         mut stream: TcpStream,
         live: &mut MaryportLive<'_, '_>,
-    ) -> Option<TcpStream> {
-        stream.set_nonblocking(false).ok()?;
-        stream.set_write_timeout(Some(REQUEST_TIMEOUT)).ok()?;
+    ) -> Result<Option<TcpStream>, String> {
+        if stream
+            .set_nonblocking(false)
+            .and_then(|()| stream.set_write_timeout(Some(REQUEST_TIMEOUT)))
+            .is_err()
+        {
+            return Ok(None);
+        }
         let request = match Request::read(&mut stream, &self.host, &self.origin) {
             Ok(request) => request,
             Err((status, message)) => {
                 send_json(&mut stream, status, json!({"error": message}));
-                return None;
+                return Ok(None);
             }
         };
         match (request.post, request.path.as_str()) {
@@ -193,13 +236,15 @@ impl Server {
                             "400 Bad Request",
                             json!({"error": "Invalid cab command."}),
                         );
-                        return None;
+                        return Ok(None);
                     }
                 };
                 let reset = matches!(command, CabRequest::Reset { .. });
                 let client = command.client().to_owned();
-                match live.command(command, Instant::now()) {
-                    Ok(Outcome::Applied) if reset => return Some(stream),
+                let outcome = live.command(command, Instant::now());
+                self.persist(live)?;
+                match outcome {
+                    Ok(Outcome::Applied) if reset => return Ok(Some(stream)),
                     Ok(outcome) => send_json(
                         &mut stream,
                         "200 OK",
@@ -218,7 +263,7 @@ impl Server {
                 json!({"error": "Unknown Maryport path."}),
             ),
         }
-        None
+        Ok(None)
     }
 }
 

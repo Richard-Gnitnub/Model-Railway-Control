@@ -20,6 +20,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | B11 | Passing | Passenger and goods movements share the full Maryport R12 track plan. | [Scenario](tests/fixtures/b11.json) · [Tests](tests/b11_cli.rs) · [Track mapping](#run-the-maryport-r12-scenario) · [TV display](#watch-the-simulation-on-a-tv) |
 | P11 | Passing | Drive one virtual Maryport shunter from a browser cab while the TV shows live traffic and route authority. | [Live session](#operate-live-maryport) · [Controller](src/maryport_live.rs) · [Tests](tests/maryport_live_cli.rs) |
 | Maryport detector-loss drill | Passing | A passenger train stops short of the Up lift-out and keeps its route locked until fresh feedback and cab acknowledgement. | [Drill](#run-the-detector-loss-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport restart recovery drill | Passing | A restarted simulator restores the lift-out hold and route locks. Fresh feedback and cab acknowledgement are required before motion. | [Drill](#run-the-restart-recovery-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -31,6 +32,7 @@ flowchart LR
     Scenario["Scenario or text intent"] --> Sim["Rust simulation controller"]
     Sim <--> Virtual["Virtual station and observations"]
     Sim --> Replay["Deterministic report and replay"]
+    Sim <-->|Active detector hold| Checkpoint["Restart checkpoint"]
     Replay --> Display["Local TV display"]
     Cab["Local browser cab"] -->|Shunter control and detector recovery| Sim
     EngineDriver["Engine Driver"] -->|WiThrottle lease and speed requests| Sim
@@ -125,6 +127,24 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 ```
 
 On an Android device connected over USB with ADB configured, run `adb reverse tcp:12090 tcp:12090` on the simulator computer. In Engine Driver, enter `127.0.0.1` and port `12090` manually. The roster exposes short address 3 for the shunter and short address 4 for the passenger. Both cabs share the Rust controller's leases and route locks. The automated test drives WiThrottle over TCP and replays the result. Android app operation awaits a device check. [ADB port forwarding](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server), [Engine Driver connection instructions](https://enginedriver.mstevetodd.com/operation/operation.html#ip-address-and-port), [WiThrottle protocol](https://www.jmri.org/help/en/package/jmri/jmrit/withrottle/Protocol.shtml).
+
+## Run the restart recovery drill
+
+Build the live bundle as above, then run the simulator with a checkpoint file in an existing directory.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8770 650 127.0.0.1:12091 --checkpoint target/maryport-recovery.json
+```
+
+1. Open the [browser cab](http://127.0.0.1:8770/cab) and [TV](http://127.0.0.1:8770/tv). Choose **Start detector-loss drill**. Wait for the passenger to show **Stopped** and the Up lift-out to show **Unknown**.
+2. Stop the simulator with Ctrl+C in its terminal. Rerun the same command. The views reconnect and show **Recovery required** with the saved positions and route locks. The controller invalidates the previous feedback sample and cab leases.
+3. Choose **Restore feedback** in the browser cab, then **Acknowledge recovery** once the trains are stopped. Automation can resume. Stock Engine Driver can reconnect on port `12091` and acquire a new cab lease after acknowledgement.
+4. Download the recording when the session completes. Run `target/release/model-railway-control replay maryport-live-report.json` to verify the full session, including the restart.
+
+The checkpoint covers the active detector hold. The simulator validates the saved history against the built-in Maryport scenario before accepting connections. A corrupt save blocks startup. Acknowledgement removes the checkpoint.
+
+For Engine Driver over USB, forward this drill's port with `adb reverse tcp:12091 tcp:12091` and enter `127.0.0.1` and port `12091` in the app.
 
 ## Benchmark timetable scalability
 
