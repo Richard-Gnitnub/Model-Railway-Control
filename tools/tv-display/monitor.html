@@ -28,6 +28,7 @@
   button { cursor: pointer; }
   button:hover, select:hover { border-color: #72a0af; background: #203743; }
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
   button:disabled { opacity: .38; cursor: default; }
   abbr[title] { text-decoration: none; }
   #surface { max-width: 2250px; min-height: 100dvh; margin: 0 auto; padding: clamp(12px, 1.8vw, 36px); display: grid; grid-template-rows: auto minmax(400px, 1fr) auto; gap: clamp(10px, 1.2vw, 24px); }
@@ -39,6 +40,12 @@
   .status { display: flex; gap: 10px; align-items: center; white-space: nowrap; font: 750 clamp(.72rem, 1vw, .95rem)/1.15 var(--mono); letter-spacing: .09em; color: var(--accent); }
   .status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
   .toolbar { display: flex; gap: 10px; align-items: center; }
+  .live-views { display: flex; gap: 5px; align-items: center; padding: 3px; border: 1px solid var(--line); border-radius: 8px; }
+  .live-views a { padding: 8px 11px; border-radius: 5px; color: var(--muted); text-decoration: none; font-size: .88rem; font-weight: 700; white-space: nowrap; }
+  .live-views a:hover { color: var(--white); background: #203743; }
+  .live-views a[aria-current] { color: var(--accent); background: #163a33; }
+  .status[data-offline] { color: var(--amber); }
+  #surface[data-mode="tv"] { grid-template-rows: auto minmax(400px, 1fr); }
   .toolbar label, .speed label { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: .95rem; font-weight: 650; }
   select, .toolbar button { min-height: 43px; padding: 7px 12px; }
   #scenario { max-width: min(38vw, 450px); font-size: clamp(.88rem, 1.15vw, 1.06rem); }
@@ -73,6 +80,8 @@
   .train-name { font-weight: 780; overflow-wrap: anywhere; font-size: clamp(.94rem, 1.18vw, 1.14rem); }
   .train-speed { color: var(--white); font: 660 clamp(.72rem, .95vw, .95rem)/1.2 var(--mono); white-space: nowrap; }
   .train-location { display: block; color: var(--muted); margin-top: 4px; font-size: clamp(.76rem, 1vw, .93rem); overflow-wrap: anywhere; }
+  .train-owner { display: block; margin-top: 6px; color: var(--accent); font: 680 .74rem/1.15 var(--mono); }
+  .train-owner[data-owner="suspended"] { color: var(--amber); }
   .train[data-waiting] .train-speed { color: var(--amber); }
   .side[data-dense="true"] { gap: 11px; }
   .side[data-dense="true"] .trains, .side[data-dense="true"] .authority ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -99,6 +108,22 @@
   .speed select { min-width: 4.8rem; min-height: 38px; padding: 4px 8px; }
   .repeat { display: inline-flex; gap: 7px; align-items: center; color: var(--muted); white-space: nowrap; font-size: .85rem; }
   .repeat input { margin: 0; accent-color: var(--accent); }
+  .cab-panel { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(220px, 1.1fr) minmax(240px, 1.55fr); gap: 14px 20px; padding: 16px clamp(12px, 1.4vw, 24px); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .cab-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .cab-group + .cab-group { padding-left: 20px; border-left: 1px solid var(--line); }
+  .cab-group h2, .cab-label { margin: 0; color: var(--white); font-size: 1rem; font-weight: 750; }
+  .cab-group p { margin: 0; color: var(--muted); font-size: .85rem; line-height: 1.35; }
+  .cab-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: auto; }
+  .cab-buttons button, .cab-buttons a { min-height: 40px; padding: 7px 11px; font-weight: 700; }
+  .cab-buttons a { display: inline-flex; align-items: center; color: var(--accent); text-decoration: none; }
+  .cab-buttons a:hover { text-decoration: underline; }
+  .cab-primary { color: #0b2920; background: var(--accent); border-color: var(--accent); }
+  .cab-primary:hover { background: #9ef0da; color: #0b2920; }
+  .cab-throttle { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 7px 12px; }
+  .cab-throttle output { color: var(--accent); font: 700 .83rem/1.25 var(--mono); }
+  .cab-throttle input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
+  #live-feedback { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .86rem; }
+  #live-feedback[data-error] { color: var(--amber); }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   #load-error { margin: 2rem; }
   @media (min-width: 1500px) {
@@ -117,6 +142,8 @@
     .diagram-canvas { min-height: 315px; }
     .trains { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
     #source { margin-left: 0; }
+    .cab-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #live-throttle { grid-column: 1 / -1; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
   }
   @media (max-width: 560px) {
     #surface { padding: 9px; }
@@ -130,15 +157,20 @@
     .timeline { grid-column: 1 / -1; grid-row: 2; }
     .speed { justify-self: end; }
     .toolbar label span { display: none; }
+    .cab-panel { grid-template-columns: minmax(0, 1fr); }
+    .cab-group + .cab-group { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
   }
 </style>
 </head>
 <body>
 <main id="surface">
   <header class="top">
-    <div class="masthead"><span class="identity" aria-hidden="true"></span><h1>Railway monitor</h1><span class="status">Simulation</span></div>
+    <div class="masthead"><span class="identity" aria-hidden="true"></span><h1>Railway monitor</h1><span id="mode-status" class="status">Simulation</span></div>
     <div class="toolbar">
-      <label for="scenario"><span>Scenario</span><select id="scenario" aria-label="Scenario"></select></label>
+      <label id="scenario-picker" for="scenario"><span>Scenario</span><select id="scenario" aria-label="Scenario"></select></label>
+      <nav id="live-views" class="live-views" aria-label="Live simulation views" hidden>
+        <a id="cab-link" href="/cab">Browser cab</a><a id="tv-link" href="/tv">TV display</a>
+      </nav>
       <button id="fullscreen" type="button" title="Toggle fullscreen"><span aria-hidden="true">⛶</span> <span id="full-label">Fullscreen</span></button>
     </div>
   </header>
@@ -172,7 +204,7 @@
       <p id="activity" hidden></p>
     </aside>
   </div>
-  <section class="transport" aria-label="Replay controls">
+  <section id="replay-controls" class="transport" aria-label="Replay controls">
     <div class="buttons">
       <button type="button" id="restart" title="Restart" aria-label="Restart">↺</button>
       <button type="button" id="prev" title="Previous frame" aria-label="Previous frame">‹</button>
@@ -194,6 +226,38 @@
       <label class="repeat" for="repeat"><input id="repeat" type="checkbox" checked> Repeat</label>
     </div>
   </section>
+  <section id="cab-panel" class="cab-panel" aria-label="Browser cab" hidden>
+    <div class="cab-group">
+      <h2>Session</h2>
+      <p id="live-run-status">Connecting to Maryport</p>
+      <div class="cab-buttons">
+        <button type="button" class="cab-primary" id="live-start" disabled>Start session</button>
+        <button type="button" id="live-reset" hidden disabled>New session</button>
+        <a id="live-recording" href="/api/replay" download="maryport-live-report.json" hidden>Download replay</a>
+      </div>
+    </div>
+    <div class="cab-group">
+      <h2>Shunter control</h2>
+      <p id="live-owner">Waiting for live data</p>
+      <div class="cab-buttons">
+        <button type="button" class="cab-primary" id="live-acquire" disabled>Take over</button>
+        <button type="button" id="live-release" disabled>Return to automation</button>
+      </div>
+    </div>
+    <form id="live-throttle" class="cab-group">
+      <div class="cab-throttle">
+        <label class="cab-label" for="live-speed">Throttle step</label>
+        <output id="live-step" for="live-speed">0 / 126</output>
+        <input type="range" id="live-speed" min="0" max="126" value="0" disabled>
+      </div>
+      <p id="live-measured-speed">Waiting for live data</p>
+      <div class="cab-buttons">
+        <button type="submit" class="cab-primary" id="live-apply-speed" disabled>Set throttle</button>
+        <button type="button" id="live-stop" disabled>Stop shunter</button>
+      </div>
+    </form>
+    <p id="live-feedback" role="status" aria-live="polite" hidden></p>
+  </section>
 </main>
 <p id="load-error" role="alert" hidden></p>
 <script id="simulation-data" type="application/json">__SIMULATION_DATA__</script>
@@ -207,16 +271,28 @@
     "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
   ].map((id) => [id, byId(id)]));
-  let scenarios;
+  const isCab = location.pathname === "/cab";
+  const isTv = location.pathname === "/tv";
+  const isLive = isCab || isTv;
+  let scenarios, maryport, liveMetadata;
   try {
-    scenarios = JSON.parse(byId("simulation-data").textContent).scenarios;
+    const bundle = JSON.parse(byId("simulation-data").textContent);
+    scenarios = bundle.scenarios;
     if (!Array.isArray(scenarios) || !scenarios.length || scenarios.some((item) => !item.frames?.length)) {
       throw new Error("No replay frames");
+    }
+    if (isLive) {
+      const layout = scenarios.find((scenario) => scenario.id === "B11");
+      liveMetadata = bundle.liveMaryport;
+      if (!layout || !liveMetadata?.routes || !liveMetadata?.cruiseSpeeds) {
+        throw new Error("No Maryport geometry");
+      }
+      maryport = { ...layout, description: "Live simulation of the Workington shunt and passenger circuit." };
     }
   } catch {
     elements.surface.hidden = true;
     elements["load-error"].hidden = false;
-    elements["load-error"].textContent = "Replay data could not be loaded. Open the packaged simulation display.";
+    elements["load-error"].textContent = isLive ? "Live Maryport geometry could not be loaded." : "Replay data could not be loaded. Open the packaged simulation display.";
     return;
   }
 
@@ -227,8 +303,9 @@
   const viewport = { width: 1, height: 1, ratio: 1 };
   let scenarioIndex = 0;
   let frameIndex = 0;
-  let playing = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let playing = !isLive && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let playbackTimer;
+  let liveSnapshot, liveFrame;
 
   for (const [index, item] of scenarios.entries()) {
     const option = document.createElement("option");
@@ -237,8 +314,8 @@
     elements.scenario.append(option);
   }
 
-  const currentScenario = () => scenarios[scenarioIndex];
-  const currentFrame = () => currentScenario().frames[frameIndex];
+  const currentScenario = () => isLive ? maryport : scenarios[scenarioIndex];
+  const currentFrame = () => liveFrame ?? currentScenario().frames[frameIndex];
   const owner = (lock) => typeof lock === "string" ? lock : lock?.locomotive;
   const displayLabel = (id, items) => items.find((item) => item.id === id)?.label ?? id;
   const blockNames = (ids, scenario) => ids.map((id) => displayLabel(id, scenario.blocks));
@@ -260,6 +337,93 @@
       distance -= length;
     }
     return { position: path[0], angle: 0 };
+  }
+
+  function pathSlice(path, start, end) {
+    const lengths = path.slice(1).map((point, index) => Math.hypot(
+      point[0] - path[index][0], point[1] - path[index][1],
+    ));
+    const total = lengths.reduce((sum, length) => sum + length, 0);
+    const result = [pathLocation(path, start).position];
+    let distance = 0;
+    for (let index = 0; index < path.length - 2; index++) {
+      distance += lengths[index];
+      if (start * total < distance && distance < end * total) {
+        result.push(path[index + 1]);
+      }
+    }
+    result.push(pathLocation(path, end).position);
+    return result;
+  }
+
+  function liveTrainGeometry(observation, train, tracks) {
+    const route = observation.active_route === null
+      ? { blocks: [observation.block], directions: [observation.facing] }
+      : liveMetadata.routes[observation.active_route];
+    const headIndex = route.blocks.indexOf(observation.block);
+    if (headIndex < 0 || route.directions[headIndex] !== observation.facing) {
+      throw new Error("Invalid live train position");
+    }
+    const headBlock = tracks.get(observation.block);
+    const headDistance = observation.facing === "b"
+      ? observation.position_mm
+      : headBlock.lengthMm - observation.position_mm;
+    let tailIndex = headIndex;
+    let tailDistance = headDistance - train.lengthMm;
+    while (tailDistance < 0 && tailIndex > 0) {
+      tailIndex--;
+      tailDistance += tracks.get(route.blocks[tailIndex]).lengthMm;
+    }
+    if (tailDistance < 0) throw new Error("Invalid live train footprint");
+
+    const body = [];
+    for (let index = tailIndex; index <= headIndex; index++) {
+      const track = tracks.get(route.blocks[index]);
+      const length = track.lengthMm;
+      const path = route.directions[index] === "b" ? track.path : track.path.slice().reverse();
+      const start = index === tailIndex ? tailDistance / length : 0;
+      const end = index === headIndex ? headDistance / length : 1;
+      for (const xy of pathSlice(path, start, end)) {
+        const previous = body.at(-1);
+        if (!previous || Math.hypot(xy[0] - previous[0], xy[1] - previous[1]) > .0001) {
+          body.push(xy);
+        }
+      }
+    }
+    if (body.length < 2) throw new Error("Incomplete live train footprint");
+    const [tailward, head] = body.slice(-2);
+    const [x, y] = pathLocation(body, .5).position;
+    return {
+      body,
+      angle: Math.atan2(head[1] - tailward[1], head[0] - tailward[0]) * 180 / Math.PI,
+      labelAt: { x, y },
+    };
+  }
+
+  function liveFrameFrom(snapshot) {
+    const { railway, leases } = snapshot.state;
+    const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
+    const trains = {};
+    for (const observation of railway.locomotives) {
+      const id = observation.id;
+      const train = maryport.trains.find((entry) => entry.id === id);
+      trains[id] = {
+        ...liveTrainGeometry(observation, train, tracks),
+        block: observation.block,
+        occupied: Object.keys(railway.occupancy).filter((block) => railway.occupancy[block] === id),
+        speed: observation.speed_mm_per_tick,
+        activeRoute: observation.active_route,
+        owner: leases[id].owner,
+      };
+    }
+    const blocks = Object.fromEntries(maryport.blocks.map(({ id }) => {
+      const occupiedBy = railway.occupancy[id];
+      return [id, { occupants: occupiedBy ? [occupiedBy] : [], lock: railway.locks[`block:${id}`] }];
+    }));
+    const points = Object.fromEntries(maryport.points.map(({ id }) => [
+      id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
+    ]));
+    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains };
   }
 
   function strokePath(path, color, width, dash = []) {
@@ -293,6 +457,11 @@
     const labelSize = Math.max(9, Math.min(19, width * .019));
     const widthUnit = Math.max(3, Math.min(7.4, width * .007));
     const tracks = scenario.blocks.map((block) => ({ ...block, screen: block.path.map(fit) }));
+    const captions = [];
+    const captionArea = (x, y, textWidth) => ({
+      left: x - textWidth / 2 - 5, right: x + textWidth / 2 + 5,
+      top: y - labelSize / 2 - 3, bottom: y + labelSize / 2 + 3,
+    });
 
     context.fillStyle = "#28424d";
     for (let y = 18; y < height; y += 24) {
@@ -317,6 +486,7 @@
       context.textAlign = "center";
       context.textBaseline = "middle";
       const textWidth = context.measureText(label).width;
+      if (isLive) captions.push(captionArea(x, labelY, textWidth));
       context.fillStyle = "#0b1920";
       context.fillRect(x - textWidth / 2 - 4, labelY - labelSize / 2 - 2, textWidth + 8, labelSize + 4);
       context.fillStyle = occupied ? "#b1f6e6" : "#bed2dc";
@@ -329,6 +499,7 @@
       context.font = "700 " + labelSize + "px system-ui";
       context.textAlign = "center";
       context.textBaseline = "middle";
+      if (isLive) captions.push(captionArea(x, y, context.measureText(landmark.label).width));
       context.fillText(landmark.label, x, y);
     }
     for (const join of scenario.joins ?? []) {
@@ -363,6 +534,7 @@
         context.textBaseline = "middle";
         const position = state?.position;
         const text = position ? point.label + " · " + (position === "normal" ? "N" : "R") : point.label;
+        if (isLive) captions.push(captionArea(labelX, labelY, context.measureText(text).width));
         context.strokeStyle = "#0b1920";
         context.lineWidth = 3;
         context.strokeText(text, labelX, labelY);
@@ -402,12 +574,36 @@
         ? track.trainLabelSide === "below"
         : track.labelAt && fit(track.labelAt)[1] < trackCenterY;
       const textOffset = bodyHeight / 2 + labelSize * .86;
-      const textY = Math.max(labelSize + 3, Math.min(height - labelSize - 2, centerY + (below ? textOffset : -textOffset)));
       context.font = "800 " + labelSize + "px system-ui";
       context.textAlign = "center";
       context.textBaseline = "middle";
       const textWidth = Math.min(context.measureText(name).width, width * .42);
-      const textX = Math.min(width - textWidth / 2 - 7, Math.max(textWidth / 2 + 7, centerX));
+      const fitTextX = (x) => Math.min(width - textWidth / 2 - 7, Math.max(textWidth / 2 + 7, x));
+      const fitTextY = (y) => Math.max(labelSize + 3, Math.min(height - labelSize - 2, y));
+      const preferredY = below ? textOffset : -textOffset;
+      let textX = fitTextX(centerX);
+      let textY = fitTextY(centerY + preferredY);
+      if (isLive) {
+        // Keep moving train captions clear of labels for fixed track features.
+        let clear = false;
+        for (const [dx, dy] of [[0, preferredY], [0, -preferredY],
+          [0, preferredY * 1.7], [0, -preferredY * 1.7],
+          [-textWidth, preferredY], [textWidth, preferredY],
+          [0, preferredY * 2.35], [0, -preferredY * 2.35]]) {
+          const x = fitTextX(centerX + dx);
+          const y = fitTextY(centerY + dy);
+          const area = captionArea(x, y, textWidth);
+          if (!captions.some((other) => area.left < other.right && area.right > other.left
+            && area.top < other.bottom && area.bottom > other.top)) {
+            textX = x;
+            textY = y;
+            clear = true;
+            break;
+          }
+        }
+        if (!clear) continue;
+        captions.push(captionArea(textX, textY, textWidth));
+      }
       context.fillStyle = "#0b1920";
       context.fillRect(textX - textWidth / 2 - 5, textY - labelSize / 2 - 2, textWidth + 10, labelSize + 4);
       context.fillStyle = color;
@@ -446,6 +642,13 @@
       location.textContent = occupied.length ? blockNames(occupied, scenario).join(" / ") : "Position unavailable";
       title.append(name, speed);
       main.append(title, location);
+      if (state?.owner) {
+        const control = document.createElement("span");
+        control.className = "train-owner";
+        control.dataset.owner = state.owner;
+        control.textContent = { automation: "Automation", manual: "Manual cab", suspended: "Cab disconnected" }[state.owner];
+        main.append(control);
+      }
       item.append(main);
       return item;
     });
@@ -565,13 +768,234 @@
     elements["full-label"].textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
   });
   document.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest("input, select, button")) return;
+    if (isLive || event.altKey || event.ctrlKey || event.metaKey || event.target.closest("input, select, button")) return;
     const control = { " ": elements.play, ArrowLeft: elements.prev, ArrowRight: elements.next }[event.key];
     if (control) {
       event.preventDefault();
       control.click();
     }
   });
+
+  function connectLive() {
+    const modeStatus = byId("mode-status");
+    const start = byId("live-start");
+    const reset = byId("live-reset");
+    const acquire = byId("live-acquire");
+    const release = byId("live-release");
+    const throttle = byId("live-speed");
+    const step = byId("live-step");
+    const feedback = byId("live-feedback");
+    const client = isCab ? globalThis.crypto?.randomUUID?.() : null;
+    const speedScale = liveMetadata.cruiseSpeeds.shunter;
+    let online = false;
+    let pending = null;
+    let queued = null;
+    let read = null;
+    let lastHeartbeat = 0;
+
+    elements.surface.dataset.mode = isCab ? "cab" : "tv";
+    byId("scenario-picker").hidden = true;
+    byId("replay-controls").hidden = true;
+    byId("cab-panel").hidden = !isCab;
+    byId("live-views").hidden = false;
+    byId(isCab ? "cab-link" : "tv-link").setAttribute("aria-current", "page");
+    document.title = isCab ? "Maryport R12 · Browser cab" : "Maryport R12 · Live TV";
+    modeStatus.textContent = "Connecting";
+
+    function message(text, error = false) {
+      feedback.textContent = text;
+      feedback.hidden = !text;
+      feedback.toggleAttribute("data-error", error);
+    }
+
+    function shunter() {
+      return liveSnapshot?.state.railway.locomotives.find((train) => train.id === "shunter");
+    }
+
+    function ownsCab() {
+      const lease = liveSnapshot?.state.leases.shunter;
+      return client && lease?.owner === "manual" && lease.client === client;
+    }
+
+    function setThrottle(value) {
+      throttle.value = value;
+      step.value = throttle.value + " / 126";
+    }
+
+    function updateControls() {
+      if (!isCab) return;
+      const train = shunter();
+      const lease = liveSnapshot?.state.leases.shunter;
+      const own = ownsCab();
+      const available = Boolean(client && online && !pending);
+      const status = liveSnapshot?.status;
+      const running = status === "running";
+      const observed = train?.speed_mm_per_tick;
+      const requested = lease?.requested_speed_mm_per_tick;
+      const reconciled = observed === requested;
+      const moving = Boolean(train?.active_route && observed > 0);
+      const recoverable = lease?.owner === "suspended" && observed === 0 && reconciled;
+      const mayAcquire = running && (recoverable || (moving && lease?.owner === "automation"));
+      const completed = status === "complete";
+      start.hidden = completed;
+      start.disabled = !available || status !== "ready";
+      reset.hidden = !completed;
+      reset.disabled = !available || !completed;
+      byId("live-recording").hidden = !online || !completed;
+      acquire.disabled = !available || !mayAcquire;
+      acquire.textContent = recoverable ? "Recover cab" : "Take over";
+      release.disabled = !available || !own || !reconciled;
+      throttle.disabled = !available || !own || !train?.active_route;
+      byId("live-apply-speed").disabled = throttle.disabled;
+      byId("live-stop").disabled = throttle.disabled;
+      byId("live-run-status").textContent = !online ? "Waiting for live data" : ({
+        ready: "Ready to start", running: "Simulation running", complete: "Session complete",
+      }[status] ?? "Session unavailable");
+      byId("live-owner").textContent = !online ? "Waiting for live data"
+        : own ? (reconciled ? "Manual control held here" : "Waiting for speed confirmation")
+        : lease?.owner === "manual" ? "Cab held by another browser"
+        : recoverable ? "Stopped after cab disconnect"
+        : mayAcquire ? "Moving under automation"
+        : running ? "Takeover available when moving"
+        : "Automation";
+      byId("live-measured-speed").textContent = online && train
+        ? `Observed ${observed} mm/tick · requested ${requested} mm/tick` : "Waiting for live data";
+    }
+
+    function applySnapshot(snapshot) {
+      const wasOnline = online;
+      const changed = liveSnapshot?.run_id !== snapshot.run_id
+        || liveSnapshot?.revision !== snapshot.revision
+        || liveSnapshot?.status !== snapshot.status
+        || liveSnapshot?.activity !== snapshot.activity;
+      const previousEpoch = ownsCab() ? liveSnapshot.state.leases.shunter.epoch : null;
+      if (changed || !liveFrame) liveFrame = liveFrameFrom(snapshot);
+      liveSnapshot = snapshot;
+      online = true;
+      modeStatus.textContent = "Live simulation";
+      modeStatus.removeAttribute("data-offline");
+      if (!wasOnline && feedback.hasAttribute("data-error")) message("");
+      if (ownsCab() && snapshot.state.leases.shunter.epoch !== previousEpoch) {
+        const requested = snapshot.state.leases.shunter.requested_speed_mm_per_tick;
+        setThrottle(Math.min(126, Math.ceil(requested * 126 / speedScale)));
+        lastHeartbeat = performance.now();
+      }
+      if (changed || !wasOnline) render();
+      updateControls();
+    }
+
+    function lostConnection() {
+      online = false;
+      modeStatus.textContent = "Connection lost";
+      modeStatus.setAttribute("data-offline", "");
+      if (isCab) message("Live connection lost. Retrying.", true);
+      updateControls();
+    }
+
+    async function command(action, parameters = {}) {
+      if (!client || !online || !liveSnapshot) return;
+      const heartbeat = action === "heartbeat";
+      if (pending) {
+        if (pending === "heartbeat" && !heartbeat && !queued) {
+          queued = { action, parameters };
+          updateControls();
+        }
+        return;
+      }
+      pending = action;
+      read?.abort();
+      read = null;
+      if (!heartbeat) updateControls();
+      try {
+        const response = await fetch("/api/cab", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, client, run_id: liveSnapshot.run_id, ...parameters }),
+          signal: AbortSignal.timeout(2300),
+        });
+        const result = await response.json();
+        if (result.snapshot) applySnapshot(result.snapshot);
+        if (!response.ok) {
+          if (!heartbeat) message(result.error || "Cab request rejected.", true);
+          return;
+        }
+        if (heartbeat) return;
+        const confirmation = {
+          acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
+          applied: { speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready." }[action],
+        }[result.outcome];
+        const explanation = {
+          already_owned: "Another browser holds the cab.", stale_lease: "This browser no longer holds the cab.",
+          no_authority: "The shunter has no movement authority for this command.",
+          unreconciled: "Wait for the observed and requested speeds to agree.",
+          invalid_speed: "Choose a throttle step from 0 to 126.",
+        }[result.outcome];
+        message(confirmation ?? explanation ?? "Cab request rejected.", !confirmation);
+      } catch {
+        lostConnection();
+      } finally {
+        pending = null;
+        const next = queued;
+        queued = null;
+        if (next && online) {
+          void command(next.action, next.parameters);
+        } else {
+          updateControls();
+        }
+      }
+    }
+
+    async function poll() {
+      if (!pending) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 2300);
+        read = controller;
+        try {
+          const response = await fetch("/api/state", {
+            cache: "no-store",
+            headers: client ? { "X-Maryport-Cab": client } : {},
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error("Live state unavailable");
+          const snapshot = await response.json();
+          if (read === controller) applySnapshot(snapshot);
+        } catch {
+          if (read === controller) lostConnection();
+        } finally {
+          if (read === controller) read = null;
+          clearTimeout(timeout);
+        }
+        if (online && ownsCab() && performance.now() - lastHeartbeat >= 1000) {
+          lastHeartbeat = performance.now();
+          void command("heartbeat", { epoch: liveSnapshot.state.leases.shunter.epoch });
+        }
+      }
+      setTimeout(poll, 180);
+    }
+
+    if (isCab && client) {
+      const withEpoch = (action, rest = {}) => {
+        if (ownsCab()) void command(action, { epoch: liveSnapshot.state.leases.shunter.epoch, ...rest });
+      };
+      start.addEventListener("click", () => command("start"));
+      reset.addEventListener("click", () => command("reset"));
+      acquire.addEventListener("click", () => command("acquire"));
+      release.addEventListener("click", () => withEpoch("release"));
+      throttle.addEventListener("input", () => setThrottle(throttle.value));
+      byId("live-throttle").addEventListener("submit", (event) => {
+        event.preventDefault();
+        withEpoch("speed", { speed_step: Number(throttle.value) });
+      });
+      byId("live-stop").addEventListener("click", () => {
+        setThrottle(0);
+        withEpoch("speed", { speed_step: 0 });
+      });
+    } else if (isCab) {
+      message("Open the browser cab using its local loopback address.", true);
+    }
+
+    void poll();
+  }
 
   function resize() {
     const { width, height } = canvas.getBoundingClientRect();
@@ -582,6 +1006,7 @@
     canvas.height = Math.round(height * viewport.ratio);
     paint();
   }
+  if (isLive) connectLive();
   new ResizeObserver(resize).observe(canvas);
   render();
   resize();

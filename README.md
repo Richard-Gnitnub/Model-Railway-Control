@@ -18,6 +18,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | B09 | Passing | Eight virtual trains complete a timetable on a connected railway. | [Scenario](tests/fixtures/b09.json) · [Tests](tests/b09_cli.rs) · [TV display](#watch-the-simulation-on-a-tv) |
 | B10 | Benchmarked | Fleets of 16, 32 and 64 virtual trains complete and replay their timetables. | [Workloads](src/benchmark_workload.rs) · [Tests](tests/b10_cli.rs) · [Benchmark](#benchmark-timetable-scalability) |
 | B11 | Passing | Passenger and goods movements share the full Maryport R12 track plan. | [Scenario](tests/fixtures/b11.json) · [Tests](tests/b11_cli.rs) · [Track mapping](#run-the-maryport-r12-scenario) · [TV display](#watch-the-simulation-on-a-tv) |
+| P11 | First increment passing | Drive one virtual Maryport shunter from a browser cab while the TV shows live traffic and route authority. | [Live session](#operate-live-maryport) · [Controller](src/maryport_live.rs) · [Tests](tests/maryport_live_cli.rs) |
 
 ## System architecture
 
@@ -30,6 +31,8 @@ flowchart LR
     Sim <--> Virtual["Virtual station and observations"]
     Sim --> Replay["Deterministic report and replay"]
     Replay --> Display["Local TV display"]
+    Cab["Local browser cab"] -->|Shunter lease and speed requests| Sim
+    Sim -->|Live state| Display
   end
   subgraph BENCH["B08 · Supervised physical bench"]
     Operator["On-site operator"] -->|Typed intents and physical confirmation| Authority["Rust route authority"]
@@ -87,6 +90,23 @@ python3 tools/tv-display/build-data.py target/release/model-railway-control test
 ```
 
 Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. Maryport R12 opens first. Use the scenario selector for the B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
+
+## Operate live Maryport
+
+Build from the repository root and start the local simulator.
+
+```sh
+cargo build --release --locked
+python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures \
+  --html target/tv-display/index.html
+target/release/model-railway-control serve-maryport target/tv-display/index.html 127.0.0.1:8766 650
+```
+
+Open the [browser cab](http://127.0.0.1:8766/cab) on the computer. Open the [live TV view](http://127.0.0.1:8766/tv) on its TV output and choose **Fullscreen**. Both views follow the same virtual railway. The TV shows live positions, occupancy, point settings and route locks. The cab also shows who controls the shunter and its requested and observed speeds.
+
+Start a session in the cab. Wait for the shunter to clear the headshunt and start moving into the goods siding. Take control, change speed and wait for the cab to show the observed speed before returning to automation. The shunter keeps its route authority throughout the handover. The passenger follows its available routes while the cab is in use. After six seconds without a cab heartbeat, the simulator requests a stop and retains route authority. Reacquire the stopped shunter from a cab to resume.
+
+Download the recording from the completed session and verify it with `target/release/model-railway-control replay maryport-live-report.json`. The recording contains the applied events, observations and ownership transitions. The loopback simulator uses the virtual command station.
 
 ## Benchmark timetable scalability
 

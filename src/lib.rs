@@ -10,6 +10,7 @@ pub mod dcc_ex;
 pub mod handover;
 pub mod live_bench;
 mod loop_simulation;
+pub mod maryport_live;
 pub mod natural_language;
 pub mod passing_loop;
 mod route_locking;
