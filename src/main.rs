@@ -12,6 +12,10 @@ use std::{
 use model_railway_control::handover::{
     HandoverReport, HandoverScenario, replay_handover, simulate_handover,
 };
+use model_railway_control::natural_language::{
+    NaturalLanguageReport, NaturalLanguageScenario, replay_natural_language,
+    simulate_natural_language,
+};
 use model_railway_control::shunting::{
     ShuntingReport, ShuntingScenario, replay_shunting, simulate_shunting,
 };
@@ -69,7 +73,7 @@ impl JsonInput {
     }
 }
 
-// Probe only the topology field. Parsing the original bytes again as the full
+// Probe only the scenario's distinguishing field. Parsing the original bytes as the full
 // type preserves strict field validation and JSON error locations.
 #[derive(Deserialize)]
 struct ScenarioShape {
@@ -79,6 +83,7 @@ struct ScenarioShape {
     shunting: Option<IgnoredAny>,
     handover: Option<IgnoredAny>,
     timetable: Option<IgnoredAny>,
+    natural_language: Option<IgnoredAny>,
 }
 
 enum ScenarioKind {
@@ -88,11 +93,14 @@ enum ScenarioKind {
     Shunting,
     Handover,
     Timetable,
+    NaturalLanguage,
 }
 
 impl ScenarioShape {
     fn kind(&self) -> ScenarioKind {
-        if self.timetable.is_some() {
+        if self.natural_language.is_some() {
+            ScenarioKind::NaturalLanguage
+        } else if self.timetable.is_some() {
             ScenarioKind::Timetable
         } else if self.handover.is_some() {
             ScenarioKind::Handover
@@ -149,6 +157,9 @@ fn run() -> Result<(), String> {
                 ScenarioKind::Timetable => {
                     write_report(&simulate_timetable(input.parse::<TimetableScenario>()?)?)
                 }
+                ScenarioKind::NaturalLanguage => write_report(&simulate_natural_language(
+                    input.parse::<NaturalLanguageScenario>()?,
+                )?),
             }
         }
         [command, source] if command == "replay" => {
@@ -170,6 +181,9 @@ fn run() -> Result<(), String> {
                 ScenarioKind::Timetable => {
                     write_report(&replay_timetable(&input.parse::<TimetableReport>()?)?)
                 }
+                ScenarioKind::NaturalLanguage => write_report(&replay_natural_language(
+                    &input.parse::<NaturalLanguageReport>()?,
+                )?),
             }
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {

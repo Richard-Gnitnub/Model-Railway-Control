@@ -2,7 +2,7 @@
 
 An open-source model railway controller for headless simulation, manual throttles and automated operation. British Rail practice is the first reference for operating rules. The common control model supports separate operating policies.
 
-B00 runs one virtual locomotive in a terminal block, where it stops at the far boundary. B01 runs one virtual locomotive autonomously around a continuous loop. B02 runs two virtual locomotives through a passing loop with exclusive route locking. B03 adds the Maryport-style goods siding and headshunt. B04 adds a WiThrottle gateway for manual takeover of a moving virtual locomotive. B05 dispatches four virtual trains from a timetable. B06 exercises conflicting junction movements on double track with two crossovers. The simulated command station acknowledges speed commands. Each explicit tick produces a position and speed observation. Speed is expressed in millimetres per tick.
+B00 runs one virtual locomotive in a terminal block, where it stops at the far boundary. B01 runs one virtual locomotive autonomously around a continuous loop. B02 runs two virtual locomotives through a passing loop with exclusive route locking. B03 adds the Maryport-style goods siding and headshunt. B04 adds a WiThrottle gateway for manual takeover of a moving virtual locomotive. B05 dispatches four virtual trains from a timetable. B06 exercises conflicting junction movements on double track with two crossovers. B07 accepts validated natural-language route and reversal commands in the simulator. The simulated command station acknowledges speed commands. Each explicit tick produces a position and speed observation. Speed is expressed in millimetres per tick.
 
 ## Run the headless simulation
 
@@ -21,6 +21,19 @@ In the B06 fixture, train A runs east from the upper track through the west cros
 
 The same commands accept the [B00 terminal block](tests/fixtures/b00.json), [B01 autonomous loop](tests/fixtures/b01.json), [B02 passing loop](tests/fixtures/b02.json), [B03 shunting](tests/fixtures/b03.json), [B04 handover](tests/fixtures/b04.json), and [B05 timetable](tests/fixtures/b05.json) fixtures. Reports contain the input scenario, initial state and per-event state. Replay rebuilds the report from a fresh simulation and exits nonzero if it differs. Use `-` in place of either input filename to read JSON from standard input.
 
+## Issue natural-language commands
+
+```sh
+cargo run --locked --quiet -- simulate tests/fixtures/b07.json > b07-report.json
+cargo run --locked --quiet -- replay b07-report.json
+```
+
+Enter one command per `command` event. For example, `Please send train A via route double-crossover-east.` requests a configured route, and `Reverse train A` asks to reverse a stopped train. For routes, use `send` or `move`. The words `please`, `train` and `route` and the final period are optional. Train and route IDs are single tokens made of ASCII letters, digits, hyphens or underscores. Matching ignores ASCII case. The interpreter refuses a name when more than one configured ID matches it.
+
+A command event names a simulated operator from the scenario's allowlist and carries the sequence of the last observed event as `observed_sequence`. Use `0` for the initial state. The simulator rejects stale commands, including commands based on observations from before an earlier command in the same tick. A recognised phrase yields one typed request. The same controller used for shunting checks route locks and occupancy and refuses reversing under an active route. Submit a new request with fresh context after a conflict clears.
+
+The interpreter runs offline. An `interpretation_unavailable` event models a failed request to an interpreter and leaves railway state unchanged. Reports record the input, typed intent when present, outcome, simulated commands and acknowledgements, and resulting railway state. The scenario operator field models caller identity for the headless simulation.
+
 ## Take over with WiThrottle
 
 ```sh
@@ -33,7 +46,7 @@ The gateway exposes a virtual roster, acquire and release, speed and direction q
 
 ## Verify
 
-From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B06 without network access.
+From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B07 without network access.
 
 See the [accepted architecture](docs/architecture/ADR-001.md), [contributing guidance](CONTRIBUTING.md), [private vulnerability reporting](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
