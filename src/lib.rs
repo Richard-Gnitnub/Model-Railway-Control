@@ -5,10 +5,14 @@
 use serde::{Deserialize, Serialize};
 
 mod loop_simulation;
+pub mod passing_loop;
 
 pub use loop_simulation::{
     LoopEvent, LoopObservation, LoopReport, LoopScenario, LoopState, LoopStep, LoopTrack,
     replay_loop, simulate_loop,
+};
+pub use passing_loop::{
+    PassingLoopReport, PassingLoopScenario, replay_passing_loop, simulate_passing_loop,
 };
 
 const SCHEMA_VERSION: u32 = 1;

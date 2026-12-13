@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "passing_loop": {
+    "blocks": [
+      {"id": "west", "length_mm": 1000, "speed_limit_mm_per_tick": 400},
+      {"id": "main", "length_mm": 1000, "speed_limit_mm_per_tick": 400},
+      {"id": "siding", "length_mm": 1000, "speed_limit_mm_per_tick": 400},
+      {"id": "east", "length_mm": 1000, "speed_limit_mm_per_tick": 400}
+    ],
+    "points": [
+      {"id": "west-point", "approach": "west", "normal": "main", "reverse": "siding"},
+      {"id": "east-point", "approach": "east", "normal": "main", "reverse": "siding"}
+    ],
+    "routes": [
+      {"id": "west-main", "from": "west", "to": "main"},
+      {"id": "east-main", "from": "east", "to": "main"},
+      {"id": "east-siding", "from": "east", "to": "siding"},
+      {"id": "main-east", "from": "main", "to": "east"},
+      {"id": "siding-west", "from": "siding", "to": "west"}
+    ]
+  },
+  "locomotives": [
+    {"id": "A", "start_block": "west", "length_mm": 400, "cruise_speed_mm_per_tick": 400},
+    {"id": "B", "start_block": "east", "length_mm": 500, "cruise_speed_mm_per_tick": 400}
+  ],
+  "events": [
+    {"type": "reserve_routes", "requests": [
+      {"locomotive": "A", "route": "west-main"},
+      {"locomotive": "B", "route": "east-main"}
+    ]},
+    {"type": "reserve_routes", "requests": [
+      {"locomotive": "B", "route": "east-siding"}
+    ]},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "reserve_routes", "requests": [
+      {"locomotive": "A", "route": "main-east"},
+      {"locomotive": "B", "route": "siding-west"}
+    ]},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"}
+  ]
+}
