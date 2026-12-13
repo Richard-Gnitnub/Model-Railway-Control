@@ -39,11 +39,11 @@ impl ScratchDirectory {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
-            "mrc-restart-{}-{}",
+            "mrc-drill-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir(&directory).expect("create checkpoint test directory");
+        fs::create_dir(&directory).expect("create drill test directory");
         Self(directory)
     }
 }
@@ -87,11 +87,11 @@ impl Server {
     }
 
     fn spawn_with_checkpoint(checkpoint: Option<&Path>) -> Self {
-        let mut process = ServerProcess(
-            server_command(checkpoint)
-                .spawn()
-                .expect("start Maryport with WiThrottle"),
-        );
+        Self::start(server_command(checkpoint))
+    }
+
+    fn start(mut command: Command) -> Self {
+        let mut process = ServerProcess(command.spawn().expect("start Maryport with WiThrottle"));
         let stdout = process.0.stdout.take().expect("read startup messages");
         let (send, receive) = mpsc::channel();
         thread::spawn(move || {
@@ -412,6 +412,187 @@ fn maryport_detector_drill_shares_authority_with_withrottle_and_replays() {
 }
 
 #[test]
+fn maryport_braking_pilot_caps_withrottle_and_stops_short_under_lock() {
+    let scratch = ScratchDirectory::new();
+    let profile = scratch.0.join("braking.json");
+    fs::write(
+        &profile,
+        serde_json::to_vec(&json!({
+            "acceleration_mm_per_tick_squared": 100,
+            "braking_mm_per_tick_squared": 120
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut command = server_command(None);
+    command.arg("--braking-profile").arg(&profile);
+    let server = Server::start(command);
+    let initial: Value = serde_json::from_slice(&server.request("/api/state", None)).unwrap();
+    assert_eq!(initial["braking_pilot"], true);
+    let run = server.state().run_id;
+
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    cab.send("NBraking cab\nHUbraking-test\n");
+    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
+    let approaching = server.wait_for(|snapshot| {
+        passenger(&snapshot.state).active_route.as_deref() == Some("passenger-via-up")
+    });
+    assert_eq!(
+        approaching.state.leases[PASSENGER].requested_speed_mm_per_tick,
+        480
+    );
+    assert_eq!(
+        approaching.state.leases[PASSENGER].speed_limit_mm_per_tick,
+        Some(480)
+    );
+    let locks = passenger_locks(&approaching.state);
+    assert_eq!(locks.len(), 18);
+    assert!(locks.contains_key("block:up-ne-liftout"));
+
+    cab.send("M0+S4<;>Epassenger\n");
+    cab.expect("M0+S4<;>");
+    cab.expect("M0AS4<;>V101");
+    cab.send("M0AS4<;>V126\n");
+    cab.expect("HMSpeed is outside the permitted range");
+    cab.expect("M0AS4<;>V0");
+
+    let halted = server.wait_for(|snapshot| {
+        snapshot.state.detector_hold.is_some() && passenger(&snapshot.state).speed_mm_per_tick == 0
+    });
+    let stopped = passenger(&halted.state);
+    assert_eq!(stopped.block, "up-east");
+    assert_eq!(stopped.position_mm, 89);
+    assert_eq!(passenger_locks(&halted.state), locks);
+    assert_eq!(
+        server.command(run, "acknowledge_detector"),
+        Outcome::Unreconciled
+    );
+    assert_eq!(server.command(run, "restore_feedback"), Outcome::Applied);
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("HMDetector feedback must be fresh and acknowledged");
+    let fresh = server.state();
+    assert_eq!(passenger(&fresh.state), stopped);
+    assert_eq!(passenger_locks(&fresh.state), locks);
+    assert_eq!(
+        server.command(run, "acknowledge_detector"),
+        Outcome::Applied
+    );
+
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("M0AS4<;>V101");
+    let resumed = server.wait_for(|snapshot| passenger(&snapshot.state).speed_mm_per_tick == 480);
+    assert_eq!(passenger_locks(&resumed.state), locks);
+    cab.send("M0-S4<;>r\n");
+    cab.expect("M0-S4<;>");
+    let complete = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert_eq!(passenger(&complete.state).block, "down-platform");
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let loss = report
+        .scenario
+        .events
+        .iter()
+        .position(
+            |event| matches!(event, HandoverEvent::DetectorLost { block } if block == LIFT_OUT),
+        )
+        .expect("record loss at the Up lift-out");
+    let route_granted = report.steps[..loss]
+        .iter()
+        .position(|step| passenger(&step.state).active_route.as_deref() == Some("passenger-via-up"))
+        .expect("record the route grant");
+    let before_loss = &report.scenario.events[route_granted..loss];
+    let accelerating = before_loss
+        .iter()
+        .zip(&report.steps[route_granted..loss])
+        .filter(|(event, _)| matches!(event, HandoverEvent::Tick {}))
+        .map(|(_, step)| passenger(&step.state).speed_mm_per_tick)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        accelerating,
+        [100, 200, 300, 400, 480, 480, 480, 480, 480, 480, 480]
+    );
+    assert!(before_loss
+        .iter()
+        .zip(&report.steps[route_granted..loss])
+        .any(|(event, step)| {
+            matches!(event, HandoverEvent::ManualSpeed { locomotive, speed_step: 126, .. } if locomotive == PASSENGER)
+                && step.outcome == Some(Outcome::InvalidSpeed)
+                && step.state.leases[PASSENGER].owner == Owner::Manual
+                && step.state.leases[PASSENGER].requested_speed_mm_per_tick == 480
+        }));
+    let loss_step = &report.steps[loss];
+    assert_eq!(
+        loss_step.state.leases[PASSENGER].requested_speed_mm_per_tick,
+        0
+    );
+    assert_eq!(passenger(&loss_step.state).speed_mm_per_tick, 480);
+    assert_eq!(passenger(&loss_step.state).position_mm, 809);
+    assert_eq!(passenger_locks(&loss_step.state), locks);
+
+    // At loss there are 809 mm left. The train moves another 360, 240
+    // and 120 mm, with a final observed zero before acknowledgement.
+    let brake_steps = report
+        .scenario
+        .events
+        .iter()
+        .zip(&report.steps)
+        .enumerate()
+        .skip(loss + 1)
+        .filter(|(_, (event, _))| matches!(event, HandoverEvent::Tick {}))
+        .take(4)
+        .map(|(index, (_, step))| {
+            let train = passenger(&step.state);
+            assert_eq!(train.block, "up-east");
+            assert_eq!(passenger_locks(&step.state), locks);
+            assert_eq!(step.state.leases[PASSENGER].requested_speed_mm_per_tick, 0);
+            (index, train.speed_mm_per_tick, train.position_mm)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        brake_steps
+            .iter()
+            .map(|(_, speed, position)| (*speed, *position))
+            .collect::<Vec<_>>(),
+        [(360, 449), (240, 209), (120, 89), (0, 89)]
+    );
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+
+    report.steps[brake_steps[0].0]
+        .state
+        .railway
+        .locomotives
+        .iter_mut()
+        .find(|train| train.id == PASSENGER)
+        .unwrap()
+        .speed_mm_per_tick += 1;
+    let tampered = replay(&serde_json::to_vec(&report).unwrap());
+    assert!(!tampered.status.success());
+    assert!(String::from_utf8_lossy(&tampered.stderr).contains("replay mismatch"));
+}
+
+#[test]
+fn maryport_rejects_a_zero_braking_rate_before_startup() {
+    let scratch = ScratchDirectory::new();
+    let profile = scratch.0.join("braking.json");
+    fs::write(
+        &profile,
+        br#"{"acceleration_mm_per_tick_squared":100,"braking_mm_per_tick_squared":0}"#,
+    )
+    .unwrap();
+    let mut command = server_command(None);
+    command.arg("--braking-profile").arg(&profile);
+    assert_startup_failed(command, "acceleration and braking must both be positive");
+}
+
+#[test]
 fn maryport_restart_requires_new_feedback_and_a_new_cab_lease() {
     let scratch = ScratchDirectory::new();
     let checkpoint = scratch.0.join("checkpoint.json");
@@ -621,21 +802,22 @@ fn maryport_rejects_an_unreadable_restart_checkpoint() {
 }
 
 fn assert_checkpoint_startup_failed(checkpoint: &Path, expected: &str) {
+    assert_startup_failed(server_command(Some(checkpoint)), expected);
+}
+
+fn assert_startup_failed(mut command: Command, expected: &str) {
     let mut process = ServerProcess(
-        server_command(Some(checkpoint))
+        command
             .stderr(Stdio::piped())
             .spawn()
-            .expect("attempt Maryport startup from checkpoint"),
+            .expect("attempt Maryport startup"),
     );
     let deadline = Instant::now() + TIMEOUT;
     let status = loop {
         if let Some(status) = process.0.try_wait().expect("poll Maryport startup") {
             break status;
         }
-        assert!(
-            Instant::now() < deadline,
-            "Maryport startup did not reject checkpoint"
-        );
+        assert!(Instant::now() < deadline, "Maryport startup did not exit");
         thread::sleep(Duration::from_millis(10));
     };
     let mut stdout = String::new();
@@ -654,10 +836,7 @@ fn assert_checkpoint_startup_failed(checkpoint: &Path, expected: &str) {
         .unwrap()
         .read_to_string(&mut stderr)
         .unwrap();
-    assert!(
-        !status.success(),
-        "Maryport startup did not reject checkpoint"
-    );
+    assert!(!status.success(), "Maryport startup did not fail");
     assert!(stderr.contains(expected), "{stderr}");
     assert!(!stdout.contains("Live Maryport at "), "{stdout}");
 }

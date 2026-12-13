@@ -11,7 +11,10 @@ use std::{
 
 use model_railway_control::{
     handover::Outcome,
-    maryport_live::{CabRequest, LiveSnapshot, LiveStatus, MaryportLive, with_maryport_live},
+    maryport_live::{
+        BrakingRates, CabRequest, LiveSnapshot, LiveStatus, MaryportLive,
+        with_maryport_live_profile,
+    },
     withrottle::Gateway,
 };
 use serde_json::{Value, json};
@@ -33,6 +36,7 @@ pub fn serve(
     interval: Duration,
     withrottle: Option<SocketAddr>,
     checkpoint: Option<&Path>,
+    braking_profile: Option<BrakingRates>,
 ) -> Result<(), String> {
     if !address.ip().is_loopback() {
         return Err("the Maryport simulator requires a loopback address".to_owned());
@@ -61,7 +65,7 @@ pub fn serve(
     let origin = format!("http://{host}");
     let mut gateway = withrottle
         .map(|address| {
-            with_maryport_live(0, |live| {
+            with_maryport_live_profile(0, braking_profile, |live| {
                 Gateway::bind(address, live.roster(), live.locomotives())
             })
         })
@@ -92,31 +96,36 @@ pub fn serve(
     };
     let mut pending_reset: Option<TcpStream> = None;
     loop {
-        pending_reset = Some(with_maryport_live(run_id, |live| {
-            if let Some(mut stream) = pending_reset.take() {
-                if let Some(gateway) = &mut gateway {
-                    gateway.reset_clients();
+        pending_reset = Some(with_maryport_live_profile(
+            run_id,
+            braking_profile,
+            |live| {
+                if let Some(mut stream) = pending_reset.take() {
+                    if let Some(gateway) = &mut gateway {
+                        gateway.reset_clients();
+                    }
+                    send_json(
+                        &mut stream,
+                        "200 OK",
+                        json!({"snapshot": view(live, None), "outcome": "applied"}),
+                    );
+                } else {
+                    if let Some(saved) = saved.take() {
+                        live.restore_checkpoint(saved.recording).map_err(|error| {
+                            format!("cannot restore Maryport checkpoint: {error}")
+                        })?;
+                        server.persist(live)?;
+                    }
+                    println!("Live Maryport at {}", server.origin);
+                    if let Some(gateway) = &gateway {
+                        let bound = gateway.local_addr().map_err(|error| error.to_string())?;
+                        println!("WiThrottle listening on {bound}");
+                    }
+                    io::stdout().flush().map_err(|error| error.to_string())?;
                 }
-                send_json(
-                    &mut stream,
-                    "200 OK",
-                    json!({"snapshot": view(live, None), "outcome": "applied"}),
-                );
-            } else {
-                if let Some(saved) = saved.take() {
-                    live.restore_checkpoint(saved.recording)
-                        .map_err(|error| format!("cannot restore Maryport checkpoint: {error}"))?;
-                    server.persist(live)?;
-                }
-                println!("Live Maryport at {}", server.origin);
-                if let Some(gateway) = &gateway {
-                    let bound = gateway.local_addr().map_err(|error| error.to_string())?;
-                    println!("WiThrottle listening on {bound}");
-                }
-                io::stdout().flush().map_err(|error| error.to_string())?;
-            }
-            server.run(live, gateway.as_mut())
-        })?);
+                server.run(live, gateway.as_mut())
+            },
+        )?);
         run_id = run_id
             .checked_add(1)
             .filter(|next| *next < RUN_ID_LIMIT)

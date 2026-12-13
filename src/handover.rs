@@ -133,6 +133,8 @@ pub struct Lease {
     pub client: Option<String>,
     pub epoch: u64,
     pub requested_speed_mm_per_tick: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_limit_mm_per_tick: Option<u32>,
 }
 
 struct Authority {
@@ -323,6 +325,11 @@ impl Session<'_> {
                         client: authority.client.clone(),
                         epoch: authority.epoch,
                         requested_speed_mm_per_tick: observed.requested_speed_mm_per_tick,
+                        speed_limit_mm_per_tick: if observed.profiled_motion {
+                            observed.speed_limit_mm_per_tick
+                        } else {
+                            None
+                        },
                     },
                 )
             })

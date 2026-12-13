@@ -21,6 +21,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | P11 | Passing | Drive one virtual Maryport shunter from a browser cab while the TV shows live traffic and route authority. | [Live session](#operate-live-maryport) · [Controller](src/maryport_live.rs) · [Tests](tests/maryport_live_cli.rs) |
 | Maryport detector-loss drill | Passing | A passenger train stops short of the Up lift-out and keeps its route locked until fresh feedback and cab acknowledgement. | [Drill](#run-the-detector-loss-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport restart recovery drill | Passing | A restarted simulator restores the lift-out hold and route locks. Fresh feedback and cab acknowledgement are required before motion. | [Drill](#run-the-restart-recovery-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport braking pilot | Passing | A profiled passenger train obeys an approach speed cap and brakes short of the Up lift-out under lock. | [Pilot and TV](#run-the-braking-pilot) · [Profile](tests/fixtures/maryport-braking-profile.json) · [Motion](src/shunting.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -145,6 +146,22 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 The checkpoint covers the active detector hold. The simulator validates the saved history against the built-in Maryport scenario before accepting connections. A corrupt save blocks startup. Acknowledgement removes the checkpoint.
 
 For Engine Driver over USB, forward this drill's port with `adb reverse tcp:12091 tcp:12091` and enter `127.0.0.1` and port `12091` in the app.
+
+## Run the braking pilot
+
+Build the live bundle as above. Start Maryport with a [passenger braking profile](tests/fixtures/maryport-braking-profile.json).
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8773 650 127.0.0.1:12092 \
+  --braking-profile tests/fixtures/maryport-braking-profile.json
+```
+
+Open the [browser cab](http://127.0.0.1:8773/cab), choose **Start braking pilot**, and watch the [TV display](http://127.0.0.1:8773/tv). The passenger card shows requested and observed speeds. When the lift-out becomes **Unknown**, the requested speed drops to zero, **Braking** appears, and the train continues to slow under its route locks. Choose **Restore feedback**, then **Acknowledge recovery** once the stop is observed. Download the completed recording for `replay`.
+
+The two profile rates set the speed change per simulation tick. With the example profile, acceleration is 100 and braking is 120 mm/tick². The route via the Up lift-out is capped at 480 mm/tick to fit one observation tick plus the braking distance within the 1,200 mm detector-loss window. At that cap, the example stops 89 simulated mm short. The controller applies the same limit to automation and stock WiThrottle commands on port `12092`. For Engine Driver over USB, forward it with `adb reverse tcp:12092 tcp:12092`.
+
+The recording includes the profile. To run the pilot through the restart drill, add `--checkpoint target/maryport-braking-recovery.json` and use the same profile when restarting.
 
 ## Benchmark timetable scalability
 

@@ -10,7 +10,10 @@ use crate::{
         Owner, RosterEntry, Session, with_session,
     },
     passing_loop::RouteRequest,
-    shunting::{BlockEnd, Direction, ShuntingLocomotive, ShuntingResult, ShuntingScenario},
+    shunting::{
+        BlockEnd, BrakingApproach, Direction, MotionProfile, ShuntingLocomotive, ShuntingResult,
+        ShuntingScenario,
+    },
     withrottle::ThrottleSession,
 };
 
@@ -105,6 +108,15 @@ pub struct LiveSnapshot {
     pub status: LiveStatus,
     pub state: HandoverState,
     pub activity: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub braking_pilot: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrakingRates {
+    pub acceleration_mm_per_tick_squared: u32,
+    pub braking_mm_per_tick_squared: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -133,9 +145,33 @@ pub fn with_maryport_live<T>(
     run_id: u64,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let fixture: ShuntingScenario =
+    with_maryport_live_profile(run_id, None, run)
+}
+
+pub fn with_maryport_live_profile<T>(
+    run_id: u64,
+    rates: Option<BrakingRates>,
+    run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut fixture: ShuntingScenario =
         serde_json::from_str(include_str!("../tests/fixtures/b11.json"))
             .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
+    if let Some(rates) = rates {
+        let passenger = fixture
+            .locomotives
+            .iter_mut()
+            .find(|train| train.id == PASSENGER)
+            .ok_or("Maryport's braking pilot needs a passenger locomotive")?;
+        passenger.motion_profile = Some(MotionProfile {
+            acceleration_mm_per_tick_squared: rates.acceleration_mm_per_tick_squared,
+            braking_mm_per_tick_squared: rates.braking_mm_per_tick_squared,
+            approach: BrakingApproach {
+                route: PASSENGER_UP.to_owned(),
+                detector_block: LIFT_OUT.to_owned(),
+                observation_window_mm: DRILL_APPROACH_MM,
+            },
+        });
+    }
     let scenario = HandoverScenario {
         schema_version: fixture.schema_version,
         handover: fixture.shunting,
@@ -188,6 +224,11 @@ impl MaryportLive<'_, '_> {
             status: self.status,
             state: self.state().clone(),
             activity: self.activity,
+            braking_pilot: self
+                .scenario
+                .locomotives
+                .iter()
+                .any(|train| train.motion_profile.is_some()),
         }
     }
 
@@ -460,10 +501,13 @@ impl MaryportLive<'_, '_> {
                     .find(|train| train.id == id)
                     .expect("validated Maryport locomotive")
                     .cruise_speed_mm_per_tick;
+                let requested = lease
+                    .speed_limit_mm_per_tick
+                    .map_or(cruise, |limit| cruise.min(limit));
                 self.record(HandoverEvent::AutoSpeed {
                     locomotive: id.to_owned(),
                     epoch: lease.epoch,
-                    speed_mm_per_tick: cruise,
+                    speed_mm_per_tick: requested,
                 });
             }
         }
@@ -614,6 +658,86 @@ fn request(locomotive: &str, route: &str) -> RouteRequest {
 mod tests {
     use super::*;
     use crate::handover::replay_handover;
+
+    #[test]
+    fn braking_pilot_restart_preserves_momentum_and_blocks_recovery_until_stopped()
+    -> Result<(), String> {
+        let rates = Some(BrakingRates {
+            acceleration_mm_per_tick_squared: 100,
+            braking_mm_per_tick_squared: 120,
+        });
+        let now = Instant::now();
+        let saved = with_maryport_live_profile(1, rates, |live| {
+            live.command(
+                CabRequest::StartDrill {
+                    run_id: 1,
+                    client: "cab".into(),
+                },
+                now,
+            )?;
+            for _ in 0..50 {
+                live.tick(now);
+                if live.state().detector_hold.is_some() {
+                    break;
+                }
+            }
+            assert!(live.state().detector_hold.is_some());
+            assert_eq!(live.train(PASSENGER).position_mm, 809);
+            assert_eq!(live.train(PASSENGER).speed_mm_per_tick, 480);
+            assert_eq!(
+                live.state().leases[PASSENGER].requested_speed_mm_per_tick,
+                0
+            );
+            live.tick(now);
+            assert_eq!(live.train(PASSENGER).position_mm, 449);
+            assert_eq!(live.train(PASSENGER).speed_mm_per_tick, 360);
+            Ok(live.report())
+        })?;
+        let before = saved.steps.last().unwrap().state.railway.clone();
+
+        with_maryport_live_profile(2, rates, |live| {
+            live.restore_checkpoint(saved)?;
+            assert!(live.state().recovery_required);
+            assert_eq!(live.state().railway, before);
+            let acknowledge = || CabRequest::AcknowledgeDetector {
+                run_id: 2,
+                client: "cab".into(),
+            };
+            assert_eq!(
+                live.command(
+                    CabRequest::RestoreFeedback {
+                        run_id: 2,
+                        client: "cab".into()
+                    },
+                    now
+                )?,
+                Outcome::Applied,
+            );
+            assert_eq!(live.command(acknowledge(), now)?, Outcome::Unreconciled);
+            for (speed, position) in [(240, 209), (120, 89), (0, 89)] {
+                live.tick(now);
+                let passenger = live.train(PASSENGER);
+                assert_eq!(passenger.block, "up-east");
+                assert_eq!(passenger.speed_mm_per_tick, speed);
+                assert_eq!(passenger.position_mm, position);
+                assert_eq!(live.state().railway.locks, before.locks);
+            }
+            assert_eq!(live.command(acknowledge(), now)?, Outcome::Applied);
+            live.tick(now);
+            assert_eq!(
+                live.state().leases[PASSENGER].requested_speed_mm_per_tick,
+                480
+            );
+            assert_eq!(live.train(PASSENGER).speed_mm_per_tick, 100);
+            for _ in 0..100 {
+                live.tick(now);
+            }
+            assert_eq!(live.status, LiveStatus::Complete);
+            let report = live.report();
+            assert_eq!(replay_handover(&report)?, report);
+            Ok(())
+        })
+    }
 
     #[test]
     fn drill_stops_short_and_resumes_automation_only_after_acknowledgement() {
