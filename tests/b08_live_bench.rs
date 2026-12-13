@@ -78,9 +78,33 @@ struct Bench {
 
 impl Bench {
     fn start(max_run_ms: u64) -> Self {
+        Self::start_with(|endpoint| configuration(endpoint, max_run_ms))
+    }
+
+    fn start_bd4n() -> Self {
+        Self::start_with(|endpoint| {
+            let mut config = configuration(endpoint, 30000);
+            config["timeout_ms"] = json!(1000);
+            config["max_feedback_age_ms"] = json!(10000);
+            config["blocks"] = json!([]);
+            config["bd4n"] = json!({
+                "validity_sensor": 90,
+                "heartbeat_sensor": 91,
+                "blocks": [
+                    {"block": "approach", "clear_sensor": 40, "occupied_sensor": 41},
+                    {"block": "point-zone", "clear_sensor": 42, "occupied_sensor": 43},
+                    {"block": "west", "clear_sensor": 44, "occupied_sensor": 45},
+                    {"block": "east", "clear_sensor": 46, "occupied_sensor": 47}
+                ]
+            });
+            config
+        })
+    }
+
+    fn start_with(make_config: impl FnOnce(SocketAddr) -> Value) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
-        let config = ConfigFile::new(&configuration(listener.local_addr().unwrap(), max_run_ms));
+        let config = ConfigFile::new(&make_config(listener.local_addr().unwrap()));
         let mut child = Command::new(env!("CARGO_BIN_EXE_model-railway-control"))
             .arg("bench-dcc-ex")
             .arg(&config.0)
@@ -396,6 +420,109 @@ fn a_transmitted_service_stop_does_not_cancel_the_movement_deadline() {
     station.assert_queries_only_until_closed();
 }
 
+#[test]
+fn bd4n_broken_feedback_lead_stops_and_holds_route_until_reconciled() {
+    let mut bench = Bench::start_bd4n();
+    let mut station = bench.accept();
+    start_bd4n_movement(&mut bench, &mut station);
+
+    // The west-block clear line opens. Its occupied line is still inactive.
+    station.bd4n_poll(false, true);
+    station.expect_bd4n_control("<!>", true);
+    let fault = bench.until("broken feedback lead withdraws authority", |value| {
+        phase(value) == Some("faulted")
+    });
+    assert_eq!(fault["state"]["feedback"]["occupancy"]["west"], "unknown");
+    assert_a_holds_route(&fault);
+    let refusal = bench.decided(json!({"type":"release_stopped"}), false);
+    assert_a_holds_route(&refusal);
+
+    restore_bd4n_feedback(&bench, &mut station);
+    bench.decided(json!({"type":"reconcile"}), false);
+    let released = bench.decided(json!({"type":"release_stopped"}), true);
+    assert_eq!(released["state"]["authority"]["locks"], json!({}));
+    assert_eq!(released["state"]["authority"]["reconciled"], false);
+    reserve_a(&mut bench, false);
+    bench.decided(json!({"type":"reconcile"}), true);
+    assert_a_holds_route(&reserve_a(&mut bench, true));
+    bench.quit();
+    station.assert_queries_only_until_closed();
+}
+
+#[test]
+fn bd4n_lost_track_power_stops_and_holds_route_despite_station_power_on() {
+    let mut bench = Bench::start_bd4n();
+    let mut station = bench.accept();
+    start_bd4n_movement(&mut bench, &mut station);
+
+    // The hardware validity line drops even though the station still reports p1 A.
+    // Leave any pending status query unanswered to exercise the broadcast path.
+    station.report(b"<p1 A><q 90>");
+    station.expect_control("<!>");
+    let fault = bench.until("independent track power loss", |value| {
+        phase(value) == Some("faulted")
+            && value["events"].as_array().is_some_and(|events| {
+                events.contains(&json!({"type":"sensor","id":90,"active":false}))
+            })
+    });
+    for block in ["approach", "point-zone", "west", "east"] {
+        assert_eq!(fault["state"]["feedback"]["occupancy"][block], "unknown");
+    }
+    assert_a_holds_route(&fault);
+    assert_a_holds_route(&bench.decided(json!({"type":"release_stopped"}), false));
+    assert_a_holds_route(&start_a(&mut bench, 2, false));
+    bench.quit();
+    station.assert_queries_only_until_closed();
+}
+
+#[test]
+fn bd4n_destination_pulse_sends_service_stop_and_broadcasts_cannot_release() {
+    let mut bench = Bench::start_bd4n();
+    let mut station = bench.accept();
+    start_bd4n_movement(&mut bench, &mut station);
+
+    // The west detector asserts briefly between complete replies and then clears.
+    station.report(b"<q 44><Q 45><q 45><Q 44>");
+    station.expect_control("<t 3 0 1>");
+    let stopped = bench.until("service stop on the destination pulse", |value| {
+        phase(value) == Some("stopping")
+    });
+    assert_a_holds_route(&stopped);
+
+    // The broadcasts would suggest containment if used directly for release.
+    station.report(b"<q 44><Q 45><q 41><Q 40>");
+    let observed = bench.until("unsolicited origin clear assertion", |value| {
+        value["events"]
+            .as_array()
+            .is_some_and(|events| events.contains(&json!({"type":"sensor","id":40,"active":true})))
+    });
+    assert_eq!(phase(&observed), Some("stopping"));
+    let refusal = bench.decided(json!({"type":"release_stopped"}), false);
+    assert_eq!(phase(&refusal), Some("stopping"));
+    assert_a_holds_route(&refusal);
+
+    assert_a_holds_route(&bench.quit());
+    station.expect_control("<!>");
+    station.assert_queries_only_until_closed();
+}
+
+fn restore_bd4n_feedback(bench: &Bench, station: &mut Station) {
+    for heartbeat in [true, false, true] {
+        station.bd4n_poll(heartbeat, false);
+    }
+    wait_for_position(bench, "reverse");
+}
+
+fn start_bd4n_movement(bench: &mut Bench, station: &mut Station) {
+    restore_bd4n_feedback(bench, station);
+    bench.decided(json!({"type":"reconcile"}), true);
+    assert_a_holds_route(&reserve_a(bench, true));
+    let movement = start_a(bench, 2, true);
+    assert_eq!(phase(&movement), Some("moving"));
+    assert_a_holds_route(&movement);
+    station.expect_bd4n_control("<t 3 2 1>", false);
+}
+
 impl Drop for Bench {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -429,13 +556,51 @@ impl Station {
         self.peer.write_all(frames).unwrap();
     }
 
+    fn bd4n_poll(&mut self, heartbeat: bool, west_lead_open: bool) {
+        assert_eq!(self.requests.recv_timeout(WAIT).unwrap(), "<s>");
+        self.finish_bd4n_poll(heartbeat, west_lead_open);
+    }
+
+    fn finish_bd4n_poll(&mut self, heartbeat: bool, west_lead_open: bool) {
+        assert_eq!(self.requests.recv_timeout(WAIT).unwrap(), "<#>");
+        let west = if west_lead_open {
+            "<q 44><q 45>"
+        } else {
+            "<Q 44><q 45>"
+        };
+        let heartbeat = if heartbeat { "<Q 91>" } else { "<q 91>" };
+        self.report(
+            format!(
+                "<iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-test><p1 A>\
+                 <q 40><Q 41><Q 42><q 43>{west}<q 46><Q 47>\
+                 <q 21><Q 22><Q 90>{heartbeat}<# 50>"
+            )
+            .as_bytes(),
+        );
+    }
+
+    fn expect_bd4n_control(&mut self, expected: &str, west_lead_open: bool) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let wait = deadline.saturating_duration_since(Instant::now());
+            assert!(!wait.is_zero(), "missing DCC-EX command {expected}");
+            let frame = self.requests.recv_timeout(wait).unwrap();
+            if frame == "<s>" {
+                self.finish_bd4n_poll(false, west_lead_open);
+            } else {
+                assert_eq!(frame, expected);
+                break;
+            }
+        }
+    }
+
     fn expect_control(&self, expected: &str) {
         let deadline = Instant::now() + WAIT;
         loop {
             let wait = deadline.saturating_duration_since(Instant::now());
             assert!(!wait.is_zero(), "missing DCC-EX command {expected}");
             let actual = self.requests.recv_timeout(wait).unwrap();
-            if actual != "<s>" && actual != "<Q>" {
+            if !matches!(actual.as_str(), "<s>" | "<Q>" | "<#>") {
                 assert_eq!(actual, expected);
                 break;
             }
@@ -448,7 +613,10 @@ impl Station {
             let wait = deadline.saturating_duration_since(Instant::now());
             assert!(!wait.is_zero(), "bench did not close native socket");
             match self.requests.recv_timeout(wait) {
-                Ok(frame) => assert!(frame == "<s>" || frame == "<Q>", "unexpected frame {frame}"),
+                Ok(frame) => assert!(
+                    matches!(frame.as_str(), "<s>" | "<Q>" | "<#>"),
+                    "unexpected frame {frame}"
+                ),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(error) => panic!("bench did not close native socket: {error}"),
             }

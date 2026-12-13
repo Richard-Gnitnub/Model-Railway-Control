@@ -22,7 +22,8 @@ flowchart LR
     Station -->|Status and sensor reports| Adapter
     Adapter -->|Mapped occupancy and point feedback| Authority
     Station -->|Traction and point outputs| Rig["Isolated bench"]
-    Rig -->|Independent detector inputs| Station
+    Rig --> Monitor["BD4N and independent DCC power monitor"]
+    Monitor -->|Supervised inputs| Station
     Operator --> Cutout["Independent physical power cut-out"]
     Cutout -->|Interrupts traction power| Rig
   end
@@ -103,13 +104,17 @@ For an authorised session, `bench-dcc-ex <bench.json> --enable-control` accepts 
 
 The configuration adds `track`, `poll_ms`, `max_run_ms`, `cabs` and `routes` to the monitor's fields. Each cab has `id`, `address` and `max_step`. Each route has `id`, ordered `blocks` from origin through the point zone to destination, `turnout`, `position` and `direction`. Record those bindings against the approved rig. Set the destination detector so that its actual trigger, braking distance and train length allow the entire consist to stop within the protected track.
 
+For supervised BD4N inputs, replace the top-level single-input `blocks` list with `bd4n`. Its `validity_sensor` proves the feedback monitor and independent DCC waveform check. Its `heartbeat_sensor` changes level while the monitor is updating. Each `bd4n.blocks` entry contains `block`, `clear_sensor` and `occupied_sensor`. Use unique DCC-EX sensor IDs across these inputs and the turnout end contacts. The paired assertions use normal DCC-EX sensor reports. Exactly one assertion must be active for a block to be known.
+
+The writer requests one `<s><#>` status exchange at a time. It accepts a complete set of mapped inputs between the status banner and the slot-count reply. A changing heartbeat must be observed in complete, timely exchanges. The station reports cached sensor levels, so qualify the monitor timing, detector transitions and firmware against the physical rig. Unsolicited changes cannot qualify new authority or release a lock. A positive destination pulse may trigger a service stop. Loss of monitor validity immediately withdraws authority even while the command station reports power on. Bad sensor pairs, incomplete polls and stale evidence inhibit control. In supervised mode, `feedback_current` indicates whether the observations are usable for new authority. [DCC-EX 5.6.6 parser](https://github.com/DCC-EX/CommandStation-EX/blob/v5.6.6-Prod/DCCEXParser.cpp), [sensor reporting](https://github.com/DCC-EX/CommandStation-EX/blob/v5.6.6-Prod/Sensors.cpp).
+
 The operator uses `reconcile` after checking the bench and stopped stock, then `reserve` with `locomotive` and `route` after confirming the named train at the origin. `start` takes the approved native `step`. `status` shows authority and observations. `stop` requests a service stop, `emergency_stop` sends a station stop and `release_stopped` confirms physical standstill and containment. `reconnect` opens a new transport after loss while retaining the writer's holds. Recovery requires fresh observations, explicit confirmation and a fresh reservation. Use `quit` for controlled shutdown. A new process starts unreconciled.
 
 Use a dedicated command station for the isolated test district. The configured output selects the power report used to gate starts. Native cab requests address the decoder, and emergency stop applies to the station. Keep the independent physical cut-out available in case software or transport fails. Physical qualification requires the approved equipment, measured limits and explicit permission to power the bench. [DCC-EX command scope](https://dcc-ex.com/reference/software/command-summary-consolidated.html#cab-loco-commands) and [HSE electrical safety guidance](https://www.hse.gov.uk/electricity/introduction.htm).
 
 ## Verify
 
-From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B07 and the B08 loopback adapter and route-authority checks without external network access.
+From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B07 and the B08 loopback checks, including broken detector leads and loss of independent track-power proof.
 
 See the [accepted architecture](docs/architecture/ADR-001.md), [contributing guidance](CONTRIBUTING.md), [private vulnerability reporting](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 

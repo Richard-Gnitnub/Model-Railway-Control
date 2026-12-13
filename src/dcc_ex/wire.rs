@@ -11,6 +11,7 @@ const MAX_DEVICE_ID: u16 = 32_767;
 pub enum Command {
     QueryStatus,
     QuerySensors,
+    QuerySupervisedStatus,
     SetSpeed {
         address: u16,
         step: u8,
@@ -27,6 +28,12 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StationEvent {
+    StatusHeader {
+        body: String,
+    },
+    SlotCount {
+        count: u16,
+    },
     Sensor {
         id: u16,
         active: bool,
@@ -55,6 +62,7 @@ pub(super) fn encode(command: Command) -> Result<String, String> {
     match command {
         Command::QueryStatus => Ok("<s>".into()),
         Command::QuerySensors => Ok("<Q>".into()),
+        Command::QuerySupervisedStatus => Ok("<s><#>".into()),
         Command::SetSpeed {
             address,
             step,
@@ -119,8 +127,14 @@ fn parse_event(body: String) -> Result<StationEvent, String> {
     if body.starts_with(' ') || body.is_empty() {
         return Ok(StationEvent::Other { body });
     }
+    if body.starts_with("iDCC-EX V-") {
+        return Ok(StationEvent::StatusHeader { body });
+    }
     let words: Vec<_> = body.split_ascii_whitespace().collect();
     match words.as_slice() {
+        ["#", count] => Ok(StationEvent::SlotCount {
+            count: unsigned_decimal(count).ok_or("invalid DCC-EX slot count")?,
+        }),
         ["Q", _, _, _] => Ok(StationEvent::Other { body }),
         [kind @ ("Q" | "q"), id] => Ok(StationEvent::Sensor {
             id: device_id(id, "sensor")?,
@@ -178,7 +192,7 @@ fn parse_event(body: String) -> Result<StationEvent, String> {
         },
         ["O"] => Ok(StationEvent::StationOk),
         ["X"] => Ok(StationEvent::StationError),
-        ["Q" | "q" | "H" | "l" | "p0" | "p1" | "O" | "X", ..] => {
+        ["#" | "Q" | "q" | "H" | "l" | "p0" | "p1" | "O" | "X", ..] => {
             Err("invalid DCC-EX report shape".into())
         }
         _ => Ok(StationEvent::Other { body }),
@@ -202,6 +216,32 @@ fn device_id(value: &str, device: &str) -> Result<u16, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supervised_status_has_native_boundaries_and_retains_firmware_details() {
+        assert_eq!(encode(Command::QuerySupervisedStatus).unwrap(), "<s><#>");
+        let banner = "iDCC-EX V-5.6.6 / ESP32 / EXCSB1 G-example";
+        let reply = format!("<{banner}><p1 A><Q 9><# 0>");
+        let mut decoder = Decoder::default();
+        assert_eq!(
+            decoder.push(reply.as_bytes()).unwrap(),
+            [
+                StationEvent::StatusHeader {
+                    body: banner.into()
+                },
+                StationEvent::PowerReported {
+                    on: true,
+                    track: Some('A')
+                },
+                StationEvent::Sensor {
+                    id: 9,
+                    active: true
+                },
+                StationEvent::SlotCount { count: 0 },
+            ]
+        );
+        assert!(decoder.push(b"<# -1>").is_err());
+    }
 
     #[test]
     fn decodes_fragments_and_separates_reports_from_definitions() {
