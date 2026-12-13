@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "loop": {
+    "blocks": [
+      {"id": "west", "length_mm": 140, "speed_limit_mm_per_tick": 200},
+      {"id": "north", "length_mm": 210, "speed_limit_mm_per_tick": 140},
+      {"id": "east", "length_mm": 350, "speed_limit_mm_per_tick": 190}
+    ]
+  },
+  "locomotive": {"id": "loco-1"},
+  "cruise_speed_mm_per_tick": 140,
+  "events": [
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"}
+  ]
+}
