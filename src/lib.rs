@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 mod loop_simulation;
 pub mod passing_loop;
+mod route_locking;
+pub mod shunting;
 
 pub use loop_simulation::{
     LoopEvent, LoopObservation, LoopReport, LoopScenario, LoopState, LoopStep, LoopTrack,
@@ -269,10 +271,13 @@ impl SimulatedCommandStation {
     }
 
     fn tick(&mut self, block_length_mm: u32) {
-        let block_length_mm = u64::from(block_length_mm);
-        let remaining_mm = block_length_mm - self.position_mm;
+        self.tick_bounded(u64::from(block_length_mm));
+    }
+
+    fn tick_bounded(&mut self, distance_limit_mm: u64) {
+        let remaining_mm = distance_limit_mm - self.position_mm;
         self.position_mm += u64::from(self.drive_speed_mm_per_tick).min(remaining_mm);
-        if self.position_mm == block_length_mm {
+        if self.position_mm == distance_limit_mm {
             self.drive_speed_mm_per_tick = 0;
         }
         self.tick += 1;

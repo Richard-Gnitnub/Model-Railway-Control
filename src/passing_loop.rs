@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Block, SimulatedCommandStation, StationAcknowledgement, StationCommand,
+    Block, SimulatedCommandStation, StationAcknowledgement, StationCommand, route_locking,
     validate_schema_version, verify_replay,
 };
 
@@ -451,11 +451,7 @@ impl<'a> Simulation<'a> {
         if train.parked_block.id != route.origin.id {
             return Err(RouteResult::WrongOrigin);
         }
-        if route
-            .resources
-            .iter()
-            .any(|key| self.locks.contains_key(key))
-        {
+        if route_locking::conflicts(&self.locks, &route.resources) {
             return Err(RouteResult::RouteConflict);
         }
         if self.occupant(&route.destination.id).is_some() {
@@ -467,13 +463,12 @@ impl<'a> Simulation<'a> {
             locomotive: train.config.id.clone(),
             speed_mm_per_tick: train.config.cruise_speed_mm_per_tick,
         };
-        let owner = RouteLock {
-            locomotive: command.locomotive.clone(),
-            route: route.id.to_owned(),
-        };
-        for resource in &route.resources {
-            self.locks.insert(resource.clone(), owner.clone());
-        }
+        route_locking::acquire(
+            &mut self.locks,
+            &route.resources,
+            &command.locomotive,
+            route.id,
+        );
         self.points.insert(route.point.to_owned(), route.position);
 
         let train = &mut self.trains[train_index];
@@ -498,9 +493,7 @@ impl<'a> Simulation<'a> {
                 && position > u64::from(train.config.length_mm)
                 && train.station.drive_speed_mm_per_tick == 0
             {
-                for resource in &route.resources {
-                    self.locks.remove(resource);
-                }
+                route_locking::release(&mut self.locks, &route.resources);
                 train.parked_block = route.destination;
                 train.active = None;
             }
