@@ -9,6 +9,7 @@ mod loop_simulation;
 pub mod passing_loop;
 mod route_locking;
 pub mod shunting;
+pub mod timetable;
 pub mod withrottle;
 
 pub use loop_simulation::{

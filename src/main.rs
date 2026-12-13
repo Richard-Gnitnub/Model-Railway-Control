@@ -15,6 +15,9 @@ use model_railway_control::handover::{
 use model_railway_control::shunting::{
     ShuntingReport, ShuntingScenario, replay_shunting, simulate_shunting,
 };
+use model_railway_control::timetable::{
+    TimetableReport, TimetableScenario, replay_timetable, simulate_timetable,
+};
 use model_railway_control::withrottle::serve_withrottle;
 use model_railway_control::{
     LoopReport, LoopScenario, PassingLoopReport, PassingLoopScenario, Report, Scenario, replay,
@@ -75,6 +78,7 @@ struct ScenarioShape {
     passing_loop: Option<IgnoredAny>,
     shunting: Option<IgnoredAny>,
     handover: Option<IgnoredAny>,
+    timetable: Option<IgnoredAny>,
 }
 
 enum ScenarioKind {
@@ -83,11 +87,14 @@ enum ScenarioKind {
     PassingLoop,
     Shunting,
     Handover,
+    Timetable,
 }
 
 impl ScenarioShape {
     fn kind(&self) -> ScenarioKind {
-        if self.handover.is_some() {
+        if self.timetable.is_some() {
+            ScenarioKind::Timetable
+        } else if self.handover.is_some() {
             ScenarioKind::Handover
         } else if self.shunting.is_some() {
             ScenarioKind::Shunting
@@ -139,6 +146,9 @@ fn run() -> Result<(), String> {
                 ScenarioKind::Handover => {
                     write_report(&simulate_handover(input.parse::<HandoverScenario>()?)?)
                 }
+                ScenarioKind::Timetable => {
+                    write_report(&simulate_timetable(input.parse::<TimetableScenario>()?)?)
+                }
             }
         }
         [command, source] if command == "replay" => {
@@ -156,6 +166,9 @@ fn run() -> Result<(), String> {
                 }
                 ScenarioKind::Handover => {
                     write_report(&replay_handover(&input.parse::<HandoverReport>()?)?)
+                }
+                ScenarioKind::Timetable => {
+                    write_report(&replay_timetable(&input.parse::<TimetableReport>()?)?)
                 }
             }
         }
