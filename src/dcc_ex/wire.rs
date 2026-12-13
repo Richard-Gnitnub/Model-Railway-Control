@@ -6,7 +6,8 @@ const MAX_FRAME_BODY: usize = 256;
 const MAX_DCC_ADDRESS: u16 = 10_239;
 const MAX_DEVICE_ID: u16 = 32_767;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     QueryStatus,
     QuerySensors,

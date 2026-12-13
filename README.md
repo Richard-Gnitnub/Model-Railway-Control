@@ -4,6 +4,31 @@ An open-source model railway controller for headless simulation, manual throttle
 
 B00 runs one virtual locomotive in a terminal block, where it stops at the far boundary. B01 runs one virtual locomotive autonomously around a continuous loop. B02 runs two virtual locomotives through a passing loop with exclusive route locking. B03 adds the Maryport-style goods siding and headshunt. B04 adds a WiThrottle gateway for manual takeover of a moving virtual locomotive. B05 dispatches four virtual trains from a timetable. B06 exercises conflicting junction movements on double track with two crossovers. B07 accepts validated natural-language route and reversal commands in the simulator. The simulated command station acknowledges speed commands. Each explicit tick produces a position and speed observation. Speed is expressed in millimetres per tick.
 
+## System architecture
+
+B08 connects the Rust controller directly to an EX-CommandStation over the native DCC-EX TCP protocol. JMRI remains an optional integration target. B00–B07, including WiThrottle and natural-language scenarios, use the virtual railway.
+
+```mermaid
+flowchart LR
+  subgraph SIM["B00–B07 · Simulation"]
+    Scenario["Scenario, WiThrottle, or text intent"] --> Sim["Rust simulation controller"]
+    Sim <--> Virtual["Virtual station and observations"]
+    Sim --> Replay["Deterministic report and replay"]
+  end
+  subgraph BENCH["B08 · Supervised physical bench"]
+    Operator["On-site operator"] -->|Typed intents and physical confirmation| Authority["Rust route authority"]
+    Authority -->|Approved speed, point and stop requests| Adapter["Native DCC-EX TCP adapter"]
+    Adapter -->|Commands| Station["EX-CommandStation"]
+    Station -->|Status and sensor reports| Adapter
+    Adapter -->|Mapped occupancy and point feedback| Authority
+    Station -->|Traction and point outputs| Rig["Isolated bench"]
+    Rig -->|Independent detector inputs| Station
+    Operator --> Cutout["Independent physical power cut-out"]
+    Cutout -->|Interrupts traction power| Rig
+  end
+  Authority -.-> Future["JMRI · possible future backend"]
+```
+
 ## Run the headless simulation
 
 Install [rustup](https://rustup.rs/) and use the pinned toolchain in [rust-toolchain.toml](rust-toolchain.toml). Run from the repository root on Linux.
@@ -66,15 +91,25 @@ The Rust `dcc_ex::Adapter` uses the DCC-EX native TCP protocol. `probe-dcc-ex` o
 cargo run --locked --quiet -- probe-dcc-ex monitor.json
 ```
 
-The control API requires a configured TrackManager output, per-cab step limits and explicit arming. A nonzero step also requires a recent power-on report for that output. A point command disarms the session and discards that point's previous end-position samples. Reconcile fresh reports before rearming. The API has no track-power-on command. The railway controller supplies movement authority and owns route locks. The simulation commands continue to use the virtual station.
+The control API requires a configured TrackManager output, per-cab step limits and explicit arming. A nonzero step also requires a recent power-on report for that output. A point command disarms the session and discards that point's previous end-position samples. Reconcile fresh reports before rearming. The railway controller owns route locks. The adapter's command set covers movement, points and stopping. Power remains under physical operator control.
 
 TCP write success means the request bytes were sent. Cab, turnout and power reports describe command-station state. Block state comes from configured detector inputs, and a turnout position requires complementary physical end-sensor inputs. Host receipt age bounds the snapshot. The bench must establish the detectors' physical freshness and coverage, including the ability to prove train-tail clearance. Disconnects and malformed frames invalidate feedback and end the session. The adapter leaves reconnection and recovery to the caller.
 
 The protocol implementation was checked against the published 5.6.6 production source and exercised with controlled local TCP transcripts. Select and record the actual bench firmware and equipment before live qualification. [DCC-EX native protocol](https://dcc-ex.com/reference/developers/api.html), [command reference](https://dcc-ex.com/reference/software/command-summary-consolidated.html) and [firmware release](https://github.com/DCC-EX/CommandStation-EX/releases/tag/v5.6.6-Prod).
 
+### Supervised bench authority
+
+For an authorised session, `bench-dcc-ex <bench.json> --enable-control` accepts one JSON intent per line on standard input and emits newline-delimited audit records. The controller supports one held route at a time. It locks the origin, point zone, destination and turnout before sending a point command. A bad or stale observation blocks starting. An occupied destination detector triggers a service stop. The controller keeps the route locked until independent operator confirmation and detector evidence show the consist stopped and contained. The movement deadline remains active while awaiting that confirmation. A fault withdraws authority, retains the hold and attempts a protective stop on an available connection.
+
+The configuration adds `track`, `poll_ms`, `max_run_ms`, `cabs` and `routes` to the monitor's fields. Each cab has `id`, `address` and `max_step`. Each route has `id`, ordered `blocks` from origin through the point zone to destination, `turnout`, `position` and `direction`. Record those bindings against the approved rig. Set the destination detector so that its actual trigger, braking distance and train length allow the entire consist to stop within the protected track.
+
+The operator uses `reconcile` after checking the bench and stopped stock, then `reserve` with `locomotive` and `route` after confirming the named train at the origin. `start` takes the approved native `step`. `status` shows authority and observations. `stop` requests a service stop, `emergency_stop` sends a station stop and `release_stopped` confirms physical standstill and containment. `reconnect` opens a new transport after loss while retaining the writer's holds. Recovery requires fresh observations, explicit confirmation and a fresh reservation. Use `quit` for controlled shutdown. A new process starts unreconciled.
+
+Use a dedicated command station for the isolated test district. The configured output selects the power report used to gate starts. Native cab requests address the decoder, and emergency stop applies to the station. Keep the independent physical cut-out available in case software or transport fails. Physical qualification requires the approved equipment, measured limits and explicit permission to power the bench. [DCC-EX command scope](https://dcc-ex.com/reference/software/command-summary-consolidated.html#cab-loco-commands) and [HSE electrical safety guidance](https://www.hse.gov.uk/electricity/introduction.htm).
+
 ## Verify
 
-From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B07 and the B08 loopback adapter checks without external network access.
+From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests and release build. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00 through B07 and the B08 loopback adapter and route-authority checks without external network access.
 
 See the [accepted architecture](docs/architecture/ADR-001.md), [contributing guidance](CONTRIBUTING.md), [private vulnerability reporting](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
