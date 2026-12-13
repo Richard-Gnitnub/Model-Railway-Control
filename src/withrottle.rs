@@ -663,6 +663,7 @@ fn alert_for(outcome: Option<Outcome>) -> &'static str {
         Some(Outcome::StaleLease) => "Throttle control lease is no longer current",
         Some(Outcome::NoAuthority) => "Movement requires an active protected route",
         Some(Outcome::Unreconciled) => "Automation cannot reconcile this train state",
+        Some(Outcome::EmergencyStopActive) => "Emergency stop is active",
         Some(Outcome::DirectionDenied) => "Direction change denied under this movement authority",
         Some(Outcome::InvalidSpeed) => "Speed is outside the permitted range",
         _ => "Throttle request denied",

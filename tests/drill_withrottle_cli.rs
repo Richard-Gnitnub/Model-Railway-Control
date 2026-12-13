@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 
 use model_railway_control::{
     handover::{
-        DetectorHold, DetectorStatus, HandoverEvent, HandoverReport, HandoverState, Outcome, Owner,
+        DetectorHold, DetectorStatus, EmergencyStopState, HandoverEvent, HandoverReport,
+        HandoverState, Outcome, Owner,
     },
     passing_loop::RouteLock,
-    shunting::ShuntingObservation,
+    shunting::{ShuntingCommand, ShuntingObservation},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -79,6 +80,12 @@ struct Snapshot {
     run_id: u64,
     status: String,
     state: HandoverState,
+}
+
+#[derive(Deserialize)]
+struct CabReply {
+    outcome: Outcome,
+    snapshot: Snapshot,
 }
 
 impl Server {
@@ -161,14 +168,13 @@ impl Server {
     }
 
     fn command(&self, run_id: u64, action: &str) -> Outcome {
-        #[derive(Deserialize)]
-        struct Reply {
-            outcome: Outcome,
-        }
-        let body = json!({"action":action, "run_id":run_id, "client":"drill-desk"}).to_string();
-        serde_json::from_slice::<Reply>(&self.request("/api/cab", Some(&body)))
-            .expect("decode cab outcome")
+        self.cab_reply(json!({"action":action, "run_id":run_id, "client":"drill-desk"}))
             .outcome
+    }
+
+    fn cab_reply(&self, body: Value) -> CabReply {
+        serde_json::from_slice(&self.request("/api/cab", Some(&body.to_string())))
+            .expect("decode cab reply")
     }
 
     fn wait_for(&self, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
@@ -573,6 +579,177 @@ fn maryport_braking_pilot_caps_withrottle_and_stops_short_under_lock() {
         .find(|train| train.id == PASSENGER)
         .unwrap()
         .speed_mm_per_tick += 1;
+    let tampered = replay(&serde_json::to_vec(&report).unwrap());
+    assert!(!tampered.status.success());
+    assert!(String::from_utf8_lossy(&tampered.stderr).contains("replay mismatch"));
+}
+
+#[test]
+fn maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset() {
+    let profile =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/maryport-braking-profile.json");
+    let mut command = server_command(None);
+    command.arg("--braking-profile").arg(profile);
+    let server = Server::start(command);
+    let run = server.state().run_id;
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    cab.send("NEmergency stop cab\nHUemergency-stop-test\n");
+    assert_eq!(server.command(run, "start"), Outcome::Applied);
+
+    server.wait_for(|snapshot| passenger(&snapshot.state).active_route.is_some());
+    cab.send("M0+S4<;>Epassenger\n");
+    cab.expect("M0+S4<;>");
+    cab.expect("M0AS4<;>V101");
+
+    let moving = server.wait_for(|snapshot| {
+        passenger(&snapshot.state).speed_mm_per_tick == 480
+            && snapshot
+                .state
+                .railway
+                .locomotives
+                .iter()
+                .all(|train| train.speed_mm_per_tick > 0)
+    });
+    let locks = &moving.state.railway.locks;
+    assert_eq!(locks.len(), 21);
+    assert_eq!(passenger_locks(&moving.state).len(), 18);
+    let stop = server.cab_reply(json!({
+        "action": "emergency_stop", "run_id": run, "client": "drill-desk"
+    }));
+    assert_eq!(stop.outcome, Outcome::Applied);
+    let stop_id = stop
+        .snapshot
+        .state
+        .emergency_stop_id
+        .expect("active stop ID");
+    assert_eq!(
+        stop.snapshot.state.emergency_stop,
+        Some(EmergencyStopState::Stopping)
+    );
+    assert_eq!(&stop.snapshot.state.railway.locks, locks);
+    assert!(
+        stop.snapshot
+            .state
+            .leases
+            .values()
+            .all(|lease| lease.requested_speed_mm_per_tick == 0)
+    );
+
+    let reset = |stop_id| {
+        server.cab_reply(json!({
+            "action": "reset_emergency_stop", "run_id": run, "client": "drill-desk",
+            "stop_id": stop_id
+        }))
+    };
+    assert_eq!(reset(stop_id).outcome, Outcome::Unreconciled);
+    cab.expect("M0AS4<;>V0");
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("HMEmergency stop is active");
+
+    let stopped = server.wait_for(|snapshot| {
+        snapshot.state.emergency_stop == Some(EmergencyStopState::StandstillVerified)
+    });
+    assert_eq!(stopped.state.emergency_stop_id, Some(stop_id));
+    assert_eq!(&stopped.state.railway.locks, locks);
+    assert!(
+        stopped
+            .state
+            .railway
+            .locomotives
+            .iter()
+            .all(|train| train.speed_mm_per_tick == 0)
+    );
+    assert_eq!(stopped.state.leases[PASSENGER].owner, Owner::Manual);
+    assert_eq!(reset(stop_id + 1).outcome, Outcome::NoAuthority);
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("HMEmergency stop is active");
+    thread::sleep(Duration::from_millis(200));
+    let held = server.state();
+    assert_eq!(held.state.emergency_stop, stopped.state.emergency_stop);
+    assert_eq!(
+        held.state.railway.locomotives,
+        stopped.state.railway.locomotives
+    );
+    assert_eq!(&held.state.railway.locks, locks);
+    assert!(
+        held.state
+            .leases
+            .values()
+            .all(|lease| lease.requested_speed_mm_per_tick == 0)
+    );
+
+    let cleared = reset(stop_id);
+    assert_eq!(cleared.outcome, Outcome::Applied);
+    assert_eq!(cleared.snapshot.state.emergency_stop, None);
+    assert_eq!(
+        cleared.snapshot.state.railway.locomotives,
+        stopped.state.railway.locomotives
+    );
+    assert_eq!(&cleared.snapshot.state.railway.locks, locks);
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("M0AS4<;>V101");
+    server.wait_for(|snapshot| passenger(&snapshot.state).speed_mm_per_tick == 480);
+    cab.send("M0-S4<;>r\n");
+    cab.expect("M0-S4<;>");
+    let completed = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert!(completed.state.railway.locks.is_empty());
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let latch = report
+        .scenario
+        .events
+        .iter()
+        .position(|event| matches!(event, HandoverEvent::EmergencyStop {}))
+        .expect("record the emergency stop");
+    let stop_commands = &report.steps[latch].commands;
+    assert_eq!(stop_commands.len(), 2);
+    for locomotive in ["shunter", PASSENGER] {
+        assert!(stop_commands.contains(&ShuntingCommand::SetSpeed {
+            locomotive: locomotive.to_owned(),
+            speed_mm_per_tick: 0,
+        }));
+    }
+    let while_latched = report.scenario.events[latch..]
+        .iter()
+        .zip(&report.steps[latch..])
+        .take_while(|(_, step)| step.state.emergency_stop.is_some())
+        .collect::<Vec<_>>();
+    assert!(
+        while_latched
+            .iter()
+            .all(|(_, step)| &step.state.railway.locks == locks)
+    );
+    assert_eq!(
+        while_latched
+            .iter()
+            .filter(|(event, _)| matches!(event, HandoverEvent::Tick {}))
+            .take(4)
+            .map(|(_, step)| passenger(&step.state).speed_mm_per_tick)
+            .collect::<Vec<_>>(),
+        [360, 240, 120, 0]
+    );
+    assert_eq!(
+        while_latched
+            .iter()
+            .filter_map(|(event, step)| match event {
+                HandoverEvent::ManualSpeed { locomotive, .. } if locomotive == PASSENGER =>
+                    step.outcome,
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [Outcome::EmergencyStopActive, Outcome::EmergencyStopActive]
+    );
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+    report.steps[latch].state.emergency_stop = None;
     let tampered = replay(&serde_json::to_vec(&report).unwrap());
     assert!(!tampered.status.success());
     assert!(String::from_utf8_lossy(&tampered.stderr).contains("replay mismatch"));

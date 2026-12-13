@@ -47,6 +47,14 @@
   .live-views a[aria-current] { color: var(--accent); background: #163a33; }
   .status[data-offline] { color: var(--amber); }
   #surface[data-mode="tv"] { grid-template-rows: auto minmax(400px, 1fr); }
+  #surface[data-emergency] { grid-template-rows: auto auto minmax(400px, 1fr) auto; }
+  #surface[data-mode="tv"][data-emergency] { grid-template-rows: auto auto minmax(400px, 1fr); }
+  .emergency-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px clamp(13px, 1.5vw, 25px); color: #fff1f1; background: #402026; border: 1px solid #d26d76; border-left: 6px solid #ff828b; border-radius: 8px; }
+  .emergency-status strong { display: block; font-size: clamp(1.15rem, 2vw, 1.85rem); }
+  .emergency-status p { margin: 3px 0 0; color: #ffd0d3; }
+  .emergency-status button { min-height: 42px; padding: 7px 12px; }
+  #live-emergency-stop { background: #971f30; border-color: #dc717c; color: #fff1f1; font-weight: 800; white-space: nowrap; }
+  #live-emergency-stop:hover:enabled { background: #ba2b3e; border-color: #ffa7ad; }
   .toolbar label, .speed label { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: .95rem; font-weight: 650; }
   select, .toolbar button { min-height: 43px; padding: 7px 12px; }
   #scenario { max-width: min(38vw, 450px); font-size: clamp(.88rem, 1.15vw, 1.06rem); }
@@ -171,6 +179,7 @@
     .timeline { grid-column: 1 / -1; grid-row: 2; }
     .speed { justify-self: end; }
     .toolbar label span { display: none; }
+    #surface[data-mode="cab"] .toolbar { flex-wrap: wrap; }
     .cab-panel { grid-template-columns: minmax(0, 1fr); }
     .cab-group + .cab-group { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
   }
@@ -185,9 +194,14 @@
       <nav id="live-views" class="live-views" aria-label="Live simulation views" hidden>
         <a id="cab-link" href="/cab">Browser cab</a><a id="tv-link" href="/tv">TV display</a>
       </nav>
+      <button id="live-emergency-stop" type="button" hidden disabled>Emergency stop</button>
       <button id="fullscreen" type="button" title="Toggle fullscreen"><span aria-hidden="true">⛶</span> <span id="full-label">Fullscreen</span></button>
     </div>
   </header>
+  <section id="emergency-status" class="emergency-status" hidden>
+    <div role="alert"><strong id="emergency-headline"></strong><p id="emergency-detail"></p></div>
+    <button id="live-reset-emergency-stop" type="button" hidden disabled>Reset emergency stop</button>
+  </section>
   <div class="grid">
     <section class="diagram" aria-labelledby="scenario-title">
       <div class="diagram-head">
@@ -290,6 +304,7 @@
   const elements = Object.fromEntries([
     "surface", "scenario", "fullscreen", "full-label", "scenario-title", "scenario-description", "tick",
     "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "unknown-key",
+    "emergency-status", "emergency-headline", "emergency-detail",
     "detector-status", "detector-headline", "detector-detail", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
   ].map((id) => [id, byId(id)]));
@@ -428,7 +443,7 @@
   }
 
   function liveFrameFrom(snapshot) {
-    const { railway, leases, detector_hold: detector, recovery_required: recoveryRequired } = snapshot.state;
+    const { railway, leases, detector_hold: detector, recovery_required: recoveryRequired, emergency_stop: emergencyStop } = snapshot.state;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
     const trains = {};
@@ -458,7 +473,7 @@
     const points = Object.fromEntries(maryport.points.map(({ id }) => [
       id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
     ]));
-    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector, recoveryRequired };
+    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector, recoveryRequired, emergencyStop };
   }
 
   function strokePath(path, color, width, dash = []) {
@@ -783,10 +798,23 @@
       return (block.label ?? block.id) + ": " + occupancy +
         (lockOwner ? ", locked by " + displayLabel(lockOwner, scenario.trains) : "");
     }).join(". ");
+    renderEmergencyStatus(frame);
     renderDetectorStatus(scenario, frame);
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
     paint();
+  }
+
+  function renderEmergencyStatus(frame) {
+    const status = frame.emergencyStop;
+    if (elements["emergency-status"].dataset.status === (status ?? "")) return;
+    elements["emergency-status"].dataset.status = status ?? "";
+    elements["emergency-status"].hidden = !status;
+    elements.surface.toggleAttribute("data-emergency", Boolean(status));
+    elements["emergency-headline"].textContent = status ? "Emergency stop active" : "";
+    elements["emergency-detail"].textContent = status === "standstill_verified"
+      ? "Standstill verified. Route locks held. Reset from the browser cab."
+      : status ? "Stopping both trains. Route locks held." : "";
   }
 
   function renderDetectorStatus(scenario, frame) {
@@ -879,6 +907,8 @@
     const restore = byId("live-restore-feedback");
     const acknowledge = byId("live-acknowledge-detector");
     const reset = byId("live-reset");
+    const emergencyStop = byId("live-emergency-stop");
+    const resetEmergencyStop = byId("live-reset-emergency-stop");
     const acquire = byId("live-acquire");
     const release = byId("live-release");
     const throttle = byId("live-speed");
@@ -930,12 +960,14 @@
       const status = liveSnapshot?.status;
       const running = status === "running";
       const recoveryRequired = Boolean(liveSnapshot?.state.recovery_required);
+      const emergencyStatus = liveSnapshot?.state.emergency_stop;
+      const stopLatched = Boolean(emergencyStatus);
       const observed = train?.speed_mm_per_tick;
       const requested = lease?.requested_speed_mm_per_tick;
       const reconciled = observed === requested;
       const moving = Boolean(train?.active_route && observed > 0);
       const recoverable = lease?.owner === "suspended" && observed === 0 && reconciled;
-      const mayAcquire = running && !recoveryRequired && (recoverable || (moving && lease?.owner === "automation"));
+      const mayAcquire = running && !recoveryRequired && !stopLatched && (recoverable || (moving && lease?.owner === "automation"));
       const completed = status === "complete";
       const detector = liveSnapshot?.state.detector_hold;
       const heldBy = detector && owner(liveSnapshot.state.railway.locks[`block:${detector.block}`]);
@@ -954,17 +986,23 @@
       acknowledge.disabled = !available || detector?.status !== "awaiting_acknowledgement" || !stopped;
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
+      emergencyStop.hidden = !running || stopLatched;
+      emergencyStop.disabled = !client || !online || !running || stopLatched || pending?.action === "emergency_stop";
+      resetEmergencyStop.hidden = !stopLatched;
+      resetEmergencyStop.disabled = !available || emergencyStatus !== "standstill_verified";
       byId("live-recording").hidden = !online || !completed;
       acquire.disabled = !available || !mayAcquire;
       acquire.textContent = recoverable ? "Recover cab" : "Take over";
-      release.disabled = !available || !own || !reconciled || recoveryRequired;
-      throttle.disabled = !available || !own || !train?.active_route || recoveryRequired;
+      release.disabled = !available || !own || !reconciled || recoveryRequired || stopLatched;
+      throttle.disabled = !available || !own || !train?.active_route || recoveryRequired || stopLatched;
       byId("live-apply-speed").disabled = throttle.disabled;
       byId("live-stop").disabled = throttle.disabled;
       byId("live-run-status").textContent = !online ? "Waiting for live data"
+        : stopLatched ? "Emergency stop active"
         : recoveryRequired ? "Recovery required"
         : ({ ready: "Ready to start", running: "Simulation running", complete: "Session complete" }[status] ?? "Session unavailable");
       byId("live-owner").textContent = !online ? "Waiting for live data"
+        : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
         : own ? (reconciled ? "Manual control held here" : "Waiting for speed confirmation")
         : lease?.owner === "manual" ? "Cab held by another client"
@@ -979,13 +1017,19 @@
     function applySnapshot(snapshot) {
       const wasOnline = online;
       const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
+      const emergencyChanged = liveSnapshot?.state.emergency_stop !== snapshot.state.emergency_stop;
       const changed = runChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
+        || emergencyChanged
         || liveSnapshot?.activity !== snapshot.activity;
       const previousEpoch = ownsCab() ? liveSnapshot.state.leases.shunter.epoch : null;
       if (runChanged) {
+        queued = null;
+        if (isCab) setThrottle(0);
+      }
+      if (emergencyChanged && snapshot.state.emergency_stop) {
         queued = null;
         if (isCab) setThrottle(0);
       }
@@ -1018,14 +1062,24 @@
     async function command(action, parameters = {}) {
       if (!client || !online || !liveSnapshot) return;
       const heartbeat = action === "heartbeat";
+      const runId = liveSnapshot.run_id;
       if (pending) {
-        if (pending === "heartbeat" && !heartbeat && !queued) {
-          queued = { action, parameters };
-          updateControls();
+        if (action === "emergency_stop" && pending.action !== "emergency_stop") {
+          // Submit the stop immediately. A delayed reply to an earlier cab
+          // command must not apply its snapshot or dispatch queued throttle.
+          queued = null;
+          pending.controller.abort();
+        } else {
+          if (pending.action === "heartbeat" && !heartbeat && !queued) {
+            queued = { action, parameters, runId };
+            updateControls();
+          }
+          return;
         }
-        return;
       }
-      pending = action;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2300);
+      pending = { action, controller };
       read?.abort();
       read = null;
       if (!heartbeat) updateControls();
@@ -1033,10 +1087,11 @@
         const response = await fetch("/api/cab", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, client, run_id: liveSnapshot.run_id, ...parameters }),
-          signal: AbortSignal.timeout(2300),
+          body: JSON.stringify({ action, client, run_id: runId, ...parameters }),
+          signal: controller.signal,
         });
         const result = await response.json();
+        if (pending?.controller !== controller) return;
         if (result.snapshot) applySnapshot(result.snapshot);
         if (!response.ok) {
           if (!heartbeat) message(result.error || "Cab request rejected.", true);
@@ -1050,28 +1105,35 @@
             start_drill: liveSnapshot.braking_pilot ? "Braking pilot started." : "Detector-loss drill started.",
             restore_feedback: "Fresh detector feedback received.",
             acknowledge_detector: "Recovery acknowledged.",
+            emergency_stop: "Emergency stop latched.",
+            reset_emergency_stop: "Emergency stop reset.",
           }[action],
         }[result.outcome];
         const explanation = {
           already_owned: "Another client holds the cab.", stale_lease: "This browser no longer holds the cab.",
           no_authority: "The shunter has no movement authority for this command.",
+          emergency_stop_active: "Movement held by emergency stop.",
           unreconciled: {
             restore_feedback: "Fresh detector feedback did not confirm the lift-out clear.",
             acknowledge_detector: "Recovery requires fresh feedback and a confirmed stop.",
+            reset_emergency_stop: "Wait for verified standstill before resetting the emergency stop.",
           }[action] ?? "Wait for the observed and requested speeds to agree.",
           invalid_speed: "Choose a throttle step from 0 to 126.",
         }[result.outcome];
         message(confirmation ?? explanation ?? "Cab request rejected.", !confirmation);
       } catch {
-        lostConnection();
+        if (pending?.controller === controller) lostConnection();
       } finally {
-        pending = null;
-        const next = queued;
-        queued = null;
-        if (next && online) {
-          void command(next.action, next.parameters);
-        } else {
-          updateControls();
+        clearTimeout(timeout);
+        if (pending?.controller === controller) {
+          pending = null;
+          const next = queued;
+          queued = null;
+          if (next && online && liveSnapshot.run_id === next.runId) {
+            void command(next.action, next.parameters);
+          } else {
+            updateControls();
+          }
         }
       }
     }
@@ -1113,6 +1175,10 @@
       restore.addEventListener("click", () => command("restore_feedback"));
       acknowledge.addEventListener("click", () => command("acknowledge_detector"));
       reset.addEventListener("click", () => command("reset"));
+      emergencyStop.addEventListener("click", () => command("emergency_stop"));
+      resetEmergencyStop.addEventListener("click", () => command("reset_emergency_stop", {
+        stop_id: liveSnapshot.state.emergency_stop_id,
+      }));
       acquire.addEventListener("click", () => command("acquire"));
       release.addEventListener("click", () => withEpoch("release"));
       throttle.addEventListener("input", () => setThrottle(throttle.value));
