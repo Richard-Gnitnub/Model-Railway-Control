@@ -1,0 +1,7 @@
+{
+  "id": "up-liftout",
+  "approach_block": "up-east",
+  "protected_block": "up-ne-liftout",
+  "route": "passenger-via-up",
+  "locomotive": "passenger"
+}

@@ -47,7 +47,7 @@ Usage:
   model-railway-control benchmark-scenario <16|32|64>
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
-      [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
+      [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>] [--signal-pilot]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -285,14 +285,19 @@ fn run() -> Result<(), String> {
             };
             let mut checkpoint = None;
             let mut braking_profile = None;
-            for option in flags.chunks(2) {
-                match option {
-                    [flag, file] if flag == "--checkpoint" && checkpoint.is_none() => {
+            let mut signal_pilot = false;
+            let mut flags = flags.iter();
+            while let Some(flag) = flags.next() {
+                match flag {
+                    flag if flag == "--checkpoint" && checkpoint.is_none() => {
+                        let file = flags.next().ok_or("expected a checkpoint file")?;
                         checkpoint = Some(Path::new(file));
                     }
-                    [flag, file] if flag == "--braking-profile" && braking_profile.is_none() => {
+                    flag if flag == "--braking-profile" && braking_profile.is_none() => {
+                        let file = flags.next().ok_or("expected a braking profile file")?;
                         braking_profile = Some(JsonInput::read(file)?.parse()?);
                     }
+                    flag if flag == "--signal-pilot" && !signal_pilot => signal_pilot = true,
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
             }
@@ -325,6 +330,7 @@ fn run() -> Result<(), String> {
                 withrottle,
                 checkpoint,
                 braking_profile,
+                signal_pilot,
             )
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {

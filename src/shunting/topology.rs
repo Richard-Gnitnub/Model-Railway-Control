@@ -22,6 +22,13 @@ impl<'a> PlannedRoute<'a> {
         self.segments.last().expect("validated route").end_mm
     }
 
+    pub fn entrance_to(&self, approach: &str, protected: &str) -> Option<u64> {
+        self.segments.windows(2).find_map(|pair| {
+            (pair[0].block.id == approach && pair[1].block.id == protected)
+                .then_some(pair[1].start_mm)
+        })
+    }
+
     pub fn locate_head(&self, progress_mm: u64) -> &RouteSegment<'a> {
         // At an exact crossing the head is still reported in the block it is leaving.
         let index = self

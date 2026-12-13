@@ -21,6 +21,18 @@ pub struct HandoverScenario {
     pub locomotives: Vec<ShuntingLocomotive>,
     pub roster: Vec<RosterEntry>,
     pub events: Vec<HandoverEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<SignalConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalConfig {
+    pub id: String,
+    pub approach_block: String,
+    pub protected_block: String,
+    pub route: String,
+    pub locomotive: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -178,6 +190,28 @@ pub struct HandoverState {
     pub emergency_stop: Option<EmergencyStopState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emergency_stop_id: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<SignalObservation>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalObservation {
+    pub id: String,
+    pub approach_block: String,
+    pub protected_block: String,
+    pub locomotive: String,
+    pub aspect: SignalAspect,
+    pub holds_movement: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_sample_tick: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalAspect {
+    Red,
+    Green,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -236,6 +270,27 @@ pub fn with_session<T>(
     validate_schema_version(scenario.schema_version)?;
     validate_roster(scenario)?;
     with_simulation(&scenario.handover, &scenario.locomotives, |simulation| {
+        if let Some(config) = &scenario.signal {
+            if config.id.trim().is_empty() {
+                return Err("a signal needs a nonblank identifier".to_owned());
+            }
+            if simulation.control_observation(&config.locomotive).is_none() {
+                return Err(format!(
+                    "signal {} refers to an unknown locomotive",
+                    config.id
+                ));
+            }
+            if !simulation.route_uses_signal(
+                &config.route,
+                &config.approach_block,
+                &config.protected_block,
+            ) {
+                return Err(format!(
+                    "signal {} must protect adjacent blocks on its configured route",
+                    config.id
+                ));
+            }
+        }
         let leases = scenario
             .locomotives
             .iter()
@@ -257,6 +312,10 @@ pub fn with_session<T>(
             detector_hold: None,
             recovery_required: false,
             emergency_stop: None,
+            signal: scenario.signal.clone().map(|config| Signal {
+                config,
+                clear_sample_tick: None,
+            }),
         })
     })?
 }
@@ -324,6 +383,12 @@ pub struct Session<'a> {
     detector_hold: Option<DetectorHold>,
     recovery_required: bool,
     emergency_stop: Option<(usize, EmergencyStopState)>,
+    signal: Option<Signal>,
+}
+
+struct Signal {
+    config: SignalConfig,
+    clear_sample_tick: Option<u64>,
 }
 
 impl Session<'_> {
@@ -359,6 +424,24 @@ impl Session<'_> {
             recovery_required: self.recovery_required,
             emergency_stop: self.emergency_stop.map(|(_, state)| state),
             emergency_stop_id: self.emergency_stop.map(|(id, _)| id),
+            signal: self.signal.as_ref().map(|signal| {
+                let config = &signal.config;
+                let approaching = self.signal_entrance(config).is_some();
+                let green = approaching && self.signal_route_is_proven(signal);
+                SignalObservation {
+                    id: config.id.clone(),
+                    approach_block: config.approach_block.clone(),
+                    protected_block: config.protected_block.clone(),
+                    locomotive: config.locomotive.clone(),
+                    aspect: if green {
+                        SignalAspect::Green
+                    } else {
+                        SignalAspect::Red
+                    },
+                    holds_movement: approaching && !green,
+                    clear_sample_tick: signal.clear_sample_tick,
+                }
+            }),
         }
     }
 
@@ -404,6 +487,7 @@ impl Session<'_> {
                 None
             }
             HandoverEvent::Tick {} => {
+                self.protect_red_signal(&mut effects);
                 self.advance_tick();
                 None
             }
@@ -445,6 +529,7 @@ impl Session<'_> {
                 Some(self.reset_emergency_stop(*stop_id))
             }
         };
+        self.protect_red_signal(&mut effects);
         HandoverStep {
             sequence: self.sequence,
             route_decisions,
@@ -456,16 +541,90 @@ impl Session<'_> {
     }
 
     fn advance_tick(&mut self) {
-        if let Some((id, _)) = self.emergency_stop {
+        let protected = self.signal.as_ref().and_then(|signal| {
+            let entrance = self.signal_entrance(&signal.config)?;
+            (!self.signal_route_is_proven(signal)).then_some((&signal.config.locomotive, entrance))
+        });
+        if let Some((locomotive, entrance)) = protected {
+            self.simulation.advance_tick_protecting_signal(
+                locomotive,
+                entrance,
+                self.emergency_stop.is_none(),
+            );
+        } else if self.emergency_stop.is_some() {
             self.simulation.advance_tick_holding_routes();
+        } else {
+            self.simulation.advance_tick();
+        }
+        self.sample_signal_feedback();
+        if let Some((id, _)) = self.emergency_stop {
             let state = if self.all_stopped_and_reconciled() {
                 EmergencyStopState::StandstillVerified
             } else {
                 EmergencyStopState::Stopping
             };
             self.emergency_stop = Some((id, state));
-        } else {
-            self.simulation.advance_tick();
+        }
+    }
+
+    fn signal_entrance(&self, config: &SignalConfig) -> Option<u64> {
+        self.simulation.approaching_signal(
+            &config.locomotive,
+            &config.route,
+            &config.approach_block,
+            &config.protected_block,
+        )
+    }
+
+    fn signal_feedback_is_proven(&self, signal: &Signal) -> bool {
+        self.emergency_stop.is_none()
+            && !self.recovery_required
+            && self.detector_hold.is_none()
+            && signal.clear_sample_tick == Some(self.simulation.tick())
+            && self
+                .simulation
+                .block_is_clear(&signal.config.protected_block)
+                == Some(true)
+    }
+
+    fn signal_route_is_proven(&self, signal: &Signal) -> bool {
+        self.signal_feedback_is_proven(signal)
+            && self
+                .simulation
+                .control_observation(&signal.config.locomotive)
+                .is_some_and(|observed| observed.route_locked && observed.position_reconciled)
+    }
+
+    fn sample_signal_feedback(&mut self) {
+        if let Some(signal) = &mut self.signal {
+            let block = &signal.config.protected_block;
+            let unknown = self
+                .detector_hold
+                .as_ref()
+                .is_some_and(|hold| hold.block == *block && hold.status == DetectorStatus::Unknown);
+            signal.clear_sample_tick = (!unknown
+                && self.simulation.block_is_clear(block) == Some(true))
+            .then_some(self.simulation.tick());
+        }
+    }
+
+    fn protect_red_signal(&mut self, effects: &mut Effects) {
+        let Some(signal) = &self.signal else {
+            return;
+        };
+        let locomotive = &signal.config.locomotive;
+        if self.signal_entrance(&signal.config).is_some()
+            && !self.signal_route_is_proven(signal)
+            && self
+                .simulation
+                .control_observation(locomotive)
+                .is_some_and(|observed| observed.requested_speed_mm_per_tick != 0)
+        {
+            effects.record(
+                self.simulation
+                    .set_handover_speed(locomotive, 0)
+                    .expect("the approaching train has an active route"),
+            );
         }
     }
 
@@ -526,8 +685,21 @@ impl Session<'_> {
                 .route_uses_block(&request.route, &hold.block)
         }) {
             ShuntingResult::DetectorHeld
+        } else if self.signal.as_ref().is_some_and(|signal| {
+            let config = &signal.config;
+            (request.route != config.route || request.locomotive != config.locomotive)
+                && self.simulation.route_uses_signal(
+                    &request.route,
+                    &config.approach_block,
+                    &config.protected_block,
+                )
+        }) {
+            ShuntingResult::SignalHeld
         } else {
-            match self.simulation.reserve(request) {
+            let start_stopped = self.signal.as_ref().is_some_and(|signal| {
+                request.route == signal.config.route && !self.signal_feedback_is_proven(signal)
+            });
+            match self.simulation.reserve_movement(request, start_stopped) {
                 Ok(pair) => {
                     effects.record(pair);
                     ShuntingResult::Granted
@@ -714,6 +886,11 @@ impl Session<'_> {
             block: block.to_owned(),
             status: DetectorStatus::Unknown,
         });
+        if let Some(signal) = &mut self.signal
+            && signal.config.protected_block == block
+        {
+            signal.clear_sample_tick = None;
+        }
         // A block lock has one owner. Withdraw its speed command while
         // retaining the route and its existing lease.
         if let Some(locomotive) = self.simulation.block_lock_owner(block).map(str::to_owned)
@@ -747,6 +924,7 @@ impl Session<'_> {
             return Outcome::Unreconciled;
         }
         hold.status = DetectorStatus::AwaitingAcknowledgement;
+        self.sample_signal_feedback();
         Outcome::Applied
     }
 
@@ -760,6 +938,9 @@ impl Session<'_> {
         };
         hold.status = DetectorStatus::Unknown;
         self.recovery_required = true;
+        if let Some(signal) = &mut self.signal {
+            signal.clear_sample_tick = None;
+        }
         if let Some((id, _)) = self.emergency_stop {
             self.emergency_stop = Some((id, EmergencyStopState::Stopping));
         }
@@ -832,6 +1013,11 @@ impl Session<'_> {
                 || self.detector_hold.as_ref().is_some_and(|hold| {
                     self.simulation.block_lock_owner(&hold.block) == Some(locomotive)
                 })
+                || self.signal.as_ref().is_some_and(|signal| {
+                    signal.config.locomotive == locomotive
+                        && self.signal_entrance(&signal.config).is_some()
+                        && !self.signal_route_is_proven(signal)
+                })
             {
                 return Outcome::NoAuthority;
             }
@@ -861,6 +1047,126 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shunting::{BrakingApproach, MotionProfile, ShuntingScenario};
+
+    #[test]
+    fn red_signal_waits_for_fresh_proof_and_protects_the_boundary_even_after_late_loss() {
+        let fixture: ShuntingScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
+        let signal: SignalConfig = serde_json::from_str(include_str!(
+            "../tests/fixtures/maryport-up-liftout-signal.json"
+        ))
+        .unwrap();
+        let mut scenario = HandoverScenario {
+            schema_version: fixture.schema_version,
+            handover: fixture.shunting,
+            locomotives: fixture.locomotives,
+            roster: [("shunter", "S3"), ("passenger", "S4")]
+                .map(|(locomotive, address)| RosterEntry {
+                    locomotive: locomotive.to_owned(),
+                    address: address.to_owned(),
+                })
+                .into(),
+            events: Vec::new(),
+            signal: Some(signal.clone()),
+        };
+        scenario.locomotives[1].motion_profile = Some(MotionProfile {
+            acceleration_mm_per_tick_squared: 100,
+            braking_mm_per_tick_squared: 120,
+            approach: BrakingApproach {
+                route: signal.route.clone(),
+                detector_block: signal.protected_block.clone(),
+                observation_window_mm: 1200,
+            },
+        });
+        let route = |locomotive: &str| HandoverEvent::ReserveRoutes {
+            requests: vec![RouteRequest {
+                locomotive: locomotive.to_owned(),
+                route: signal.route.clone(),
+            }],
+        };
+        let drive = HandoverEvent::AutoSpeed {
+            locomotive: signal.locomotive.clone(),
+            epoch: 0,
+            speed_mm_per_tick: 480,
+        };
+        let tick = HandoverEvent::Tick {};
+
+        with_session(&scenario, |session| {
+            let wrong_train = session.apply(&route("shunter"));
+            assert_eq!(
+                wrong_train.route_decisions[0].result,
+                ShuntingResult::SignalHeld
+            );
+            let reserved = session.apply(&route(&signal.locomotive));
+            assert_eq!(reserved.route_decisions[0].result, ShuntingResult::Granted);
+            let locks = reserved.state.railway.locks;
+            let observed = reserved.state.signal.unwrap();
+            assert_eq!(observed.aspect, SignalAspect::Red);
+            assert!(observed.holds_movement);
+            assert_eq!(observed.clear_sample_tick, None);
+            assert_eq!(session.apply(&drive).outcome, Some(Outcome::NoAuthority));
+
+            let sampled = session.apply(&tick);
+            let observed = sampled.state.signal.unwrap();
+            assert_eq!(observed.aspect, SignalAspect::Green);
+            assert_eq!(observed.clear_sample_tick, Some(sampled.state.railway.tick));
+
+            // An old sample at the preceding tick cannot clear the signal,
+            // even when the virtual block still appears unoccupied.
+            session.signal.as_mut().unwrap().clear_sample_tick = Some(0);
+            assert_eq!(session.state().signal.unwrap().aspect, SignalAspect::Red);
+            assert_eq!(session.apply(&drive).outcome, Some(Outcome::NoAuthority));
+            session.apply(&tick);
+            assert_eq!(session.apply(&drive).outcome, Some(Outcome::Applied));
+            let near_signal = (0..40)
+                .map(|_| session.apply(&tick))
+                .find(|step| {
+                    let passenger = &step.state.railway.locomotives[1];
+                    passenger.block == signal.approach_block
+                        && passenger.position_mm < passenger.speed_mm_per_tick
+                })
+                .expect("passenger reaches the signal at speed");
+            assert_eq!(
+                near_signal.state.signal.unwrap().aspect,
+                SignalAspect::Green
+            );
+            let lost = session.apply(&HandoverEvent::DetectorLost {
+                block: signal.protected_block.clone(),
+            });
+            assert_eq!(lost.state.signal.unwrap().aspect, SignalAspect::Red);
+            for _ in 0..4 {
+                let braking = session.apply(&tick);
+                assert_eq!(braking.state.railway.locks, locks);
+                let passenger = &braking.state.railway.locomotives[1];
+                assert_eq!(passenger.block, signal.approach_block);
+                assert!(passenger.position_mm > 0);
+            }
+            assert_eq!(session.state().railway.locomotives[1].speed_mm_per_tick, 0);
+            let sampled = session.apply(&HandoverEvent::DetectorFresh {
+                block: signal.protected_block.clone(),
+            });
+            assert_eq!(sampled.state.signal.unwrap().aspect, SignalAspect::Red);
+            let acknowledged = session.apply(&HandoverEvent::AcknowledgeDetector {
+                block: signal.protected_block.clone(),
+            });
+            assert_eq!(
+                acknowledged.state.signal.unwrap().aspect,
+                SignalAspect::Green
+            );
+            assert_eq!(session.apply(&drive).outcome, Some(Outcome::Applied));
+            let entered = session.apply(&tick);
+            assert_eq!(
+                entered.state.railway.locomotives[1].block,
+                signal.protected_block
+            );
+            let observed = entered.state.signal.unwrap();
+            assert_eq!(observed.aspect, SignalAspect::Red);
+            assert!(!observed.holds_movement);
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn emergency_stop_holds_both_trains_until_fresh_standstill_and_matching_reset() {

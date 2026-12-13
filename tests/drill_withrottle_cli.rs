@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use model_railway_control::{
     handover::{
         DetectorHold, DetectorStatus, EmergencyStopState, HandoverEvent, HandoverReport,
-        HandoverState, Outcome, Owner,
+        HandoverState, Outcome, Owner, SignalAspect,
     },
-    passing_loop::RouteLock,
+    passing_loop::{PointPosition, RouteLock},
     shunting::{ShuntingCommand, ShuntingObservation},
 };
 use serde::Deserialize;
@@ -579,6 +579,192 @@ fn maryport_braking_pilot_caps_withrottle_and_stops_short_under_lock() {
         .find(|train| train.id == PASSENGER)
         .unwrap()
         .speed_mm_per_tick += 1;
+    let tampered = replay(&serde_json::to_vec(&report).unwrap());
+    assert!(!tampered.status.success());
+    assert!(String::from_utf8_lossy(&tampered.stderr).contains("replay mismatch"));
+}
+
+#[test]
+fn maryport_lift_out_signal_stops_proceeds_and_returns_to_red() {
+    let profile =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/maryport-braking-profile.json");
+    let mut command = server_command(None);
+    command
+        .arg("--braking-profile")
+        .arg(profile)
+        .arg("--signal-pilot");
+    let server = Server::start(command);
+    let initial = server.state();
+    let run = initial.run_id;
+    let aspect = |state: &HandoverState| state.signal.as_ref().expect("lift-out signal").aspect;
+    assert_eq!(aspect(&initial.state), SignalAspect::Red);
+    assert!(passenger_locks(&initial.state).is_empty());
+
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    cab.send("NSignal cab\nHUlift-out-signal-test\n");
+    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
+    let clear = server.wait_for(|snapshot| {
+        aspect(&snapshot.state) == SignalAspect::Green
+            && snapshot.state.leases[PASSENGER].requested_speed_mm_per_tick == 480
+    });
+    assert_eq!(
+        passenger(&clear.state).active_route.as_deref(),
+        Some("passenger-via-up")
+    );
+    assert_eq!(clear.state.railway.occupancy[LIFT_OUT], None);
+    assert_eq!(
+        clear.state.signal.as_ref().unwrap().clear_sample_tick,
+        Some(clear.state.railway.tick)
+    );
+    let locks = passenger_locks(&clear.state);
+    assert_eq!(locks.len(), 18);
+    assert!(locks.contains_key("block:up-ne-liftout"));
+    assert_eq!(
+        clear.state.railway.points["xo3-main"],
+        PointPosition::Normal
+    );
+    for point in ["xo1-up", "xo1-down", "xo2-up", "xo2-down"] {
+        assert_eq!(clear.state.railway.points[point], PointPosition::Reverse);
+        assert!(locks.contains_key(format!("point:{point}").as_str()));
+    }
+
+    cab.send("M0+S4<;>Epassenger\n");
+    cab.expect("M0+S4<;>");
+    cab.expect("M0AS4<;>V101");
+    cab.expect("M0AS4<;>V0");
+    let halted = server.wait_for(|snapshot| {
+        snapshot.state.detector_hold.is_some() && passenger(&snapshot.state).speed_mm_per_tick == 0
+    });
+    let stopped = passenger(&halted.state);
+    assert_eq!(aspect(&halted.state), SignalAspect::Red);
+    assert!(halted.state.signal.as_ref().unwrap().holds_movement);
+    assert_eq!(stopped.block, "up-east");
+    assert_eq!(stopped.position_mm, 89);
+    assert_eq!(halted.state.railway.occupancy[LIFT_OUT], None);
+    assert_eq!(passenger_locks(&halted.state), locks);
+
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("HMDetector feedback must be fresh and acknowledged");
+    assert_eq!(server.command(run, "restore_feedback"), Outcome::Applied);
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("HMDetector feedback must be fresh and acknowledged");
+    let fresh = server.state();
+    assert_eq!(
+        fresh.state.detector_hold.as_ref().unwrap().status,
+        DetectorStatus::AwaitingAcknowledgement
+    );
+    assert_eq!(aspect(&fresh.state), SignalAspect::Red);
+    assert_eq!(passenger(&fresh.state), stopped);
+    assert_eq!(passenger_locks(&fresh.state), locks);
+    assert_eq!(
+        server.command(run, "acknowledge_detector"),
+        Outcome::Applied
+    );
+
+    let cleared = server.wait_for(|snapshot| aspect(&snapshot.state) == SignalAspect::Green);
+    assert_eq!(passenger(&cleared.state), stopped);
+    assert_eq!(
+        cleared.state.leases[PASSENGER].requested_speed_mm_per_tick,
+        0
+    );
+    cab.send("M0AS4<;>V101\n");
+    cab.expect("M0AS4<;>V101");
+    let entering = server.wait_for(|snapshot| passenger(&snapshot.state).block == LIFT_OUT);
+    assert_eq!(aspect(&entering.state), SignalAspect::Red);
+    assert!(!entering.state.signal.as_ref().unwrap().holds_movement);
+    assert_eq!(
+        entering.state.railway.occupancy[LIFT_OUT].as_deref(),
+        Some(PASSENGER)
+    );
+    assert_eq!(passenger_locks(&entering.state), locks);
+    server.wait_for(|snapshot| passenger(&snapshot.state).speed_mm_per_tick == 480);
+    cab.send("M0-S4<;>r\n");
+    cab.expect("M0-S4<;>");
+    let complete = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert_eq!(aspect(&complete.state), SignalAspect::Red);
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let loss = report
+        .scenario
+        .events
+        .iter()
+        .position(
+            |event| matches!(event, HandoverEvent::DetectorLost { block } if block == LIFT_OUT),
+        )
+        .expect("record the detector loss");
+    let acknowledgement = report
+        .scenario
+        .events
+        .iter()
+        .rposition(
+            |event| matches!(event, HandoverEvent::AcknowledgeDetector { block } if block == LIFT_OUT),
+        )
+        .expect("record clear feedback acknowledgement");
+    let crossing = report
+        .steps
+        .iter()
+        .position(|step| passenger(&step.state).block == LIFT_OUT)
+        .expect("record passenger crossing the signal");
+    assert_eq!(aspect(&report.steps[loss - 1].state), SignalAspect::Green);
+    for step in &report.steps[loss..acknowledgement] {
+        assert_eq!(aspect(&step.state), SignalAspect::Red);
+        assert_eq!(passenger(&step.state).block, "up-east");
+        assert_eq!(passenger_locks(&step.state), locks);
+    }
+    assert_eq!(
+        aspect(&report.steps[acknowledgement].state),
+        SignalAspect::Green
+    );
+    assert_eq!(
+        aspect(&report.steps[crossing - 1].state),
+        SignalAspect::Green
+    );
+    assert!(
+        report.steps[crossing..]
+            .iter()
+            .all(|step| aspect(&step.state) == SignalAspect::Red)
+    );
+    assert!(report.steps[crossing..].iter().any(|step| {
+        step.state.railway.occupancy[LIFT_OUT].is_none()
+            && passenger(&step.state).active_route.as_deref() == Some("passenger-via-up")
+    }));
+    let throttle = report
+        .scenario
+        .events
+        .iter()
+        .zip(&report.steps)
+        .filter_map(|(event, step)| match event {
+            HandoverEvent::ManualSpeed {
+                locomotive,
+                speed_step: 101,
+                ..
+            } if locomotive == PASSENGER => Some((
+                step.outcome,
+                aspect(&step.state),
+                step.state.leases[PASSENGER].requested_speed_mm_per_tick,
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        throttle,
+        [
+            (Some(Outcome::NoAuthority), SignalAspect::Red, 0),
+            (Some(Outcome::NoAuthority), SignalAspect::Red, 0),
+            (Some(Outcome::Applied), SignalAspect::Green, 480),
+        ]
+    );
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+    report.steps[loss].state.signal.as_mut().unwrap().aspect = SignalAspect::Green;
     let tampered = replay(&serde_json::to_vec(&report).unwrap());
     assert!(!tampered.status.success());
     assert!(String::from_utf8_lossy(&tampered.stderr).contains("replay mismatch"));

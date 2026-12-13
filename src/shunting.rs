@@ -229,6 +229,7 @@ pub enum ShuntingResult {
     DetectorHeld,
     RecoveryRequired,
     EmergencyStopActive,
+    SignalHeld,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -311,9 +312,15 @@ struct ActiveMovement<'a> {
 }
 
 impl ActiveMovement<'_> {
-    fn advance(&mut self, profile: Option<&MotionProfile>, observed_speed: u32) -> u32 {
+    fn advance(
+        &mut self,
+        profile: Option<&MotionProfile>,
+        observed_speed: u32,
+        protected_limit: Option<u64>,
+    ) -> u32 {
         let Some(profile) = profile else {
-            self.station.tick_bounded(self.route.length_mm());
+            self.station
+                .tick_bounded(protected_limit.unwrap_or_else(|| self.route.length_mm()));
             return self.station.drive_speed_mm_per_tick;
         };
 
@@ -330,6 +337,12 @@ impl ActiveMovement<'_> {
             target.max(observed_speed.saturating_sub(profile.braking_mm_per_tick_squared))
         };
         debug_assert!(profile.distance_to_stop(speed) <= remaining);
+        // A red boundary is a hard movement limit, including a fault
+        // reported after the normal braking point. Timely stops use the
+        // configured braking profile without this last-resort restriction.
+        let speed = protected_limit.map_or(speed, |limit| {
+            profile.safe_speed(limit - self.station.position_mm, speed)
+        });
         self.station.position_mm += u64::from(speed);
         self.station.tick += 1;
         speed
@@ -387,7 +400,11 @@ impl<'a> Train<'a> {
         }
     }
 
-    fn start_route(&mut self, route: &'a PlannedRoute<'a>) -> (ShuntingCommand, ShuntingCommand) {
+    fn start_route(
+        &mut self,
+        route: &'a PlannedRoute<'a>,
+        start_stopped: bool,
+    ) -> (ShuntingCommand, ShuntingCommand) {
         // Measuring towards the first block's exit is the inverse of
         // expressing a distance as a coordinate measured from end A.
         let distance = self
@@ -414,17 +431,28 @@ impl<'a> Train<'a> {
             },
             speed_limit_mm_per_tick: limit,
         };
-        let speed = self.config.cruise_speed_mm_per_tick.min(limit);
+        let speed = if start_stopped {
+            0
+        } else {
+            self.config.cruise_speed_mm_per_tick.min(limit)
+        };
         let effects = set_station_speed(&mut movement.station, &self.config.id, speed);
         self.movement = Some(movement);
         effects
     }
 
-    fn advance(&mut self, release_arrivals: bool) -> Option<&'a PlannedRoute<'a>> {
+    fn advance(
+        &mut self,
+        release_arrivals: bool,
+        protected_limit: Option<u64>,
+    ) -> Option<&'a PlannedRoute<'a>> {
         let movement = self.movement.as_mut()?;
         let route = movement.route;
-        self.speed_mm_per_tick =
-            movement.advance(self.config.motion_profile.as_ref(), self.speed_mm_per_tick);
+        self.speed_mm_per_tick = movement.advance(
+            self.config.motion_profile.as_ref(),
+            self.speed_mm_per_tick,
+            protected_limit,
+        );
         let head = movement.station.position_mm;
         let segment = route.locate_head(head);
         let distance = u32::try_from(head - segment.start_mm).expect("position within route block");
@@ -619,17 +647,32 @@ impl<'a> Simulation<'a> {
     }
 
     pub(crate) fn advance_tick(&mut self) {
-        self.advance_movements(true);
+        self.advance_movements(true, None);
     }
 
     pub(crate) fn advance_tick_holding_routes(&mut self) {
-        self.advance_movements(false);
+        self.advance_movements(false, None);
     }
 
-    fn advance_movements(&mut self, release_arrivals: bool) {
+    pub(crate) fn advance_tick_protecting_signal(
+        &mut self,
+        locomotive: &str,
+        entrance_mm: u64,
+        release_arrivals: bool,
+    ) {
+        self.advance_movements(release_arrivals, Some((locomotive, entrance_mm)));
+    }
+
+    fn advance_movements(&mut self, release_arrivals: bool, red_signal: Option<(&str, u64)>) {
         self.tick += 1;
         for train in &mut self.trains {
-            if let Some(route) = train.advance(release_arrivals) {
+            let protected_limit = red_signal
+                .filter(|(locomotive, _)| *locomotive == train.config.id)
+                .and_then(|(_, entrance)| {
+                    let head = train.movement.as_ref()?.station.position_mm;
+                    Some(entrance.saturating_sub(1).max(head))
+                });
+            if let Some(route) = train.advance(release_arrivals, protected_limit) {
                 route_locking::release(&mut self.locks, &route.resources);
             }
         }
@@ -653,6 +696,34 @@ impl<'a> Simulation<'a> {
             .blocks
             .contains_key(block)
             .then(|| self.occupant(block).is_none())
+    }
+
+    pub(crate) fn tick(&self) -> u64 {
+        self.tick
+    }
+
+    pub(crate) fn route_uses_signal(&self, route: &str, approach: &str, protected: &str) -> bool {
+        self.layout
+            .routes
+            .get(route)
+            .is_some_and(|route| route.entrance_to(approach, protected).is_some())
+    }
+
+    pub(crate) fn approaching_signal(
+        &self,
+        locomotive: &str,
+        route: &str,
+        approach: &str,
+        protected: &str,
+    ) -> Option<u64> {
+        let movement = self.trains[self.train_index(locomotive).ok()?]
+            .movement
+            .as_ref()?;
+        if movement.route.id != route {
+            return None;
+        }
+        let entrance = movement.route.entrance_to(approach, protected)?;
+        (movement.station.position_mm <= entrance).then_some(entrance)
     }
 
     pub(crate) fn block_lock_owner(&self, block: &str) -> Option<&str> {
@@ -730,6 +801,14 @@ impl<'a> Simulation<'a> {
         &mut self,
         request: &RouteRequest,
     ) -> Result<(ShuntingCommand, ShuntingCommand), ShuntingResult> {
+        self.reserve_movement(request, false)
+    }
+
+    pub(crate) fn reserve_movement(
+        &mut self,
+        request: &RouteRequest,
+        start_stopped: bool,
+    ) -> Result<(ShuntingCommand, ShuntingCommand), ShuntingResult> {
         let index = self.train_index(&request.locomotive)?;
         let route = self
             .layout
@@ -770,7 +849,7 @@ impl<'a> Simulation<'a> {
         for (point, position) in &route.point_positions {
             self.points.insert((*point).to_owned(), *position);
         }
-        Ok(self.trains[index].start_route(route))
+        Ok(self.trains[index].start_route(route, start_stopped))
     }
 
     fn occupant(&self, block: &str) -> Option<&str> {
@@ -799,6 +878,42 @@ impl<'a> Simulation<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_observation_requires_both_point_alignment_and_all_locks() {
+        let scenario: ShuntingScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
+        with_simulation(
+            &scenario.shunting,
+            &scenario.locomotives,
+            |mut simulation| {
+                simulation
+                    .reserve(&RouteRequest {
+                        locomotive: "passenger".to_owned(),
+                        route: "passenger-via-up".to_owned(),
+                    })
+                    .unwrap();
+                let proved = |simulation: &Simulation<'_>| {
+                    simulation
+                        .control_observation("passenger")
+                        .unwrap()
+                        .route_locked
+                };
+                assert!(proved(&simulation));
+                let required = simulation.points["xo2-up"];
+                *simulation.points.get_mut("xo2-up").unwrap() = match required {
+                    PointPosition::Normal => PointPosition::Reverse,
+                    PointPosition::Reverse => PointPosition::Normal,
+                };
+                assert!(!proved(&simulation));
+                *simulation.points.get_mut("xo2-up").unwrap() = required;
+                assert!(proved(&simulation));
+                simulation.locks.remove("block:up-ne-liftout").unwrap();
+                assert!(!proved(&simulation));
+            },
+        )
+        .unwrap();
+    }
 
     fn passenger_profile() -> MotionProfile {
         MotionProfile {

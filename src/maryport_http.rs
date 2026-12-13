@@ -13,7 +13,7 @@ use model_railway_control::{
     handover::Outcome,
     maryport_live::{
         BrakingRates, CabRequest, LiveSnapshot, LiveStatus, MaryportLive,
-        with_maryport_live_profile,
+        with_maryport_live_options,
     },
     withrottle::Gateway,
 };
@@ -37,6 +37,7 @@ pub fn serve(
     withrottle: Option<SocketAddr>,
     checkpoint: Option<&Path>,
     braking_profile: Option<BrakingRates>,
+    signal_pilot: bool,
 ) -> Result<(), String> {
     if !address.ip().is_loopback() {
         return Err("the Maryport simulator requires a loopback address".to_owned());
@@ -65,7 +66,7 @@ pub fn serve(
     let origin = format!("http://{host}");
     let mut gateway = withrottle
         .map(|address| {
-            with_maryport_live_profile(0, braking_profile, |live| {
+            with_maryport_live_options(0, braking_profile, signal_pilot, |live| {
                 Gateway::bind(address, live.roster(), live.locomotives())
             })
         })
@@ -96,9 +97,10 @@ pub fn serve(
     };
     let mut pending_reset: Option<TcpStream> = None;
     loop {
-        pending_reset = Some(with_maryport_live_profile(
+        pending_reset = Some(with_maryport_live_options(
             run_id,
             braking_profile,
+            signal_pilot,
             |live| {
                 if let Some(mut stream) = pending_reset.take() {
                     if let Some(gateway) = &mut gateway {
