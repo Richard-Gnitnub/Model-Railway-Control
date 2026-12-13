@@ -26,4 +26,5 @@ cargo --version
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+sh firmware/bd4n-pico2/test.sh
 cargo build --release --locked
