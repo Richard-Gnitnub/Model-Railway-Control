@@ -110,6 +110,73 @@ pub struct ShuntingLocomotive {
     pub start_facing: BlockEnd,
     pub length_mm: u32,
     pub cruise_speed_mm_per_tick: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_profile: Option<MotionProfile>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionProfile {
+    pub acceleration_mm_per_tick_squared: u32,
+    pub braking_mm_per_tick_squared: u32,
+    pub approach: BrakingApproach,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrakingApproach {
+    pub route: String,
+    pub detector_block: String,
+    pub observation_window_mm: u32,
+}
+
+impl MotionProfile {
+    // Includes the tick at the current speed before its observation can
+    // trigger braking. Later ticks slow down before advancing the train.
+    fn distance_to_stop(&self, speed: u32) -> u64 {
+        let braking = u64::from(self.braking_mm_per_tick_squared);
+        let speed = u64::from(speed);
+        let ticks = speed.div_ceil(braking);
+        ticks * speed - braking * ticks * ticks.saturating_sub(1) / 2
+    }
+
+    fn safe_speed(&self, distance: u64, maximum: u32) -> u32 {
+        let (mut lower, mut upper) = (0, maximum);
+        while lower < upper {
+            let speed = lower + (upper - lower).div_ceil(2);
+            if self.distance_to_stop(speed) <= distance {
+                lower = speed;
+            } else {
+                upper = speed - 1;
+            }
+        }
+        lower
+    }
+
+    fn validate(&self, layout: &Layout<'_>) -> Result<(), &'static str> {
+        if self.acceleration_mm_per_tick_squared == 0 || self.braking_mm_per_tick_squared == 0 {
+            return Err("acceleration and braking must both be positive");
+        }
+        if self.approach.observation_window_mm == 0 {
+            return Err("the braking observation window must be positive");
+        }
+        let route = layout
+            .routes
+            .get(self.approach.route.as_str())
+            .ok_or("unknown braking approach route")?;
+        // Require a segment before the window's block. This keeps the train's
+        // starting position outside the protected observation window.
+        let has_approach = route.segments.windows(2).skip(1).any(|pair| {
+            pair[1].block.id == self.approach.detector_block
+                && pair[0].block.length_mm > self.approach.observation_window_mm
+        });
+        if !has_approach {
+            return Err(
+                "the detector block needs a preceding block longer than the observation window",
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -239,6 +306,33 @@ pub fn replay_shunting(recorded: &ShuntingReport) -> Result<ShuntingReport, Stri
 struct ActiveMovement<'a> {
     route: &'a PlannedRoute<'a>,
     station: SimulatedCommandStation,
+    speed_limit_mm_per_tick: u32,
+}
+
+impl ActiveMovement<'_> {
+    fn advance(&mut self, profile: Option<&MotionProfile>, observed_speed: u32) -> u32 {
+        let Some(profile) = profile else {
+            self.station.tick_bounded(self.route.length_mm());
+            return self.station.drive_speed_mm_per_tick;
+        };
+
+        // Leave room to brake to zero at the route end. By holding this
+        // invariant on each tick, the next target never requires an abrupt
+        // speed change or a position clamp to fit the remaining distance.
+        // The station retains the commanded speed while the train stores
+        // the speed actually achieved on this tick.
+        let remaining = self.route.length_mm() - self.station.position_mm;
+        let target = profile.safe_speed(remaining, self.station.drive_speed_mm_per_tick);
+        let speed = if target >= observed_speed {
+            target.min(observed_speed.saturating_add(profile.acceleration_mm_per_tick_squared))
+        } else {
+            target.max(observed_speed.saturating_sub(profile.braking_mm_per_tick_squared))
+        };
+        debug_assert!(profile.distance_to_stop(speed) <= remaining);
+        self.station.position_mm += u64::from(speed);
+        self.station.tick += 1;
+        speed
+    }
 }
 
 struct Train<'a> {
@@ -298,23 +392,38 @@ impl<'a> Train<'a> {
         let distance = self
             .facing
             .distance_to_position(self.block.length_mm, self.position_mm);
-        let mut station = SimulatedCommandStation {
-            position_mm: u64::from(distance),
-            ..SimulatedCommandStation::default()
+        let mut limit = route
+            .segments
+            .iter()
+            .map(|segment| segment.block.speed_limit_mm_per_tick)
+            .min()
+            .expect("a validated route has blocks");
+        if let Some(profile) = &self.config.motion_profile {
+            limit = limit.min(self.config.cruise_speed_mm_per_tick);
+            if route.id == profile.approach.route {
+                limit =
+                    profile.safe_speed(u64::from(profile.approach.observation_window_mm), limit);
+            }
+        }
+        let mut movement = ActiveMovement {
+            route,
+            station: SimulatedCommandStation {
+                position_mm: u64::from(distance),
+                ..SimulatedCommandStation::default()
+            },
+            speed_limit_mm_per_tick: limit,
         };
-        let effects = set_station_speed(
-            &mut station,
-            &self.config.id,
-            self.config.cruise_speed_mm_per_tick,
-        );
-        self.movement = Some(ActiveMovement { route, station });
+        let speed = self.config.cruise_speed_mm_per_tick.min(limit);
+        let effects = set_station_speed(&mut movement.station, &self.config.id, speed);
+        self.movement = Some(movement);
         effects
     }
 
     fn advance(&mut self) -> Option<&'a PlannedRoute<'a>> {
         let movement = self.movement.as_mut()?;
         let route = movement.route;
-        movement.station.tick_bounded(route.length_mm());
+        self.speed_mm_per_tick =
+            movement.advance(self.config.motion_profile.as_ref(), self.speed_mm_per_tick);
         let head = movement.station.position_mm;
         let segment = route.locate_head(head);
         let distance = u32::try_from(head - segment.start_mm).expect("position within route block");
@@ -323,8 +432,6 @@ impl<'a> Train<'a> {
             .facing
             .distance_to_position(segment.block.length_mm, distance);
         self.facing = segment.facing;
-        self.speed_mm_per_tick = movement.station.drive_speed_mm_per_tick;
-
         let tail = head - u64::from(self.config.length_mm);
         if head == route.length_mm() && self.speed_mm_per_tick == 0 && tail > segment.start_mm {
             self.movement = None;
@@ -377,6 +484,7 @@ pub(crate) struct ControlObservation {
     pub observation: ShuntingObservation,
     pub route_locked: bool,
     pub speed_limit_mm_per_tick: Option<u32>,
+    pub profiled_motion: bool,
     pub requested_speed_mm_per_tick: u32,
     pub position_reconciled: bool,
 }
@@ -433,6 +541,11 @@ impl<'a> Simulation<'a> {
                     "locomotive {} cruise speed exceeds the limit for block {}",
                     config.id, block.id
                 ));
+            }
+            if let Some(profile) = &config.motion_profile {
+                profile
+                    .validate(layout)
+                    .map_err(|error| format!("locomotive {} motion profile: {error}", config.id))?;
             }
             trains.push(Train::new(config, block));
         }
@@ -578,13 +691,8 @@ impl<'a> Simulation<'a> {
                     .iter()
                     .all(|(point, position)| self.points.get(*point) == Some(position))
             }),
-            speed_limit_mm_per_tick: route.and_then(|route| {
-                route
-                    .segments
-                    .iter()
-                    .map(|segment| segment.block.speed_limit_mm_per_tick)
-                    .min()
-            }),
+            speed_limit_mm_per_tick: movement.map(|movement| movement.speed_limit_mm_per_tick),
+            profiled_motion: train.config.motion_profile.is_some(),
             requested_speed_mm_per_tick: movement
                 .map_or(0, |movement| movement.station.drive_speed_mm_per_tick),
             position_reconciled,
@@ -672,5 +780,106 @@ impl<'a> Simulation<'a> {
             locks: self.locks.clone(),
             points: self.points.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn passenger_profile() -> MotionProfile {
+        MotionProfile {
+            acceleration_mm_per_tick_squared: 100,
+            braking_mm_per_tick_squared: 120,
+            approach: BrakingApproach {
+                route: "passenger-via-up".to_owned(),
+                detector_block: "up-ne-liftout".to_owned(),
+                observation_window_mm: 1200,
+            },
+        }
+    }
+
+    #[test]
+    fn braking_budget_includes_the_observation_tick() {
+        let mut profile = passenger_profile();
+        assert_eq!(profile.distance_to_stop(480), 480 + 360 + 240 + 120);
+        assert_eq!(profile.distance_to_stop(481), 481 + 361 + 241 + 121 + 1);
+        assert_eq!(profile.safe_speed(1200, 600), 480);
+        assert_eq!(profile.safe_speed(1199, 600), 479);
+        assert_eq!(profile.safe_speed(1200, 100), 100);
+        assert_eq!(profile.safe_speed(1, 600), 1);
+        assert_eq!(profile.safe_speed(0, 600), 0);
+
+        profile.braking_mm_per_tick_squared = 1;
+        assert_eq!(
+            profile.distance_to_stop(u32::MAX),
+            9_223_372_034_707_292_160
+        );
+    }
+
+    #[test]
+    fn profiled_train_releases_the_berth_only_after_observed_stop() {
+        let mut scenario: ShuntingScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
+        scenario.locomotives[1].motion_profile = Some(passenger_profile());
+        with_simulation(
+            &scenario.shunting,
+            &scenario.locomotives,
+            |mut simulation| {
+                let (command, _) = simulation
+                    .reserve(&RouteRequest {
+                        locomotive: "passenger".to_owned(),
+                        route: "passenger-via-up".to_owned(),
+                    })
+                    .unwrap();
+                assert_eq!(
+                    command,
+                    ShuntingCommand::SetSpeed {
+                        locomotive: "passenger".to_owned(),
+                        speed_mm_per_tick: 480,
+                    },
+                );
+                let locks = simulation.locks.clone();
+                let mut previous = 0_u32;
+                for _ in 0..100 {
+                    simulation.advance_tick();
+                    let train = &simulation.trains[1];
+                    let speed = train.speed_mm_per_tick;
+                    assert!(speed <= previous + 100);
+                    assert!(speed >= previous.saturating_sub(120));
+                    if train.movement.is_none() {
+                        assert!(previous > 0);
+                        assert_eq!(speed, 0);
+                        assert_eq!(train.block.id, "down-west");
+                        assert_eq!(train.position_mm, 0);
+                        assert!(simulation.locks.is_empty());
+                        return;
+                    }
+                    assert!(speed > 0);
+                    assert_eq!(simulation.locks, locks);
+                    previous = speed;
+                }
+                panic!("profiled train did not stop in the berth");
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn profile_requires_a_braking_rate_and_room_for_the_observation_window() {
+        let scenario: ShuntingScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
+        let layout = Layout::new(&scenario.shunting).unwrap();
+        let mut profile = passenger_profile();
+        assert_eq!(profile.validate(&layout), Ok(()));
+
+        profile.braking_mm_per_tick_squared = 0;
+        assert!(profile.validate(&layout).is_err());
+        profile.braking_mm_per_tick_squared = 120;
+        profile.approach.observation_window_mm = 3757;
+        assert!(profile.validate(&layout).is_err());
+        profile.approach.observation_window_mm = 1200;
+        profile.approach.detector_block = "down-platform-south".to_owned();
+        assert!(profile.validate(&layout).is_err());
     }
 }

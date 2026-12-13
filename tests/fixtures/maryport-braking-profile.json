@@ -1,0 +1,4 @@
+{
+  "acceleration_mm_per_tick_squared": 100,
+  "braking_mm_per_tick_squared": 120
+}

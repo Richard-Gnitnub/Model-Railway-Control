@@ -46,7 +46,8 @@ Usage:
   model-railway-control replay <report.json>
   model-railway-control benchmark-scenario <16|32|64>
   model-railway-control benchmark-timetable <scenario.json>
-  model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms> [withrottle-loopback:port] [--checkpoint <file>]
+  model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
+      [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -276,15 +277,25 @@ fn run() -> Result<(), String> {
             live_cli::run(JsonInput::read(source)?.parse()?)
         }
         [command, display, address, tick_ms, options @ ..] if command == "serve-maryport" => {
-            let (withrottle, checkpoint) = match options {
-                [withrottle @ .., flag, file]
-                    if flag == "--checkpoint" && withrottle.len() <= 1 =>
-                {
-                    (withrottle, Some(Path::new(file)))
+            let (withrottle, flags) = match options {
+                [port, flags @ ..] if !port.as_encoded_bytes().starts_with(b"--") => {
+                    (Some(port), flags)
                 }
-                withrottle if withrottle.len() <= 1 => (withrottle, None),
-                _ => return Err(USAGE.to_owned()),
+                flags => (None, flags),
             };
+            let mut checkpoint = None;
+            let mut braking_profile = None;
+            for option in flags.chunks(2) {
+                match option {
+                    [flag, file] if flag == "--checkpoint" && checkpoint.is_none() => {
+                        checkpoint = Some(Path::new(file));
+                    }
+                    [flag, file] if flag == "--braking-profile" && braking_profile.is_none() => {
+                        braking_profile = Some(JsonInput::read(file)?.parse()?);
+                    }
+                    _ => return Err(format!("invalid Maryport options\n{USAGE}")),
+                }
+            }
             let address: SocketAddr = address
                 .to_str()
                 .and_then(|address| address.parse().ok())
@@ -297,7 +308,6 @@ fn run() -> Result<(), String> {
                     "tick interval must be between 1 and 60000 milliseconds".to_owned()
                 })?;
             let withrottle = withrottle
-                .first()
                 .map(|address| {
                     address
                         .to_str()
@@ -314,6 +324,7 @@ fn run() -> Result<(), String> {
                 Duration::from_millis(tick_ms),
                 withrottle,
                 checkpoint,
+                braking_profile,
             )
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {

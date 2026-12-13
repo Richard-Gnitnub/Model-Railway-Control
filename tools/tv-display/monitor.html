@@ -81,6 +81,11 @@
   .train-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .train-name { font-weight: 780; overflow-wrap: anywhere; font-size: clamp(.94rem, 1.18vw, 1.14rem); }
   .train-speed { color: var(--white); font: 660 clamp(.72rem, .95vw, .95rem)/1.2 var(--mono); white-space: nowrap; }
+  .train[data-braking] .train-speed { color: var(--amber); }
+  .train-speeds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 9px 0 0; }
+  .train-speeds dt, .train-limit { color: var(--muted); font-size: clamp(.73rem, .93vw, .9rem); }
+  .train-speeds dd { margin: 2px 0 0; color: var(--white); font: 680 clamp(.76rem, 1vw, 1.08rem)/1.25 var(--mono); }
+  .train-limit { display: block; margin-top: 6px; }
   .train-location { display: block; color: var(--muted); margin-top: 4px; font-size: clamp(.76rem, 1vw, .93rem); overflow-wrap: anywhere; }
   .train-owner { display: block; margin-top: 6px; color: var(--accent); font: 680 .74rem/1.15 var(--mono); }
   .train-owner[data-owner="suspended"] { color: var(--amber); }
@@ -430,6 +435,8 @@
     for (const observation of railway.locomotives) {
       const id = observation.id;
       const train = maryport.trains.find((entry) => entry.id === id);
+      const lease = leases[id];
+      const displaySpeeds = snapshot.braking_pilot === true && id === "passenger";
       const occupied = Object.keys(railway.occupancy).filter((block) => railway.occupancy[block] === id);
       trains[id] = {
         ...liveTrainGeometry(observation, train, tracks),
@@ -438,7 +445,9 @@
         footprintUnknown: observation.block === unknownBlock || occupied.includes(unknownBlock),
         speed: observation.speed_mm_per_tick,
         activeRoute: observation.active_route,
-        owner: leases[id].owner,
+        owner: lease.owner,
+        requestedSpeed: displaySpeeds ? lease.requested_speed_mm_per_tick : null,
+        speedLimit: displaySpeeds ? lease.speed_limit_mm_per_tick : null,
       };
     }
     const blocks = Object.fromEntries(maryport.blocks.map(({ id }) => {
@@ -657,6 +666,7 @@
       speed.className = "train-speed";
       const state = frame.trains[train.id];
       const magnitude = Number.isFinite(state?.speed) ? Math.abs(state.speed) : null;
+      const showSpeeds = Number.isFinite(state?.requestedSpeed) && magnitude !== null;
       speed.textContent = magnitude === null ? "" : magnitude === 0 ? "Stopped" : magnitude + " mm/tick";
       const waiting = magnitude === 0 && !state.activeRoute && scenario.timetable?.find(
         (movement) => movement.locomotive === train.id && frame.movements[movement.id]?.status === "waiting",
@@ -671,8 +681,36 @@
       const occupied = state?.occupied?.length ? state.occupied : state?.block ? [state.block] : [];
       location.textContent = state?.footprintUnknown ? "Position unconfirmed"
         : occupied.length ? blockNames(occupied, scenario).join(" / ") : "Position unavailable";
-      title.append(name, speed);
-      main.append(title, location);
+      title.append(name);
+      main.append(title);
+      if (showSpeeds) {
+        const braking = magnitude > state.requestedSpeed;
+        item.dataset.train = train.id;
+        item.toggleAttribute("data-braking", braking);
+        speed.textContent = braking ? "Braking"
+          : magnitude === 0 && state.requestedSpeed === 0 ? "Stopped" : "";
+        const readings = document.createElement("dl");
+        readings.className = "train-speeds";
+        for (const [label, value] of [["Requested", state.requestedSpeed], ["Observed", magnitude]]) {
+          const entry = document.createElement("div");
+          const term = document.createElement("dt");
+          term.textContent = label;
+          const reading = document.createElement("dd");
+          reading.dataset.speed = label.toLowerCase();
+          reading.textContent = value + " mm/tick";
+          entry.append(term, reading);
+          readings.append(entry);
+        }
+        main.append(readings);
+        if (Number.isFinite(state.speedLimit)) {
+          const limit = document.createElement("span");
+          limit.className = "train-limit";
+          limit.textContent = "Speed limit " + state.speedLimit + " mm/tick";
+          main.append(limit);
+        }
+      }
+      if (!showSpeeds || speed.textContent) title.append(speed);
+      main.append(location);
       if (state?.owner) {
         const control = document.createElement("span");
         control.className = "train-owner";
@@ -952,6 +990,9 @@
         if (isCab) setThrottle(0);
       }
       if (changed || !liveFrame) liveFrame = liveFrameFrom(snapshot);
+      if (liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
+        startDrill.textContent = snapshot.braking_pilot ? "Start braking pilot" : "Start detector-loss drill";
+      }
       liveSnapshot = snapshot;
       online = true;
       modeStatus.textContent = "Live simulation";
@@ -1006,7 +1047,8 @@
           acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
           applied: {
             speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
-            start_drill: "Detector-loss drill started.", restore_feedback: "Fresh detector feedback received.",
+            start_drill: liveSnapshot.braking_pilot ? "Braking pilot started." : "Detector-loss drill started.",
+            restore_feedback: "Fresh detector feedback received.",
             acknowledge_detector: "Recovery acknowledged.",
           }[action],
         }[result.outcome];

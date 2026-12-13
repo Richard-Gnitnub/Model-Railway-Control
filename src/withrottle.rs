@@ -599,7 +599,12 @@ impl Client {
         let limit = u64::from(entry.maximum_speed.max(1));
         let requested = u64::from(lease.requested_speed_mm_per_tick);
         let step = (requested * MAX_SPEED_STEP + limit / 2) / limit;
-        Ok((step.min(MAX_SPEED_STEP) as u8, direction))
+        // Keep the advertised step selectable, even when rounding a
+        // restricted speed would produce a step above the route's cap.
+        let maximum = lease.speed_limit_mm_per_tick.map_or(MAX_SPEED_STEP, |cap| {
+            ((u64::from(cap) + 1) * MAX_SPEED_STEP).div_ceil(limit) - 1
+        });
+        Ok((step.min(maximum).min(MAX_SPEED_STEP) as u8, direction))
     }
 
     fn announce_motion(&mut self, state: &HandoverState, roster: &[RosterItem]) {
