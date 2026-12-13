@@ -110,6 +110,8 @@ The writer requests one `<s><#>` status exchange at a time. It accepts a complet
 
 The operator uses `reconcile` after checking the bench and stopped stock, then `reserve` with `locomotive` and `route` after confirming the named train at the origin. `start` takes the approved native `step`. `status` shows authority and observations. `stop` requests a service stop, `emergency_stop` sends a station stop and `release_stopped` confirms physical standstill and containment. `reconnect` opens a new transport after loss while retaining the writer's holds. Recovery requires fresh observations, explicit confirmation and a fresh reservation. Use `quit` for controlled shutdown. A new process starts unreconciled.
 
+The [Pico 2 BD4N monitor firmware](firmware/bd4n-pico2/README.md) qualifies the four analogue feedback inputs, verifies an alternating DCC waveform and publishes complementary block assertions, validity and a heartbeat. The monitor runs separately from EX-CommandStation and the Rust route writer. Its offline tests are part of repository verification.
+
 Use a dedicated command station for the isolated test district. The configured output selects the power report used to gate starts. Native cab requests address the decoder, and emergency stop applies to the station. Keep the independent physical cut-out available in case software or transport fails. Physical qualification requires the approved equipment, measured limits and explicit permission to power the bench. [DCC-EX command scope](https://dcc-ex.com/reference/software/command-summary-consolidated.html#cab-loco-commands) and [HSE electrical safety guidance](https://www.hse.gov.uk/electricity/introduction.htm).
 
 ## Verify
