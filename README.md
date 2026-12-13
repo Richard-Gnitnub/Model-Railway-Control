@@ -16,6 +16,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | B07 | Passing | Validated natural-language requests pass through the simulator's route lock and reversal checks. | [Scenario](tests/fixtures/b07.json) · [Tests](tests/b07_cli.rs) |
 | B08 | Parked | Offline bench software verified. Physical qualification awaits construction of the layout. | [Adapter](#b08-dcc-ex-adapter) · [Pico 2 monitor](firmware/bd4n-pico2/README.md) |
 | B09 | Passing | Eight virtual trains complete a timetable on a connected railway. | [Scenario](tests/fixtures/b09.json) · [Tests](tests/b09_cli.rs) · [TV display](#watch-the-simulation-on-a-tv) |
+| B10 | Benchmarked | Fleets of 16, 32 and 64 virtual trains complete and replay their timetables. | [Workloads](src/benchmark_workload.rs) · [Tests](tests/b10_cli.rs) · [Benchmark](#benchmark-timetable-scalability) |
 
 ## System architecture
 
@@ -23,7 +24,7 @@ The simulation stages use the virtual railway. The B08 adapter targets EX-Comman
 
 ```mermaid
 flowchart LR
-  subgraph SIM["B00–B07 and B09 · Simulation"]
+  subgraph SIM["B00–B07 and B09–B10 · Simulation"]
     Scenario["Scenario, WiThrottle, or text intent"] --> Sim["Rust simulation controller"]
     Sim <--> Virtual["Virtual station and observations"]
     Sim --> Replay["Deterministic report and replay"]
@@ -74,6 +75,28 @@ python3 tools/tv-display/build-data.py target/release/model-railway-control test
 ```
 
 Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. The eight-train timetable opens first. Use the scenario selector for the B03 Maryport shunt, B05 four-train timetable or B06 double-track crossover. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
+
+## Benchmark timetable scalability
+
+B10 scales the four station profiles used in B09 into larger connected rings. Two trains at each station request its shared throat at tick 1. One train from each pair later takes the link to the next station. The runs use 21 fixed tick events, train lengths of 290–420 mm and cruise speeds of 300–450 mm per tick. All inputs and timetable priorities are fixed.
+
+| Trains | Stations | Blocks | Points | Scheduled movements |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 8 | 48 | 32 | 24 |
+| 32 | 16 | 96 | 64 | 48 |
+| 64 | 32 | 192 | 128 | 96 |
+
+Build a release binary and run the [benchmark harness](tools/benchmark-timetable.py) with Python 3 and GNU time on Linux.
+
+```sh
+cargo build --release --locked
+python3 tools/benchmark-timetable.py target/release/model-railway-control \
+  --output target/b10-benchmark.json
+```
+
+The harness verifies the report and replay bytes on each run. Whole-process wall and CPU measurements include startup and JSON work. GNU time samples peak memory in separate runs. Rust samples measure each tick through its state snapshot and each successful route request through its virtual speed-command acknowledgement, including interlocking work. Timetable delays are reported in simulated ticks. At each fleet size, the defaults are five warmups and 25 samples per timing path, plus 25 peak memory samples each for simulation and replay.
+
+Use `benchmark-scenario 64` to emit an ordinary timetable scenario for `simulate` and `replay`. Use `benchmark-timetable <scenario.json>` to obtain the same report with timing samples in a separate envelope.
 
 ## Issue natural-language commands
 
@@ -144,7 +167,7 @@ Use a dedicated command station for the isolated test district. The configured o
 
 ## Verify
 
-From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests, release build and TV replay generation. This uses Python 3 to build the local HTML from verified Rust reports. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00–B07, B09 and the offline B08 loopback checks for broken detector leads and loss of independent track-power proof.
+From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests, release build and TV replay generation. This uses Python 3 to build the local HTML from verified Rust reports. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00–B07, B09–B10 and the offline B08 loopback checks for broken detector leads and loss of independent track-power proof.
 
 See the [accepted architecture](docs/architecture/ADR-001.md), [contributing guidance](CONTRIBUTING.md), [private vulnerability reporting](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 

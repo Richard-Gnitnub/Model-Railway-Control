@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use model_railway_control::benchmark_workload;
 use model_railway_control::dcc_ex::{
     Adapter, BlockSensor, Command, FeedbackConfig, FeedbackSnapshot, PointSensors, StationEvent,
 };
@@ -23,7 +24,7 @@ use model_railway_control::shunting::{
     ShuntingReport, ShuntingScenario, replay_shunting, simulate_shunting,
 };
 use model_railway_control::timetable::{
-    TimetableReport, TimetableScenario, replay_timetable, simulate_timetable,
+    TimetableReport, TimetableScenario, benchmark_timetable, replay_timetable, simulate_timetable,
 };
 use model_railway_control::withrottle::serve_withrottle;
 use model_railway_control::{
@@ -41,6 +42,8 @@ const USAGE: &str = "\
 Usage:
   model-railway-control simulate <scenario.json>
   model-railway-control replay <report.json>
+  model-railway-control benchmark-scenario <16|32|64>
+  model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -244,6 +247,17 @@ fn run() -> Result<(), String> {
                     &input.parse::<NaturalLanguageReport>()?,
                 )?),
             }
+        }
+        [command, train_count] if command == "benchmark-scenario" => {
+            let train_count = train_count
+                .to_str()
+                .and_then(|count| count.parse().ok())
+                .ok_or_else(|| "expected a train count of 16, 32, or 64".to_owned())?;
+            write_report(&benchmark_workload::scenario(train_count)?)
+        }
+        [command, source] if command == "benchmark-timetable" => {
+            let scenario = JsonInput::read(source)?.parse::<TimetableScenario>()?;
+            write_report(&benchmark_timetable(scenario)?)
         }
         [command, source] if command == "probe-dcc-ex" => {
             let monitor = JsonInput::read(source)?.parse::<DccExMonitor>()?;

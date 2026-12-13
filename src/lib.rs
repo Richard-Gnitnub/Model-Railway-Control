@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 mod bench_authority;
+pub mod benchmark_workload;
 pub mod dcc_ex;
 pub mod handover;
 pub mod live_bench;
