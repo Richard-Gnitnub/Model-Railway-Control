@@ -8,7 +8,8 @@ use std::{
 };
 
 use model_railway_control::{
-    LoopReport, LoopScenario, Report, Scenario, replay, replay_loop, simulate, simulate_loop,
+    LoopReport, LoopScenario, PassingLoopReport, PassingLoopScenario, Report, Scenario, replay,
+    replay_loop, replay_passing_loop, simulate, simulate_loop, simulate_passing_loop,
 };
 use serde::{
     Deserialize, Serialize,
@@ -61,6 +62,25 @@ impl JsonInput {
 struct ScenarioShape {
     #[serde(rename = "loop")]
     loop_track: Option<IgnoredAny>,
+    passing_loop: Option<IgnoredAny>,
+}
+
+enum ScenarioKind {
+    TerminalBlock,
+    ContinuousLoop,
+    PassingLoop,
+}
+
+impl ScenarioShape {
+    fn kind(&self) -> ScenarioKind {
+        if self.passing_loop.is_some() {
+            ScenarioKind::PassingLoop
+        } else if self.loop_track.is_some() {
+            ScenarioKind::ContinuousLoop
+        } else {
+            ScenarioKind::TerminalBlock
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -87,18 +107,26 @@ fn run() -> Result<(), String> {
         }
         [command, source] if command == "simulate" => {
             let input = JsonInput::read(source)?;
-            if input.parse::<ScenarioShape>()?.loop_track.is_some() {
-                write_report(&simulate_loop(input.parse::<LoopScenario>()?)?)
-            } else {
-                write_report(&simulate(input.parse::<Scenario>()?)?)
+            match input.parse::<ScenarioShape>()?.kind() {
+                ScenarioKind::TerminalBlock => write_report(&simulate(input.parse::<Scenario>()?)?),
+                ScenarioKind::ContinuousLoop => {
+                    write_report(&simulate_loop(input.parse::<LoopScenario>()?)?)
+                }
+                ScenarioKind::PassingLoop => write_report(&simulate_passing_loop(
+                    input.parse::<PassingLoopScenario>()?,
+                )?),
             }
         }
         [command, source] if command == "replay" => {
             let input = JsonInput::read(source)?;
-            if input.parse::<ReportShape>()?.scenario.loop_track.is_some() {
-                write_report(&replay_loop(&input.parse::<LoopReport>()?)?)
-            } else {
-                write_report(&replay(&input.parse::<Report>()?)?)
+            match input.parse::<ReportShape>()?.scenario.kind() {
+                ScenarioKind::TerminalBlock => write_report(&replay(&input.parse::<Report>()?)?),
+                ScenarioKind::ContinuousLoop => {
+                    write_report(&replay_loop(&input.parse::<LoopReport>()?)?)
+                }
+                ScenarioKind::PassingLoop => {
+                    write_report(&replay_passing_loop(&input.parse::<PassingLoopReport>()?)?)
+                }
             }
         }
         _ => Err(format!("expected a command and an input path\n{USAGE}")),
