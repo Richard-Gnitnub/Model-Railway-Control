@@ -585,9 +585,11 @@
       let textY = fitTextY(centerY + preferredY);
       if (isLive) {
         // Keep moving train captions clear of labels for fixed track features.
+        let clear = false;
         for (const [dx, dy] of [[0, preferredY], [0, -preferredY],
           [0, preferredY * 1.7], [0, -preferredY * 1.7],
-          [-textWidth, preferredY], [textWidth, preferredY]]) {
+          [-textWidth, preferredY], [textWidth, preferredY],
+          [0, preferredY * 2.35], [0, -preferredY * 2.35]]) {
           const x = fitTextX(centerX + dx);
           const y = fitTextY(centerY + dy);
           const area = captionArea(x, y, textWidth);
@@ -595,9 +597,11 @@
             && area.top < other.bottom && area.bottom > other.top)) {
             textX = x;
             textY = y;
+            clear = true;
             break;
           }
         }
+        if (!clear) continue;
         captions.push(captionArea(textX, textY, textWidth));
       }
       context.fillStyle = "#0b1920";
@@ -784,7 +788,8 @@
     const client = isCab ? globalThis.crypto?.randomUUID?.() : null;
     const speedScale = liveMetadata.cruiseSpeeds.shunter;
     let online = false;
-    let pending = false;
+    let pending = null;
+    let queued = null;
     let read = null;
     let lastHeartbeat = 0;
 
@@ -888,9 +893,16 @@
     }
 
     async function command(action, parameters = {}) {
-      if (!client || !online || pending || !liveSnapshot) return;
+      if (!client || !online || !liveSnapshot) return;
       const heartbeat = action === "heartbeat";
-      pending = true;
+      if (pending) {
+        if (pending === "heartbeat" && !heartbeat && !queued) {
+          queued = { action, parameters };
+          updateControls();
+        }
+        return;
+      }
+      pending = action;
       read?.abort();
       read = null;
       if (!heartbeat) updateControls();
@@ -922,8 +934,14 @@
       } catch {
         lostConnection();
       } finally {
-        pending = false;
-        updateControls();
+        pending = null;
+        const next = queued;
+        queued = null;
+        if (next && online) {
+          void command(next.action, next.parameters);
+        } else {
+          updateControls();
+        }
       }
     }
 
