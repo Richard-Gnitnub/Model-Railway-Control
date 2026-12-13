@@ -66,8 +66,80 @@ def timetable_ring():
     )
 
 
+def maryport():
+    """Lay out the R12 operating sections as an original TV schematic."""
+    t1, t2 = (166, 344), (166, 150)
+    platform_south, platform_north = (99, 313), (99, 182)
+    xo1_down, xo1_up = (232, 402), (385, 400)
+    xo2_down, xo2_up = (232, 88), (385, 98)
+    xo3_main, xo3_yard = (494, 400), (664, 326)
+    down_deck_west, down_deck_east = (662, 63), (845, 93)
+    up_deck_west, up_deck_east = (662, 98), (818, 128)
+    return (
+        "Maryport R12",
+        "Watch passenger traffic cross the lift-out while the shunter reverses into the goods siding.",
+        {
+            "up-west": (
+                "Up west", [xo1_up, (312, 397), (248, 367), (211, 321), (211, 178),
+                            (248, 133), (312, 103), xo2_up], (260, 222),
+            ),
+            "up-north": ("Up north", [xo2_up, up_deck_west], (519, 127)),
+            "up-ne-liftout": ("Up deck", [up_deck_west, (757, 98), up_deck_east], (735, 132)),
+            "up-east": (
+                "Up east", [up_deck_east, (888, 183), (888, 339), (822, 390),
+                            (755, 400), xo3_main], (827, 233),
+            ),
+            "up-xo1-xo3": ("Up throat", [xo1_up, xo3_main], (443, 425)),
+            "down-west": ("Down west", [t1, (153, 313), (153, 183), t2], (153, 230)),
+            "down-platform-south": (
+                "S approach", [t1, platform_south], (66, 327),
+            ),
+            "down-platform": (
+                "Platform", [platform_south, (81, 305), (81, 190), platform_north], (54, 251),
+            ),
+            "down-platform-north": (
+                "N approach", [platform_north, t2], (72, 170),
+            ),
+            "down-t1-xo1": ("Down S", [t1, (193, 376), xo1_down], (142, 401)),
+            "down-t2-xo2": ("Down N", [t2, (194, 119), xo2_down], (141, 95)),
+            "down-north": ("Down north", [xo2_down, (284, 63), down_deck_west], (478, 41)),
+            "down-ne-liftout": (
+                "Down deck", [down_deck_west, (770, 63), down_deck_east], (743, 49),
+            ),
+            "down-east": (
+                "Down east", [down_deck_east, (936, 165), (936, 358), (871, 419),
+                              (782, 447), (331, 447), (272, 427), xo1_down], (949, 284),
+            ),
+            "xo1-lead": ("XO1", [xo1_down, (280, 407), (328, 408), xo1_up], (299, 421)),
+            "xo2-lead": ("XO2", [xo2_down, (280, 91), (328, 97), xo2_up], (311, 81)),
+            "xo3-lead": ("XO3 lead", [xo3_main, (555, 398), (607, 357), xo3_yard], (613, 380)),
+            "goods-siding": (
+                "Goods siding", [(350, 170), (325, 209), (325, 265), (367, 300),
+                                 (434, 326), xo3_yard], (475, 300),
+            ),
+            "headshunt": ("Headshunt", [xo3_yard, (733, 326), (806, 304)], (747, 289)),
+        },
+        {
+            "t1": "T1", "t2": "T2",
+            "xo1-up": "XO1 Up", "xo1-down": "XO1 Down",
+            "xo2-up": "XO2 Up", "xo2-down": "XO2 Down",
+            "xo3-main": "XO3 main", "xo3-yard": "XO3 yard",
+        },
+        {"passenger": "Passenger", "shunter": "Shunter"},
+    )
+
+
+MARYPORT_POINT_LABELS = {
+    "t1": (119, 359), "t2": (119, 137),
+    "xo1-up": (387, 375), "xo1-down": (218, 438),
+    "xo2-up": (397, 126), "xo2-down": (219, 62),
+    "xo3-main": (485, 374), "xo3-yard": (676, 349),
+}
+
+
 # Every path runs from the fixture's end A to end B. Screen lengths are schematic.
 SCHEMATICS = {
+    "b11": maryport(),
     "b09": timetable_ring(),
     "b06": (
         "Double-track crossover",
@@ -170,20 +242,25 @@ def clipped_path(path, start, end):
     return points
 
 
-def route_facing(blocks, points):
+def route_facing(blocks, track):
     def opposite(end):
         return {"a": "b", "b": "a"}[end]
 
+    links = [
+        (point["approach"], point[branch])
+        for point in track["points"]
+        for branch in ("normal", "reverse")
+    ]
+    links.extend(join["ends"] for join in track.get("joins", []))
     directions = []
     previous_entry = None
     for left, right in zip(blocks, blocks[1:]):
-        connections = []
-        for point in points:
-            for branch in ["normal", "reverse"]:
-                for first, second in [("approach", branch), (branch, "approach")]:
-                    start, end = point[first], point[second]
-                    if (start["block"], end["block"]) == (left, right):
-                        connections.append((start["end"], end["end"]))
+        connections = [
+            (start["end"], end["end"])
+            for first, second in links
+            for start, end in ((first, second), (second, first))
+            if (start["block"], end["block"]) == (left, right)
+        ]
         ((exit_end, next_entry),) = connections
         assert exit_end != previous_entry
         directions.append(exit_end)
@@ -337,16 +414,26 @@ def make_scenario(identifier, binary, fixtures):
             lane = block["id"].rsplit("-", 1)[-1]
             if lane in ("a", "b"):
                 block["trainLabelSide"] = "above" if lane == "a" else "below"
+    def end_at(endpoint):
+        path = blocks[endpoint["block"]]["path"]
+        return path[0 if endpoint["end"] == "a" else -1]
+
     points = {}
     for point in fixture_track["points"]:
-        ends = [
-            blocks[point[port]["block"]]["path"][0 if point[port]["end"] == "a" else -1]
-            for port in ("approach", "normal", "reverse")
-        ]
+        ends = [end_at(point[port]) for port in ("approach", "normal", "reverse")]
         assert ends[0] == ends[1] == ends[2], (point, ends)
         points[point["id"]] = {"id": point["id"], "label": point_labels[point["id"]], "at": ends[0]}
+        if identifier == "b11":
+            points[point["id"]]["labelAt"] = MARYPORT_POINT_LABELS[point["id"]]
+    joins = []
+    for join in fixture_track.get("joins", []):
+        first, second = join["ends"]
+        at = end_at(first)
+        assert at == end_at(second), join
+        path = blocks[first["block"]]["path"]
+        joins.append({"at": at, "toward": path[1 if first["end"] == "a" else -2]})
     routes = {
-        route["id"]: (route["blocks"], route_facing(route["blocks"], fixture_track["points"]))
+        route["id"]: (route["blocks"], route_facing(route["blocks"], fixture_track))
         for route in fixture_track["routes"]
     }
     train_metadata = {
@@ -360,7 +447,7 @@ def make_scenario(identifier, binary, fixtures):
         assert frame["sequence"] == len(frames)
         frames.append(frame)
         previous = report["initial"] if step is None else step["state"]
-    return {
+    display = {
         "id": identifier.upper(),
         "title": title,
         "description": description,
@@ -372,12 +459,21 @@ def make_scenario(identifier, binary, fixtures):
         "frames": frames,
         "timetable": report["scenario"].get("timetable", {}).get("movements", []),
     }
+    if joins:
+        display["joins"] = joins
+    if identifier == "b11":
+        display["landmarks"] = [
+            {"label": "Carlisle end", "at": (96, 40)},
+            {"label": "Workington end", "at": (118, 461)},
+            {"label": "NE lift-out", "at": (802, 22)},
+        ]
+    return display
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Built model-railway-control release binary")
-    parser.add_argument("fixtures", type=Path, help="Directory with the B03, B05, B06 and B09 fixtures")
+    parser.add_argument("fixtures", type=Path, help="Directory with the B03, B05, B06, B09 and B11 fixtures")
     parser.add_argument("--output", type=Path, help="Write the JSON data separately")
     parser.add_argument("--html", type=Path, help="Write a standalone HTML replay display")
     options = parser.parse_args()

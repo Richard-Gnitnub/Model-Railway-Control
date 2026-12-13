@@ -1,8 +1,8 @@
-//! Resolution of directed shunting routes against oriented point connections.
+//! Resolution of directed routes through oriented points and fixed joins.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{BlockEnd, ShuntingPoint, ShuntingRoute, ShuntingTrack, TrackEndpoint};
+use super::{BlockEnd, ShuntingJoin, ShuntingPoint, ShuntingRoute, ShuntingTrack, TrackEndpoint};
 use crate::{Block, passing_loop::PointPosition};
 
 pub(super) struct Layout<'a> {
@@ -53,16 +53,13 @@ impl<'a> Layout<'a> {
             }
         }
 
-        validate_points(&track.points, &blocks)?;
+        validate_connections(track, &blocks)?;
         let mut routes = BTreeMap::new();
         for route in &track.routes {
             if route.id.trim().is_empty() || routes.contains_key(route.id.as_str()) {
                 return Err(format!("blank or duplicate route ID: {:?}", route.id));
             }
-            routes.insert(
-                route.id.as_str(),
-                plan_route(route, &blocks, &track.points)?,
-            );
+            routes.insert(route.id.as_str(), plan_route(route, &blocks, track)?);
         }
         if routes.is_empty() {
             return Err("shunting track must contain at least one route".to_owned());
@@ -72,13 +69,13 @@ impl<'a> Layout<'a> {
     }
 }
 
-fn validate_points(
-    points: &[ShuntingPoint],
+fn validate_connections(
+    track: &ShuntingTrack,
     blocks: &BTreeMap<&str, &Block>,
 ) -> Result<(), String> {
     let mut point_ids = BTreeSet::new();
     let mut assigned_ends = BTreeSet::new();
-    for point in points {
+    for point in &track.points {
         if point.id.trim().is_empty() || !point_ids.insert(point.id.as_str()) {
             return Err(format!("blank or duplicate point ID: {:?}", point.id));
         }
@@ -99,13 +96,32 @@ fn validate_points(
             }
         }
     }
+    for join in &track.joins {
+        let [first, second] = &join.ends;
+        if first.block == second.block
+            || join
+                .ends
+                .iter()
+                .any(|end| !blocks.contains_key(end.block.as_str()))
+        {
+            return Err("a plain join must connect two distinct known blocks".to_owned());
+        }
+        for endpoint in &join.ends {
+            if !assigned_ends.insert((endpoint.block.as_str(), endpoint.end)) {
+                return Err(format!(
+                    "plain join reuses block {} end {:?}",
+                    endpoint.block, endpoint.end
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
 fn plan_route<'a>(
     route: &'a ShuntingRoute,
     layout_blocks: &BTreeMap<&'a str, &'a Block>,
-    points: &'a [ShuntingPoint],
+    track: &'a ShuntingTrack,
 ) -> Result<PlannedRoute<'a>, String> {
     let id = route.id.as_str();
     if route.blocks.len() < 2 {
@@ -130,23 +146,38 @@ fn plan_route<'a>(
     for pair in blocks.windows(2) {
         let from = &pair[0].id;
         let to = &pair[1].id;
-        let mut matches = points
+        let mut matches = track
+            .points
             .iter()
-            .filter_map(|point| connection(point, from, to));
-        let connection_error =
-            || format!("route {id}: {from} to {to} must match exactly one point connection");
+            .filter_map(|point| point_connection(point, from, to))
+            .chain(
+                track
+                    .joins
+                    .iter()
+                    .filter_map(|join| plain_connection(join, from, to)),
+            );
+        let connection_error = || {
+            let alternatives = if track.joins.is_empty() {
+                "point connection"
+            } else {
+                "point connection or plain join"
+            };
+            format!("route {id}: {from} to {to} must match exactly one {alternatives}")
+        };
         let connection = matches.next().ok_or_else(connection_error)?;
         if matches.next().is_some() {
             return Err(connection_error());
         }
-        if !visited_points.insert(connection.point) {
-            return Err(format!("route {id} repeats point {}", connection.point));
+        if let Some((point, position)) = connection.point {
+            if !visited_points.insert(point) {
+                return Err(format!("route {id} repeats point {point}"));
+            }
+            point_positions.push((point, position));
         }
         if required_exit.is_some_and(|exit| connection.exit != exit) {
             return Err(format!("route {id} reverses implicitly in block {from}"));
         }
         exit_ends.push(connection.exit);
-        point_positions.push((connection.point, connection.position));
         required_exit = Some(connection.entry.opposite());
     }
     exit_ends.push(required_exit.expect("validated route has a connection"));
@@ -184,13 +215,12 @@ fn plan_route<'a>(
 }
 
 struct Connection<'a> {
-    point: &'a str,
-    position: PointPosition,
+    point: Option<(&'a str, PointPosition)>,
     exit: BlockEnd,
     entry: BlockEnd,
 }
 
-fn connection<'a>(point: &'a ShuntingPoint, from: &str, to: &str) -> Option<Connection<'a>> {
+fn point_connection<'a>(point: &'a ShuntingPoint, from: &str, to: &str) -> Option<Connection<'a>> {
     let (other, from_approach) = if from == point.approach.block {
         (to, true)
     } else if to == point.approach.block {
@@ -211,8 +241,23 @@ fn connection<'a>(point: &'a ShuntingPoint, from: &str, to: &str) -> Option<Conn
         (branch.end, point.approach.end)
     };
     Some(Connection {
-        point: &point.id,
-        position,
+        point: Some((&point.id, position)),
+        exit,
+        entry,
+    })
+}
+
+fn plain_connection(join: &ShuntingJoin, from: &str, to: &str) -> Option<Connection<'static>> {
+    let [first, second] = &join.ends;
+    let (exit, entry) = if first.block == from && second.block == to {
+        (first.end, second.end)
+    } else if second.block == from && first.block == to {
+        (second.end, first.end)
+    } else {
+        return None;
+    };
+    Some(Connection {
+        point: None,
         exit,
         entry,
     })

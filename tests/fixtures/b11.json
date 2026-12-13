@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "shunting": {
+    "blocks": [
+      {"id": "up-west", "length_mm": 3770, "speed_limit_mm_per_tick": 600},
+      {"id": "up-north", "length_mm": 508, "speed_limit_mm_per_tick": 600},
+      {"id": "up-ne-liftout", "length_mm": 833, "speed_limit_mm_per_tick": 600},
+      {"id": "up-east", "length_mm": 3757, "speed_limit_mm_per_tick": 600},
+      {"id": "up-xo1-xo3", "length_mm": 73, "speed_limit_mm_per_tick": 600},
+      {"id": "down-west", "length_mm": 2267, "speed_limit_mm_per_tick": 600},
+      {"id": "down-platform-south", "length_mm": 525, "speed_limit_mm_per_tick": 600},
+      {"id": "down-platform", "length_mm": 1250, "speed_limit_mm_per_tick": 600},
+      {"id": "down-platform-north", "length_mm": 525, "speed_limit_mm_per_tick": 600},
+      {"id": "down-t1-xo1", "length_mm": 43, "speed_limit_mm_per_tick": 600},
+      {"id": "down-t2-xo2", "length_mm": 43, "speed_limit_mm_per_tick": 600},
+      {"id": "down-north", "length_mm": 1302, "speed_limit_mm_per_tick": 600},
+      {"id": "down-ne-liftout", "length_mm": 882, "speed_limit_mm_per_tick": 600},
+      {"id": "down-east", "length_mm": 4763, "speed_limit_mm_per_tick": 600},
+      {"id": "xo1-lead", "length_mm": 771, "speed_limit_mm_per_tick": 600},
+      {"id": "xo2-lead", "length_mm": 771, "speed_limit_mm_per_tick": 600},
+      {"id": "xo3-lead", "length_mm": 547, "speed_limit_mm_per_tick": 600},
+      {"id": "headshunt", "length_mm": 280, "speed_limit_mm_per_tick": 600},
+      {"id": "goods-siding", "length_mm": 3104, "speed_limit_mm_per_tick": 600}
+    ],
+    "points": [
+      {
+        "id": "t1",
+        "approach": {"block": "down-t1-xo1", "end": "a"},
+        "normal": {"block": "down-west", "end": "a"},
+        "reverse": {"block": "down-platform-south", "end": "a"}
+      },
+      {
+        "id": "t2",
+        "approach": {"block": "down-t2-xo2", "end": "a"},
+        "normal": {"block": "down-west", "end": "b"},
+        "reverse": {"block": "down-platform-north", "end": "b"}
+      },
+      {
+        "id": "xo1-down",
+        "approach": {"block": "down-t1-xo1", "end": "b"},
+        "normal": {"block": "down-east", "end": "b"},
+        "reverse": {"block": "xo1-lead", "end": "a"}
+      },
+      {
+        "id": "xo1-up",
+        "approach": {"block": "up-xo1-xo3", "end": "a"},
+        "normal": {"block": "up-west", "end": "a"},
+        "reverse": {"block": "xo1-lead", "end": "b"}
+      },
+      {
+        "id": "xo2-down",
+        "approach": {"block": "down-t2-xo2", "end": "b"},
+        "normal": {"block": "down-north", "end": "a"},
+        "reverse": {"block": "xo2-lead", "end": "a"}
+      },
+      {
+        "id": "xo2-up",
+        "approach": {"block": "up-north", "end": "a"},
+        "normal": {"block": "up-west", "end": "b"},
+        "reverse": {"block": "xo2-lead", "end": "b"}
+      },
+      {
+        "id": "xo3-main",
+        "approach": {"block": "up-xo1-xo3", "end": "b"},
+        "normal": {"block": "up-east", "end": "b"},
+        "reverse": {"block": "xo3-lead", "end": "a"}
+      },
+      {
+        "id": "xo3-yard",
+        "approach": {"block": "headshunt", "end": "a"},
+        "normal": {"block": "goods-siding", "end": "b"},
+        "reverse": {"block": "xo3-lead", "end": "b"}
+      }
+    ],
+    "joins": [
+      {"ends": [{"block": "up-north", "end": "b"}, {"block": "up-ne-liftout", "end": "a"}]},
+      {"ends": [{"block": "up-ne-liftout", "end": "b"}, {"block": "up-east", "end": "a"}]},
+      {"ends": [{"block": "down-north", "end": "b"}, {"block": "down-ne-liftout", "end": "a"}]},
+      {"ends": [{"block": "down-ne-liftout", "end": "b"}, {"block": "down-east", "end": "a"}]},
+      {"ends": [{"block": "down-platform-south", "end": "b"}, {"block": "down-platform", "end": "a"}]},
+      {"ends": [{"block": "down-platform", "end": "b"}, {"block": "down-platform-north", "end": "a"}]}
+    ],
+    "routes": [
+      {
+        "id": "shunt-to-headshunt",
+        "blocks": ["up-west", "up-xo1-xo3", "xo3-lead", "headshunt"]
+      },
+      {"id": "shunt-to-siding", "blocks": ["headshunt", "goods-siding"]},
+      {
+        "id": "passenger-via-up",
+        "blocks": [
+          "down-platform", "down-platform-south", "down-t1-xo1", "xo1-lead", "up-xo1-xo3", "up-east",
+          "up-ne-liftout", "up-north", "xo2-lead", "down-t2-xo2", "down-west"
+        ]
+      },
+      {
+        "id": "passenger-via-down",
+        "blocks": [
+          "down-west", "down-t1-xo1", "down-east", "down-ne-liftout", "down-north",
+          "down-t2-xo2", "down-platform-north", "down-platform"
+        ]
+      }
+    ]
+  },
+  "locomotives": [
+    {"id": "shunter", "start_block": "up-west", "start_facing": "a", "length_mm": 180, "cruise_speed_mm_per_tick": 240},
+    {"id": "passenger", "start_block": "down-platform", "start_facing": "a", "length_mm": 1174, "cruise_speed_mm_per_tick": 600}
+  ],
+  "events": [
+    {
+      "type": "reserve_routes",
+      "requests": [
+        {"locomotive": "shunter", "route": "shunt-to-headshunt"},
+        {"locomotive": "passenger", "route": "passenger-via-up"}
+      ]
+    },
+    {"type": "reverse", "locomotive": "shunter"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "reserve_routes", "requests": [{"locomotive": "shunter", "route": "shunt-to-siding"}]},
+    {"type": "reverse", "locomotive": "shunter"},
+    {
+      "type": "reserve_routes",
+      "requests": [
+        {"locomotive": "shunter", "route": "shunt-to-siding"},
+        {"locomotive": "passenger", "route": "passenger-via-up"}
+      ]
+    },
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "reserve_routes", "requests": [{"locomotive": "passenger", "route": "passenger-via-down"}]},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"}
+  ]
+}
