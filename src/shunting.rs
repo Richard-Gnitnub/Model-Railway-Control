@@ -102,6 +102,16 @@ pub struct ShuntingRoute {
     pub blocks: Vec<String>,
 }
 
+/// One wagon initially coupled behind a locomotive, with a designated set-out siding.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WagonConfig {
+    pub id: String,
+    pub locomotive: String,
+    pub length_mm: u32,
+    pub set_out_block: String,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShuntingLocomotive {
@@ -254,6 +264,21 @@ pub struct ShuntingState {
     pub occupancy: BTreeMap<String, Option<String>>,
     pub locks: BTreeMap<String, RouteLock>,
     pub points: BTreeMap<String, PointPosition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wagon: Option<WagonObservation>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WagonObservation {
+    pub id: String,
+    pub length_mm: u32,
+    pub attached_to: Option<String>,
+    pub leading: bool,
+    /// The detached wagon's block and fixed coordinates, measured from end A.
+    pub block: Option<String>,
+    pub start_mm: Option<u32>,
+    pub end_mm: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -261,6 +286,7 @@ pub struct ShuntingState {
 pub struct ShuntingObservation {
     pub id: String,
     pub block: String,
+    /// Leading coordinate of the locomotive or its coupled consist, measured from end A.
     pub position_mm: u32,
     pub speed_mm_per_tick: u32,
     pub active_route: Option<String>,
@@ -271,7 +297,7 @@ pub struct ShuntingObservation {
 pub fn simulate_shunting(scenario: ShuntingScenario) -> Result<ShuntingReport, String> {
     validate_schema_version(scenario.schema_version)?;
     let layout = Layout::new(&scenario.shunting)?;
-    let mut simulation = Simulation::new(&layout, &scenario.shunting, &scenario.locomotives)?;
+    let mut simulation = Simulation::new(&layout, &scenario.shunting, &scenario.locomotives, None)?;
     let initial = simulation.state();
     let steps = scenario
         .events
@@ -291,8 +317,17 @@ pub(crate) fn with_simulation<T>(
     locomotives: &[ShuntingLocomotive],
     run: impl FnOnce(Simulation<'_>) -> T,
 ) -> Result<T, String> {
+    with_wagon_simulation(track, locomotives, None, run)
+}
+
+pub(crate) fn with_wagon_simulation<T>(
+    track: &ShuntingTrack,
+    locomotives: &[ShuntingLocomotive],
+    wagon: Option<&WagonConfig>,
+    run: impl FnOnce(Simulation<'_>) -> T,
+) -> Result<T, String> {
     let layout = Layout::new(track)?;
-    Ok(run(Simulation::new(&layout, track, locomotives)?))
+    Ok(run(Simulation::new(&layout, track, locomotives, wagon)?))
 }
 
 pub fn replay_shunting(recorded: &ShuntingReport) -> Result<ShuntingReport, String> {
@@ -352,6 +387,7 @@ impl ActiveMovement<'_> {
 
 struct Train<'a> {
     config: &'a ShuntingLocomotive,
+    length_mm: u32,
     block: &'a Block,
     position_mm: u32,
     speed_mm_per_tick: u32,
@@ -361,9 +397,10 @@ struct Train<'a> {
 }
 
 impl<'a> Train<'a> {
-    fn new(config: &'a ShuntingLocomotive, block: &'a Block) -> Self {
+    fn new(config: &'a ShuntingLocomotive, length_mm: u32, block: &'a Block) -> Self {
         Self {
             config,
+            length_mm,
             block,
             position_mm: config
                 .start_facing
@@ -380,7 +417,7 @@ impl<'a> Train<'a> {
             return self.block.id == block;
         };
         let head = movement.station.position_mm;
-        let tail = head - u64::from(self.config.length_mm);
+        let tail = head - u64::from(self.length_mm);
         movement.route.segments.iter().any(|segment| {
             segment.block.id == block && head > segment.start_mm && tail <= segment.end_mm
         })
@@ -462,7 +499,7 @@ impl<'a> Train<'a> {
             .facing
             .distance_to_position(segment.block.length_mm, distance);
         self.facing = segment.facing;
-        let tail = head - u64::from(self.config.length_mm);
+        let tail = head - u64::from(self.length_mm);
         if release_arrivals
             && head == route.length_mm()
             && self.speed_mm_per_tick == 0
@@ -480,8 +517,8 @@ impl<'a> Train<'a> {
             return Err(ShuntingResult::LocomotiveBusy);
         }
         self.position_mm = match self.facing {
-            BlockEnd::A => self.position_mm + self.config.length_mm,
-            BlockEnd::B => self.position_mm - self.config.length_mm,
+            BlockEnd::A => self.position_mm + self.length_mm,
+            BlockEnd::B => self.position_mm - self.length_mm,
         };
         self.facing = self.facing.opposite();
         self.direction = self.direction.opposite();
@@ -523,9 +560,112 @@ pub(crate) struct ControlObservation {
     pub position_reconciled: bool,
 }
 
+struct Wagon<'a> {
+    config: &'a WagonConfig,
+    buffer_end: BlockEnd,
+    parked: Option<ParkedWagon>,
+}
+
+#[derive(Clone, Copy)]
+struct ParkedWagon {
+    start_mm: u32,
+    end_mm: u32,
+}
+
+impl<'a> Wagon<'a> {
+    fn new(
+        config: &'a WagonConfig,
+        track: &ShuntingTrack,
+        locomotives: &[ShuntingLocomotive],
+    ) -> Result<Self, String> {
+        if config.id.trim().is_empty() || locomotives.iter().any(|loco| loco.id == config.id) {
+            return Err(format!("blank or duplicate wagon ID: {:?}", config.id));
+        }
+        if config.length_mm == 0 {
+            return Err(format!("wagon {} needs a positive length", config.id));
+        }
+        if !locomotives.iter().any(|loco| loco.id == config.locomotive) {
+            return Err(format!(
+                "wagon {} refers to an unknown locomotive",
+                config.id
+            ));
+        }
+
+        let mut siding_ends = track
+            .points
+            .iter()
+            .flat_map(|point| [&point.approach, &point.normal, &point.reverse])
+            .chain(track.joins.iter().flat_map(|join| &join.ends))
+            .filter(|endpoint| endpoint.block == config.set_out_block);
+        let connected = siding_ends
+            .next()
+            .filter(|_| siding_ends.next().is_none())
+            .ok_or_else(|| {
+                format!(
+                    "wagon {} needs a set-out siding with a buffer end",
+                    config.id
+                )
+            })?;
+        Ok(Self {
+            config,
+            buffer_end: connected.end.opposite(),
+            parked: None,
+        })
+    }
+
+    fn observe(&self, trains: &[Train<'_>]) -> WagonObservation {
+        let attached_to = self
+            .parked
+            .is_none()
+            .then(|| self.config.locomotive.clone());
+        WagonObservation {
+            id: self.config.id.clone(),
+            length_mm: self.config.length_mm,
+            leading: self.parked.is_none()
+                && trains.iter().any(|train| {
+                    train.config.id == self.config.locomotive
+                        && train.direction == Direction::Reverse
+                }),
+            attached_to,
+            block: self.parked.map(|_| self.config.set_out_block.clone()),
+            start_mm: self.parked.map(|parked| parked.start_mm),
+            end_mm: self.parked.map(|parked| parked.end_mm),
+        }
+    }
+
+    fn parks_in(&self, block: &str) -> bool {
+        self.parked.is_some() && self.config.set_out_block == block
+    }
+
+    fn can_depart_from_parked_wagon(&self, train: &Train<'_>) -> bool {
+        let Some(parked) = self.parked else {
+            return true;
+        };
+        if train.block.id != self.config.set_out_block {
+            return true;
+        }
+        if train.config.id != self.config.locomotive {
+            return false;
+        }
+        // Coordinates may touch at the coupling boundary. The train's rear must already be beyond
+        // the entire wagon in the selected direction so the train moves away from it.
+        match train.facing {
+            BlockEnd::A => train
+                .position_mm
+                .checked_add(train.length_mm)
+                .is_some_and(|tail| tail <= parked.start_mm),
+            BlockEnd::B => train
+                .position_mm
+                .checked_sub(train.length_mm)
+                .is_some_and(|tail| tail >= parked.end_mm),
+        }
+    }
+}
+
 pub(crate) struct Simulation<'a> {
     layout: &'a Layout<'a>,
     trains: Vec<Train<'a>>,
+    wagon: Option<Wagon<'a>>,
     locks: BTreeMap<String, RouteLock>,
     points: BTreeMap<String, PointPosition>,
     tick: u64,
@@ -536,10 +676,14 @@ impl<'a> Simulation<'a> {
         layout: &'a Layout<'a>,
         track: &ShuntingTrack,
         locomotives: &'a [ShuntingLocomotive],
+        wagon: Option<&'a WagonConfig>,
     ) -> Result<Self, String> {
         if locomotives.is_empty() {
             return Err("shunting requires at least one locomotive".to_owned());
         }
+        let wagon = wagon
+            .map(|config| Wagon::new(config, track, locomotives))
+            .transpose()?;
         let mut locomotive_ids = BTreeSet::new();
         let mut start_blocks = BTreeSet::new();
         let mut trains = Vec::with_capacity(locomotives.len());
@@ -560,9 +704,22 @@ impl<'a> Simulation<'a> {
                     config.id
                 ));
             }
-            if config.length_mm >= block.length_mm {
+            let attached_wagon = wagon
+                .as_ref()
+                .filter(|wagon| wagon.config.locomotive == config.id);
+            let wagon_length_mm = attached_wagon.map_or(0, |wagon| wagon.config.length_mm);
+            let length_mm = config
+                .length_mm
+                .checked_add(wagon_length_mm)
+                .ok_or_else(|| format!("consist {} exceeds the maximum length", config.id))?;
+            if length_mm >= block.length_mm {
+                let stock = if attached_wagon.is_some() {
+                    "consist"
+                } else {
+                    "locomotive"
+                };
                 return Err(format!(
-                    "locomotive {} must be shorter than start block {}",
+                    "{stock} {} must be shorter than start block {}",
                     config.id, block.id
                 ));
             }
@@ -581,11 +738,12 @@ impl<'a> Simulation<'a> {
                     .validate(layout)
                     .map_err(|error| format!("locomotive {} motion profile: {error}", config.id))?;
             }
-            trains.push(Train::new(config, block));
+            trains.push(Train::new(config, length_mm, block));
         }
         Ok(Self {
             layout,
             trains,
+            wagon,
             locks: BTreeMap::new(),
             points: track
                 .points
@@ -794,7 +952,7 @@ impl<'a> Simulation<'a> {
                 && train
                     .facing
                     .distance_to_position(train.block.length_mm, train.position_mm)
-                    >= train.config.length_mm
+                    >= train.length_mm
         };
         Some(ControlObservation {
             observation: train.observe(),
@@ -860,15 +1018,19 @@ impl<'a> Simulation<'a> {
             return Err(ShuntingResult::WrongDirection);
         }
         let destination = route.segments.last().expect("validated route");
-        if train.config.length_mm >= destination.block.length_mm {
+        if train.length_mm >= destination.block.length_mm {
             return Err(ShuntingResult::DestinationTooShort);
         }
         if route_locking::conflicts(&self.locks, &route.resources) {
             return Err(ShuntingResult::RouteConflict);
         }
-        if route.segments[1..]
-            .iter()
-            .any(|section| self.occupant(&section.block.id).is_some())
+        if self
+            .wagon
+            .as_ref()
+            .is_some_and(|wagon| !wagon.can_depart_from_parked_wagon(train))
+            || route.segments[1..]
+                .iter()
+                .any(|section| self.occupant(&section.block.id).is_some())
         {
             return Err(ShuntingResult::BlockOccupied);
         }
@@ -885,7 +1047,55 @@ impl<'a> Simulation<'a> {
         Ok(self.trains[index].start_route(route, start_stopped))
     }
 
+    pub(crate) fn uncouple_wagon(&mut self, locomotive: &str) -> bool {
+        let Ok(index) = self.train_index(locomotive) else {
+            return false;
+        };
+        let Some(wagon) = &mut self.wagon else {
+            return false;
+        };
+        let train = &mut self.trains[index];
+        if wagon.parked.is_some()
+            || wagon.config.locomotive != locomotive
+            || wagon.config.set_out_block != train.block.id
+            || train.movement.is_some()
+            || train.speed_mm_per_tick != 0
+            || train.length_mm >= train.block.length_mm
+            || train.direction != Direction::Reverse
+            || train.facing != wagon.buffer_end
+            || train.position_mm
+                != train
+                    .facing
+                    .distance_to_position(train.block.length_mm, train.block.length_mm)
+        {
+            return false;
+        }
+
+        // The reconciled, stopped consist fits in the block. Move the locomotive's leading
+        // coordinate to the coupling so detaching the leading wagon leaves both bodies in place.
+        let parked = match train.facing {
+            BlockEnd::A => ParkedWagon {
+                start_mm: train.position_mm,
+                end_mm: train.position_mm + wagon.config.length_mm,
+            },
+            BlockEnd::B => ParkedWagon {
+                start_mm: train.position_mm - wagon.config.length_mm,
+                end_mm: train.position_mm,
+            },
+        };
+        train.position_mm = match train.facing {
+            BlockEnd::A => parked.end_mm,
+            BlockEnd::B => parked.start_mm,
+        };
+        train.length_mm = train.config.length_mm;
+        wagon.parked = Some(parked);
+        true
+    }
+
     fn occupant(&self, block: &str) -> Option<&str> {
+        if let Some(wagon) = self.wagon.as_ref().filter(|wagon| wagon.parks_in(block)) {
+            return Some(wagon.config.id.as_str());
+        }
         self.trains
             .iter()
             .find(|train| train.occupies(block))
@@ -904,6 +1114,7 @@ impl<'a> Simulation<'a> {
                 .collect(),
             locks: self.locks.clone(),
             points: self.points.clone(),
+            wagon: self.wagon.as_ref().map(|wagon| wagon.observe(&self.trains)),
         }
     }
 }

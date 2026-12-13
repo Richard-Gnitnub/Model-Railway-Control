@@ -17,6 +17,7 @@
     --accent: #74e3c7;
     --amber: #ffca77;
     --unknown: #e9a9e7;
+    --wagon: #d6baff;
     --signal-red: #ff8c93;
     --signal-green: #8ef3ad;
     --white: #e8f1f4;
@@ -79,6 +80,7 @@
   .key.lock { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 9px); }
   .key.point { width: 9px; height: 9px; margin-inline: 8px; border: 1.5px solid #dbeff5; background: transparent; transform: rotate(45deg); border-radius: 0; }
   .key.joint { width: 3px; height: 12px; margin-inline: 10px; background: #dbeff5; }
+  .key.wagon { width: 17px; height: 9px; background: var(--wagon); border: 2px solid #78639c; }
   #source { margin-left: auto; font-family: var(--mono); font-size: .75rem; }
   .side { display: flex; flex-direction: column; gap: 14px; padding: clamp(12px, 1.3vw, 24px); }
   .side h2, .side h3 { margin: 0; font-size: clamp(1.15rem, 1.6vw, 1.55rem); letter-spacing: -.025em; }
@@ -101,6 +103,9 @@
   .point-proof dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
   .point-proof dt { color: var(--muted); font-size: clamp(.73rem, .93vw, .9rem); }
   .point-proof dd { margin: 2px 0 0; color: var(--white); font: 680 clamp(.76rem, 1vw, 1.08rem)/1.25 var(--mono); }
+  .wagon-status { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 9px 12px; border: 1px solid #5d5178; border-radius: 7px; background: #202135; }
+  .wagon-status strong { color: var(--wagon); font-size: clamp(.87rem, 1.1vw, 1.1rem); }
+  .wagon-status span { color: var(--muted); font-size: clamp(.76rem, .94vw, .95rem); }
   #arrivals { color: var(--muted); font: 650 clamp(.71rem, .9vw, .86rem)/1.2 var(--mono); }
   .trains { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
   .train { border: 1px solid #263e49; background: #12232c; border-radius: 7px; min-width: 0; overflow: hidden; display: grid; grid-template-columns: 5px 1fr; }
@@ -239,6 +244,7 @@
         <span><i class="key lock" aria-hidden="true"></i>Route locked</span>
         <span><i class="key point" aria-hidden="true"></i>Point</span>
         <span id="joint-key" hidden><i class="key joint" aria-hidden="true"></i>Plain join</span>
+        <span id="wagon-key" hidden><i class="key wagon" aria-hidden="true"></i>Wagon</span>
         <span id="source"></span>
       </div>
     </section>
@@ -252,6 +258,9 @@
           <div><dt>Commanded</dt><dd id="point-proof-commanded"></dd></div>
           <div><dt>Observed</dt><dd id="point-proof-observed"></dd></div>
         </dl>
+      </section>
+      <section id="wagon-status" class="wagon-status" role="status" aria-atomic="true" hidden>
+        <strong id="wagon-headline"></strong><span id="wagon-detail"></span>
       </section>
       <div class="roster-heading"><h2 id="train-title">Trains</h2><output id="arrivals" aria-live="off" hidden></output></div>
       <ul id="trains" class="trains"></ul>
@@ -339,6 +348,7 @@
     "emergency-status", "emergency-headline", "emergency-detail",
     "signal-status", "signal-name", "signal-aspect",
     "point-proof", "point-proof-name", "point-proof-status", "point-proof-commanded", "point-proof-observed",
+    "wagon-key", "wagon-status", "wagon-headline", "wagon-detail",
     "detector-status", "detector-headline", "detector-detail", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
   ].map((id) => [id, byId(id)]));
@@ -375,6 +385,7 @@
   const canvas = elements.diagram;
   const context = canvas.getContext("2d");
   const trainColors = ["#f9e0a0", "#a6d2ff", "#f8afba", "#c5b5ff", "#bce5a9", "#ffccaa", "#85dfd3", "#eeaadf"];
+  const wagonColor = getComputedStyle(document.documentElement).getPropertyValue("--wagon");
   const monoFont = getComputedStyle(document.documentElement).getPropertyValue("--mono");
   const viewport = { width: 1, height: 1, ratio: 1 };
   let scenarioIndex = 0;
@@ -432,10 +443,18 @@
     return result;
   }
 
-  function liveTrainGeometry(observation, train, tracks) {
-    const route = observation.active_route === null
-      ? { blocks: [observation.block], directions: [observation.facing] }
-      : liveMetadata.routes[observation.active_route];
+  function liveHeadPosition(observation, tracks) {
+    let route = liveMetadata.routes[observation.active_route];
+    if (observation.active_route === null) {
+      route = { blocks: [observation.block], directions: [observation.facing] };
+    } else if (observation.active_route === "siding-to-headshunt") {
+      const inbound = liveMetadata.routes["shunt-to-siding"];
+      route = {
+        blocks: inbound.blocks.slice().reverse(),
+        directions: inbound.directions.slice().reverse().map((direction) => direction === "a" ? "b" : "a"),
+      };
+    }
+    if (!route) throw new Error("Unknown live train route");
     const headIndex = route.blocks.indexOf(observation.block);
     if (headIndex < 0 || route.directions[headIndex] !== observation.facing) {
       throw new Error("Invalid live train position");
@@ -444,14 +463,24 @@
     const headDistance = observation.facing === "b"
       ? observation.position_mm
       : headBlock.lengthMm - observation.position_mm;
-    let tailIndex = headIndex;
-    let tailDistance = headDistance - train.lengthMm;
-    while (tailDistance < 0 && tailIndex > 0) {
-      tailIndex--;
-      tailDistance += tracks.get(route.blocks[tailIndex]).lengthMm;
-    }
-    if (tailDistance < 0) throw new Error("Invalid live train footprint");
+    return { route, index: headIndex, distance: headDistance };
+  }
 
+  function offsetBehind(position, offsetMm, tracks) {
+    const { route } = position;
+    let { index, distance } = position;
+    distance -= offsetMm;
+    while (distance < 0 && index > 0) {
+      index--;
+      distance += tracks.get(route.blocks[index]).lengthMm;
+    }
+    if (distance < 0) throw new Error("Invalid live train footprint");
+    return { route, index, distance };
+  }
+
+  function liveVehicleGeometry(head, lengthMm, tracks) {
+    const { route, index: headIndex, distance: headDistance } = head;
+    const { index: tailIndex, distance: tailDistance } = offsetBehind(head, lengthMm, tracks);
     const body = [];
     for (let index = tailIndex; index <= headIndex; index++) {
       const track = tracks.get(route.blocks[index]);
@@ -467,17 +496,19 @@
       }
     }
     if (body.length < 2) throw new Error("Incomplete live train footprint");
-    const [tailward, head] = body.slice(-2);
+    const [tailward, nose] = body.slice(-2);
     const [x, y] = pathLocation(body, .5).position;
     return {
       body,
-      angle: Math.atan2(head[1] - tailward[1], head[0] - tailward[0]) * 180 / Math.PI,
+      block: route.blocks[headIndex],
+      angle: Math.atan2(nose[1] - tailward[1], nose[0] - tailward[0]) * 180 / Math.PI,
       labelAt: { x, y },
     };
   }
 
   function liveFrameFrom(snapshot) {
     const { railway, leases, detector_hold: detector, recovery_required: recoveryRequired, emergency_stop: emergencyStop, signal, point_proof: pointProof } = snapshot.state;
+    const wagon = railway.wagon && { ...railway.wagon };
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
     const trains = {};
@@ -487,17 +518,30 @@
       const lease = leases[id];
       const displaySpeeds = snapshot.braking_pilot === true && id === "passenger";
       const occupied = Object.keys(railway.occupancy).filter((block) => railway.occupancy[block] === id);
+      const head = liveHeadPosition(observation, tracks);
+      const coupled = wagon?.attached_to === id;
+      const trainHead = coupled && wagon.leading ? offsetBehind(head, wagon.length_mm, tracks) : head;
+      const footprintUnknown = observation.block === unknownBlock || occupied.includes(unknownBlock);
+      if (coupled) {
+        const wagonHead = wagon.leading ? head : offsetBehind(head, train.lengthMm, tracks);
+        wagon.body = liveVehicleGeometry(wagonHead, wagon.length_mm, tracks).body;
+        wagon.footprintUnknown = footprintUnknown;
+      }
       trains[id] = {
-        ...liveTrainGeometry(observation, train, tracks),
-        block: observation.block,
+        ...liveVehicleGeometry(trainHead, train.lengthMm, tracks),
         occupied: occupied.filter((block) => block !== unknownBlock),
-        footprintUnknown: observation.block === unknownBlock || occupied.includes(unknownBlock),
+        footprintUnknown,
         speed: observation.speed_mm_per_tick,
         activeRoute: observation.active_route,
         owner: lease.owner,
         requestedSpeed: displaySpeeds ? lease.requested_speed_mm_per_tick : null,
         speedLimit: displaySpeeds ? lease.speed_limit_mm_per_tick : null,
       };
+    }
+    if (wagon && !wagon.attached_to) {
+      const track = tracks.get(wagon.block);
+      wagon.body = pathSlice(track.path, wagon.start_mm / track.lengthMm, wagon.end_mm / track.lengthMm);
+      wagon.footprintUnknown = wagon.block === unknownBlock;
     }
     const blocks = Object.fromEntries(maryport.blocks.map(({ id }) => {
       const unknown = id === unknownBlock;
@@ -507,7 +551,7 @@
     const points = Object.fromEntries(maryport.points.map(({ id }) => [
       id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
     ]));
-    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector, recoveryRequired, emergencyStop, signal, pointProof };
+    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector, recoveryRequired, emergencyStop, signal, pointProof, wagon };
   }
 
   function strokePath(path, color, width, dash = []) {
@@ -705,6 +749,16 @@
     const signalMarker = paintSignal(frame.signal, tracks, widthUnit, captions);
     if (signalMarker) captions.push(signalMarker);
 
+    if (frame.wagon?.body && !frame.wagon.footprintUnknown) {
+      const body = frame.wagon.body.map(fit);
+      context.save();
+      context.lineCap = "butt";
+      strokePath(body, "#08161c", widthUnit + 8);
+      strokePath(body, wagonColor, widthUnit + 4);
+      strokePath(pathSlice(body, .18, .82), "#78639c", widthUnit);
+      context.restore();
+    }
+
     for (const [index, train] of scenario.trains.entries()) {
       const state = frame.trains[train.id];
       if (!state || state.footprintUnknown) continue;
@@ -884,6 +938,7 @@
     elements.source.textContent = scenario.id.toUpperCase();
     elements.source.title = scenario.source ?? "";
     elements["joint-key"].hidden = !scenario.joins?.length;
+    elements["wagon-key"].hidden = !frame.wagon;
     elements["unknown-key"].hidden = frame.detector?.status !== "unknown";
     elements.tick.value = frame.tick;
     elements.scrub.max = scenario.frames.length - 1;
@@ -900,7 +955,7 @@
     elements.activity.hidden = !elements.activity.textContent;
     elements["block-summary"].textContent = scenario.blocks.map((block) => {
       const state = frame.blocks[block.id];
-      const occupants = state?.occupants?.map((id) => displayLabel(id, scenario.trains)) ?? [];
+      const occupants = state?.occupants?.map((id) => id === frame.wagon?.id ? "Wagon" : displayLabel(id, scenario.trains)) ?? [];
       const lockOwner = owner(state?.lock);
       const occupancy = state?.unknown ? "Unknown" : occupants.length ? occupants.join(", ") : "clear";
       return (block.label ?? block.id) + ": " + occupancy +
@@ -909,6 +964,7 @@
     renderEmergencyStatus(frame);
     renderSignal(scenario, frame.signal);
     renderPointProof(scenario, frame.pointProof);
+    renderWagonStatus(scenario, frame);
     renderDetectorStatus(scenario, frame);
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
@@ -958,6 +1014,21 @@
     })) {
       if (elements[id].textContent !== value) elements[id].textContent = value;
     }
+  }
+
+  function renderWagonStatus(scenario, frame) {
+    const { wagon } = frame;
+    const panel = elements["wagon-status"];
+    panel.hidden = !wagon;
+    if (!wagon) return;
+    const attached = Boolean(wagon.attached_to);
+    const headline = attached ? "Wagon coupled" : "Wagon left in siding";
+    const state = frame.blocks[wagon.block];
+    const occupancy = state?.unknown ? "Unknown" : state?.occupants.length ? "Occupied" : "Clear";
+    const detail = attached ? displayLabel(wagon.attached_to, scenario.trains)
+      : displayLabel(wagon.block, scenario.blocks) + " · " + occupancy;
+    if (elements["wagon-headline"].textContent !== headline) elements["wagon-headline"].textContent = headline;
+    if (elements["wagon-detail"].textContent !== detail) elements["wagon-detail"].textContent = detail;
   }
 
   function renderDetectorStatus(scenario, frame) {
@@ -1123,13 +1194,14 @@
         item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0
       ) : holdStopped;
       const proof = liveSnapshot?.state.point_proof;
+      const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon);
       const pointHeld = proof && proof.status !== "proved";
       const pointOwner = proof && (owner(liveSnapshot.state.railway.locks[`point:${proof.point}`])
         ?? liveSnapshot.state.signal?.locomotive);
       const pointTrain = pointOwner && liveSnapshot.state.railway.locomotives.find((item) => item.id === pointOwner);
       const pointStopped = !pointOwner || (pointTrain?.speed_mm_per_tick === 0
         && liveSnapshot.state.leases[pointOwner]?.requested_speed_mm_per_tick === 0);
-      start.hidden = completed || Boolean(detector) || recoveryRequired || Boolean(pointHeld);
+      start.hidden = wagonDrill || completed || Boolean(detector) || recoveryRequired || Boolean(pointHeld);
       start.disabled = !available || status !== "ready" || recoveryRequired;
       startDrill.hidden = status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
@@ -1176,6 +1248,7 @@
       const emergencyChanged = liveSnapshot?.state.emergency_stop !== snapshot.state.emergency_stop;
       const signalDrill = Boolean(snapshot.state.signal);
       const pointDrill = Boolean(snapshot.state.point_proof);
+      const wagonDrill = Boolean(snapshot.state.railway.wagon);
       const changed = runChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
@@ -1193,8 +1266,9 @@
       }
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
       if (Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
+        || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
         || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
-        startDrill.textContent = pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
+        startDrill.textContent = wagonDrill ? "Start wagon set-out" : pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
           : snapshot.braking_pilot ? "Start braking pilot" : "Start detector-loss drill";
       }
       liveSnapshot = snapshot;
