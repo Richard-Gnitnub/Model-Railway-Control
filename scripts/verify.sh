@@ -20,3 +20,10 @@ empty_tree=$(git hash-object -t tree --stdin </dev/null)
 git diff --check "$empty_tree" HEAD
 
 printf 'Bootstrap checks passed for %s\n' "$(git rev-parse HEAD)"
+
+rustc --version
+cargo --version
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked

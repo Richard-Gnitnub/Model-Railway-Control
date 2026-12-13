@@ -1,0 +1,259 @@
+//! B00 headless simulation and deterministic replay.
+
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize};
+
+const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub schema_version: u32,
+    pub block: Block,
+    pub locomotive: Locomotive,
+    pub events: Vec<Event>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Block {
+    pub id: String,
+    pub length_mm: u32,
+    pub speed_limit_mm_per_tick: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Locomotive {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Event {
+    SetSpeed {
+        locomotive: String,
+        speed_mm_per_tick: u32,
+    },
+    Tick {},
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub scenario: Scenario,
+    pub initial: State,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub sequence: usize,
+    pub decision: Decision,
+    pub command: Option<StationCommand>,
+    pub acknowledgement: Option<StationAcknowledgement>,
+    pub state: State,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Applied,
+    Advanced,
+    UnknownLocomotive,
+    SpeedAboveLimit,
+    EndOfBlock,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct State {
+    pub requested_speed_mm_per_tick: u32,
+    pub observation: Observation,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    pub tick: u64,
+    pub block: String,
+    pub occupied_by: String,
+    pub position_mm: u32,
+    pub speed_mm_per_tick: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationCommand {
+    pub locomotive: String,
+    pub speed_mm_per_tick: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationAcknowledgement {
+    pub locomotive: String,
+    pub speed_mm_per_tick: u32,
+}
+
+pub fn simulate(scenario: Scenario) -> Result<Report, String> {
+    validate(&scenario)?;
+    let mut simulation = Simulation::new(&scenario);
+    let initial = simulation.state.clone();
+    let steps = scenario
+        .events
+        .iter()
+        .enumerate()
+        .map(|(index, event)| simulation.apply(index + 1, event))
+        .collect();
+
+    Ok(Report {
+        scenario,
+        initial,
+        steps,
+    })
+}
+
+pub fn replay(recorded: &Report) -> Result<Report, String> {
+    let reproduced = simulate(recorded.scenario.clone())?;
+    if reproduced.initial != recorded.initial {
+        return Err("replay mismatch: initial state differs".to_owned());
+    }
+    if reproduced.steps.len() != recorded.steps.len() {
+        return Err("replay mismatch: number of steps differs".to_owned());
+    }
+    for (actual, expected) in reproduced.steps.iter().zip(&recorded.steps) {
+        if actual != expected {
+            return Err(format!("replay mismatch: step {} differs", actual.sequence));
+        }
+    }
+    Ok(reproduced)
+}
+
+fn validate(scenario: &Scenario) -> Result<(), String> {
+    if scenario.schema_version != SCHEMA_VERSION {
+        return Err(format!(
+            "unsupported schema_version {} (expected {SCHEMA_VERSION})",
+            scenario.schema_version
+        ));
+    }
+    if scenario.block.id.trim().is_empty() || scenario.locomotive.id.trim().is_empty() {
+        return Err("block and locomotive IDs must be nonblank".to_owned());
+    }
+    if scenario.block.length_mm == 0 || scenario.block.speed_limit_mm_per_tick == 0 {
+        return Err("block length and speed limit must be positive".to_owned());
+    }
+    Ok(())
+}
+
+struct Simulation<'a> {
+    block: &'a Block,
+    locomotive: &'a Locomotive,
+    station: SimulatedCommandStation,
+    state: State,
+}
+
+impl<'a> Simulation<'a> {
+    fn new(scenario: &'a Scenario) -> Self {
+        let station = SimulatedCommandStation::default();
+        let observation = station.observe(&scenario.block, &scenario.locomotive);
+        Self {
+            block: &scenario.block,
+            locomotive: &scenario.locomotive,
+            station,
+            state: State {
+                requested_speed_mm_per_tick: 0,
+                observation,
+            },
+        }
+    }
+
+    fn apply(&mut self, sequence: usize, event: &Event) -> Step {
+        let (decision, command, acknowledgement) = match event {
+            Event::Tick {} => {
+                self.station.tick(self.block.length_mm);
+                self.state.observation = self.station.observe(self.block, self.locomotive);
+                (Decision::Advanced, None, None)
+            }
+            Event::SetSpeed {
+                locomotive,
+                speed_mm_per_tick,
+            } => match self.set_speed(locomotive, *speed_mm_per_tick) {
+                Ok((command, acknowledgement)) => {
+                    (Decision::Applied, Some(command), Some(acknowledgement))
+                }
+                Err(rejection) => (rejection, None, None),
+            },
+        };
+
+        Step {
+            sequence,
+            decision,
+            command,
+            acknowledgement,
+            state: self.state.clone(),
+        }
+    }
+
+    fn set_speed(
+        &mut self,
+        locomotive: &str,
+        speed_mm_per_tick: u32,
+    ) -> Result<(StationCommand, StationAcknowledgement), Decision> {
+        if locomotive != self.locomotive.id {
+            return Err(Decision::UnknownLocomotive);
+        }
+        if speed_mm_per_tick > self.block.speed_limit_mm_per_tick {
+            return Err(Decision::SpeedAboveLimit);
+        }
+        if speed_mm_per_tick > 0 && self.state.observation.position_mm == self.block.length_mm {
+            return Err(Decision::EndOfBlock);
+        }
+
+        let command = StationCommand {
+            locomotive: locomotive.to_owned(),
+            speed_mm_per_tick,
+        };
+        let acknowledgement = self.station.set_speed(&command);
+        self.state.requested_speed_mm_per_tick = speed_mm_per_tick;
+        Ok((command, acknowledgement))
+    }
+}
+
+#[derive(Default)]
+struct SimulatedCommandStation {
+    tick: u64,
+    position_mm: u32,
+    drive_speed_mm_per_tick: u32,
+}
+
+impl SimulatedCommandStation {
+    fn set_speed(&mut self, command: &StationCommand) -> StationAcknowledgement {
+        self.drive_speed_mm_per_tick = command.speed_mm_per_tick;
+        StationAcknowledgement {
+            locomotive: command.locomotive.clone(),
+            speed_mm_per_tick: command.speed_mm_per_tick,
+        }
+    }
+
+    fn tick(&mut self, block_length_mm: u32) {
+        let remaining_mm = block_length_mm - self.position_mm;
+        self.position_mm += self.drive_speed_mm_per_tick.min(remaining_mm);
+        if self.position_mm == block_length_mm {
+            self.drive_speed_mm_per_tick = 0;
+        }
+        self.tick += 1;
+    }
+
+    fn observe(&self, block: &Block, locomotive: &Locomotive) -> Observation {
+        Observation {
+            tick: self.tick,
+            block: block.id.clone(),
+            occupied_by: locomotive.id.clone(),
+            position_mm: self.position_mm,
+            speed_mm_per_tick: self.drive_speed_mm_per_tick,
+        }
+    }
+}

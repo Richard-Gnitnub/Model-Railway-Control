@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "block": {
+    "id": "block-1",
+    "length_mm": 1000,
+    "speed_limit_mm_per_tick": 200
+  },
+  "locomotive": {
+    "id": "loco-1"
+  },
+  "events": [
+    {"type": "set_speed", "locomotive": "loco-1", "speed_mm_per_tick": 150},
+    {"type": "tick"},
+    {"type": "set_speed", "locomotive": "loco-1", "speed_mm_per_tick": 201},
+    {"type": "set_speed", "locomotive": "unknown", "speed_mm_per_tick": 50},
+    {"type": "tick"},
+    {"type": "set_speed", "locomotive": "loco-1", "speed_mm_per_tick": 0},
+    {"type": "tick"},
+    {"type": "set_speed", "locomotive": "loco-1", "speed_mm_per_tick": 200},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "set_speed", "locomotive": "loco-1", "speed_mm_per_tick": 20},
+    {"type": "tick"},
+    {"type": "set_speed", "locomotive": "loco-1", "speed_mm_per_tick": 0},
+    {"type": "tick"}
+  ]
+}
