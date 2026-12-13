@@ -228,6 +228,7 @@ pub enum ShuntingResult {
     BlockOccupied,
     DetectorHeld,
     RecoveryRequired,
+    EmergencyStopActive,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -419,7 +420,7 @@ impl<'a> Train<'a> {
         effects
     }
 
-    fn advance(&mut self) -> Option<&'a PlannedRoute<'a>> {
+    fn advance(&mut self, release_arrivals: bool) -> Option<&'a PlannedRoute<'a>> {
         let movement = self.movement.as_mut()?;
         let route = movement.route;
         self.speed_mm_per_tick =
@@ -433,7 +434,11 @@ impl<'a> Train<'a> {
             .distance_to_position(segment.block.length_mm, distance);
         self.facing = segment.facing;
         let tail = head - u64::from(self.config.length_mm);
-        if head == route.length_mm() && self.speed_mm_per_tick == 0 && tail > segment.start_mm {
+        if release_arrivals
+            && head == route.length_mm()
+            && self.speed_mm_per_tick == 0
+            && tail > segment.start_mm
+        {
             self.movement = None;
             Some(route)
         } else {
@@ -614,9 +619,17 @@ impl<'a> Simulation<'a> {
     }
 
     pub(crate) fn advance_tick(&mut self) {
+        self.advance_movements(true);
+    }
+
+    pub(crate) fn advance_tick_holding_routes(&mut self) {
+        self.advance_movements(false);
+    }
+
+    fn advance_movements(&mut self, release_arrivals: bool) {
         self.tick += 1;
         for train in &mut self.trains {
-            if let Some(route) = train.advance() {
+            if let Some(route) = train.advance(release_arrivals) {
                 route_locking::release(&mut self.locks, &route.resources);
             }
         }
@@ -860,6 +873,47 @@ mod tests {
                     previous = speed;
                 }
                 panic!("profiled train did not stop in the berth");
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn stopped_train_at_the_berth_keeps_its_route_until_holding_ticks_end() {
+        let mut scenario: ShuntingScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
+        scenario.locomotives[1].motion_profile = Some(passenger_profile());
+        with_simulation(
+            &scenario.shunting,
+            &scenario.locomotives,
+            |mut simulation| {
+                simulation
+                    .reserve(&RouteRequest {
+                        locomotive: "passenger".to_owned(),
+                        route: "passenger-via-up".to_owned(),
+                    })
+                    .unwrap();
+                let locks = simulation.locks.clone();
+                for _ in 0..100 {
+                    simulation.advance_tick();
+                    let train = &simulation.trains[1];
+                    if train.block.id == "down-west" && train.position_mm == 0 {
+                        assert!(train.speed_mm_per_tick > 0);
+                        simulation.set_handover_speed("passenger", 0).unwrap();
+                        for _ in 0..2 {
+                            simulation.advance_tick_holding_routes();
+                            let observed = simulation.control_observation("passenger").unwrap();
+                            assert_eq!(observed.observation.speed_mm_per_tick, 0);
+                            assert!(observed.position_reconciled && observed.route_locked);
+                            assert_eq!(simulation.locks, locks);
+                        }
+                        simulation.advance_tick();
+                        assert!(simulation.trains[1].movement.is_none());
+                        assert!(simulation.locks.is_empty());
+                        return;
+                    }
+                }
+                panic!("profiled train did not reach the berth");
             },
         )
         .unwrap();

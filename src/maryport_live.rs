@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     handover::{
-        HandoverEvent, HandoverReport, HandoverScenario, HandoverState, HandoverStep, Outcome,
-        Owner, RosterEntry, Session, with_session,
+        EmergencyStopState, HandoverEvent, HandoverReport, HandoverScenario, HandoverState,
+        HandoverStep, Outcome, Owner, RosterEntry, Session, with_session,
     },
     passing_loop::RouteRequest,
     shunting::{
@@ -47,6 +47,15 @@ pub enum CabRequest {
         run_id: u64,
         client: String,
     },
+    EmergencyStop {
+        run_id: u64,
+        client: String,
+    },
+    ResetEmergencyStop {
+        run_id: u64,
+        client: String,
+        stop_id: usize,
+    },
     Reset {
         run_id: u64,
         client: String,
@@ -80,6 +89,8 @@ impl CabRequest {
             | Self::StartDrill { run_id, client }
             | Self::RestoreFeedback { run_id, client }
             | Self::AcknowledgeDetector { run_id, client }
+            | Self::EmergencyStop { run_id, client }
+            | Self::ResetEmergencyStop { run_id, client, .. }
             | Self::Reset { run_id, client }
             | Self::Acquire { run_id, client }
             | Self::Speed { run_id, client, .. }
@@ -331,7 +342,7 @@ impl MaryportLive<'_, '_> {
         }
         self.expire_cab(now);
 
-        let detector_action = match request {
+        let protective_action = match request {
             CabRequest::RestoreFeedback { .. } => Some((
                 HandoverEvent::DetectorFresh {
                     block: LIFT_OUT.to_owned(),
@@ -342,15 +353,35 @@ impl MaryportLive<'_, '_> {
                 HandoverEvent::AcknowledgeDetector {
                     block: LIFT_OUT.to_owned(),
                 },
-                "Up lift-out recovery acknowledged. Passenger movement authorised.",
+                if self.state().emergency_stop.is_some() {
+                    "Up lift-out recovery acknowledged. Emergency stop remains active."
+                } else {
+                    "Up lift-out recovery acknowledged. Passenger movement authorised."
+                },
+            )),
+            CabRequest::EmergencyStop { .. } => Some((
+                HandoverEvent::EmergencyStop {},
+                if self.state().emergency_stop == Some(EmergencyStopState::StandstillVerified) {
+                    "Both trains at standstill. Emergency stop awaits cab reset."
+                } else {
+                    "Emergency stop active. Stop requested for both trains."
+                },
+            )),
+            CabRequest::ResetEmergencyStop { stop_id, .. } => Some((
+                HandoverEvent::ResetEmergencyStop { stop_id },
+                if self.state().detector_hold.is_some() {
+                    "Emergency stop reset. Up lift-out recovery still required."
+                } else {
+                    "Emergency stop reset."
+                },
             )),
             _ => None,
         };
-        if let Some((event, activity)) = detector_action {
+        if let Some((event, activity)) = protective_action {
             let outcome = self
                 .record(event)
                 .outcome
-                .expect("detector action has an outcome");
+                .expect("protective action has an outcome");
             if outcome == Outcome::Applied {
                 self.activity = activity;
             }
@@ -359,7 +390,8 @@ impl MaryportLive<'_, '_> {
 
         let (event, success, activity) = match request {
             CabRequest::Acquire { client, .. } => {
-                if self.state().leases[SHUNTER].owner == Owner::Automation
+                if self.state().emergency_stop.is_none()
+                    && self.state().leases[SHUNTER].owner == Owner::Automation
                     && self.train(SHUNTER).speed_mm_per_tick == 0
                 {
                     return Ok(Outcome::NoAuthority);
@@ -408,7 +440,7 @@ impl MaryportLive<'_, '_> {
                 }
                 return Ok(Outcome::StaleLease);
             }
-            _ => unreachable!("session and detector commands handled before cab commands"),
+            _ => unreachable!("session and protective commands handled before cab commands"),
         };
         let outcome = self
             .record(event)
@@ -427,20 +459,30 @@ impl MaryportLive<'_, '_> {
         }
         self.expire_cab(now);
         let recovering = self.state().recovery_required;
-        if !recovering {
+        let emergency_stop = self.state().emergency_stop;
+        if !recovering && emergency_stop.is_none() {
             self.resume_automation();
         }
         let state = self.state();
-        if state.railway.locomotives.iter().any(|train| {
-            train.speed_mm_per_tick != 0 || state.leases[&train.id].requested_speed_mm_per_tick != 0
-        }) {
+        if emergency_stop == Some(EmergencyStopState::Stopping)
+            || state.railway.locomotives.iter().any(|train| {
+                train.speed_mm_per_tick != 0
+                    || state.leases[&train.id].requested_speed_mm_per_tick != 0
+            })
+        {
             self.record(HandoverEvent::Tick {});
         }
-        if recovering {
-            return;
+        if !recovering {
+            self.trigger_detector_drill();
         }
-        self.trigger_detector_drill();
-        self.advance_operations();
+        if emergency_stop == Some(EmergencyStopState::Stopping)
+            && self.state().emergency_stop == Some(EmergencyStopState::StandstillVerified)
+        {
+            self.activity = "Both trains at standstill. Emergency stop awaits cab reset.";
+        }
+        if !recovering && emergency_stop.is_none() {
+            self.advance_operations();
+        }
     }
 
     fn start(&mut self, detector_drill_armed: bool) -> Result<Outcome, String> {
@@ -658,6 +700,81 @@ fn request(locomotive: &str, route: &str) -> RouteRequest {
 mod tests {
     use super::*;
     use crate::handover::replay_handover;
+
+    #[test]
+    fn emergency_stop_and_detector_checkpoint_each_require_recovery() -> Result<(), String> {
+        let rates = Some(BrakingRates {
+            acceleration_mm_per_tick_squared: 100,
+            braking_mm_per_tick_squared: 120,
+        });
+        let now = Instant::now();
+        let client = "cab";
+        let saved = with_maryport_live_profile(1, rates, |live| {
+            live.command(
+                CabRequest::StartDrill {
+                    run_id: 1,
+                    client: client.into(),
+                },
+                now,
+            )?;
+            for _ in 0..40 {
+                live.tick(now);
+                let passenger = live.train(PASSENGER);
+                if passenger.block == "up-east" && passenger.position_mm == 1289 {
+                    break;
+                }
+            }
+            assert_eq!(live.train(PASSENGER).position_mm, 1289);
+            assert!(live.state().detector_hold.is_none());
+            let locks = live.state().railway.locks.clone();
+            assert_eq!(
+                live.command(
+                    CabRequest::EmergencyStop {
+                        run_id: 1,
+                        client: client.into()
+                    },
+                    now
+                )?,
+                Outcome::Applied,
+            );
+            live.tick(now);
+            assert!(live.state().detector_hold.is_some());
+            for _ in 0..4 {
+                live.tick(now);
+            }
+            assert_eq!(live.train(PASSENGER).position_mm, 569);
+            assert_eq!(live.state().railway.locks, locks);
+            assert_eq!(
+                live.state().emergency_stop,
+                Some(EmergencyStopState::StandstillVerified)
+            );
+            assert!(live.checkpoint_revision().is_some());
+            Ok(live.report())
+        })?;
+        with_maryport_live_profile(2, rates, |live| {
+            live.restore_checkpoint(saved)?;
+            let stop_id = live.state().emergency_stop_id.unwrap();
+            let reset = || CabRequest::ResetEmergencyStop {
+                run_id: 2,
+                client: client.into(),
+                stop_id,
+            };
+            assert_eq!(
+                live.state().emergency_stop,
+                Some(EmergencyStopState::Stopping)
+            );
+            assert_eq!(live.command(reset(), now)?, Outcome::Unreconciled);
+            live.tick(now);
+            assert_eq!(live.command(reset(), now)?, Outcome::Applied);
+            live.tick(now);
+            assert!(live.state().recovery_required);
+            assert_eq!(live.train(PASSENGER).speed_mm_per_tick, 0);
+            assert_eq!(live.train(PASSENGER).position_mm, 569);
+            assert!(live.state().railway.locks.contains_key(LIFT_OUT_RESOURCE));
+            assert_eq!(replay_handover(&live.report())?, live.report());
+            Ok(())
+        })
+    }
 
     #[test]
     fn braking_pilot_restart_preserves_momentum_and_blocks_recovery_until_stopped()

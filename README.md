@@ -22,6 +22,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport detector-loss drill | Passing | A passenger train stops short of the Up lift-out and keeps its route locked until fresh feedback and cab acknowledgement. | [Drill](#run-the-detector-loss-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport restart recovery drill | Passing | A restarted simulator restores the lift-out hold and route locks. Fresh feedback and cab acknowledgement are required before motion. | [Drill](#run-the-restart-recovery-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport braking pilot | Passing | A profiled passenger train obeys an approach speed cap and brakes short of the Up lift-out under lock. | [Pilot and TV](#run-the-braking-pilot) · [Profile](tests/fixtures/maryport-braking-profile.json) · [Motion](src/shunting.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport emergency-stop drill | Passing | The browser cab stops both virtual trains under lock. TV shows the latch until an operator resets it after verified standstill. | [Drill](#run-the-emergency-stop-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -162,6 +163,25 @@ Open the [browser cab](http://127.0.0.1:8773/cab), choose **Start braking pilot*
 The two profile rates set the speed change per simulation tick. With the example profile, acceleration is 100 and braking is 120 mm/tick². The route via the Up lift-out is capped at 480 mm/tick to fit one observation tick plus the braking distance within the 1,200 mm detector-loss window. At that cap, the example stops 89 simulated mm short. The controller applies the same limit to automation and stock WiThrottle commands on port `12092`. For Engine Driver over USB, forward it with `adb reverse tcp:12092 tcp:12092`.
 
 The recording includes the profile. To run the pilot through the restart drill, add `--checkpoint target/maryport-braking-recovery.json` and use the same profile when restarting.
+
+## Run the emergency-stop drill
+
+Build the live bundle as above, then start with the passenger braking profile.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8776 800 127.0.0.1:12093 \
+  --braking-profile tests/fixtures/maryport-braking-profile.json
+```
+
+1. Open the [browser cab](http://127.0.0.1:8776/cab) and [TV](http://127.0.0.1:8776/tv). Choose **Start session**.
+2. When the passenger leaves the platform and the shunter is still moving into the goods siding, press **Emergency stop**. The red alert stays visible while both trains stop. Their block and point locks stay held.
+3. Watch for verified standstill. Choose **Reset emergency stop**. Automation can resume where route authority permits. A train under manual control waits for a new throttle command. Any separate detector or restart hold still requires its own recovery.
+4. Download the recording on completion. Use `replay` to verify the stop, held locks, rejected commands and reset.
+
+Stock WiThrottle can continue to use port `12093`. The layout-wide stop and reset are browser cab actions. Positive speed requests, new leases and routes are inhibited while the latch is active. For Engine Driver over USB, forward the port with `adb reverse tcp:12093 tcp:12093`.
+
+The latch applies to the running virtual session. If a detector checkpoint is active at restart, the saved emergency stop remains latched and the controller verifies standstill again.
 
 ## Benchmark timetable scalability
 

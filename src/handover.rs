@@ -81,6 +81,10 @@ pub enum HandoverEvent {
     AcknowledgeDetector {
         block: String,
     },
+    EmergencyStop {},
+    ResetEmergencyStop {
+        stop_id: usize,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -116,6 +120,7 @@ pub enum Outcome {
     Unreconciled,
     DirectionDenied,
     InvalidSpeed,
+    EmergencyStopActive,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -169,6 +174,17 @@ pub struct HandoverState {
     pub detector_hold: Option<DetectorHold>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recovery_required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emergency_stop: Option<EmergencyStopState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emergency_stop_id: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmergencyStopState {
+    Stopping,
+    StandstillVerified,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -240,6 +256,7 @@ pub fn with_session<T>(
             sequence: 0,
             detector_hold: None,
             recovery_required: false,
+            emergency_stop: None,
         })
     })?
 }
@@ -306,6 +323,7 @@ pub struct Session<'a> {
     sequence: usize,
     detector_hold: Option<DetectorHold>,
     recovery_required: bool,
+    emergency_stop: Option<(usize, EmergencyStopState)>,
 }
 
 impl Session<'_> {
@@ -339,6 +357,8 @@ impl Session<'_> {
             leases,
             detector_hold: self.detector_hold.clone(),
             recovery_required: self.recovery_required,
+            emergency_stop: self.emergency_stop.map(|(_, state)| state),
+            emergency_stop_id: self.emergency_stop.map(|(id, _)| id),
         }
     }
 
@@ -356,7 +376,9 @@ impl Session<'_> {
                 None
             }
             HandoverEvent::Reverse { locomotive } => {
-                let rejection = if self.recovery_required {
+                let rejection = if self.emergency_stop.is_some() {
+                    Some(ShuntingResult::EmergencyStopActive)
+                } else if self.recovery_required {
                     Some(ShuntingResult::RecoveryRequired)
                 } else {
                     self.held_by_operator(locomotive)
@@ -382,7 +404,7 @@ impl Session<'_> {
                 None
             }
             HandoverEvent::Tick {} => {
-                self.simulation.advance_tick();
+                self.advance_tick();
                 None
             }
             HandoverEvent::Acquire { locomotive, client } => Some(self.acquire(locomotive, client)),
@@ -418,6 +440,10 @@ impl Session<'_> {
             }
             HandoverEvent::DetectorFresh { block } => Some(self.refresh_detector(block)),
             HandoverEvent::AcknowledgeDetector { block } => Some(self.acknowledge_detector(block)),
+            HandoverEvent::EmergencyStop {} => Some(self.latch_emergency_stop(&mut effects)),
+            HandoverEvent::ResetEmergencyStop { stop_id } => {
+                Some(self.reset_emergency_stop(*stop_id))
+            }
         };
         HandoverStep {
             sequence: self.sequence,
@@ -429,6 +455,59 @@ impl Session<'_> {
         }
     }
 
+    fn advance_tick(&mut self) {
+        if let Some((id, _)) = self.emergency_stop {
+            self.simulation.advance_tick_holding_routes();
+            let state = if self.all_stopped_and_reconciled() {
+                EmergencyStopState::StandstillVerified
+            } else {
+                EmergencyStopState::Stopping
+            };
+            self.emergency_stop = Some((id, state));
+        } else {
+            self.simulation.advance_tick();
+        }
+    }
+
+    fn latch_emergency_stop(&mut self, effects: &mut Effects) -> Outcome {
+        if self.emergency_stop.is_none() {
+            self.emergency_stop = Some((self.sequence, EmergencyStopState::Stopping));
+            self.stop_all_movements(effects);
+        }
+        Outcome::Applied
+    }
+
+    fn reset_emergency_stop(&mut self, stop_id: usize) -> Outcome {
+        match self.emergency_stop.filter(|(id, _)| *id == stop_id) {
+            Some((_, EmergencyStopState::StandstillVerified))
+                if self.all_stopped_and_reconciled() =>
+            {
+                self.emergency_stop = None;
+                Outcome::Applied
+            }
+            Some(_) => Outcome::Unreconciled,
+            None => Outcome::NoAuthority,
+        }
+    }
+
+    fn stop_all_movements(&mut self, effects: &mut Effects) {
+        for locomotive in self.leases.keys() {
+            let observed = self
+                .simulation
+                .control_observation(locomotive)
+                .expect("each lease has a locomotive");
+            if observed.requested_speed_mm_per_tick != 0
+                || observed.observation.speed_mm_per_tick != 0
+            {
+                effects.record(
+                    self.simulation
+                        .set_handover_speed(locomotive, 0)
+                        .expect("a moving locomotive has an active route"),
+                );
+            }
+        }
+    }
+
     fn held_by_operator(&self, locomotive: &str) -> bool {
         self.leases
             .get(locomotive)
@@ -436,7 +515,9 @@ impl Session<'_> {
     }
 
     fn reserve(&mut self, request: &RouteRequest, effects: &mut Effects) -> ShuntingDecision {
-        let result = if self.recovery_required {
+        let result = if self.emergency_stop.is_some() {
+            ShuntingResult::EmergencyStopActive
+        } else if self.recovery_required {
             ShuntingResult::RecoveryRequired
         } else if self.held_by_operator(&request.locomotive) {
             ShuntingResult::LocomotiveBusy
@@ -467,6 +548,9 @@ impl Session<'_> {
         };
         if client.trim().is_empty() {
             return Outcome::StaleLease;
+        }
+        if self.emergency_stop.is_some() {
+            return Outcome::EmergencyStopActive;
         }
         if self.recovery_required {
             return Outcome::NoAuthority;
@@ -552,6 +636,9 @@ impl Session<'_> {
     ) -> Outcome {
         if let Err(outcome) = self.check_lease(locomotive, Some(client), epoch) {
             return outcome;
+        }
+        if self.emergency_stop.is_some() {
+            return Outcome::EmergencyStopActive;
         }
         let observed = self
             .simulation
@@ -673,21 +760,11 @@ impl Session<'_> {
         };
         hold.status = DetectorStatus::Unknown;
         self.recovery_required = true;
-
-        for (locomotive, lease) in &mut self.leases {
-            let observed = self
-                .simulation
-                .control_observation(locomotive)
-                .expect("each lease has a locomotive");
-            if observed.requested_speed_mm_per_tick != 0
-                || observed.observation.speed_mm_per_tick != 0
-            {
-                effects.record(
-                    self.simulation
-                        .set_handover_speed(locomotive, 0)
-                        .expect("a moving locomotive has an active route"),
-                );
-            }
+        if let Some((id, _)) = self.emergency_stop {
+            self.emergency_stop = Some((id, EmergencyStopState::Stopping));
+        }
+        self.stop_all_movements(effects);
+        for lease in self.leases.values_mut() {
             let owner = if lease.owner == Owner::Suspended {
                 Owner::Suspended
             } else {
@@ -712,9 +789,7 @@ impl Session<'_> {
             return Outcome::Unreconciled;
         }
         let unreconciled = if self.recovery_required {
-            self.leases
-                .keys()
-                .any(|id| !self.stopped_and_reconciled(id))
+            !self.all_stopped_and_reconciled()
         } else {
             self.simulation
                 .block_lock_owner(block)
@@ -726,6 +801,10 @@ impl Session<'_> {
         self.detector_hold = None;
         self.recovery_required = false;
         Outcome::Applied
+    }
+
+    fn all_stopped_and_reconciled(&self) -> bool {
+        self.leases.keys().all(|id| self.stopped_and_reconciled(id))
     }
 
     fn stopped_and_reconciled(&self, locomotive: &str) -> bool {
@@ -746,6 +825,9 @@ impl Session<'_> {
         effects: &mut Effects,
     ) -> Outcome {
         if speed_mm_per_tick > 0 {
+            if self.emergency_stop.is_some() {
+                return Outcome::EmergencyStopActive;
+            }
             if self.recovery_required
                 || self.detector_hold.as_ref().is_some_and(|hold| {
                     self.simulation.block_lock_owner(&hold.block) == Some(locomotive)
@@ -779,6 +861,218 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emergency_stop_holds_both_trains_until_fresh_standstill_and_matching_reset() {
+        let mut scenario: HandoverScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b04_live.json")).unwrap();
+        let acquire = |locomotive: &str| HandoverEvent::Acquire {
+            locomotive: locomotive.to_owned(),
+            client: "cab".to_owned(),
+        };
+        scenario.events.push(acquire("shunter"));
+        let first_stop = scenario.events.len() + 1;
+        let stop = HandoverEvent::EmergencyStop {};
+        let reset = |stop_id| HandoverEvent::ResetEmergencyStop { stop_id };
+        let tick = HandoverEvent::Tick {};
+        let manual = HandoverEvent::ManualSpeed {
+            locomotive: "shunter".to_owned(),
+            client: "cab".to_owned(),
+            epoch: 1,
+            speed_step: 126,
+        };
+        let auto = HandoverEvent::AutoSpeed {
+            locomotive: "main-train".to_owned(),
+            epoch: 0,
+            speed_mm_per_tick: 250,
+        };
+        scenario.events.extend([
+            stop.clone(),
+            reset(first_stop),
+            manual.clone(),
+            auto.clone(),
+            acquire("main-train"),
+            HandoverEvent::ReserveRoutes {
+                requests: vec![RouteRequest {
+                    locomotive: "main-train".to_owned(),
+                    route: "workington-to-station".to_owned(),
+                }],
+            },
+            HandoverEvent::Reverse {
+                locomotive: "shunter".to_owned(),
+            },
+            stop.clone(),
+            tick.clone(),
+            stop.clone(),
+            reset(first_stop),
+            manual,
+            auto,
+            tick.clone(),
+        ]);
+        let second_stop = scenario.events.len() + 1;
+        scenario
+            .events
+            .extend([stop, tick, reset(first_stop), reset(second_stop)]);
+
+        let report = simulate_handover(scenario).unwrap();
+        let [
+            moving,
+            latched,
+            early_reset,
+            manual_blocked,
+            auto_blocked,
+            acquire_blocked,
+            route_blocked,
+            reverse_blocked,
+            duplicate,
+            standstill,
+            duplicate_verified,
+            cleared,
+            manual_resumed,
+            auto_resumed,
+            moving_again,
+            relatched,
+            stood_again,
+            stale_reset,
+            cleared_again,
+        ] = &report.steps[first_stop - 2..]
+        else {
+            panic!("unexpected emergency-stop event count")
+        };
+        assert_eq!(
+            moving
+                .state
+                .railway
+                .locomotives
+                .iter()
+                .map(|train| train.speed_mm_per_tick)
+                .collect::<Vec<_>>(),
+            [250, 250],
+        );
+        assert_eq!(latched.state.railway, moving.state.railway);
+        assert_eq!(latched.state.emergency_stop_id, Some(first_stop));
+        assert_eq!(
+            latched.state.emergency_stop,
+            Some(EmergencyStopState::Stopping)
+        );
+        assert_eq!(
+            latched.commands,
+            ["main-train", "shunter"].map(|locomotive| ShuntingCommand::SetSpeed {
+                locomotive: locomotive.to_owned(),
+                speed_mm_per_tick: 0,
+            }),
+        );
+        assert_eq!(latched.acknowledgements, latched.commands);
+        assert_eq!(
+            latched.state.leases["shunter"].client.as_deref(),
+            Some("cab")
+        );
+        assert_eq!(latched.state.leases["shunter"].epoch, 1);
+        assert_eq!(early_reset.outcome, Some(Outcome::Unreconciled));
+        for step in [manual_blocked, auto_blocked, acquire_blocked] {
+            assert_eq!(step.outcome, Some(Outcome::EmergencyStopActive));
+            assert!(step.commands.is_empty());
+        }
+        for step in [route_blocked, reverse_blocked] {
+            assert_eq!(
+                step.route_decisions[0].result,
+                ShuntingResult::EmergencyStopActive
+            );
+        }
+        assert_eq!(duplicate.state, latched.state);
+        assert!(duplicate.commands.is_empty());
+        assert_eq!(
+            standstill.state.emergency_stop,
+            Some(EmergencyStopState::StandstillVerified)
+        );
+        assert_eq!(duplicate_verified.state, standstill.state);
+        for step in &report.steps[first_stop - 1..first_stop + 10] {
+            assert_eq!(step.state.railway.locks, moving.state.railway.locks);
+        }
+        assert!(
+            standstill
+                .state
+                .railway
+                .locomotives
+                .iter()
+                .all(|train| train.speed_mm_per_tick == 0)
+        );
+        assert_eq!(cleared.outcome, Some(Outcome::Applied));
+        assert_eq!(cleared.state.emergency_stop, None);
+        assert_eq!(cleared.state.emergency_stop_id, None);
+        assert_eq!(cleared.state.railway, standstill.state.railway);
+        assert!(cleared.commands.is_empty());
+        for step in [manual_resumed, auto_resumed] {
+            assert_eq!(step.outcome, Some(Outcome::Applied));
+        }
+        assert!(
+            moving_again
+                .state
+                .railway
+                .locomotives
+                .iter()
+                .all(|train| train.speed_mm_per_tick > 0)
+        );
+        assert_eq!(relatched.state.emergency_stop_id, Some(second_stop));
+        assert_eq!(
+            relatched.state.emergency_stop,
+            Some(EmergencyStopState::Stopping)
+        );
+        assert_eq!(
+            stood_again.state.emergency_stop,
+            Some(EmergencyStopState::StandstillVerified)
+        );
+        assert_eq!(stale_reset.outcome, Some(Outcome::NoAuthority));
+        assert_eq!(stale_reset.state, stood_again.state);
+        assert_eq!(cleared_again.outcome, Some(Outcome::Applied));
+        assert_eq!(replay_handover(&report).unwrap(), report);
+    }
+
+    #[test]
+    fn detector_restart_invalidates_emergency_standstill_without_clearing_the_latch() {
+        let mut scenario: HandoverScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b04_live.json")).unwrap();
+        let stop_id = scenario.events.len() + 1;
+        let block = "goods-siding".to_owned();
+        scenario.events.extend([
+            HandoverEvent::EmergencyStop {},
+            HandoverEvent::Tick {},
+            HandoverEvent::DetectorLost {
+                block: block.clone(),
+            },
+            HandoverEvent::RestartRecovery { block },
+            HandoverEvent::ResetEmergencyStop { stop_id },
+            HandoverEvent::Tick {},
+            HandoverEvent::ResetEmergencyStop { stop_id },
+        ]);
+        let report = simulate_handover(scenario).unwrap();
+        let [_, stood, _, restarted, rejected, reobserved, reset] = &report.steps[stop_id - 1..]
+        else {
+            panic!("unexpected overlap event count")
+        };
+        assert_eq!(
+            stood.state.emergency_stop,
+            Some(EmergencyStopState::StandstillVerified)
+        );
+        assert_eq!(restarted.state.emergency_stop_id, Some(stop_id));
+        assert_eq!(
+            restarted.state.emergency_stop,
+            Some(EmergencyStopState::Stopping)
+        );
+        assert!(restarted.state.recovery_required);
+        assert_eq!(restarted.state.railway.locks, stood.state.railway.locks);
+        assert_eq!(rejected.outcome, Some(Outcome::Unreconciled));
+        assert_eq!(
+            reobserved.state.emergency_stop,
+            Some(EmergencyStopState::StandstillVerified)
+        );
+        assert_eq!(reset.outcome, Some(Outcome::Applied));
+        assert_eq!(reset.state.emergency_stop, None);
+        assert!(reset.state.recovery_required);
+        assert!(reset.state.detector_hold.is_some());
+        assert_eq!(reset.state.railway, reobserved.state.railway);
+        assert_eq!(replay_handover(&report).unwrap(), report);
+    }
 
     #[test]
     fn restart_requires_fresh_feedback_and_revokes_leases_without_releasing_locks() {
