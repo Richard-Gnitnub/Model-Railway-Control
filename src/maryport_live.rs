@@ -202,6 +202,63 @@ impl MaryportLive<'_, '_> {
         }
     }
 
+    pub fn checkpoint_revision(&self) -> Option<(u64, usize)> {
+        let state = self.state();
+        let passenger = self.train(PASSENGER);
+        (self.status == LiveStatus::Running
+            && state
+                .detector_hold
+                .as_ref()
+                .is_some_and(|hold| hold.block == LIFT_OUT)
+            && passenger.block == "up-east"
+            && passenger.facing == BlockEnd::A
+            && (1..=DRILL_APPROACH_MM).contains(&passenger.position_mm)
+            && passenger.active_route.as_deref() == Some(PASSENGER_UP)
+            && state
+                .railway
+                .locks
+                .get(LIFT_OUT_RESOURCE)
+                .is_some_and(|lock| lock.locomotive == PASSENGER))
+        .then_some((self.run_id, self.steps.len()))
+    }
+
+    pub fn restore_checkpoint(&mut self, recording: HandoverReport) -> Result<(), String> {
+        let HandoverReport {
+            mut scenario,
+            initial,
+            steps,
+        } = recording;
+        let events = std::mem::take(&mut scenario.events);
+        if scenario != self.scenario || initial != self.initial || events.len() != steps.len() {
+            return Err("recording does not match the Maryport scenario".to_owned());
+        }
+        for (event, expected) in events.into_iter().zip(steps) {
+            if *self.record(event) != expected {
+                return Err(format!("recording diverges at event {}", expected.sequence));
+            }
+        }
+        self.status = LiveStatus::Running;
+        if self.checkpoint_revision().is_none() {
+            return Err("recording does not contain the held Up lift-out approach".to_owned());
+        }
+        self.passenger_leg = PassengerLeg::ViaUp;
+        self.shunter_to_siding = self.steps.iter().any(|step| {
+            step.route_decisions.iter().any(|decision| {
+                decision.locomotive == SHUNTER
+                    && decision.route.as_deref() == Some(TO_SIDING)
+                    && decision.result == ShuntingResult::Granted
+            })
+        });
+        let restart = self.record(HandoverEvent::RestartRecovery {
+            block: LIFT_OUT.to_owned(),
+        });
+        if restart.outcome != Some(Outcome::Applied) {
+            return Err("restart could not protect the saved authority".to_owned());
+        }
+        self.activity = "Recovery required. Route locks retained and cab leases revoked.";
+        Ok(())
+    }
+
     pub fn command(&mut self, request: CabRequest, now: Instant) -> Result<Outcome, String> {
         let (run_id, client) = request.context();
         if run_id != self.run_id {
@@ -328,12 +385,18 @@ impl MaryportLive<'_, '_> {
             return;
         }
         self.expire_cab(now);
-        self.resume_automation();
+        let recovering = self.state().recovery_required;
+        if !recovering {
+            self.resume_automation();
+        }
         let state = self.state();
         if state.railway.locomotives.iter().any(|train| {
             train.speed_mm_per_tick != 0 || state.leases[&train.id].requested_speed_mm_per_tick != 0
         }) {
             self.record(HandoverEvent::Tick {});
+        }
+        if recovering {
+            return;
         }
         self.trigger_detector_drill();
         self.advance_operations();

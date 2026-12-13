@@ -37,6 +37,7 @@ use serde::{
 };
 
 mod live_cli;
+mod maryport_checkpoint;
 mod maryport_http;
 
 const USAGE: &str = "\
@@ -45,7 +46,7 @@ Usage:
   model-railway-control replay <report.json>
   model-railway-control benchmark-scenario <16|32|64>
   model-railway-control benchmark-timetable <scenario.json>
-  model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms> [withrottle-loopback:port]
+  model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms> [withrottle-loopback:port] [--checkpoint <file>]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -274,9 +275,16 @@ fn run() -> Result<(), String> {
             }
             live_cli::run(JsonInput::read(source)?.parse()?)
         }
-        [command, display, address, tick_ms, withrottle @ ..]
-            if command == "serve-maryport" && withrottle.len() <= 1 =>
-        {
+        [command, display, address, tick_ms, options @ ..] if command == "serve-maryport" => {
+            let (withrottle, checkpoint) = match options {
+                [withrottle @ .., flag, file]
+                    if flag == "--checkpoint" && withrottle.len() <= 1 =>
+                {
+                    (withrottle, Some(Path::new(file)))
+                }
+                withrottle if withrottle.len() <= 1 => (withrottle, None),
+                _ => return Err(USAGE.to_owned()),
+            };
             let address: SocketAddr = address
                 .to_str()
                 .and_then(|address| address.parse().ok())
@@ -305,6 +313,7 @@ fn run() -> Result<(), String> {
                 address,
                 Duration::from_millis(tick_ms),
                 withrottle,
+                checkpoint,
             )
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {
