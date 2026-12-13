@@ -7,6 +7,9 @@ use std::{
     process::ExitCode,
 };
 
+use model_railway_control::shunting::{
+    ShuntingReport, ShuntingScenario, replay_shunting, simulate_shunting,
+};
 use model_railway_control::{
     LoopReport, LoopScenario, PassingLoopReport, PassingLoopScenario, Report, Scenario, replay,
     replay_loop, replay_passing_loop, simulate, simulate_loop, simulate_passing_loop,
@@ -63,17 +66,21 @@ struct ScenarioShape {
     #[serde(rename = "loop")]
     loop_track: Option<IgnoredAny>,
     passing_loop: Option<IgnoredAny>,
+    shunting: Option<IgnoredAny>,
 }
 
 enum ScenarioKind {
     TerminalBlock,
     ContinuousLoop,
     PassingLoop,
+    Shunting,
 }
 
 impl ScenarioShape {
     fn kind(&self) -> ScenarioKind {
-        if self.passing_loop.is_some() {
+        if self.shunting.is_some() {
+            ScenarioKind::Shunting
+        } else if self.passing_loop.is_some() {
             ScenarioKind::PassingLoop
         } else if self.loop_track.is_some() {
             ScenarioKind::ContinuousLoop
@@ -115,6 +122,9 @@ fn run() -> Result<(), String> {
                 ScenarioKind::PassingLoop => write_report(&simulate_passing_loop(
                     input.parse::<PassingLoopScenario>()?,
                 )?),
+                ScenarioKind::Shunting => {
+                    write_report(&simulate_shunting(input.parse::<ShuntingScenario>()?)?)
+                }
             }
         }
         [command, source] if command == "replay" => {
@@ -126,6 +136,9 @@ fn run() -> Result<(), String> {
                 }
                 ScenarioKind::PassingLoop => {
                     write_report(&replay_passing_loop(&input.parse::<PassingLoopReport>()?)?)
+                }
+                ScenarioKind::Shunting => {
+                    write_report(&replay_shunting(&input.parse::<ShuntingReport>()?)?)
                 }
             }
         }
