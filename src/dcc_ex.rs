@@ -95,6 +95,14 @@ impl Adapter {
         self.control_armed = false;
     }
 
+    pub(crate) fn control_is_armed(&self) -> bool {
+        self.control_armed
+    }
+
+    pub(crate) fn is_connected(&self) -> bool {
+        !self.disconnected
+    }
+
     /// Sends a query or a request already authorised by the railway controller.
     /// The adapter checks its own device limits and observation state before writes.
     pub fn send(&mut self, command: Command) -> io::Result<Sent> {
@@ -119,6 +127,14 @@ impl Adapter {
     /// Reads once, up to `wait` or the socket timeout, whichever is shorter.
     /// An idle read returns no events. A disconnected or invalid stream is dropped.
     pub fn receive(&mut self, wait: Duration) -> io::Result<Vec<StationEvent>> {
+        self.receive_observing(wait, |_, _| {})
+    }
+
+    pub(crate) fn receive_observing(
+        &mut self,
+        wait: Duration,
+        mut observe: impl FnMut(Option<&StationEvent>, &Self),
+    ) -> io::Result<Vec<StationEvent>> {
         self.require_connection()?;
         if wait.is_zero() {
             return Err(invalid_input("the read wait must be positive"));
@@ -150,9 +166,11 @@ impl Adapter {
             Ok(events) => {
                 let received_at = Instant::now();
                 self.disarm_if_feedback_expired(received_at);
+                observe(None, self);
                 for event in &events {
                     self.apply_event(event, received_at);
                     self.disarm_if_feedback_expired(received_at);
+                    observe(Some(event), self);
                 }
                 Ok(events)
             }

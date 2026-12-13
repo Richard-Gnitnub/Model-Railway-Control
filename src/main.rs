@@ -35,12 +35,15 @@ use serde::{
     de::{DeserializeOwned, IgnoredAny},
 };
 
+mod live_cli;
+
 const USAGE: &str = "\
 Usage:
   model-railway-control simulate <scenario.json>
   model-railway-control replay <report.json>
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
+  model-railway-control bench-dcc-ex <bench.json> --enable-control
 
 Use - to read JSON from standard input.
 ";
@@ -245,6 +248,15 @@ fn run() -> Result<(), String> {
         [command, source] if command == "probe-dcc-ex" => {
             let monitor = JsonInput::read(source)?.parse::<DccExMonitor>()?;
             write_report(&probe_dcc_ex(monitor)?)
+        }
+        [command, source, flag] if command == "bench-dcc-ex" && flag == "--enable-control" => {
+            if source == "-" {
+                return Err(
+                    "bench configuration must be a file; standard input carries operator intents"
+                        .into(),
+                );
+            }
+            live_cli::run(JsonInput::read(source)?.parse()?)
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {
             let address: SocketAddr = address
