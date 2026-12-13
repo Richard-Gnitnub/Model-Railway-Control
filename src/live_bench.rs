@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::bench_authority::Authority;
 pub use crate::bench_authority::{BenchCab, BenchPhase, BenchRoute, BenchState};
 use crate::dcc_ex::{
-    Adapter, BlockSensor, Command, ControlLimits, FeedbackConfig, FeedbackSnapshot, PointSensors,
-    StationEvent,
+    Adapter, Bd4nFeedback, BlockSensor, Command, ControlLimits, FeedbackConfig, FeedbackSnapshot,
+    Occupancy, PointSensors, StationEvent,
 };
 use crate::passing_loop::RouteRequest;
 
@@ -22,7 +22,10 @@ pub struct BenchConfig {
     pub max_run_ms: u64,
     pub max_feedback_age_ms: u64,
     pub track: char,
+    #[serde(default)]
     pub blocks: Vec<BlockSensor>,
+    #[serde(default)]
+    pub bd4n: Option<Bd4nFeedback>,
     pub points: Vec<PointSensors>,
     pub cabs: Vec<BenchCab>,
     pub routes: Vec<BenchRoute>,
@@ -60,6 +63,8 @@ pub struct LiveState {
     pub connected: bool,
     pub fault: Option<String>,
     pub feedback: Option<FeedbackSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback_current: Option<bool>,
     pub authority: BenchState,
 }
 
@@ -81,6 +86,7 @@ pub struct LiveBench {
     track: char,
     cabs: Vec<BenchCab>,
     feedback_config: FeedbackConfig,
+    bd4n: Option<Bd4nFeedback>,
     adapter: Option<Adapter>,
     authority: Authority,
     reported_power: Option<bool>,
@@ -100,12 +106,31 @@ impl LiveBench {
         {
             return Err("bench deadlines must be positive, with polling before feedback expiry and socket timeout within both limits".into());
         }
+        if config.bd4n.is_some() && !config.blocks.is_empty() {
+            return Err("configure either BD4N feedback or single-input blocks".into());
+        }
         let feedback_config = FeedbackConfig {
             blocks: config.blocks,
             points: config.points,
             max_age: Duration::from_millis(config.max_feedback_age_ms),
         };
-        let authority = Authority::new(config.cabs.clone(), config.routes, &feedback_config)?;
+        let blocks = feedback_config
+            .blocks
+            .iter()
+            .map(|mapping| mapping.block.as_str())
+            .chain(
+                config
+                    .bd4n
+                    .iter()
+                    .flat_map(|monitor| &monitor.blocks)
+                    .map(|mapping| mapping.block.as_str()),
+            );
+        let authority = Authority::new(
+            config.cabs.clone(),
+            config.routes,
+            blocks,
+            &feedback_config.points,
+        )?;
         let mut bench = Self {
             endpoint: config.endpoint,
             timeout: Duration::from_millis(config.timeout_ms),
@@ -114,6 +139,7 @@ impl LiveBench {
             track: config.track,
             cabs: config.cabs,
             feedback_config,
+            bd4n: config.bd4n,
             adapter: None,
             authority,
             reported_power: None,
@@ -188,15 +214,40 @@ impl LiveBench {
         if self.adapter.is_none() {
             return (!writes.is_empty()).then(|| self.update(None, None, Vec::new(), writes));
         }
-        if self.refresh_due_in().is_zero() {
+        if self
+            .adapter
+            .as_ref()
+            .is_some_and(Adapter::feedback_poll_timed_out)
+        {
+            let reason = "BD4N status poll timed out";
+            self.trip(reason, &mut writes);
+            self.adapter = None;
+            self.reported_power = None;
+            return Some(self.update(None, Some(reason.into()), Vec::new(), writes));
+        }
+        let query = self.adapter.as_ref().and_then(Adapter::status_query);
+        if self.refresh_due_in().is_zero()
+            && let Some(query) = query
+        {
             self.last_refresh = Some(Instant::now());
-            if let Err(error) = self.transmit(Command::QueryStatus, &mut writes) {
+            if let Err(error) = self.transmit(query, &mut writes) {
                 self.trip(&error, &mut writes);
                 return Some(self.update(None, Some(error), Vec::new(), writes));
             }
         }
 
-        let mut wait = wait.min(self.refresh_due_in());
+        let mut wait = wait.min(
+            if self
+                .adapter
+                .as_ref()
+                .and_then(Adapter::status_query)
+                .is_some()
+            {
+                self.refresh_due_in()
+            } else {
+                self.refresh_interval
+            },
+        );
         if let Some(start) = self.movement_started {
             wait = wait.min(self.max_run.saturating_sub(start.elapsed()));
         }
@@ -246,11 +297,25 @@ impl LiveBench {
                 if let Some(reason) = reason {
                     trip_reason.get_or_insert(reason);
                     pending = authority.fault().or(pending);
-                } else if let Some(command) = authority.observe(&adapter.feedback()) {
-                    if command == Command::EmergencyStop {
-                        trip_reason.get_or_insert("route observations lost or inconsistent");
+                } else {
+                    let mut feedback = adapter.feedback();
+                    if authority.phase() == Some(BenchPhase::Moving)
+                        && let Some(StationEvent::Sensor { id, active: true }) = event
+                        && let Some(block) = adapter.asserted_occupancy(*id)
+                        && feedback.occupancy.get(block) == Some(&Occupancy::Clear)
+                    {
+                        // A positive destination pulse may only trigger a protective stop.
+                        // It cannot become evidence for granting or releasing authority.
+                        feedback
+                            .occupancy
+                            .insert(block.to_owned(), Occupancy::Occupied);
                     }
-                    pending = Some(command);
+                    if let Some(command) = authority.observe(&feedback) {
+                        if command == Command::EmergencyStop {
+                            trip_reason.get_or_insert("route observations lost or inconsistent");
+                        }
+                        pending = Some(command);
+                    }
                 }
             });
 
@@ -293,15 +358,23 @@ impl LiveBench {
                 .map(|cab| (cab.address, cab.max_step))
                 .collect(),
         };
-        self.adapter = Some(
-            Adapter::connect(
+        let adapter = match &self.bd4n {
+            Some(config) => Adapter::connect_bd4n(
+                self.endpoint,
+                self.timeout,
+                config.clone(),
+                &self.feedback_config.points,
+                self.feedback_config.max_age,
+                Some(controls),
+            ),
+            None => Adapter::connect(
                 self.endpoint,
                 self.timeout,
                 self.feedback_config.clone(),
                 Some(controls),
-            )
-            .map_err(|error| format!("cannot connect to DCC-EX: {error}"))?,
-        );
+            ),
+        };
+        self.adapter = Some(adapter.map_err(|error| format!("cannot connect to DCC-EX: {error}"))?);
         self.last_refresh = None;
         self.reported_power = None;
         Ok(())
@@ -310,8 +383,9 @@ impl LiveBench {
     fn feedback(&self) -> Result<FeedbackSnapshot, String> {
         self.adapter
             .as_ref()
-            .map(Adapter::feedback)
-            .ok_or_else(|| "DCC-EX is disconnected".into())
+            .ok_or_else(|| "DCC-EX is disconnected".to_owned())?
+            .authorisation_feedback()
+            .map_err(|error| error.to_string())
     }
 
     fn refresh_due_in(&self) -> Duration {
@@ -424,6 +498,15 @@ impl LiveBench {
                 connected: self.adapter.is_some(),
                 fault: self.fault.clone(),
                 feedback: self.adapter.as_ref().map(Adapter::feedback),
+                feedback_current: self
+                    .adapter
+                    .as_ref()
+                    .filter(|adapter| adapter.is_supervised())
+                    .map(|adapter| {
+                        adapter
+                            .authorisation_feedback()
+                            .is_ok_and(|view| view.all_known())
+                    }),
                 authority: self.authority.state(),
             },
         }

@@ -183,7 +183,7 @@ impl Feedback {
     }
 }
 
-fn check_id(device: &str, id: u16) -> Result<(), String> {
+pub(super) fn check_id(device: &str, id: u16) -> Result<(), String> {
     if id > MAX_DCC_EX_ID {
         return Err(format!(
             "DCC-EX {device} ID outside 0..={MAX_DCC_EX_ID}: {id}"

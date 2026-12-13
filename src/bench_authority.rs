@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    dcc_ex::{Command, FeedbackConfig, FeedbackSnapshot, Occupancy},
+    dcc_ex::{Command, FeedbackSnapshot, Occupancy, PointSensors},
     passing_loop::{PointPosition, RouteLock, RouteRequest},
     route_locking,
     shunting::Direction,
@@ -70,10 +70,11 @@ pub(crate) struct Authority {
 }
 
 impl Authority {
-    pub(crate) fn new(
+    pub(crate) fn new<'a>(
         cabs: Vec<BenchCab>,
         routes: Vec<BenchRoute>,
-        feedback: &FeedbackConfig,
+        blocks: impl IntoIterator<Item = &'a str>,
+        points: &[PointSensors],
     ) -> Result<Self, String> {
         if cabs.is_empty() || routes.is_empty() {
             return Err("the bench requires configured cabs and routes".to_owned());
@@ -94,12 +95,8 @@ impl Authority {
             configured_cabs.insert(cab.id.clone(), cab);
         }
 
-        let blocks: BTreeSet<_> = feedback
-            .blocks
-            .iter()
-            .map(|mapping| mapping.block.clone())
-            .collect();
-        let points: BTreeSet<_> = feedback.points.iter().map(|mapping| mapping.id).collect();
+        let blocks: BTreeSet<_> = blocks.into_iter().map(str::to_owned).collect();
+        let points: BTreeSet<_> = points.iter().map(|mapping| mapping.id).collect();
         let mut configured_routes = BTreeMap::new();
         for route in routes {
             if !valid_id(&route.id) || configured_routes.contains_key(&route.id) {

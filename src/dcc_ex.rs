@@ -8,12 +8,15 @@ use std::time::{Duration, Instant};
 use crate::shunting::Direction;
 
 mod feedback;
+mod supervised;
 mod wire;
 
 pub use feedback::{BlockSensor, FeedbackConfig, FeedbackSnapshot, Occupancy, PointSensors};
+pub use supervised::{Bd4nBlockSensor, Bd4nFeedback};
 pub use wire::{Command, StationEvent};
 
 use feedback::Feedback;
+use supervised::SupervisedFeedback;
 use wire::{Decoder, encode};
 
 /// Limits for a control connection to one approved TrackManager output.
@@ -29,12 +32,17 @@ pub struct Sent {
     pub command: Command,
 }
 
+enum FeedbackSource {
+    Single(Feedback),
+    Bd4n(SupervisedFeedback),
+}
+
 /// Owns one connection. It performs no background writes or automatic reconnection.
 pub struct Adapter {
     socket: TcpStream,
     timeout: Duration,
     decoder: Decoder,
-    feedback: Feedback,
+    feedback: FeedbackSource,
     feedback_age: Duration,
     control: Option<ControlLimits>,
     control_armed: bool,
@@ -50,14 +58,49 @@ impl Adapter {
         feedback: FeedbackConfig,
         control: Option<ControlLimits>,
     ) -> io::Result<Self> {
+        let age = feedback.max_age;
+        let feedback = Feedback::new(feedback).map_err(invalid_input)?;
+        Self::connect_with_feedback(
+            endpoint,
+            timeout,
+            FeedbackSource::Single(feedback),
+            age,
+            control,
+        )
+    }
+
+    /// Opens a session using the BD4N monitor's paired sensor inputs.
+    pub fn connect_bd4n(
+        endpoint: SocketAddr,
+        timeout: Duration,
+        config: Bd4nFeedback,
+        points: &[PointSensors],
+        max_age: Duration,
+        control: Option<ControlLimits>,
+    ) -> io::Result<Self> {
+        let feedback = SupervisedFeedback::new(config, points, max_age).map_err(invalid_input)?;
+        Self::connect_with_feedback(
+            endpoint,
+            timeout,
+            FeedbackSource::Bd4n(feedback),
+            max_age,
+            control,
+        )
+    }
+
+    fn connect_with_feedback(
+        endpoint: SocketAddr,
+        timeout: Duration,
+        feedback: FeedbackSource,
+        feedback_age: Duration,
+        control: Option<ControlLimits>,
+    ) -> io::Result<Self> {
         if timeout.is_zero() {
             return Err(invalid_input("the socket timeout must be positive"));
         }
         if let Some(limits) = &control {
             validate_limits(limits)?;
         }
-        let feedback_age = feedback.max_age;
-        let feedback = Feedback::new(feedback).map_err(invalid_input)?;
         let socket = TcpStream::connect_timeout(&endpoint, timeout)?;
         socket.set_write_timeout(Some(timeout))?;
         Ok(Self {
@@ -75,14 +118,65 @@ impl Adapter {
 
     /// Expires observations using monotonic host receipt time.
     pub fn feedback(&self) -> FeedbackSnapshot {
-        self.feedback.snapshot(Instant::now())
+        self.snapshot(Instant::now())
+    }
+
+    /// When available, the supervisory view may be used for grants and releases.
+    pub(crate) fn authorisation_feedback(&self) -> io::Result<FeedbackSnapshot> {
+        let now = Instant::now();
+        if let FeedbackSource::Bd4n(feedback) = &self.feedback
+            && (self.decoder.is_partial()
+                || !feedback.can_authorise(now)
+                || self.control.is_some() && !self.track_is_powered(now))
+        {
+            return Err(denied(
+                "BD4N requires current supervisory feedback and track power",
+            ));
+        }
+        Ok(self.snapshot(now))
+    }
+
+    pub fn status_query(&self) -> Option<Command> {
+        match &self.feedback {
+            FeedbackSource::Single(_) => Some(Command::QueryStatus),
+            FeedbackSource::Bd4n(feedback) if !feedback.poll_pending() => {
+                Some(Command::QuerySupervisedStatus)
+            }
+            FeedbackSource::Bd4n(_) => None,
+        }
+    }
+
+    pub(crate) fn feedback_poll_timed_out(&self) -> bool {
+        matches!(&self.feedback, FeedbackSource::Bd4n(feedback) if feedback.poll_timed_out(Instant::now()))
+    }
+
+    pub(crate) fn asserted_occupancy(&self, id: u16) -> Option<&str> {
+        match &self.feedback {
+            FeedbackSource::Bd4n(feedback) => feedback.asserted_occupancy(id),
+            FeedbackSource::Single(_) => None,
+        }
+    }
+
+    pub(crate) fn is_supervised(&self) -> bool {
+        matches!(&self.feedback, FeedbackSource::Bd4n(_))
+    }
+
+    fn snapshot(&self, now: Instant) -> FeedbackSnapshot {
+        match &self.feedback {
+            FeedbackSource::Single(feedback) => feedback.snapshot(now),
+            FeedbackSource::Bd4n(feedback) => feedback.snapshot(now),
+        }
     }
 
     /// Called by the authorised writer after independent operator reconciliation.
     /// This enables the transport. Route authority remains with the writer.
     pub fn arm_control(&mut self) -> io::Result<()> {
+        self.disarm_control();
         self.require_connection()?;
-        if self.control.is_none() || self.decoder.is_partial() || !self.feedback().all_known() {
+        if self.control.is_none()
+            || self.decoder.is_partial()
+            || !self.authorisation_feedback()?.all_known()
+        {
             return Err(denied(
                 "arming requires a control profile and fresh mapped sensors",
             ));
@@ -109,9 +203,14 @@ impl Adapter {
         self.require_connection()?;
         let bytes = encode(command).map_err(invalid_input)?;
         self.check_command(command)?;
+        if command == Command::QuerySupervisedStatus
+            && let FeedbackSource::Bd4n(feedback) = &mut self.feedback
+        {
+            feedback.begin_poll(Instant::now());
+        }
         if let Command::SetTurnout { id, .. } = command {
             self.disarm_control();
-            self.feedback.invalidate_point(id);
+            self.invalidate_point(id);
         }
         if let Command::EmergencyStop = command {
             self.track_power = None;
@@ -185,15 +284,28 @@ impl Adapter {
         if self.control_armed
             && (self.track_power.is_some_and(|(on, at)| {
                 on && now.saturating_duration_since(at) >= self.feedback_age
-            }) || !self.feedback.snapshot(now).all_known())
+            }) || !self.snapshot(now).all_known())
         {
             self.disarm_control();
         }
     }
 
     fn check_command(&mut self, command: Command) -> io::Result<()> {
-        if matches!(command, Command::QueryStatus | Command::QuerySensors) {
-            return Ok(());
+        if matches!(
+            command,
+            Command::QueryStatus | Command::QuerySensors | Command::QuerySupervisedStatus
+        ) {
+            return match (&self.feedback, command) {
+                (FeedbackSource::Single(_), Command::QueryStatus | Command::QuerySensors) => Ok(()),
+                (FeedbackSource::Bd4n(feedback), Command::QuerySupervisedStatus)
+                    if !feedback.poll_pending() =>
+                {
+                    Ok(())
+                }
+                _ => Err(denied(
+                    "query incompatible with the feedback profile or pending poll",
+                )),
+            };
         }
         let Some(limits) = &self.control else {
             return Err(denied("read-only DCC-EX connection"));
@@ -212,22 +324,30 @@ impl Adapter {
                 if step == 0 {
                     return Ok(());
                 }
-                if !self
-                    .track_power
-                    .is_some_and(|(on, at)| on && at.elapsed() < self.feedback_age)
-                {
+                if !self.track_is_powered(Instant::now()) {
                     self.invalidate_feedback();
                     return Err(denied("no fresh power-on report for the configured track"));
                 }
             }
             Command::SetTurnout { id, .. } => {
-                if !self.feedback.has_point(id) {
+                let has_point = match &self.feedback {
+                    FeedbackSource::Single(feedback) => feedback.has_point(id),
+                    FeedbackSource::Bd4n(feedback) => feedback.has_point(id),
+                };
+                if !has_point {
                     return Err(denied("turnout outside the control profile"));
                 }
             }
-            Command::QueryStatus | Command::QuerySensors => unreachable!("queries allowed above"),
+            Command::QueryStatus | Command::QuerySensors | Command::QuerySupervisedStatus => {
+                unreachable!("queries handled above")
+            }
         }
-        if !self.control_armed || self.decoder.is_partial() || !self.feedback().all_known() {
+        if !self.control_armed
+            || self.decoder.is_partial()
+            || !self
+                .authorisation_feedback()
+                .is_ok_and(|view| view.all_known())
+        {
             self.control_armed = false;
             return Err(denied(
                 "control requires arming and current, consistent feedback",
@@ -237,12 +357,24 @@ impl Adapter {
     }
 
     fn apply_event(&mut self, event: &StationEvent, now: Instant) {
+        match &mut self.feedback {
+            FeedbackSource::Single(feedback) => {
+                if let StationEvent::Sensor { id, active } = *event {
+                    feedback.observe(id, active, now);
+                }
+            }
+            FeedbackSource::Bd4n(feedback) => feedback.observe(event, now),
+        }
         match *event {
-            StationEvent::Sensor { id, active } => self.feedback.observe(id, active, now),
             StationEvent::PowerReported { on, track } => {
                 let configured_track = self.control.as_ref().map(|limits| limits.track);
                 if track.is_some() && track == configured_track {
-                    if self.track_power.map(|(previous, _)| previous) != Some(on) {
+                    let previous = self.track_power.map(|(previous, _)| previous);
+                    if previous != Some(on)
+                        && !(on
+                            && previous.is_none()
+                            && matches!(&self.feedback, FeedbackSource::Bd4n(_)))
+                    {
                         self.invalidate_feedback();
                     }
                     self.track_power = Some((on, now));
@@ -252,16 +384,10 @@ impl Adapter {
                 }
             }
             StationEvent::TurnoutReported { id, position } => {
-                let observed = self
-                    .feedback
-                    .snapshot(now)
-                    .points
-                    .get(&id)
-                    .copied()
-                    .flatten();
+                let observed = self.snapshot(now).points.get(&id).copied().flatten();
                 if observed.is_some_and(|observed| observed != position) {
                     self.disarm_control();
-                    self.feedback.invalidate_point(id);
+                    self.invalidate_point(id);
                 }
             }
             StationEvent::StationError => {
@@ -274,7 +400,22 @@ impl Adapter {
 
     fn invalidate_feedback(&mut self) {
         self.disarm_control();
-        self.feedback.invalidate();
+        match &mut self.feedback {
+            FeedbackSource::Single(feedback) => feedback.invalidate(),
+            FeedbackSource::Bd4n(feedback) => feedback.invalidate(),
+        }
+    }
+
+    fn invalidate_point(&mut self, id: u16) {
+        match &mut self.feedback {
+            FeedbackSource::Single(feedback) => feedback.invalidate_point(id),
+            FeedbackSource::Bd4n(feedback) => feedback.invalidate_point(id),
+        }
+    }
+
+    fn track_is_powered(&self, now: Instant) -> bool {
+        self.track_power
+            .is_some_and(|(on, at)| on && now.saturating_duration_since(at) < self.feedback_age)
     }
 
     fn disconnect(&mut self) {
