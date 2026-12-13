@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "track": {
+    "blocks": [
+      {"id": "west-a", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "west-b", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "trunk", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "platform-a", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "platform-b", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "east-a", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "spare-a", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "c-in", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "c-out", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "c-spare", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "d-in", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "d-out", "length_mm": 1000, "speed_limit_mm_per_tick": 500},
+      {"id": "d-spare", "length_mm": 1000, "speed_limit_mm_per_tick": 500}
+    ],
+    "points": [
+      {
+        "id": "west-throat",
+        "approach": {"block": "trunk", "end": "a"},
+        "normal": {"block": "west-a", "end": "b"},
+        "reverse": {"block": "west-b", "end": "b"}
+      },
+      {
+        "id": "east-throat",
+        "approach": {"block": "trunk", "end": "b"},
+        "normal": {"block": "platform-a", "end": "a"},
+        "reverse": {"block": "platform-b", "end": "a"}
+      },
+      {
+        "id": "a-exit",
+        "approach": {"block": "platform-a", "end": "b"},
+        "normal": {"block": "east-a", "end": "a"},
+        "reverse": {"block": "spare-a", "end": "a"}
+      },
+      {
+        "id": "c-point",
+        "approach": {"block": "c-in", "end": "b"},
+        "normal": {"block": "c-out", "end": "a"},
+        "reverse": {"block": "c-spare", "end": "a"}
+      },
+      {
+        "id": "d-point",
+        "approach": {"block": "d-in", "end": "b"},
+        "normal": {"block": "d-out", "end": "a"},
+        "reverse": {"block": "d-spare", "end": "a"}
+      }
+    ],
+    "routes": [
+      {"id": "a-to-platform", "blocks": ["west-a", "trunk", "platform-a"]},
+      {"id": "a-onward", "blocks": ["platform-a", "east-a"]},
+      {"id": "b-to-platform", "blocks": ["west-b", "trunk", "platform-b"]},
+      {"id": "c-local", "blocks": ["c-in", "c-out"]},
+      {"id": "d-local", "blocks": ["d-in", "d-out"]}
+    ]
+  },
+  "locomotives": [
+    {"id": "A", "start_block": "west-a", "start_facing": "b", "length_mm": 300, "cruise_speed_mm_per_tick": 500},
+    {"id": "B", "start_block": "west-b", "start_facing": "b", "length_mm": 300, "cruise_speed_mm_per_tick": 500},
+    {"id": "C", "start_block": "c-in", "start_facing": "b", "length_mm": 300, "cruise_speed_mm_per_tick": 500},
+    {"id": "D", "start_block": "d-in", "start_facing": "b", "length_mm": 300, "cruise_speed_mm_per_tick": 500}
+  ],
+  "timetable": {
+    "movements": [
+      {"id": "A0", "locomotive": "A", "route": "a-to-platform", "departure_tick": 1},
+      {"id": "A1", "locomotive": "A", "route": "a-onward", "departure_tick": 4},
+      {"id": "B0", "locomotive": "B", "route": "b-to-platform", "departure_tick": 1},
+      {"id": "D0", "locomotive": "D", "route": "d-local", "departure_tick": 2},
+      {"id": "C0", "locomotive": "C", "route": "c-local", "departure_tick": 1}
+    ]
+  },
+  "events": [
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"}
+  ]
+}
