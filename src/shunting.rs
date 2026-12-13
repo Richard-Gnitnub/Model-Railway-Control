@@ -159,6 +159,7 @@ pub enum ShuntingResult {
     DestinationTooShort,
     RouteConflict,
     BlockOccupied,
+    DetectorHeld,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -518,6 +519,28 @@ impl<'a> Simulation<'a> {
         self.train_index(locomotive)
             .ok()
             .map(|index| self.trains[index].config.cruise_speed_mm_per_tick)
+    }
+
+    pub(crate) fn block_is_clear(&self, block: &str) -> Option<bool> {
+        self.layout
+            .blocks
+            .contains_key(block)
+            .then(|| self.occupant(block).is_none())
+    }
+
+    pub(crate) fn block_lock_owner(&self, block: &str) -> Option<&str> {
+        self.locks
+            .get(&format!("block:{block}"))
+            .map(|lock| lock.locomotive.as_str())
+    }
+
+    pub(crate) fn route_uses_block(&self, route: &str, block: &str) -> bool {
+        self.layout.routes.get(route).is_some_and(|route| {
+            route
+                .segments
+                .iter()
+                .any(|segment| segment.block.id == block)
+        })
     }
 
     pub(crate) fn control_observation(&self, locomotive: &str) -> Option<ControlObservation> {

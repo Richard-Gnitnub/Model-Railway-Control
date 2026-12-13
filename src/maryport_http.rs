@@ -12,6 +12,7 @@ use std::{
 use model_railway_control::{
     handover::Outcome,
     maryport_live::{CabRequest, LiveSnapshot, LiveStatus, MaryportLive, with_maryport_live},
+    withrottle::Gateway,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +24,12 @@ const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json; charset=utf-8";
 type Rejection = (&'static str, &'static str);
 
-pub fn serve(display: &Path, address: SocketAddr, interval: Duration) -> Result<(), String> {
+pub fn serve(
+    display: &Path,
+    address: SocketAddr,
+    interval: Duration,
+    withrottle: Option<SocketAddr>,
+) -> Result<(), String> {
     if !address.ip().is_loopback() {
         return Err("the Maryport simulator requires a loopback address".to_owned());
     }
@@ -43,7 +49,18 @@ pub fn serve(display: &Path, address: SocketAddr, interval: Duration) -> Result<
         .map_err(|error| format!("cannot read Maryport listener address: {error}"))?
         .to_string();
     let origin = format!("http://{host}");
+    let mut gateway = withrottle
+        .map(|address| {
+            with_maryport_live(0, |live| {
+                Gateway::bind(address, live.roster(), live.locomotives())
+            })
+        })
+        .transpose()?;
     println!("Live Maryport at {origin}");
+    if let Some(gateway) = &gateway {
+        let bound = gateway.local_addr().map_err(|error| error.to_string())?;
+        println!("WiThrottle listening on {bound}");
+    }
     io::stdout().flush().map_err(|error| error.to_string())?;
 
     // The run ID scopes cab requests, including across restarts. Replay uses
@@ -64,13 +81,16 @@ pub fn serve(display: &Path, address: SocketAddr, interval: Duration) -> Result<
     loop {
         pending_reset = Some(with_maryport_live(run_id, |live| {
             if let Some(mut stream) = pending_reset.take() {
+                if let Some(gateway) = &mut gateway {
+                    gateway.reset_clients();
+                }
                 send_json(
                     &mut stream,
                     "200 OK",
                     json!({"snapshot": view(live, None), "outcome": "applied"}),
                 );
             }
-            server.run(live)
+            server.run(live, gateway.as_mut())
         })?);
         run_id = run_id.checked_add(1).ok_or("Maryport run ID exhausted")?;
     }
@@ -85,13 +105,20 @@ struct Server {
 }
 
 impl Server {
-    fn run(&self, live: &mut MaryportLive<'_, '_>) -> Result<TcpStream, String> {
+    fn run(
+        &self,
+        live: &mut MaryportLive<'_, '_>,
+        mut gateway: Option<&mut Gateway>,
+    ) -> Result<TcpStream, String> {
         let mut next_tick = Instant::now() + self.interval;
         loop {
             let now = Instant::now();
             if now >= next_tick {
                 live.tick(now);
                 next_tick = now + self.interval;
+            }
+            if let Some(gateway) = &mut gateway {
+                gateway.poll(live)?;
             }
             match self.listener.accept() {
                 Ok((stream, _)) => {
