@@ -1,4 +1,4 @@
-//! Loopback WiThrottle 2.0 gateway for the headless B04 simulator.
+//! Loopback WiThrottle 2.0 gateway for simulator sessions.
 
 use std::{
     collections::BTreeMap,
@@ -9,8 +9,11 @@ use std::{
 };
 
 use crate::{
-    handover::{HandoverEvent, HandoverScenario, Outcome, Owner, Session, with_session},
-    shunting::Direction,
+    handover::{
+        HandoverEvent, HandoverScenario, HandoverState, HandoverStep, Outcome, Owner, RosterEntry,
+        Session, with_session,
+    },
+    shunting::{Direction, ShuntingLocomotive},
 };
 
 mod wire;
@@ -38,7 +41,6 @@ pub fn serve_withrottle(
     if tick_interval.is_zero() || Instant::now().checked_add(tick_interval).is_none() {
         return Err("Invalid WiThrottle simulation tick interval".into());
     }
-    let roster = build_roster(scenario)?;
     with_session(scenario, |session| {
         for event in &scenario.events {
             if !matches!(
@@ -52,32 +54,61 @@ pub fn serve_withrottle(
             session.apply(event);
         }
 
-        let listener = TcpListener::bind(address).map_err(|error| error.to_string())?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|error| error.to_string())?;
-        let bound = listener.local_addr().map_err(|error| error.to_string())?;
+        let mut gateway = Gateway::bind_named(
+            address,
+            &scenario.roster,
+            &scenario.locomotives,
+            "Model Railway Control B04 simulator",
+        )?;
+        let bound = gateway.local_addr().map_err(|error| error.to_string())?;
         let mut stderr = io::stderr().lock();
         writeln!(stderr, "WiThrottle listening on {bound}").map_err(|error| error.to_string())?;
         stderr.flush().map_err(|error| error.to_string())?;
         drop(stderr);
 
-        serve_connections(&listener, session, &roster, tick_interval)
+        let mut last_tick = Instant::now();
+        loop {
+            gateway.poll(session)?;
+            if last_tick.elapsed() >= tick_interval {
+                session.apply(&HandoverEvent::Tick {});
+                gateway.announce_motion(session);
+                last_tick = Instant::now();
+            }
+            thread::sleep(POLL_INTERVAL.min(tick_interval));
+        }
     })
 }
 
-struct RosterEntry<'a> {
-    locomotive: &'a str,
+/// The simulator owns movement authority and records operations for replay.
+pub trait ThrottleSession {
+    fn throttle_state(&self) -> HandoverState;
+    fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep;
+}
+
+impl ThrottleSession for Session<'_> {
+    fn throttle_state(&self) -> HandoverState {
+        self.state()
+    }
+
+    fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep {
+        self.apply(&event)
+    }
+}
+
+struct RosterItem {
+    locomotive: String,
     address: Address,
     maximum_speed: u32,
 }
 
-fn build_roster(scenario: &HandoverScenario) -> Result<Vec<RosterEntry<'_>>, String> {
-    let mut roster = Vec::<RosterEntry<'_>>::new();
-    for entry in &scenario.roster {
+fn build_roster(
+    entries: &[RosterEntry],
+    locomotives: &[ShuntingLocomotive],
+) -> Result<Vec<RosterItem>, String> {
+    let mut roster = Vec::<RosterItem>::new();
+    for entry in entries {
         let address = Address::parse(&entry.address).map_err(str::to_owned)?;
-        let locomotive = scenario
-            .locomotives
+        let locomotive = locomotives
             .iter()
             .find(|locomotive| locomotive.id == entry.locomotive)
             .ok_or_else(|| "WiThrottle roster locomotive does not exist".to_owned())?;
@@ -94,8 +125,8 @@ fn build_roster(scenario: &HandoverScenario) -> Result<Vec<RosterEntry<'_>>, Str
         {
             return Err("Duplicate WiThrottle roster address or locomotive".into());
         }
-        roster.push(RosterEntry {
-            locomotive: &locomotive.id,
+        roster.push(RosterItem {
+            locomotive: locomotive.id.clone(),
             address,
             maximum_speed: locomotive.cruise_speed_mm_per_tick,
         });
@@ -103,7 +134,7 @@ fn build_roster(scenario: &HandoverScenario) -> Result<Vec<RosterEntry<'_>>, Str
     Ok(roster)
 }
 
-fn roster_frame(roster: &[RosterEntry<'_>]) -> String {
+fn roster_frame(roster: &[RosterItem]) -> String {
     use std::fmt::Write as _;
 
     const FIELD_DIVIDER: &str = "}|{";
@@ -119,25 +150,68 @@ fn roster_frame(roster: &[RosterEntry<'_>]) -> String {
     frame
 }
 
-fn serve_connections(
-    listener: &TcpListener,
-    session: &mut Session<'_>,
-    roster: &[RosterEntry<'_>],
-    tick_interval: Duration,
-) -> Result<(), String> {
-    let mut clients = Vec::<Client>::new();
-    let mut next_client = 1_u64;
-    let mut last_tick = Instant::now();
-    loop {
+/// Nonblocking WiThrottle access to the same session as the simulator host.
+pub struct Gateway {
+    listener: TcpListener,
+    roster: Vec<RosterItem>,
+    clients: Vec<Client>,
+    next_client: u64,
+    display_name: &'static str,
+}
+
+impl Gateway {
+    pub fn bind(
+        address: SocketAddr,
+        roster: &[RosterEntry],
+        locomotives: &[ShuntingLocomotive],
+    ) -> Result<Self, String> {
+        Self::bind_named(address, roster, locomotives, "Maryport simulator")
+    }
+
+    fn bind_named(
+        address: SocketAddr,
+        roster: &[RosterEntry],
+        locomotives: &[ShuntingLocomotive],
+        display_name: &'static str,
+    ) -> Result<Self, String> {
+        if !address.ip().is_loopback() {
+            return Err("WiThrottle simulation requires a loopback address".into());
+        }
+        let roster = build_roster(roster, locomotives)?;
+        let listener = TcpListener::bind(address).map_err(|error| error.to_string())?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            listener,
+            roster,
+            clients: Vec::new(),
+            next_client: 1,
+            display_name,
+        })
+    }
+
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    /// Close sockets from a completed session when the host resets the simulation.
+    pub fn reset_clients(&mut self) {
+        self.clients.clear();
+    }
+
+    /// Handle pending socket work without advancing the simulation clock.
+    pub fn poll(&mut self, session: &mut impl ThrottleSession) -> Result<(), String> {
         for _ in 0..MAX_CLIENTS {
-            match listener.accept() {
-                Ok((stream, _)) if clients.len() < MAX_CLIENTS => {
-                    let id = format!("withrottle-{next_client}");
-                    next_client = next_client
+            match self.listener.accept() {
+                Ok((stream, _)) if self.clients.len() < MAX_CLIENTS => {
+                    let id = format!("withrottle-{}", self.next_client);
+                    self.next_client = self
+                        .next_client
                         .checked_add(1)
                         .ok_or("WiThrottle client limit reached")?;
-                    if let Ok(client) = Client::new(stream, id, roster) {
-                        clients.push(client);
+                    if let Ok(client) = Client::new(stream, id, &self.roster, self.display_name) {
+                        self.clients.push(client);
                     }
                 }
                 Ok(_) => {}
@@ -147,8 +221,8 @@ fn serve_connections(
             }
         }
 
-        clients.retain_mut(|client| {
-            if client.poll(session, roster) {
+        self.clients.retain_mut(|client| {
+            if client.poll(session, &self.roster) {
                 true
             } else {
                 if !client.quitting {
@@ -158,16 +232,17 @@ fn serve_connections(
             }
         });
 
-        if last_tick.elapsed() >= tick_interval {
-            session.apply(&HandoverEvent::Tick {});
-            let state = session.state();
-            for client in &mut clients {
-                client.announce_motion(&state, roster);
-            }
-            last_tick = Instant::now();
-        }
+        self.announce_motion(session);
+        Ok(())
+    }
 
-        thread::sleep(POLL_INTERVAL.min(tick_interval));
+    fn announce_motion(&mut self, session: &impl ThrottleSession) {
+        if self.clients.iter().any(|client| !client.slots.is_empty()) {
+            let state = session.throttle_state();
+            for client in &mut self.clients {
+                client.announce_motion(&state, &self.roster);
+            }
+        }
     }
 }
 
@@ -190,7 +265,12 @@ struct Client {
 }
 
 impl Client {
-    fn new(stream: TcpStream, id: String, roster: &[RosterEntry<'_>]) -> io::Result<Self> {
+    fn new(
+        stream: TcpStream,
+        id: String,
+        roster: &[RosterItem],
+        display_name: &str,
+    ) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         stream.set_nodelay(true)?;
         let mut client = Self {
@@ -203,7 +283,7 @@ impl Client {
             outgoing: Vec::new(),
         };
         client.line("VN2.0");
-        client.line("HtModel Railway Control B04 simulator");
+        client.line(&format!("Ht{display_name}"));
         client.line(&roster_frame(roster));
         client.line("PPA1");
         client.line(&format!("*{}", HEARTBEAT.as_secs()));
@@ -211,7 +291,7 @@ impl Client {
         Ok(client)
     }
 
-    fn poll(&mut self, session: &mut Session<'_>, roster: &[RosterEntry<'_>]) -> bool {
+    fn poll(&mut self, session: &mut impl ThrottleSession, roster: &[RosterItem]) -> bool {
         if self.quitting {
             return self.activity.elapsed() < QUIT_DRAIN_TIMEOUT
                 && self.flush()
@@ -267,8 +347,8 @@ impl Client {
         self.flush() && (!self.quitting || !self.outgoing.is_empty())
     }
 
-    fn disconnect(&self, session: &mut Session<'_>) {
-        session.apply(&HandoverEvent::Disconnect {
+    fn disconnect(&self, session: &mut impl ThrottleSession) {
+        session.throttle_apply(HandoverEvent::Disconnect {
             client: self.id.clone(),
         });
     }
@@ -290,8 +370,8 @@ impl Client {
     fn receive(
         &mut self,
         line: &str,
-        session: &mut Session<'_>,
-        roster: &[RosterEntry<'_>],
+        session: &mut impl ThrottleSession,
+        roster: &[RosterItem],
     ) -> bool {
         let message = match wire::parse(line) {
             Ok(message) => message,
@@ -325,8 +405,8 @@ impl Client {
         slot: char,
         address: Option<Address>,
         command: &ThrottleCommand<'_>,
-        session: &mut Session<'_>,
-        roster: &[RosterEntry<'_>],
+        session: &mut impl ThrottleSession,
+        roster: &[RosterItem],
     ) -> Result<(), &'static str> {
         if let ThrottleCommand::Acquire(target) = command {
             return self.acquire(
@@ -349,7 +429,7 @@ impl Client {
             .iter()
             .find(|entry| entry.address == selected.address)
             .ok_or("Selected locomotive is absent from the roster")?;
-        let locomotive = entry.locomotive.to_owned();
+        let locomotive = entry.locomotive.clone();
         let client = self.id.clone();
         let epoch = selected.epoch;
 
@@ -384,7 +464,7 @@ impl Client {
             ThrottleCommand::QuerySpeed
             | ThrottleCommand::QueryDirection
             | ThrottleCommand::SpeedMode => {
-                let (speed, direction) = self.motion(&session.state(), entry, epoch)?;
+                let (speed, direction) = self.motion(&session.throttle_state(), entry, epoch)?;
                 match command {
                     ThrottleCommand::QuerySpeed => self.speed(slot, selected.address, speed),
                     ThrottleCommand::QueryDirection => {
@@ -396,7 +476,7 @@ impl Client {
             }
             ThrottleCommand::Acquire(_) => unreachable!(),
         };
-        let step = session.apply(&event);
+        let step = session.throttle_apply(event);
         match step.outcome {
             Some(Outcome::Released) => {
                 self.slots.remove(&slot);
@@ -419,6 +499,18 @@ impl Client {
                     },
                 );
             }
+            Some(Outcome::NoAuthority)
+                if matches!(command, ThrottleCommand::Speed(1..))
+                    && step.state.detector_hold.as_ref().is_some_and(|hold| {
+                        step.state
+                            .railway
+                            .locks
+                            .get(&format!("block:{}", hold.block))
+                            .is_some_and(|lock| lock.locomotive == entry.locomotive)
+                    }) =>
+            {
+                return Err("Detector feedback must be fresh and acknowledged");
+            }
             outcome => return Err(alert_for(outcome)),
         }
         Ok(())
@@ -429,8 +521,8 @@ impl Client {
         slot: char,
         address: Address,
         target: &AcquireTarget<'_>,
-        session: &mut Session<'_>,
-        roster: &[RosterEntry<'_>],
+        session: &mut impl ThrottleSession,
+        roster: &[RosterItem],
     ) -> Result<(), &'static str> {
         let entry = roster
             .iter()
@@ -447,10 +539,10 @@ impl Client {
             if selected.address != address {
                 return Err("Release the current locomotive before selecting another");
             }
-            (selected.epoch, session.state())
+            (selected.epoch, session.throttle_state())
         } else {
-            let step = session.apply(&HandoverEvent::Acquire {
-                locomotive: entry.locomotive.to_owned(),
+            let step = session.throttle_apply(HandoverEvent::Acquire {
+                locomotive: entry.locomotive.clone(),
                 client: self.id.clone(),
             });
             if !matches!(step.outcome, Some(Outcome::Acquired)) {
@@ -459,7 +551,7 @@ impl Client {
             let epoch = step
                 .state
                 .leases
-                .get(entry.locomotive)
+                .get(&entry.locomotive)
                 .ok_or("No control lease")?
                 .epoch;
             (epoch, step.state)
@@ -483,13 +575,13 @@ impl Client {
 
     fn motion(
         &self,
-        state: &crate::handover::HandoverState,
-        entry: &RosterEntry<'_>,
+        state: &HandoverState,
+        entry: &RosterItem,
         epoch: u64,
     ) -> Result<(u8, Direction), &'static str> {
         let lease = state
             .leases
-            .get(entry.locomotive)
+            .get(&entry.locomotive)
             .ok_or("No control lease")?;
         if !matches!(lease.owner, Owner::Manual)
             || lease.client.as_deref() != Some(self.id.as_str())
@@ -510,11 +602,7 @@ impl Client {
         Ok((step.min(MAX_SPEED_STEP) as u8, direction))
     }
 
-    fn announce_motion(
-        &mut self,
-        state: &crate::handover::HandoverState,
-        roster: &[RosterEntry<'_>],
-    ) {
+    fn announce_motion(&mut self, state: &HandoverState, roster: &[RosterItem]) {
         for (&slot, &selected) in &self.slots.clone() {
             let Some(entry) = roster
                 .iter()

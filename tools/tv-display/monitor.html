@@ -16,6 +16,7 @@
     --muted: #a9bbc4;
     --accent: #74e3c7;
     --amber: #ffca77;
+    --unknown: #e9a9e7;
     --white: #e8f1f4;
     --clear: #719aa9;
     --mono: ui-monospace, "Cascadia Code", "DejaVu Sans Mono", monospace;
@@ -64,6 +65,7 @@
   .map-footer span { display: inline-flex; align-items: center; gap: 9px; font-size: clamp(.8rem, 1.08vw, 1.06rem); font-weight: 650; white-space: nowrap; color: var(--muted); }
   .key { display: inline-block; width: 25px; height: 4px; background: var(--clear); border-radius: 2px; }
   .key.occupied { background: var(--accent); box-shadow: 0 0 10px #74e3c755; }
+  .key.unknown { background: repeating-linear-gradient(90deg, var(--unknown) 0 4px, transparent 4px 7px); }
   .key.lock { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 9px); }
   .key.point { width: 9px; height: 9px; margin-inline: 8px; border: 1.5px solid #dbeff5; background: transparent; transform: rotate(45deg); border-radius: 0; }
   .key.joint { width: 3px; height: 12px; margin-inline: 10px; background: #dbeff5; }
@@ -89,6 +91,11 @@
   .side[data-dense="true"] .train-title { flex-wrap: wrap; gap: 2px 5px; }
   .side[data-dense="true"] .train-name { font-size: clamp(.85rem, 1vw, 1.05rem); }
   .side[data-dense="true"] .train-speed { font-size: clamp(.67rem, .83vw, .86rem); }
+  .detector-status { display: grid; gap: 4px; padding: 9px 12px; border: 1px solid #736149; border-radius: 7px; background: #29241d; }
+  .detector-status[data-status="unknown"] { border-color: #805b7c; background: #2b2030; }
+  .detector-status strong { color: #ffe0ae; font-size: .96rem; }
+  .detector-status[data-status="unknown"] strong { color: var(--unknown); }
+  .detector-status span { color: var(--muted); font-size: .83rem; }
   .authority { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
   .authority h3 { font-size: 1rem; }
   .authority ul { flex: 1; display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
@@ -187,6 +194,7 @@
       <div class="map-footer">
         <span><i class="key" aria-hidden="true"></i>Clear</span>
         <span><i class="key occupied" aria-hidden="true"></i>Occupied</span>
+        <span id="unknown-key" hidden><i class="key unknown" aria-hidden="true"></i>Unknown</span>
         <span><i class="key lock" aria-hidden="true"></i>Route locked</span>
         <span><i class="key point" aria-hidden="true"></i>Point</span>
         <span id="joint-key" hidden><i class="key joint" aria-hidden="true"></i>Plain join</span>
@@ -196,6 +204,9 @@
     <aside class="side" id="train-panel" aria-labelledby="train-title">
       <div class="roster-heading"><h2 id="train-title">Trains</h2><output id="arrivals" aria-live="off" hidden></output></div>
       <ul id="trains" class="trains"></ul>
+      <section id="detector-status" class="detector-status" role="status" aria-live="polite" hidden>
+        <strong id="detector-headline"></strong><span id="detector-detail"></span>
+      </section>
       <section class="authority" aria-labelledby="authority-title">
         <h3 id="authority-title">Route locks</h3>
         <ul id="locks"></ul>
@@ -232,6 +243,9 @@
       <p id="live-run-status">Connecting to Maryport</p>
       <div class="cab-buttons">
         <button type="button" class="cab-primary" id="live-start" disabled>Start session</button>
+        <button type="button" id="live-start-drill" disabled>Start detector-loss drill</button>
+        <button type="button" class="cab-primary" id="live-restore-feedback" hidden disabled>Restore feedback</button>
+        <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
         <button type="button" id="live-reset" hidden disabled>New session</button>
         <a id="live-recording" href="/api/replay" download="maryport-live-report.json" hidden>Download replay</a>
       </div>
@@ -268,7 +282,8 @@
   const byId = (id) => document.getElementById(id);
   const elements = Object.fromEntries([
     "surface", "scenario", "fullscreen", "full-label", "scenario-title", "scenario-description", "tick",
-    "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "restart", "prev",
+    "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "unknown-key",
+    "detector-status", "detector-headline", "detector-detail", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
   ].map((id) => [id, byId(id)]));
   const isCab = location.pathname === "/cab";
@@ -287,7 +302,12 @@
       if (!layout || !liveMetadata?.routes || !liveMetadata?.cruiseSpeeds) {
         throw new Error("No Maryport geometry");
       }
-      maryport = { ...layout, description: "Live simulation of the Workington shunt and passenger circuit." };
+      maryport = {
+        ...layout,
+        description: "Live simulation of the Workington shunt and passenger circuit.",
+        blocks: layout.blocks.map((block) => block.id === "up-ne-liftout"
+          ? { ...block, label: "Up lift-out", labelAt: [735, 151] } : block),
+      };
     }
   } catch {
     elements.surface.hidden = true;
@@ -401,29 +421,33 @@
   }
 
   function liveFrameFrom(snapshot) {
-    const { railway, leases } = snapshot.state;
+    const { railway, leases, detector_hold: detector } = snapshot.state;
+    const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
     const trains = {};
     for (const observation of railway.locomotives) {
       const id = observation.id;
       const train = maryport.trains.find((entry) => entry.id === id);
+      const occupied = Object.keys(railway.occupancy).filter((block) => railway.occupancy[block] === id);
       trains[id] = {
         ...liveTrainGeometry(observation, train, tracks),
         block: observation.block,
-        occupied: Object.keys(railway.occupancy).filter((block) => railway.occupancy[block] === id),
+        occupied: occupied.filter((block) => block !== unknownBlock),
+        footprintUnknown: observation.block === unknownBlock || occupied.includes(unknownBlock),
         speed: observation.speed_mm_per_tick,
         activeRoute: observation.active_route,
         owner: leases[id].owner,
       };
     }
     const blocks = Object.fromEntries(maryport.blocks.map(({ id }) => {
-      const occupiedBy = railway.occupancy[id];
-      return [id, { occupants: occupiedBy ? [occupiedBy] : [], lock: railway.locks[`block:${id}`] }];
+      const unknown = id === unknownBlock;
+      const occupiedBy = unknown ? null : railway.occupancy[id];
+      return [id, { occupants: occupiedBy ? [occupiedBy] : [], unknown, lock: railway.locks[`block:${id}`] }];
     }));
     const points = Object.fromEntries(maryport.points.map(({ id }) => [
       id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
     ]));
-    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains };
+    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector };
   }
 
   function strokePath(path, color, width, dash = []) {
@@ -477,9 +501,13 @@
       if (owner(state?.lock)) strokePath(track.screen, "#ffca77", widthUnit + 8, [8, 8]);
     }
     for (const track of tracks) {
-      const occupied = frame.blocks[track.id]?.occupants?.length;
-      strokePath(track.screen, occupied ? "#74e3c7" : "#719aa9", widthUnit);
-      const label = track.label ?? track.id;
+      const state = frame.blocks[track.id];
+      const occupied = state?.occupants?.length;
+      const unknown = state?.unknown;
+      strokePath(track.screen, unknown ? "#392b42" : occupied ? "#74e3c7" : "#719aa9", widthUnit);
+      if (unknown) strokePath(track.screen, "#e9a9e7", widthUnit, [4, 6]);
+      const name = track.label ?? track.id;
+      const label = unknown ? name + " · Unknown" : name;
       const [x, y] = track.labelAt ? fit(track.labelAt) : pathLocation(track.screen, .5).position;
       const labelY = track.labelAt ? y : y + labelSize * 1.5;
       context.font = "650 " + labelSize + "px " + monoFont;
@@ -489,7 +517,7 @@
       if (isLive) captions.push(captionArea(x, labelY, textWidth));
       context.fillStyle = "#0b1920";
       context.fillRect(x - textWidth / 2 - 4, labelY - labelSize / 2 - 2, textWidth + 8, labelSize + 4);
-      context.fillStyle = occupied ? "#b1f6e6" : "#bed2dc";
+      context.fillStyle = unknown ? "#e9a9e7" : occupied ? "#b1f6e6" : "#bed2dc";
       context.fillText(label, x, labelY, Math.max(50, width / 2.4));
     }
 
@@ -544,7 +572,7 @@
 
     for (const [index, train] of scenario.trains.entries()) {
       const state = frame.trains[train.id];
-      if (!state) continue;
+      if (!state || state.footprintUnknown) continue;
       const track = tracks.find((item) => item.id === state.block);
       if (!track) continue;
       const body = state.body.map(fit);
@@ -639,7 +667,8 @@
       const location = document.createElement("span");
       location.className = "train-location";
       const occupied = state?.occupied?.length ? state.occupied : state?.block ? [state.block] : [];
-      location.textContent = occupied.length ? blockNames(occupied, scenario).join(" / ") : "Position unavailable";
+      location.textContent = state?.footprintUnknown ? "Position unconfirmed"
+        : occupied.length ? blockNames(occupied, scenario).join(" / ") : "Position unavailable";
       title.append(name, speed);
       main.append(title, location);
       if (state?.owner) {
@@ -692,6 +721,7 @@
     elements.source.textContent = scenario.id.toUpperCase();
     elements.source.title = scenario.source ?? "";
     elements["joint-key"].hidden = !scenario.joins?.length;
+    elements["unknown-key"].hidden = frame.detector?.status !== "unknown";
     elements.tick.value = frame.tick;
     elements.scrub.max = scenario.frames.length - 1;
     elements.scrub.value = frameIndex;
@@ -709,12 +739,28 @@
       const state = frame.blocks[block.id];
       const occupants = state?.occupants?.map((id) => displayLabel(id, scenario.trains)) ?? [];
       const lockOwner = owner(state?.lock);
-      return (block.label ?? block.id) + ": " + (occupants.length ? occupants.join(", ") : "clear") +
+      const occupancy = state?.unknown ? "Unknown" : occupants.length ? occupants.join(", ") : "clear";
+      return (block.label ?? block.id) + ": " + occupancy +
         (lockOwner ? ", locked by " + displayLabel(lockOwner, scenario.trains) : "");
     }).join(". ");
+    renderDetectorStatus(scenario, frame);
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
     paint();
+  }
+
+  function renderDetectorStatus(scenario, frame) {
+    const detector = frame.detector;
+    const panel = elements["detector-status"];
+    panel.hidden = !detector;
+    if (!detector) return;
+    const unknown = detector.status === "unknown";
+    panel.dataset.status = detector.status;
+    const block = displayLabel(detector.block, scenario.blocks);
+    const headline = block + (unknown ? " · Unknown" : " · Awaiting acknowledgement");
+    const detail = unknown ? "Detector feedback lost. Entry held." : "Fresh feedback received. Cab acknowledgement required.";
+    if (elements["detector-headline"].textContent !== headline) elements["detector-headline"].textContent = headline;
+    if (elements["detector-detail"].textContent !== detail) elements["detector-detail"].textContent = detail;
   }
 
   function schedule() {
@@ -779,6 +825,9 @@
   function connectLive() {
     const modeStatus = byId("mode-status");
     const start = byId("live-start");
+    const startDrill = byId("live-start-drill");
+    const restore = byId("live-restore-feedback");
+    const acknowledge = byId("live-acknowledge-detector");
     const reset = byId("live-reset");
     const acquire = byId("live-acquire");
     const release = byId("live-release");
@@ -837,8 +886,18 @@
       const recoverable = lease?.owner === "suspended" && observed === 0 && reconciled;
       const mayAcquire = running && (recoverable || (moving && lease?.owner === "automation"));
       const completed = status === "complete";
-      start.hidden = completed;
+      const detector = liveSnapshot?.state.detector_hold;
+      const heldBy = detector && owner(liveSnapshot.state.railway.locks[`block:${detector.block}`]);
+      const heldTrain = heldBy && liveSnapshot.state.railway.locomotives.find((item) => item.id === heldBy);
+      const holdStopped = !heldBy || (heldTrain?.speed_mm_per_tick === 0
+        && liveSnapshot.state.leases[heldBy]?.requested_speed_mm_per_tick === 0);
+      start.hidden = completed || Boolean(detector);
       start.disabled = !available || status !== "ready";
+      startDrill.hidden = status !== "ready";
+      startDrill.disabled = !available || status !== "ready";
+      restore.hidden = acknowledge.hidden = !detector;
+      restore.disabled = !available || detector?.status !== "unknown";
+      acknowledge.disabled = !available || detector?.status !== "awaiting_acknowledgement" || !holdStopped;
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       byId("live-recording").hidden = !online || !completed;
@@ -853,7 +912,7 @@
       }[status] ?? "Session unavailable");
       byId("live-owner").textContent = !online ? "Waiting for live data"
         : own ? (reconciled ? "Manual control held here" : "Waiting for speed confirmation")
-        : lease?.owner === "manual" ? "Cab held by another browser"
+        : lease?.owner === "manual" ? "Cab held by another client"
         : recoverable ? "Stopped after cab disconnect"
         : mayAcquire ? "Moving under automation"
         : running ? "Takeover available when moving"
@@ -922,12 +981,19 @@
         if (heartbeat) return;
         const confirmation = {
           acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
-          applied: { speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready." }[action],
+          applied: {
+            speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
+            start_drill: "Detector-loss drill started.", restore_feedback: "Fresh detector feedback received.",
+            acknowledge_detector: "Recovery acknowledged.",
+          }[action],
         }[result.outcome];
         const explanation = {
-          already_owned: "Another browser holds the cab.", stale_lease: "This browser no longer holds the cab.",
+          already_owned: "Another client holds the cab.", stale_lease: "This browser no longer holds the cab.",
           no_authority: "The shunter has no movement authority for this command.",
-          unreconciled: "Wait for the observed and requested speeds to agree.",
+          unreconciled: {
+            restore_feedback: "Fresh detector feedback did not confirm the lift-out clear.",
+            acknowledge_detector: "Recovery requires fresh feedback and a confirmed stop.",
+          }[action] ?? "Wait for the observed and requested speeds to agree.",
           invalid_speed: "Choose a throttle step from 0 to 126.",
         }[result.outcome];
         message(confirmation ?? explanation ?? "Cab request rejected.", !confirmation);
@@ -978,6 +1044,9 @@
         if (ownsCab()) void command(action, { epoch: liveSnapshot.state.leases.shunter.epoch, ...rest });
       };
       start.addEventListener("click", () => command("start"));
+      startDrill.addEventListener("click", () => command("start_drill"));
+      restore.addEventListener("click", () => command("restore_feedback"));
+      acknowledge.addEventListener("click", () => command("acknowledge_detector"));
       reset.addEventListener("click", () => command("reset"));
       acquire.addEventListener("click", () => command("acquire"));
       release.addEventListener("click", () => withEpoch("release"));

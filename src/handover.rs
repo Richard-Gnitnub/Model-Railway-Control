@@ -69,6 +69,15 @@ pub enum HandoverEvent {
         epoch: u64,
         speed_mm_per_tick: u32,
     },
+    DetectorLost {
+        block: String,
+    },
+    DetectorFresh {
+        block: String,
+    },
+    AcknowledgeDetector {
+        block: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -151,6 +160,22 @@ impl Authority {
 pub struct HandoverState {
     pub railway: ShuntingState,
     pub leases: BTreeMap<String, Lease>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detector_hold: Option<DetectorHold>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetectorHold {
+    pub block: String,
+    pub status: DetectorStatus,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectorStatus {
+    Unknown,
+    AwaitingAcknowledgement,
 }
 
 pub fn simulate_handover(scenario: HandoverScenario) -> Result<HandoverReport, String> {
@@ -206,6 +231,7 @@ pub fn with_session<T>(
             simulation,
             leases,
             sequence: 0,
+            detector_hold: None,
         })
     })?
 }
@@ -270,6 +296,7 @@ pub struct Session<'a> {
     simulation: Simulation<'a>,
     leases: BTreeMap<String, Authority>,
     sequence: usize,
+    detector_hold: Option<DetectorHold>,
 }
 
 impl Session<'_> {
@@ -296,6 +323,7 @@ impl Session<'_> {
         HandoverState {
             railway: self.simulation.state(),
             leases,
+            detector_hold: self.detector_hold.clone(),
         }
     }
 
@@ -363,6 +391,9 @@ impl Session<'_> {
                 epoch,
                 speed_mm_per_tick,
             } => Some(self.speed(locomotive, None, *epoch, *speed_mm_per_tick, &mut effects)),
+            HandoverEvent::DetectorLost { block } => Some(self.lose_detector(block, &mut effects)),
+            HandoverEvent::DetectorFresh { block } => Some(self.refresh_detector(block)),
+            HandoverEvent::AcknowledgeDetector { block } => Some(self.acknowledge_detector(block)),
         };
         HandoverStep {
             sequence: self.sequence,
@@ -383,6 +414,11 @@ impl Session<'_> {
     fn reserve(&mut self, request: &RouteRequest, effects: &mut Effects) -> ShuntingDecision {
         let result = if self.held_by_operator(&request.locomotive) {
             ShuntingResult::LocomotiveBusy
+        } else if self.detector_hold.as_ref().is_some_and(|hold| {
+            self.simulation
+                .route_uses_block(&request.route, &hold.block)
+        }) {
+            ShuntingResult::DetectorHeld
         } else {
             match self.simulation.reserve(request) {
                 Ok(pair) => {
@@ -549,6 +585,86 @@ impl Session<'_> {
         self.apply_speed(locomotive, speed_mm_per_tick, effects)
     }
 
+    fn lose_detector(&mut self, block: &str, effects: &mut Effects) -> Outcome {
+        if self.simulation.block_is_clear(block).is_none()
+            || self
+                .detector_hold
+                .as_ref()
+                .is_some_and(|hold| hold.block != block)
+        {
+            return Outcome::NoAuthority;
+        }
+        self.detector_hold = Some(DetectorHold {
+            block: block.to_owned(),
+            status: DetectorStatus::Unknown,
+        });
+        // A block lock has one owner. Withdraw its speed command while
+        // retaining the route and its existing lease.
+        if let Some(locomotive) = self.simulation.block_lock_owner(block).map(str::to_owned)
+            && self
+                .simulation
+                .control_observation(&locomotive)
+                .is_some_and(|observed| observed.requested_speed_mm_per_tick != 0)
+        {
+            effects.record(
+                self.simulation
+                    .set_handover_speed(&locomotive, 0)
+                    .expect("the block lock owner has an active route"),
+            );
+        }
+        Outcome::Applied
+    }
+
+    fn refresh_detector(&mut self, block: &str) -> Outcome {
+        let Some(hold) = self
+            .detector_hold
+            .as_mut()
+            .filter(|hold| hold.block == block)
+        else {
+            return Outcome::NoAuthority;
+        };
+        // Take a new sample from the virtual detector. Commands do not carry
+        // a caller-provided occupancy assertion.
+        if hold.status != DetectorStatus::Unknown
+            || self.simulation.block_is_clear(block) != Some(true)
+        {
+            return Outcome::Unreconciled;
+        }
+        hold.status = DetectorStatus::AwaitingAcknowledgement;
+        Outcome::Applied
+    }
+
+    fn acknowledge_detector(&mut self, block: &str) -> Outcome {
+        let Some(hold) = self
+            .detector_hold
+            .as_ref()
+            .filter(|hold| hold.block == block)
+        else {
+            return Outcome::NoAuthority;
+        };
+        if hold.status != DetectorStatus::AwaitingAcknowledgement
+            || self.simulation.block_is_clear(block) != Some(true)
+            || self
+                .simulation
+                .block_lock_owner(block)
+                .is_some_and(|locomotive| {
+                    !self
+                        .simulation
+                        .control_observation(locomotive)
+                        .is_some_and(|observed| {
+                            observed.position_reconciled
+                                && observed.route_locked
+                                && observed.requested_speed_mm_per_tick == 0
+                                && observed.observation.speed_mm_per_tick == 0
+                        })
+                })
+        {
+            return Outcome::Unreconciled;
+        }
+        self.detector_hold = None;
+        Outcome::Applied
+    }
+
     fn apply_speed(
         &mut self,
         locomotive: &str,
@@ -556,6 +672,11 @@ impl Session<'_> {
         effects: &mut Effects,
     ) -> Outcome {
         if speed_mm_per_tick > 0 {
+            if self.detector_hold.as_ref().is_some_and(|hold| {
+                self.simulation.block_lock_owner(&hold.block) == Some(locomotive)
+            }) {
+                return Outcome::NoAuthority;
+            }
             let observed = self
                 .simulation
                 .control_observation(locomotive)
@@ -576,5 +697,148 @@ impl Session<'_> {
             effects.record(pair);
         }
         Outcome::Applied
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detector_hold_preserves_the_route_until_a_fresh_clear_sample_is_acknowledged() {
+        let mut scenario: HandoverScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b04_live.json")).unwrap();
+        // At the end of this prelude both trains have independent routes.
+        scenario.events.truncate(8);
+        scenario.events.push(HandoverEvent::Tick {});
+        let detector = "goods-siding".to_owned();
+        let fresh = HandoverEvent::DetectorFresh {
+            block: detector.clone(),
+        };
+        let acknowledge = HandoverEvent::AcknowledgeDetector {
+            block: detector.clone(),
+        };
+        let accelerate = HandoverEvent::AutoSpeed {
+            locomotive: "shunter".to_owned(),
+            epoch: 0,
+            speed_mm_per_tick: 250,
+        };
+        let lose = HandoverEvent::DetectorLost {
+            block: detector.clone(),
+        };
+        scenario.events.extend([
+            lose.clone(),
+            acknowledge.clone(),
+            fresh.clone(),
+            acknowledge.clone(),
+            lose,
+            HandoverEvent::Tick {},
+            acknowledge.clone(),
+            fresh,
+            accelerate.clone(),
+            acknowledge,
+            accelerate,
+            HandoverEvent::Tick {},
+        ]);
+
+        let report = simulate_handover(scenario).unwrap();
+        let [
+            moving,
+            lost,
+            no_feedback,
+            refreshed,
+            still_moving,
+            lost_again,
+            stopped,
+            no_new_feedback,
+            refreshed_again,
+            held,
+            acknowledged,
+            resumed,
+            moving_again,
+        ] = &report.steps[8..]
+        else {
+            panic!("unexpected rehearsal sequence")
+        };
+        assert_eq!(lost.outcome, Some(Outcome::Applied));
+        assert_eq!(
+            lost.state.detector_hold,
+            Some(DetectorHold {
+                block: detector.clone(),
+                status: DetectorStatus::Unknown,
+            })
+        );
+        assert_eq!(
+            lost.commands,
+            vec![ShuntingCommand::SetSpeed {
+                locomotive: "shunter".to_owned(),
+                speed_mm_per_tick: 0,
+            }]
+        );
+        assert_eq!(lost.acknowledgements, lost.commands);
+        assert_eq!(no_feedback.outcome, Some(Outcome::Unreconciled));
+        assert_eq!(
+            refreshed.state.detector_hold.as_ref().unwrap().status,
+            DetectorStatus::AwaitingAcknowledgement
+        );
+        assert_eq!(still_moving.outcome, Some(Outcome::Unreconciled));
+        assert_eq!(
+            lost_again.state.detector_hold.as_ref().unwrap().status,
+            DetectorStatus::Unknown
+        );
+        assert_eq!(no_new_feedback.outcome, Some(Outcome::Unreconciled));
+        assert_eq!(refreshed_again.outcome, Some(Outcome::Applied));
+        assert_eq!(held.outcome, Some(Outcome::NoAuthority));
+        assert!(held.commands.is_empty());
+        assert_eq!(stopped.state.railway.occupancy[&detector], None);
+        assert_eq!(stopped.state.railway.locomotives[0].speed_mm_per_tick, 0);
+        assert_eq!(
+            stopped.state.railway.locomotives[0].position_mm,
+            moving.state.railway.locomotives[0].position_mm
+        );
+        assert_ne!(
+            stopped.state.railway.locomotives[1],
+            moving.state.railway.locomotives[1]
+        );
+        assert_eq!(stopped.state.railway.locks, moving.state.railway.locks);
+        assert_eq!(stopped.state.leases["shunter"].owner, Owner::Automation);
+        assert_eq!(acknowledged.outcome, Some(Outcome::Applied));
+        assert_eq!(acknowledged.state.detector_hold, None);
+        assert!(acknowledged.commands.is_empty());
+        assert_eq!(resumed.outcome, Some(Outcome::Applied));
+        assert_eq!(
+            moving_again.state.railway.locomotives[0].speed_mm_per_tick,
+            250
+        );
+        assert_eq!(replay_handover(&report).unwrap(), report);
+    }
+
+    #[test]
+    fn routes_over_the_held_block_are_rejected_before_and_after_refresh() {
+        let mut scenario: HandoverScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b04_live.json")).unwrap();
+        let reserve = scenario.events[0].clone();
+        let block = "headshunt".to_owned();
+        scenario.events = vec![
+            HandoverEvent::DetectorLost {
+                block: block.clone(),
+            },
+            reserve.clone(),
+            HandoverEvent::DetectorFresh {
+                block: block.clone(),
+            },
+            reserve.clone(),
+            HandoverEvent::AcknowledgeDetector { block },
+            reserve,
+        ];
+        let report = simulate_handover(scenario).unwrap();
+        for step in [&report.steps[1], &report.steps[3]] {
+            assert_eq!(step.route_decisions[0].result, ShuntingResult::DetectorHeld);
+            assert!(step.state.railway.locks.is_empty());
+        }
+        assert_eq!(
+            report.steps[5].route_decisions[0].result,
+            ShuntingResult::Granted
+        );
     }
 }

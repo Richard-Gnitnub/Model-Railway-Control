@@ -10,7 +10,8 @@ use crate::{
         Owner, RosterEntry, Session, with_session,
     },
     passing_loop::RouteRequest,
-    shunting::{Direction, ShuntingResult, ShuntingScenario},
+    shunting::{BlockEnd, Direction, ShuntingLocomotive, ShuntingResult, ShuntingScenario},
+    withrottle::ThrottleSession,
 };
 
 const SHUNTER: &str = "shunter";
@@ -19,12 +20,27 @@ const TO_HEADSHUNT: &str = "shunt-to-headshunt";
 const TO_SIDING: &str = "shunt-to-siding";
 const PASSENGER_UP: &str = "passenger-via-up";
 const PASSENGER_DOWN: &str = "passenger-via-down";
+const LIFT_OUT: &str = "up-ne-liftout";
+const LIFT_OUT_RESOURCE: &str = "block:up-ne-liftout";
+const DRILL_APPROACH_MM: u32 = 1_200;
 const CAB_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CabRequest {
     Start {
+        run_id: u64,
+        client: String,
+    },
+    StartDrill {
+        run_id: u64,
+        client: String,
+    },
+    RestoreFeedback {
+        run_id: u64,
+        client: String,
+    },
+    AcknowledgeDetector {
         run_id: u64,
         client: String,
     },
@@ -58,6 +74,9 @@ impl CabRequest {
     fn context(&self) -> (u64, &str) {
         match self {
             Self::Start { run_id, client }
+            | Self::StartDrill { run_id, client }
+            | Self::RestoreFeedback { run_id, client }
+            | Self::AcknowledgeDetector { run_id, client }
             | Self::Reset { run_id, client }
             | Self::Acquire { run_id, client }
             | Self::Speed { run_id, client, .. }
@@ -107,7 +126,7 @@ pub struct MaryportLive<'track, 'run> {
     passenger_leg: PassengerLeg,
     shunter_to_siding: bool,
     last_cab_contact: Option<Instant>,
-    shunter_cruise: u32,
+    detector_drill_armed: bool,
 }
 
 pub fn with_maryport_live<T>(
@@ -117,12 +136,6 @@ pub fn with_maryport_live<T>(
     let fixture: ShuntingScenario =
         serde_json::from_str(include_str!("../tests/fixtures/b11.json"))
             .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
-    let shunter_cruise = fixture
-        .locomotives
-        .iter()
-        .find(|train| train.id == SHUNTER)
-        .ok_or_else(|| "Maryport fixture lacks the shunter".to_owned())?
-        .cruise_speed_mm_per_tick;
     let scenario = HandoverScenario {
         schema_version: fixture.schema_version,
         handover: fixture.shunting,
@@ -154,12 +167,20 @@ pub fn with_maryport_live<T>(
             passenger_leg: PassengerLeg::Waiting,
             shunter_to_siding: false,
             last_cab_contact: None,
-            shunter_cruise,
+            detector_drill_armed: false,
         })
     })
 }
 
 impl MaryportLive<'_, '_> {
+    pub fn roster(&self) -> &[RosterEntry] {
+        &self.scenario.roster
+    }
+
+    pub fn locomotives(&self) -> &[ShuntingLocomotive] {
+        &self.scenario.locomotives
+    }
+
     pub fn snapshot(&self) -> LiveSnapshot {
         LiveSnapshot {
             run_id: self.run_id,
@@ -188,6 +209,7 @@ impl MaryportLive<'_, '_> {
         }
         if client.is_empty()
             || client.len() > 64
+            || client.starts_with("withrottle-")
             || !client
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
@@ -196,7 +218,8 @@ impl MaryportLive<'_, '_> {
         }
 
         match request {
-            CabRequest::Start { .. } => return self.start(),
+            CabRequest::Start { .. } => return self.start(false),
+            CabRequest::StartDrill { .. } => return self.start(true),
             CabRequest::Reset { .. } if self.status == LiveStatus::Complete => {
                 return Ok(Outcome::Applied);
             }
@@ -209,6 +232,32 @@ impl MaryportLive<'_, '_> {
             _ => {}
         }
         self.expire_cab(now);
+
+        let detector_action = match request {
+            CabRequest::RestoreFeedback { .. } => Some((
+                HandoverEvent::DetectorFresh {
+                    block: LIFT_OUT.to_owned(),
+                },
+                "Up lift-out feedback is fresh. Acknowledge recovery to release the hold.",
+            )),
+            CabRequest::AcknowledgeDetector { .. } => Some((
+                HandoverEvent::AcknowledgeDetector {
+                    block: LIFT_OUT.to_owned(),
+                },
+                "Up lift-out recovery acknowledged. Passenger movement authorised.",
+            )),
+            _ => None,
+        };
+        if let Some((event, activity)) = detector_action {
+            let outcome = self
+                .record(event)
+                .outcome
+                .expect("detector action has an outcome");
+            if outcome == Outcome::Applied {
+                self.activity = activity;
+            }
+            return Ok(outcome);
+        }
 
         let (event, success, activity) = match request {
             CabRequest::Acquire { client, .. } => {
@@ -261,7 +310,7 @@ impl MaryportLive<'_, '_> {
                 }
                 return Ok(Outcome::StaleLease);
             }
-            CabRequest::Start { .. } | CabRequest::Reset { .. } => unreachable!(),
+            _ => unreachable!("session and detector commands handled before cab commands"),
         };
         let outcome = self
             .record(event)
@@ -286,10 +335,11 @@ impl MaryportLive<'_, '_> {
         }) {
             self.record(HandoverEvent::Tick {});
         }
+        self.trigger_detector_drill();
         self.advance_operations();
     }
 
-    fn start(&mut self) -> Result<Outcome, String> {
+    fn start(&mut self, detector_drill_armed: bool) -> Result<Outcome, String> {
         if self.status != LiveStatus::Ready {
             return Err("The Maryport session has already started.".to_owned());
         }
@@ -305,6 +355,7 @@ impl MaryportLive<'_, '_> {
             return Err("The Maryport opening routes were not reconciled.".to_owned());
         }
         self.status = LiveStatus::Running;
+        self.detector_drill_armed = detector_drill_armed;
         self.activity = "Shunter headed for the headshunt. Passenger waiting for XO1.";
         Ok(Outcome::Applied)
     }
@@ -325,17 +376,51 @@ impl MaryportLive<'_, '_> {
     }
 
     fn resume_automation(&mut self) {
-        let lease = &self.state().leases[SHUNTER];
-        if lease.owner == Owner::Automation
-            && lease.requested_speed_mm_per_tick == 0
-            && self.train(SHUNTER).active_route.is_some()
+        for id in [SHUNTER, PASSENGER] {
+            let state = self.state();
+            let lease = &state.leases[id];
+            let detector_blocks_movement = state.detector_hold.is_some()
+                && state
+                    .railway
+                    .locks
+                    .get(LIFT_OUT_RESOURCE)
+                    .is_some_and(|lock| lock.locomotive == id);
+            if lease.owner == Owner::Automation
+                && lease.requested_speed_mm_per_tick == 0
+                && self.train(id).active_route.is_some()
+                && !detector_blocks_movement
+            {
+                let cruise = self
+                    .scenario
+                    .locomotives
+                    .iter()
+                    .find(|train| train.id == id)
+                    .expect("validated Maryport locomotive")
+                    .cruise_speed_mm_per_tick;
+                self.record(HandoverEvent::AutoSpeed {
+                    locomotive: id.to_owned(),
+                    epoch: lease.epoch,
+                    speed_mm_per_tick: cruise,
+                });
+            }
+        }
+    }
+
+    fn trigger_detector_drill(&mut self) {
+        let train = self.train(PASSENGER);
+        if self.detector_drill_armed
+            && train.active_route.as_deref() == Some(PASSENGER_UP)
+            && train.block == "up-east"
+            && train.facing == BlockEnd::A
+            && train.position_mm <= DRILL_APPROACH_MM
         {
-            let epoch = lease.epoch;
-            self.record(HandoverEvent::AutoSpeed {
-                locomotive: SHUNTER.to_owned(),
-                epoch,
-                speed_mm_per_tick: self.shunter_cruise,
+            self.detector_drill_armed = false;
+            let loss = self.record(HandoverEvent::DetectorLost {
+                block: LIFT_OUT.to_owned(),
             });
+            debug_assert_eq!(loss.outcome, Some(Outcome::Applied));
+            self.activity =
+                "Up lift-out detector unknown. Passenger stop requested; route locks retained.";
         }
     }
 
@@ -394,7 +479,11 @@ impl MaryportLive<'_, '_> {
             && self.passenger_leg == PassengerLeg::ViaDown
             && self.arrived(SHUNTER, "goods-siding")
             && self.arrived(PASSENGER, "down-platform")
-            && self.state().leases[SHUNTER].owner == Owner::Automation
+            && self
+                .state()
+                .leases
+                .values()
+                .all(|lease| lease.owner == Owner::Automation)
         {
             self.status = LiveStatus::Complete;
             self.activity = "Shunter in the goods siding. Passenger back at the platform.";
@@ -426,6 +515,31 @@ impl MaryportLive<'_, '_> {
     }
 }
 
+impl ThrottleSession for MaryportLive<'_, '_> {
+    fn throttle_state(&self) -> HandoverState {
+        self.state().clone()
+    }
+
+    fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep {
+        if self.status == LiveStatus::Running {
+            return self.record(event).clone();
+        }
+        let outcome = if matches!(event, HandoverEvent::Disconnect { .. }) {
+            Outcome::Disconnected
+        } else {
+            Outcome::NoAuthority
+        };
+        HandoverStep {
+            sequence: self.steps.len(),
+            route_decisions: Vec::new(),
+            outcome: Some(outcome),
+            commands: Vec::new(),
+            acknowledgements: Vec::new(),
+            state: self.state().clone(),
+        }
+    }
+}
+
 fn request(locomotive: &str, route: &str) -> RouteRequest {
     RouteRequest {
         locomotive: locomotive.to_owned(),
@@ -437,6 +551,103 @@ fn request(locomotive: &str, route: &str) -> RouteRequest {
 mod tests {
     use super::*;
     use crate::handover::replay_handover;
+
+    #[test]
+    fn drill_stops_short_and_resumes_automation_only_after_acknowledgement() {
+        use crate::{handover::DetectorStatus, shunting::ShuntingCommand};
+
+        with_maryport_live(1, |live| {
+            let now = Instant::now();
+            let client = "drill-cab";
+            assert_eq!(
+                live.command(
+                    CabRequest::StartDrill {
+                        run_id: 1,
+                        client: client.into(),
+                    },
+                    now,
+                )?,
+                Outcome::Applied,
+            );
+            for _ in 0..11 {
+                live.tick(now);
+            }
+
+            let loss = live.steps.last().unwrap();
+            assert_eq!(
+                loss.state.detector_hold.as_ref().unwrap().status,
+                DetectorStatus::Unknown,
+            );
+            assert!(matches!(
+                loss.commands.as_slice(),
+                [ShuntingCommand::SetSpeed {
+                    locomotive,
+                    speed_mm_per_tick: 0,
+                    ..
+                }] if locomotive == PASSENGER
+            ));
+            let passenger = live.train(PASSENGER);
+            assert_eq!(passenger.block, "up-east");
+            assert_eq!(passenger.position_mm, 969);
+            assert_eq!(passenger.active_route.as_deref(), Some(PASSENGER_UP));
+
+            let locks = |live: &MaryportLive<'_, '_>| {
+                live.state()
+                    .railway
+                    .locks
+                    .iter()
+                    .filter(|(_, lock)| lock.locomotive == PASSENGER)
+                    .map(|(resource, lock)| (resource.clone(), lock.clone()))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let locked = locks(live);
+            assert!(locked.contains_key(LIFT_OUT_RESOURCE));
+
+            let acknowledge = || CabRequest::AcknowledgeDetector {
+                run_id: 1,
+                client: client.into(),
+            };
+            live.tick(now);
+            assert_eq!(live.train(PASSENGER).speed_mm_per_tick, 0);
+            assert_eq!(live.train(PASSENGER).position_mm, 969);
+            assert_eq!(locks(live), locked);
+            assert_eq!(live.command(acknowledge(), now)?, Outcome::Unreconciled);
+            assert_eq!(
+                live.command(
+                    CabRequest::RestoreFeedback {
+                        run_id: 1,
+                        client: client.into(),
+                    },
+                    now,
+                )?,
+                Outcome::Applied,
+            );
+            live.tick(now);
+            assert_eq!(
+                live.state().detector_hold.as_ref().unwrap().status,
+                DetectorStatus::AwaitingAcknowledgement,
+            );
+            assert_eq!(live.train(PASSENGER).speed_mm_per_tick, 0);
+            assert_eq!(live.train(PASSENGER).position_mm, 969);
+            assert_eq!(locks(live), locked);
+
+            assert_eq!(live.command(acknowledge(), now)?, Outcome::Applied);
+            assert_eq!(locks(live), locked);
+            live.tick(now);
+            assert_eq!(live.train(PASSENGER).speed_mm_per_tick, 600);
+            assert!(live.train(PASSENGER).position_mm < 969);
+            assert_eq!(locks(live), locked);
+
+            for _ in 0..60 {
+                live.tick(now);
+            }
+            assert_eq!(live.status, LiveStatus::Complete);
+            let report = live.report();
+            assert_eq!(replay_handover(&report)?, report);
+            Ok(())
+        })
+        .expect("run deterministic Maryport detector-loss drill");
+    }
 
     #[test]
     fn expired_cab_stops_under_lock_and_a_zero_speed_handback_resumes() {
