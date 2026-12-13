@@ -190,7 +190,7 @@ pub struct ShuntingObservation {
 pub fn simulate_shunting(scenario: ShuntingScenario) -> Result<ShuntingReport, String> {
     validate_schema_version(scenario.schema_version)?;
     let layout = Layout::new(&scenario.shunting)?;
-    let mut simulation = Simulation::new(&layout, &scenario)?;
+    let mut simulation = Simulation::new(&layout, &scenario.shunting, &scenario.locomotives)?;
     let initial = simulation.state();
     let steps = scenario
         .events
@@ -203,6 +203,15 @@ pub fn simulate_shunting(scenario: ShuntingScenario) -> Result<ShuntingReport, S
         initial,
         steps,
     })
+}
+
+pub(crate) fn with_simulation<T>(
+    track: &ShuntingTrack,
+    locomotives: &[ShuntingLocomotive],
+    run: impl FnOnce(Simulation<'_>) -> T,
+) -> Result<T, String> {
+    let layout = Layout::new(track)?;
+    Ok(run(Simulation::new(&layout, track, locomotives)?))
 }
 
 pub fn replay_shunting(recorded: &ShuntingReport) -> Result<ShuntingReport, String> {
@@ -282,22 +291,13 @@ impl<'a> Train<'a> {
             position_mm: u64::from(distance),
             ..SimulatedCommandStation::default()
         };
-        let command = StationCommand {
-            locomotive: self.config.id.clone(),
-            speed_mm_per_tick: self.config.cruise_speed_mm_per_tick,
-        };
-        let acknowledgement = station.set_speed(&command);
+        let effects = set_station_speed(
+            &mut station,
+            &self.config.id,
+            self.config.cruise_speed_mm_per_tick,
+        );
         self.movement = Some(ActiveMovement { route, station });
-        (
-            ShuntingCommand::SetSpeed {
-                locomotive: command.locomotive,
-                speed_mm_per_tick: command.speed_mm_per_tick,
-            },
-            ShuntingCommand::SetSpeed {
-                locomotive: acknowledgement.locomotive,
-                speed_mm_per_tick: acknowledgement.speed_mm_per_tick,
-            },
-        )
+        effects
     }
 
     fn advance(&mut self) -> Option<&'a PlannedRoute<'a>> {
@@ -340,7 +340,37 @@ impl<'a> Train<'a> {
     }
 }
 
-struct Simulation<'a> {
+fn set_station_speed(
+    station: &mut SimulatedCommandStation,
+    locomotive: &str,
+    speed_mm_per_tick: u32,
+) -> (ShuntingCommand, ShuntingCommand) {
+    let command = StationCommand {
+        locomotive: locomotive.to_owned(),
+        speed_mm_per_tick,
+    };
+    let acknowledgement = station.set_speed(&command);
+    (
+        ShuntingCommand::SetSpeed {
+            locomotive: command.locomotive,
+            speed_mm_per_tick: command.speed_mm_per_tick,
+        },
+        ShuntingCommand::SetSpeed {
+            locomotive: acknowledgement.locomotive,
+            speed_mm_per_tick: acknowledgement.speed_mm_per_tick,
+        },
+    )
+}
+
+pub(crate) struct ControlObservation {
+    pub observation: ShuntingObservation,
+    pub route_locked: bool,
+    pub speed_limit_mm_per_tick: Option<u32>,
+    pub requested_speed_mm_per_tick: u32,
+    pub position_reconciled: bool,
+}
+
+pub(crate) struct Simulation<'a> {
     layout: &'a Layout<'a>,
     trains: Vec<Train<'a>>,
     locks: BTreeMap<String, RouteLock>,
@@ -349,14 +379,18 @@ struct Simulation<'a> {
 }
 
 impl<'a> Simulation<'a> {
-    fn new(layout: &'a Layout<'a>, scenario: &'a ShuntingScenario) -> Result<Self, String> {
-        if scenario.locomotives.is_empty() {
+    fn new(
+        layout: &'a Layout<'a>,
+        track: &ShuntingTrack,
+        locomotives: &'a [ShuntingLocomotive],
+    ) -> Result<Self, String> {
+        if locomotives.is_empty() {
             return Err("shunting requires at least one locomotive".to_owned());
         }
         let mut locomotive_ids = BTreeSet::new();
         let mut start_blocks = BTreeSet::new();
-        let mut trains = Vec::with_capacity(scenario.locomotives.len());
-        for config in &scenario.locomotives {
+        let mut trains = Vec::with_capacity(locomotives.len());
+        for config in locomotives {
             if config.id.trim().is_empty() || !locomotive_ids.insert(config.id.as_str()) {
                 return Err(format!("blank or duplicate locomotive ID: {:?}", config.id));
             }
@@ -395,8 +429,7 @@ impl<'a> Simulation<'a> {
             layout,
             trains,
             locks: BTreeMap::new(),
-            points: scenario
-                .shunting
+            points: track
                 .points
                 .iter()
                 .map(|point| (point.id.clone(), PointPosition::Normal))
@@ -405,7 +438,7 @@ impl<'a> Simulation<'a> {
         })
     }
 
-    fn apply(&mut self, sequence: usize, event: &ShuntingEvent) -> ShuntingStep {
+    pub(crate) fn apply(&mut self, sequence: usize, event: &ShuntingEvent) -> ShuntingStep {
         let mut decisions = Vec::new();
         let mut commands = Vec::new();
         let mut acknowledgements = Vec::new();
@@ -445,14 +478,7 @@ impl<'a> Simulation<'a> {
                     result,
                 });
             }
-            ShuntingEvent::Tick {} => {
-                self.tick += 1;
-                for train in &mut self.trains {
-                    if let Some(route) = train.advance() {
-                        route_locking::release(&mut self.locks, &route.resources);
-                    }
-                }
-            }
+            ShuntingEvent::Tick {} => self.advance_tick(),
         }
         ShuntingStep {
             sequence,
@@ -463,6 +489,15 @@ impl<'a> Simulation<'a> {
         }
     }
 
+    pub(crate) fn advance_tick(&mut self) {
+        self.tick += 1;
+        for train in &mut self.trains {
+            if let Some(route) = train.advance() {
+                route_locking::release(&mut self.locks, &route.resources);
+            }
+        }
+    }
+
     fn train_index(&self, locomotive: &str) -> Result<usize, ShuntingResult> {
         self.trains
             .iter()
@@ -470,7 +505,74 @@ impl<'a> Simulation<'a> {
             .ok_or(ShuntingResult::UnknownLocomotive)
     }
 
-    fn reserve(
+    pub(crate) fn cruise_speed(&self, locomotive: &str) -> Option<u32> {
+        self.train_index(locomotive)
+            .ok()
+            .map(|index| self.trains[index].config.cruise_speed_mm_per_tick)
+    }
+
+    pub(crate) fn control_observation(&self, locomotive: &str) -> Option<ControlObservation> {
+        let train = &self.trains[self.train_index(locomotive).ok()?];
+        let movement = train.movement.as_ref();
+        let route = movement.map(|movement| movement.route);
+        let position_reconciled = if let Some(movement) = movement {
+            let head = movement.station.position_mm;
+            let segment = movement.route.locate_head(head);
+            let distance_mm =
+                u32::try_from(head - segment.start_mm).expect("position within route block");
+            train.block.id == segment.block.id
+                && train.facing == segment.facing
+                && train.position_mm
+                    == segment
+                        .facing
+                        .distance_to_position(segment.block.length_mm, distance_mm)
+        } else {
+            train.position_mm <= train.block.length_mm
+                && train
+                    .facing
+                    .distance_to_position(train.block.length_mm, train.position_mm)
+                    >= train.config.length_mm
+        };
+        Some(ControlObservation {
+            observation: train.observe(),
+            route_locked: route.is_some_and(|route| {
+                route.resources.iter().all(|resource| {
+                    self.locks
+                        .get(resource)
+                        .is_some_and(|lock| lock.locomotive == locomotive && lock.route == route.id)
+                }) && route
+                    .point_positions
+                    .iter()
+                    .all(|(point, position)| self.points.get(*point) == Some(position))
+            }),
+            speed_limit_mm_per_tick: route.and_then(|route| {
+                route
+                    .segments
+                    .iter()
+                    .map(|segment| segment.block.speed_limit_mm_per_tick)
+                    .min()
+            }),
+            requested_speed_mm_per_tick: movement
+                .map_or(0, |movement| movement.station.drive_speed_mm_per_tick),
+            position_reconciled,
+        })
+    }
+
+    pub(crate) fn set_handover_speed(
+        &mut self,
+        locomotive: &str,
+        speed_mm_per_tick: u32,
+    ) -> Option<(ShuntingCommand, ShuntingCommand)> {
+        let index = self.train_index(locomotive).ok()?;
+        let movement = self.trains[index].movement.as_mut()?;
+        Some(set_station_speed(
+            &mut movement.station,
+            locomotive,
+            speed_mm_per_tick,
+        ))
+    }
+
+    pub(crate) fn reserve(
         &mut self,
         request: &RouteRequest,
     ) -> Result<(ShuntingCommand, ShuntingCommand), ShuntingResult> {
@@ -524,7 +626,7 @@ impl<'a> Simulation<'a> {
             .map(|train| train.config.id.as_str())
     }
 
-    fn state(&self) -> ShuntingState {
+    pub(crate) fn state(&self) -> ShuntingState {
         ShuntingState {
             tick: self.tick,
             locomotives: self.trains.iter().map(Train::observe).collect(),

@@ -1,0 +1,577 @@
+//! Loopback WiThrottle 2.0 gateway for the headless B04 simulator.
+
+use std::{
+    collections::BTreeMap,
+    io::{self, ErrorKind, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::{
+    handover::{HandoverEvent, HandoverScenario, Outcome, Owner, Session, with_session},
+    shunting::Direction,
+};
+
+mod wire;
+
+use wire::{AcquireTarget, Address, Message, ThrottleCommand};
+
+const HEARTBEAT: Duration = Duration::from_secs(10);
+const QUIT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
+const POLL_INTERVAL: Duration = Duration::from_millis(5);
+const MAX_CLIENTS: usize = 16;
+const MAX_FRAME_BYTES: usize = 1024;
+const MAX_PENDING_BYTES: usize = 64 * 1024;
+const MAX_SPEED_STEP: u64 = 126;
+
+/// Serve the B04 simulator. The scenario events are the automatic prelude.
+/// Socket events and simulation ticks run through the same single writer.
+pub fn serve_withrottle(
+    scenario: &HandoverScenario,
+    address: SocketAddr,
+    tick_interval: Duration,
+) -> Result<(), String> {
+    if !address.ip().is_loopback() {
+        return Err("WiThrottle simulation requires a loopback address".into());
+    }
+    if tick_interval.is_zero() || Instant::now().checked_add(tick_interval).is_none() {
+        return Err("Invalid WiThrottle simulation tick interval".into());
+    }
+    let roster = build_roster(scenario)?;
+    with_session(scenario, |session| {
+        for event in &scenario.events {
+            if !matches!(
+                event,
+                HandoverEvent::ReserveRoutes { .. }
+                    | HandoverEvent::Reverse { .. }
+                    | HandoverEvent::Tick {}
+            ) {
+                return Err("Live WiThrottle prelude must contain only automatic events".into());
+            }
+            session.apply(event);
+        }
+
+        let listener = TcpListener::bind(address).map_err(|error| error.to_string())?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| error.to_string())?;
+        let bound = listener.local_addr().map_err(|error| error.to_string())?;
+        let mut stderr = io::stderr().lock();
+        writeln!(stderr, "WiThrottle listening on {bound}").map_err(|error| error.to_string())?;
+        stderr.flush().map_err(|error| error.to_string())?;
+        drop(stderr);
+
+        serve_connections(&listener, session, &roster, tick_interval)
+    })
+}
+
+struct RosterEntry<'a> {
+    locomotive: &'a str,
+    address: Address,
+    maximum_speed: u32,
+}
+
+fn build_roster(scenario: &HandoverScenario) -> Result<Vec<RosterEntry<'_>>, String> {
+    let mut roster = Vec::<RosterEntry<'_>>::new();
+    for entry in &scenario.roster {
+        let address = Address::parse(&entry.address).map_err(str::to_owned)?;
+        let locomotive = scenario
+            .locomotives
+            .iter()
+            .find(|locomotive| locomotive.id == entry.locomotive)
+            .ok_or_else(|| "WiThrottle roster locomotive does not exist".to_owned())?;
+        if locomotive.id.chars().any(char::is_control)
+            || ["]\\[", "}|{", "<;>"]
+                .iter()
+                .any(|marker| locomotive.id.contains(marker))
+        {
+            return Err("Locomotive name contains a WiThrottle delimiter".into());
+        }
+        if roster
+            .iter()
+            .any(|item| item.address == address || item.locomotive == locomotive.id)
+        {
+            return Err("Duplicate WiThrottle roster address or locomotive".into());
+        }
+        roster.push(RosterEntry {
+            locomotive: &locomotive.id,
+            address,
+            maximum_speed: locomotive.cruise_speed_mm_per_tick,
+        });
+    }
+    Ok(roster)
+}
+
+fn roster_frame(roster: &[RosterEntry<'_>]) -> String {
+    use std::fmt::Write as _;
+
+    const FIELD_DIVIDER: &str = "}|{";
+    let mut frame = format!("RL{}", roster.len());
+    for entry in roster {
+        write!(
+            frame,
+            "]\\[{}{FIELD_DIVIDER}{}{FIELD_DIVIDER}{}",
+            entry.locomotive, entry.address.number, entry.address.kind
+        )
+        .expect("formatting into a String cannot fail");
+    }
+    frame
+}
+
+fn serve_connections(
+    listener: &TcpListener,
+    session: &mut Session<'_>,
+    roster: &[RosterEntry<'_>],
+    tick_interval: Duration,
+) -> Result<(), String> {
+    let mut clients = Vec::<Client>::new();
+    let mut next_client = 1_u64;
+    let mut last_tick = Instant::now();
+    loop {
+        for _ in 0..MAX_CLIENTS {
+            match listener.accept() {
+                Ok((stream, _)) if clients.len() < MAX_CLIENTS => {
+                    let id = format!("withrottle-{next_client}");
+                    next_client = next_client
+                        .checked_add(1)
+                        .ok_or("WiThrottle client limit reached")?;
+                    if let Ok(client) = Client::new(stream, id, roster) {
+                        clients.push(client);
+                    }
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+
+        clients.retain_mut(|client| {
+            if client.poll(session, roster) {
+                true
+            } else {
+                if !client.quitting {
+                    client.disconnect(session);
+                }
+                false
+            }
+        });
+
+        if last_tick.elapsed() >= tick_interval {
+            session.apply(&HandoverEvent::Tick {});
+            let state = session.state();
+            for client in &mut clients {
+                client.announce_motion(&state, roster);
+            }
+            last_tick = Instant::now();
+        }
+
+        thread::sleep(POLL_INTERVAL.min(tick_interval));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Selection {
+    address: Address,
+    epoch: u64,
+    advertised_step: u8,
+    advertised_direction: Direction,
+}
+
+struct Client {
+    stream: TcpStream,
+    id: String,
+    activity: Instant,
+    quitting: bool,
+    slots: BTreeMap<char, Selection>,
+    frame: Vec<u8>,
+    outgoing: Vec<u8>,
+}
+
+impl Client {
+    fn new(stream: TcpStream, id: String, roster: &[RosterEntry<'_>]) -> io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        stream.set_nodelay(true)?;
+        let mut client = Self {
+            stream,
+            id,
+            activity: Instant::now(),
+            quitting: false,
+            slots: BTreeMap::new(),
+            frame: Vec::new(),
+            outgoing: Vec::new(),
+        };
+        client.line("VN2.0");
+        client.line("HtModel Railway Control B04 simulator");
+        client.line(&roster_frame(roster));
+        client.line("PPA1");
+        client.line(&format!("*{}", HEARTBEAT.as_secs()));
+        client.line("HTModelRailwayControl");
+        Ok(client)
+    }
+
+    fn poll(&mut self, session: &mut Session<'_>, roster: &[RosterEntry<'_>]) -> bool {
+        if self.quitting {
+            return self.activity.elapsed() < QUIT_DRAIN_TIMEOUT
+                && self.flush()
+                && !self.outgoing.is_empty();
+        }
+        if self.activity.elapsed() >= HEARTBEAT || self.outgoing.len() > MAX_PENDING_BYTES {
+            return false;
+        }
+
+        let mut input = [0_u8; MAX_FRAME_BYTES];
+        match self.stream.read(&mut input) {
+            Ok(0) => return false,
+            Ok(count) => {
+                for &byte in &input[..count] {
+                    if matches!(byte, b'\r' | b'\n') {
+                        if self.frame.is_empty() {
+                            continue;
+                        }
+                        let mut frame = std::mem::take(&mut self.frame);
+                        let connected = match std::str::from_utf8(&frame) {
+                            Ok(line) => self.receive(line, session, roster),
+                            Err(_) => {
+                                self.alert("Expected UTF-8 WiThrottle command");
+                                true
+                            }
+                        };
+                        frame.clear();
+                        self.frame = frame;
+                        if !connected {
+                            // Q revokes the lease immediately. Drain any replies
+                            // queued by preceding commands before closing TCP.
+                            self.disconnect(session);
+                            self.quitting = true;
+                            self.slots.clear();
+                            break;
+                        }
+                        if self.outgoing.len() > MAX_PENDING_BYTES {
+                            return false;
+                        }
+                    } else {
+                        if self.frame.len() == MAX_FRAME_BYTES {
+                            return false;
+                        }
+                        self.frame.push(byte);
+                    }
+                }
+            }
+            Err(error)
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+            Err(_) => return false,
+        }
+
+        self.flush() && (!self.quitting || !self.outgoing.is_empty())
+    }
+
+    fn disconnect(&self, session: &mut Session<'_>) {
+        session.apply(&HandoverEvent::Disconnect {
+            client: self.id.clone(),
+        });
+    }
+
+    fn flush(&mut self) -> bool {
+        if self.outgoing.is_empty() {
+            return true;
+        }
+        match self.stream.write(&self.outgoing) {
+            Ok(0) => false,
+            Ok(count) => {
+                self.outgoing.drain(..count);
+                true
+            }
+            Err(error) => matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
+        }
+    }
+
+    fn receive(
+        &mut self,
+        line: &str,
+        session: &mut Session<'_>,
+        roster: &[RosterEntry<'_>],
+    ) -> bool {
+        let message = match wire::parse(line) {
+            Ok(message) => message,
+            Err(error) => {
+                self.alert(error);
+                return true;
+            }
+        };
+        self.activity = Instant::now();
+        match message {
+            Message::Quit => return false,
+            Message::Identify => self.line(&format!("*{}", HEARTBEAT.as_secs())),
+            Message::Heartbeat => {}
+            Message::Roster => self.line(&roster_frame(roster)),
+            Message::PowerStatus => self.line("PPA1"),
+            Message::Throttle {
+                slot,
+                address,
+                command,
+            } => {
+                if let Err(error) = self.throttle(slot, address, &command, session, roster) {
+                    self.alert(error);
+                }
+            }
+        }
+        true
+    }
+
+    fn throttle(
+        &mut self,
+        slot: char,
+        address: Option<Address>,
+        command: &ThrottleCommand<'_>,
+        session: &mut Session<'_>,
+        roster: &[RosterEntry<'_>],
+    ) -> Result<(), &'static str> {
+        if let ThrottleCommand::Acquire(target) = command {
+            return self.acquire(
+                slot,
+                address.ok_or("No locomotive address")?,
+                target,
+                session,
+                roster,
+            );
+        }
+        let selected = self
+            .slots
+            .get(&slot)
+            .copied()
+            .ok_or("No locomotive selected")?;
+        if address.is_some_and(|address| address != selected.address) {
+            return Err("Locomotive is not selected on this throttle");
+        }
+        let entry = roster
+            .iter()
+            .find(|entry| entry.address == selected.address)
+            .ok_or("Selected locomotive is absent from the roster")?;
+        let locomotive = entry.locomotive.to_owned();
+        let client = self.id.clone();
+        let epoch = selected.epoch;
+
+        let event = match command {
+            ThrottleCommand::Release => HandoverEvent::Release {
+                locomotive,
+                client,
+                epoch,
+            },
+            ThrottleCommand::Speed(speed_step) => HandoverEvent::ManualSpeed {
+                locomotive,
+                client,
+                epoch,
+                speed_step: *speed_step,
+            },
+            ThrottleCommand::EmergencyStop => HandoverEvent::ManualSpeed {
+                locomotive,
+                client,
+                epoch,
+                speed_step: 0,
+            },
+            ThrottleCommand::Direction(forward) => HandoverEvent::ManualDirection {
+                locomotive,
+                client,
+                epoch,
+                direction: if *forward {
+                    Direction::Forward
+                } else {
+                    Direction::Reverse
+                },
+            },
+            ThrottleCommand::QuerySpeed
+            | ThrottleCommand::QueryDirection
+            | ThrottleCommand::SpeedMode => {
+                let (speed, direction) = self.motion(&session.state(), entry, epoch)?;
+                match command {
+                    ThrottleCommand::QuerySpeed => self.speed(slot, selected.address, speed),
+                    ThrottleCommand::QueryDirection => {
+                        self.direction(slot, selected.address, direction)
+                    }
+                    _ => self.line(&format!("M{slot}A{}<;>s1", selected.address)),
+                }
+                return Ok(());
+            }
+            ThrottleCommand::Acquire(_) => unreachable!(),
+        };
+        let step = session.apply(&event);
+        match step.outcome {
+            Some(Outcome::Released) => {
+                self.slots.remove(&slot);
+                self.line(&format!("M{slot}-{}<;>", selected.address));
+            }
+            Some(Outcome::Applied) => {
+                let (speed, direction) = self.motion(&step.state, entry, epoch)?;
+                match command {
+                    ThrottleCommand::Direction(_) => {
+                        self.direction(slot, selected.address, direction)
+                    }
+                    _ => self.speed(slot, selected.address, speed),
+                }
+                self.slots.insert(
+                    slot,
+                    Selection {
+                        advertised_step: speed,
+                        advertised_direction: direction,
+                        ..selected
+                    },
+                );
+            }
+            outcome => return Err(alert_for(outcome)),
+        }
+        Ok(())
+    }
+
+    fn acquire(
+        &mut self,
+        slot: char,
+        address: Address,
+        target: &AcquireTarget<'_>,
+        session: &mut Session<'_>,
+        roster: &[RosterEntry<'_>],
+    ) -> Result<(), &'static str> {
+        let entry = roster
+            .iter()
+            .find(|entry| {
+                entry.address == address
+                    && match target {
+                        AcquireTarget::Address(target) => entry.address == *target,
+                        AcquireTarget::Name(name) => entry.locomotive == *name,
+                    }
+            })
+            .ok_or("Locomotive is not on the simulation roster")?;
+
+        let (epoch, state) = if let Some(selected) = self.slots.get(&slot) {
+            if selected.address != address {
+                return Err("Release the current locomotive before selecting another");
+            }
+            (selected.epoch, session.state())
+        } else {
+            let step = session.apply(&HandoverEvent::Acquire {
+                locomotive: entry.locomotive.to_owned(),
+                client: self.id.clone(),
+            });
+            if !matches!(step.outcome, Some(Outcome::Acquired)) {
+                return Err(alert_for(step.outcome));
+            }
+            let epoch = step
+                .state
+                .leases
+                .get(entry.locomotive)
+                .ok_or("No control lease")?
+                .epoch;
+            (epoch, step.state)
+        };
+        let (speed, direction) = self.motion(&state, entry, epoch)?;
+        self.slots.insert(
+            slot,
+            Selection {
+                address,
+                epoch,
+                advertised_step: speed,
+                advertised_direction: direction,
+            },
+        );
+        self.line(&format!("M{slot}+{address}<;>"));
+        self.speed(slot, address, speed);
+        self.direction(slot, address, direction);
+        self.line(&format!("M{slot}A{address}<;>s1"));
+        Ok(())
+    }
+
+    fn motion(
+        &self,
+        state: &crate::handover::HandoverState,
+        entry: &RosterEntry<'_>,
+        epoch: u64,
+    ) -> Result<(u8, Direction), &'static str> {
+        let lease = state
+            .leases
+            .get(entry.locomotive)
+            .ok_or("No control lease")?;
+        if !matches!(lease.owner, Owner::Manual)
+            || lease.client.as_deref() != Some(self.id.as_str())
+            || lease.epoch != epoch
+        {
+            return Err("Throttle control lease is no longer current");
+        }
+        let direction = state
+            .railway
+            .locomotives
+            .iter()
+            .find(|locomotive| locomotive.id == entry.locomotive)
+            .ok_or("Locomotive observation unavailable")?
+            .direction;
+        let limit = u64::from(entry.maximum_speed.max(1));
+        let requested = u64::from(lease.requested_speed_mm_per_tick);
+        let step = (requested * MAX_SPEED_STEP + limit / 2) / limit;
+        Ok((step.min(MAX_SPEED_STEP) as u8, direction))
+    }
+
+    fn announce_motion(
+        &mut self,
+        state: &crate::handover::HandoverState,
+        roster: &[RosterEntry<'_>],
+    ) {
+        for (&slot, &selected) in &self.slots.clone() {
+            let Some(entry) = roster
+                .iter()
+                .find(|entry| entry.address == selected.address)
+            else {
+                continue;
+            };
+            let Ok((speed, direction)) = self.motion(state, entry, selected.epoch) else {
+                self.slots.remove(&slot);
+                self.line(&format!("M{slot}-{}<;>", selected.address));
+                continue;
+            };
+            if speed != selected.advertised_step {
+                self.speed(slot, selected.address, speed);
+            }
+            if direction != selected.advertised_direction {
+                self.direction(slot, selected.address, direction);
+            }
+            self.slots.insert(
+                slot,
+                Selection {
+                    advertised_step: speed,
+                    advertised_direction: direction,
+                    ..selected
+                },
+            );
+        }
+    }
+
+    fn speed(&mut self, slot: char, address: Address, speed: u8) {
+        self.line(&format!("M{slot}A{address}<;>V{speed}"));
+    }
+
+    fn direction(&mut self, slot: char, address: Address, direction: Direction) {
+        let forward = u8::from(direction == Direction::Forward);
+        self.line(&format!("M{slot}A{address}<;>R{forward}"));
+    }
+
+    fn line(&mut self, line: &str) {
+        self.outgoing.extend_from_slice(line.as_bytes());
+        self.outgoing.push(b'\n');
+    }
+
+    fn alert(&mut self, text: &str) {
+        self.line(&format!("HM{text}"));
+    }
+}
+
+fn alert_for(outcome: Option<Outcome>) -> &'static str {
+    match outcome {
+        Some(Outcome::UnknownLocomotive) => "Locomotive is not on the simulation roster",
+        Some(Outcome::AlreadyOwned) => "Locomotive is controlled by another throttle",
+        Some(Outcome::StaleLease) => "Throttle control lease is no longer current",
+        Some(Outcome::NoAuthority) => "Movement requires an active protected route",
+        Some(Outcome::Unreconciled) => "Automation cannot reconcile this train state",
+        Some(Outcome::DirectionDenied) => "Direction change denied under this movement authority",
+        Some(Outcome::InvalidSpeed) => "Speed is outside the permitted range",
+        _ => "Throttle request denied",
+    }
+}

@@ -3,13 +3,19 @@ use std::{
     ffi::OsStr,
     fs::File,
     io::{self, Read, Write},
+    net::SocketAddr,
     path::Path,
     process::ExitCode,
+    time::Duration,
 };
 
+use model_railway_control::handover::{
+    HandoverReport, HandoverScenario, replay_handover, simulate_handover,
+};
 use model_railway_control::shunting::{
     ShuntingReport, ShuntingScenario, replay_shunting, simulate_shunting,
 };
+use model_railway_control::withrottle::serve_withrottle;
 use model_railway_control::{
     LoopReport, LoopScenario, PassingLoopReport, PassingLoopScenario, Report, Scenario, replay,
     replay_loop, replay_passing_loop, simulate, simulate_loop, simulate_passing_loop,
@@ -23,6 +29,7 @@ const USAGE: &str = "\
 Usage:
   model-railway-control simulate <scenario.json>
   model-railway-control replay <report.json>
+  model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
 
 Use - to read JSON from standard input.
 ";
@@ -67,6 +74,7 @@ struct ScenarioShape {
     loop_track: Option<IgnoredAny>,
     passing_loop: Option<IgnoredAny>,
     shunting: Option<IgnoredAny>,
+    handover: Option<IgnoredAny>,
 }
 
 enum ScenarioKind {
@@ -74,11 +82,14 @@ enum ScenarioKind {
     ContinuousLoop,
     PassingLoop,
     Shunting,
+    Handover,
 }
 
 impl ScenarioShape {
     fn kind(&self) -> ScenarioKind {
-        if self.shunting.is_some() {
+        if self.handover.is_some() {
+            ScenarioKind::Handover
+        } else if self.shunting.is_some() {
             ScenarioKind::Shunting
         } else if self.passing_loop.is_some() {
             ScenarioKind::PassingLoop
@@ -125,6 +136,9 @@ fn run() -> Result<(), String> {
                 ScenarioKind::Shunting => {
                     write_report(&simulate_shunting(input.parse::<ShuntingScenario>()?)?)
                 }
+                ScenarioKind::Handover => {
+                    write_report(&simulate_handover(input.parse::<HandoverScenario>()?)?)
+                }
             }
         }
         [command, source] if command == "replay" => {
@@ -140,9 +154,29 @@ fn run() -> Result<(), String> {
                 ScenarioKind::Shunting => {
                     write_report(&replay_shunting(&input.parse::<ShuntingReport>()?)?)
                 }
+                ScenarioKind::Handover => {
+                    write_report(&replay_handover(&input.parse::<HandoverReport>()?)?)
+                }
             }
         }
-        _ => Err(format!("expected a command and an input path\n{USAGE}")),
+        [command, source, address, tick_ms] if command == "serve-withrottle" => {
+            let address: SocketAddr = address
+                .to_str()
+                .and_then(|address| address.parse().ok())
+                .ok_or_else(|| {
+                    "expected a loopback socket address such as 127.0.0.1:12090".to_owned()
+                })?;
+            let tick_ms: u64 = tick_ms
+                .to_str()
+                .and_then(|interval| interval.parse().ok())
+                .filter(|interval| *interval > 0)
+                .ok_or_else(|| {
+                    "tick interval must be a positive number of milliseconds".to_owned()
+                })?;
+            let scenario = JsonInput::read(source)?.parse::<HandoverScenario>()?;
+            serve_withrottle(&scenario, address, Duration::from_millis(tick_ms))
+        }
+        _ => Err(format!("expected a command and its arguments\n{USAGE}")),
     }
 }
 

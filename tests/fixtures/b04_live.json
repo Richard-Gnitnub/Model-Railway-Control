@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "handover": {
+    "blocks": [
+      {"id": "up-station", "length_mm": 1000, "speed_limit_mm_per_tick": 250},
+      {"id": "up-workington", "length_mm": 1000, "speed_limit_mm_per_tick": 250},
+      {"id": "xo3-lead", "length_mm": 200, "speed_limit_mm_per_tick": 250},
+      {"id": "headshunt", "length_mm": 1000, "speed_limit_mm_per_tick": 250},
+      {"id": "goods-siding", "length_mm": 1000, "speed_limit_mm_per_tick": 250}
+    ],
+    "points": [
+      {
+        "id": "xo3-main",
+        "approach": {"block": "up-station", "end": "b"},
+        "normal": {"block": "up-workington", "end": "a"},
+        "reverse": {"block": "xo3-lead", "end": "a"}
+      },
+      {
+        "id": "xo3-yard",
+        "approach": {"block": "headshunt", "end": "a"},
+        "normal": {"block": "goods-siding", "end": "b"},
+        "reverse": {"block": "xo3-lead", "end": "b"}
+      }
+    ],
+    "routes": [
+      {"id": "to-headshunt", "blocks": ["up-station", "xo3-lead", "headshunt"]},
+      {"id": "to-goods", "blocks": ["headshunt", "goods-siding"]},
+      {"id": "workington-to-station", "blocks": ["up-workington", "up-station"]}
+    ]
+  },
+  "locomotives": [
+    {"id": "shunter", "start_block": "up-station", "start_facing": "b", "length_mm": 300, "cruise_speed_mm_per_tick": 250},
+    {"id": "main-train", "start_block": "up-workington", "start_facing": "a", "length_mm": 300, "cruise_speed_mm_per_tick": 250}
+  ],
+  "roster": [
+    {"locomotive": "shunter","address": "S3"},
+    {"locomotive": "main-train","address": "S4"}
+  ],
+  "events": [
+    {"type": "reserve_routes","requests": [{"locomotive": "shunter","route": "to-headshunt"},{"locomotive": "main-train","route": "workington-to-station"}]},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "tick"},
+    {"type": "reverse","locomotive": "shunter"},
+    {"type": "reserve_routes","requests": [{"locomotive": "shunter","route": "to-goods"},{"locomotive": "main-train","route": "workington-to-station"}]},
+    {"type": "tick"}
+  ]
+}
