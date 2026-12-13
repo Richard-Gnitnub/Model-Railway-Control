@@ -59,6 +59,7 @@
   .key.occupied { background: var(--accent); box-shadow: 0 0 10px #74e3c755; }
   .key.lock { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 9px); }
   .key.point { width: 9px; height: 9px; margin-inline: 8px; border: 1.5px solid #dbeff5; background: transparent; transform: rotate(45deg); border-radius: 0; }
+  .key.joint { width: 3px; height: 12px; margin-inline: 10px; background: #dbeff5; }
   #source { margin-left: auto; font-family: var(--mono); font-size: .75rem; }
   .side { display: flex; flex-direction: column; gap: 14px; padding: clamp(12px, 1.3vw, 24px); }
   .side h2, .side h3 { margin: 0; font-size: clamp(1.15rem, 1.6vw, 1.55rem); letter-spacing: -.025em; }
@@ -156,6 +157,7 @@
         <span><i class="key occupied" aria-hidden="true"></i>Occupied</span>
         <span><i class="key lock" aria-hidden="true"></i>Route locked</span>
         <span><i class="key point" aria-hidden="true"></i>Point</span>
+        <span id="joint-key" hidden><i class="key joint" aria-hidden="true"></i>Plain join</span>
         <span id="source"></span>
       </div>
     </section>
@@ -202,7 +204,7 @@
   const byId = (id) => document.getElementById(id);
   const elements = Object.fromEntries([
     "surface", "scenario", "fullscreen", "full-label", "scenario-title", "scenario-description", "tick",
-    "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "restart", "prev",
+    "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
   ].map((id) => [id, byId(id)]));
   let scenarios;
@@ -321,6 +323,26 @@
       context.fillText(label, x, labelY, Math.max(50, width / 2.4));
     }
 
+    for (const landmark of scenario.landmarks ?? []) {
+      const [x, y] = fit(landmark.at);
+      context.fillStyle = "#8ca7b5";
+      context.font = "700 " + labelSize + "px system-ui";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(landmark.label, x, y);
+    }
+    for (const join of scenario.joins ?? []) {
+      const [x, y] = fit(join.at);
+      const [innerX, innerY] = fit(join.toward);
+      const extent = Math.max(5, widthUnit * 1.2);
+      const span = Math.hypot(innerX - x, innerY - y);
+      const dx = (y - innerY) * extent / span;
+      const dy = (innerX - x) * extent / span;
+      const mark = [[x - dx, y - dy], [x + dx, y + dy]];
+      strokePath(mark, "#071117", 5);
+      strokePath(mark, "#dbeff5", 2);
+    }
+
     for (const point of scenario.points ?? []) {
       const [x, y] = fit(point.at);
       const radius = Math.max(4, widthUnit * .9);
@@ -340,7 +362,11 @@
         context.textAlign = "center";
         context.textBaseline = "middle";
         const position = state?.position;
-        context.fillText(position ? point.label + " · " + (position === "normal" ? "N" : "R") : point.label, labelX, labelY);
+        const text = position ? point.label + " · " + (position === "normal" ? "N" : "R") : point.label;
+        context.strokeStyle = "#0b1920";
+        context.lineWidth = 3;
+        context.strokeText(text, labelX, labelY);
+        context.fillText(text, labelX, labelY);
       }
     }
 
@@ -462,6 +488,7 @@
     elements.arrivals.value = services.filter((service) => service.arrived_tick !== null).length + " / " + services.length + " services arrived";
     elements.source.textContent = scenario.id.toUpperCase();
     elements.source.title = scenario.source ?? "";
+    elements["joint-key"].hidden = !scenario.joins?.length;
     elements.tick.value = frame.tick;
     elements.scrub.max = scenario.frames.length - 1;
     elements.scrub.value = frameIndex;

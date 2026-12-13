@@ -17,6 +17,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | B08 | Parked | Offline bench software verified. Physical qualification awaits construction of the layout. | [Adapter](#b08-dcc-ex-adapter) · [Pico 2 monitor](firmware/bd4n-pico2/README.md) |
 | B09 | Passing | Eight virtual trains complete a timetable on a connected railway. | [Scenario](tests/fixtures/b09.json) · [Tests](tests/b09_cli.rs) · [TV display](#watch-the-simulation-on-a-tv) |
 | B10 | Benchmarked | Fleets of 16, 32 and 64 virtual trains complete and replay their timetables. | [Workloads](src/benchmark_workload.rs) · [Tests](tests/b10_cli.rs) · [Benchmark](#benchmark-timetable-scalability) |
+| B11 | Passing | Passenger and goods movements share the full Maryport R12 track plan. | [Scenario](tests/fixtures/b11.json) · [Tests](tests/b11_cli.rs) · [Track mapping](#run-the-maryport-r12-scenario) · [TV display](#watch-the-simulation-on-a-tv) |
 
 ## System architecture
 
@@ -24,7 +25,7 @@ The simulation stages use the virtual railway. The B08 adapter targets EX-Comman
 
 ```mermaid
 flowchart LR
-  subgraph SIM["B00–B07 and B09–B10 · Simulation"]
+  subgraph SIM["B00–B07 and B09–B11 · Simulation"]
     Scenario["Scenario, WiThrottle, or text intent"] --> Sim["Rust simulation controller"]
     Sim <--> Virtual["Virtual station and observations"]
     Sim --> Replay["Deterministic report and replay"]
@@ -64,6 +65,17 @@ B09 uses a connected four-station ring with 24 blocks, 16 points and 12 routes. 
 
 The same commands accept the simulation fixtures in the progress table. Reports contain the input scenario, initial state and per-event state. Each tick reports position in millimetres and speed in millimetres per tick. Replay rebuilds the report from a fresh simulation and exits nonzero if it differs. Use `-` in place of either input filename to read JSON from standard input.
 
+## Run the Maryport R12 scenario
+
+```sh
+cargo run --locked --quiet -- simulate tests/fixtures/b11.json > b11-report.json
+cargo run --locked --quiet -- replay b11-report.json
+```
+
+B11 represents both running circuits, the Down platform line through T1 and T2, the Workington and Carlisle crossovers XO1 and XO2, and the XO3 goods siding and headshunt. The two north-east lift-out tracks are separate blocks. Fixed joins describe the rail connections at the span boundaries. Routes lock the blocks on both sides of a join and keep the real points locked until the train stops with its tail clear.
+
+The shunter reaches the headshunt before a stopped reversal into the goods siding. The passenger train waits for conflicting authority to clear, leaves the platform via XO1, crosses the Up lift-out span and returns to the Down line via XO2. It crosses the Down span on its way back to the 1,250 mm platform berth. Block lengths use rounded dimensions from the plan. The lift-out is installed for this simulation. The TV diagram is schematic.
+
 ## Watch the simulation on a TV
 
 From the repository root, build the simulator and generate the standalone display with Python 3.
@@ -74,7 +86,7 @@ python3 tools/tv-display/build-data.py target/release/model-railway-control test
   --html target/tv-display/index.html
 ```
 
-Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. The eight-train timetable opens first. Use the scenario selector for the B03 Maryport shunt, B05 four-train timetable or B06 double-track crossover. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
+Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. Maryport R12 opens first. Use the scenario selector for the B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
 
 ## Benchmark timetable scalability
 
@@ -167,7 +179,7 @@ Use a dedicated command station for the isolated test district. The configured o
 
 ## Verify
 
-From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests, release build and TV replay generation. This uses Python 3 to build the local HTML from verified Rust reports. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00–B07, B09–B10 and the offline B08 loopback checks for broken detector leads and loss of independent track-power proof.
+From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests, release build and TV replay generation. This uses Python 3 to build the local HTML from verified Rust reports. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00–B07, B09–B11 and the offline B08 loopback checks for broken detector leads and loss of independent track-power proof.
 
 See the [accepted architecture](docs/architecture/ADR-001.md), [contributing guidance](CONTRIBUTING.md), [private vulnerability reporting](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 

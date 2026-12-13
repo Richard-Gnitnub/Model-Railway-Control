@@ -71,6 +71,7 @@ pub fn scenario(train_count: usize) -> Result<TimetableScenario, String> {
         track: ShuntingTrack {
             blocks: Vec::with_capacity(station_count * BLOCK_NAMES.len()),
             points: Vec::with_capacity(station_count * 4),
+            joins: Vec::new(),
             routes: Vec::with_capacity(station_count * 3),
         },
         locomotives: Vec::with_capacity(train_count),

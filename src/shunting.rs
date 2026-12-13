@@ -1,4 +1,4 @@
-//! B03 route-locked shunting with oriented blocks and explicit reversals.
+//! Route-locked working with oriented blocks and explicit reversals.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,6 +67,8 @@ pub struct ShuntingScenario {
 pub struct ShuntingTrack {
     pub blocks: Vec<Block>,
     pub points: Vec<ShuntingPoint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joins: Vec<ShuntingJoin>,
     pub routes: Vec<ShuntingRoute>,
 }
 
@@ -75,6 +77,13 @@ pub struct ShuntingTrack {
 pub struct TrackEndpoint {
     pub block: String,
     pub end: BlockEnd,
+}
+
+/// A fixed, bidirectional connection between two block ends.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShuntingJoin {
+    pub ends: [TrackEndpoint; 2],
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
