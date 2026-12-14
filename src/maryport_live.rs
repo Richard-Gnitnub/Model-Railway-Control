@@ -7,8 +7,14 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+mod layout_effects;
 mod locomotive_cab;
 pub use crate::handover::{CabAws, CabReverser};
+use layout_effects::LayoutEffects;
+pub use layout_effects::{
+    LayoutCue, LayoutCueKind, LayoutEffectsReport, LayoutEffectsSnapshot, LayoutLighting,
+    LayoutWeather,
+};
 pub use locomotive_cab::{CabKind, LocomotiveCabSnapshot};
 
 use crate::{
@@ -49,6 +55,11 @@ pub enum CabRequest {
     StartDrill {
         run_id: u64,
         client: String,
+    },
+    SetWeather {
+        run_id: u64,
+        client: String,
+        weather: LayoutWeather,
     },
     RestoreSignalProof {
         run_id: u64,
@@ -170,6 +181,7 @@ impl CabRequest {
         match self {
             Self::Start { run_id, client }
             | Self::StartDrill { run_id, client }
+            | Self::SetWeather { run_id, client, .. }
             | Self::RestoreSignalProof { run_id, client }
             | Self::AcknowledgeSignalProof { run_id, client }
             | Self::RestoreFeedback { run_id, client }
@@ -250,6 +262,8 @@ pub struct LiveSnapshot {
     pub physics_stop: Option<PhysicsStopObservation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operating_session: Option<OperatingTimetableSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout_effects: Option<LayoutEffectsSnapshot>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -266,6 +280,8 @@ pub struct OperatingSessionReport {
     pub locomotive_cab: Option<CabKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics_stop: Option<PhysicsStopObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_effects: Option<LayoutEffectsReport>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -276,6 +292,7 @@ pub enum OperatingSessionInput {
     StartAwsDrill,
     RestoreSignalProof,
     AcknowledgeSignalProof,
+    SetWeather { weather: LayoutWeather },
     Tick,
     Control { event: HandoverEvent },
 }
@@ -294,7 +311,8 @@ pub fn replay_operating_session(
     } else {
         MaryportPilot::SignalledTimetable
     };
-    with_maryport_live_pilot(1, None, Some(pilot), |live| {
+    let effects = recorded.layout_effects.is_some();
+    with_maryport_live_environment(1, None, Some(pilot), effects, |live| {
         for input in &recorded.inputs {
             match input {
                 OperatingSessionInput::Start => {
@@ -313,6 +331,9 @@ pub fn replay_operating_session(
                 }
                 OperatingSessionInput::AcknowledgeSignalProof if live.is_signalled_timetable() => {
                     live.timetable_proof_action(true);
+                }
+                OperatingSessionInput::SetWeather { weather } if live.layout_effects.is_some() => {
+                    live.set_weather(*weather);
                 }
                 OperatingSessionInput::Tick if live.status == LiveStatus::Running => {
                     live.tick_session();
@@ -468,6 +489,7 @@ pub struct MaryportLive<'track, 'run> {
     physics_stop: Option<PhysicsStop>,
     operating_timetable: Option<OperatingTimetable>,
     operating_inputs: Vec<OperatingSessionInput>,
+    layout_effects: Option<LayoutEffects>,
     cab_contacts: BTreeMap<&'static str, CabContact>,
     approach_drill_armed: bool,
 }
@@ -509,10 +531,21 @@ pub fn with_maryport_live_options<T>(
 
 pub fn with_maryport_live_pilot<T>(
     run_id: u64,
-    mut rates: Option<BrakingRates>,
+    rates: Option<BrakingRates>,
     pilot: Option<MaryportPilot>,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_maryport_live_environment(run_id, rates, pilot, false, run)
+}
+
+pub fn with_maryport_live_environment<T>(
+    run_id: u64,
+    mut rates: Option<BrakingRates>,
+    pilot: Option<MaryportPilot>,
+    layout_effects: bool,
+    run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let pilot = pilot.or_else(|| layout_effects.then_some(MaryportPilot::SignalledTimetable));
     let engine_driver_demo = pilot == Some(MaryportPilot::EngineDriverDemo);
     let driving_physics = match pilot {
         Some(MaryportPilot::DrivingPhysics(preset)) => Some(preset),
@@ -526,6 +559,9 @@ pub fn with_maryport_live_pilot<T>(
         || locomotive_cab.is_some()
         || driving_physics.is_some()
         || pilot == Some(MaryportPilot::SignalledTimetable);
+    if layout_effects && !signalled_timetable {
+        return Err("Maryport layout effects need a signalled operating timetable.".to_owned());
+    }
     let operating_session = signalled_timetable || pilot == Some(MaryportPilot::OperatingSession);
     if operating_session && rates.is_some() {
         return Err(
@@ -676,6 +712,7 @@ pub fn with_maryport_live_pilot<T>(
                 )
             }),
             operating_inputs: Vec::new(),
+            layout_effects: layout_effects.then(LayoutEffects::default),
             cab_contacts: BTreeMap::new(),
             approach_drill_armed: false,
         })
@@ -710,9 +747,13 @@ impl MaryportLive<'_, '_> {
         };
         LiveSnapshot {
             run_id: self.run_id,
-            revision: self.steps.len(),
+            revision: self.steps.len()
+                + self
+                    .layout_effects
+                    .as_ref()
+                    .map_or(0, |environment| environment.weather_revision),
             status: self.status,
-            state: self.state().clone(),
+            state: state.clone(),
             activity: self.activity,
             braking_pilot: self
                 .scenario
@@ -741,7 +782,11 @@ impl MaryportLive<'_, '_> {
             operating_session: self
                 .operating_timetable
                 .as_ref()
-                .map(|timetable| timetable.snapshot(self.state().railway.tick)),
+                .map(|timetable| timetable.snapshot(state.railway.tick)),
+            layout_effects: self
+                .layout_effects
+                .as_ref()
+                .map(|environment| environment.snapshot(state.railway.tick)),
         }
     }
 
@@ -766,6 +811,10 @@ impl MaryportLive<'_, '_> {
             driving_physics: self.driving_physics,
             locomotive_cab: self.locomotive_cab,
             physics_stop: self.physics_stop.as_ref().map(|stop| stop.observation),
+            layout_effects: self
+                .layout_effects
+                .as_ref()
+                .map(|environment| environment.report(self.state().railway.tick)),
         })
     }
 
@@ -897,6 +946,7 @@ impl MaryportLive<'_, '_> {
 
         match request {
             CabRequest::Start { .. } => return self.start(false),
+            CabRequest::SetWeather { weather, .. } => return Ok(self.set_weather(weather)),
             CabRequest::StartAwsDrill { .. } => return self.start_aws_drill(),
             CabRequest::StartDrill { .. } if self.is_signalled_timetable() => {
                 return self.start(true);
@@ -1370,6 +1420,17 @@ impl MaryportLive<'_, '_> {
             "Running the Maryport passenger and goods timetable."
         };
         self.advance_operating_timetable();
+    }
+
+    fn set_weather(&mut self, weather: LayoutWeather) -> Outcome {
+        let Some(environment) = &mut self.layout_effects else {
+            return Outcome::NoAuthority;
+        };
+        if environment.set_weather(weather) {
+            self.operating_inputs
+                .push(OperatingSessionInput::SetWeather { weather });
+        }
+        Outcome::Applied
     }
 
     fn cab_locomotive(&self) -> &'static str {
@@ -2088,6 +2149,10 @@ impl MaryportLive<'_, '_> {
             None
         };
         let step = self.session.apply(&event);
+        if let Some(environment) = &mut self.layout_effects {
+            let previous = self.steps.last().map_or(&self.initial, |step| &step.state);
+            environment.observe(previous, &step, &event);
+        }
         if self.driving_physics.is_some() {
             self.observe_physics_stop(moving_progress, &step);
         }

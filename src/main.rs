@@ -49,7 +49,7 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--operator-station <private-ip:port>]
+      [--operator-station <private-ip:port>] [--layout-effects]
       [--operating-session | --signalled-timetable | --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
@@ -304,9 +304,13 @@ fn run() -> Result<(), String> {
             let mut braking_profile = None;
             let mut pilot = None;
             let mut operator_address = None;
+            let mut layout_effects = false;
             let mut flags = flags.iter();
             while let Some(flag) = flags.next() {
                 match flag {
+                    flag if flag == "--layout-effects" && !layout_effects => {
+                        layout_effects = true;
+                    }
                     flag if flag == "--checkpoint" && checkpoint.is_none() => {
                         let file = flags.next().ok_or("expected a checkpoint file")?;
                         checkpoint = Some(Path::new(file));
@@ -389,7 +393,7 @@ fn run() -> Result<(), String> {
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
             }
-            if operator_address.is_some() {
+            if operator_address.is_some() || layout_effects {
                 match pilot {
                     None => pilot = Some(MaryportPilot::SignalledTimetable),
                     Some(
@@ -398,6 +402,11 @@ fn run() -> Result<(), String> {
                         | MaryportPilot::DrivingPhysics(_)
                         | MaryportPilot::LocomotiveCab(_),
                     ) => {}
+                    _ if layout_effects => {
+                        return Err(
+                            "Layout effects require a signalled virtual timetable.".to_owned()
+                        );
+                    }
                     _ => {
                         return Err(
                             "The operator station requires a signalled virtual timetable."
@@ -457,9 +466,12 @@ fn run() -> Result<(), String> {
                 },
                 Duration::from_millis(tick_ms),
                 withrottle,
-                checkpoint,
-                braking_profile,
-                pilot,
+                maryport_http::SessionOptions {
+                    checkpoint,
+                    braking_profile,
+                    pilot,
+                    layout_effects,
+                },
             )
         }
         [command, source, address, tick_ms] if command == "serve-withrottle" => {
