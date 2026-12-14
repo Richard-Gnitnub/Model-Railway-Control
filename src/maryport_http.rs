@@ -5,6 +5,7 @@ use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
+    sync::{Arc, mpsc::SyncSender},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -21,6 +22,9 @@ use serde_json::{Value, json};
 
 use crate::maryport_checkpoint::CheckpointStore;
 
+mod phone;
+use phone::PhoneStation;
+
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
 const RUN_ID_LIMIT: u64 = 1 << 53; // Browser JSON parses integers as Number.
@@ -28,18 +32,27 @@ const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json; charset=utf-8";
+const PHONE_AUTH_REQUIRED: Rejection = (
+    "403 Forbidden",
+    "Pair the phone from the local TV before operating the railway.",
+);
 type Rejection = (&'static str, &'static str);
+
+pub struct ListenAddresses {
+    pub local: SocketAddr,
+    pub operator: Option<SocketAddr>,
+}
 
 pub fn serve(
     display: &Path,
-    address: SocketAddr,
+    addresses: ListenAddresses,
     interval: Duration,
     withrottle: Option<SocketAddr>,
     checkpoint: Option<&Path>,
     braking_profile: Option<BrakingRates>,
     pilot: Option<MaryportPilot>,
 ) -> Result<(), String> {
-    if !address.ip().is_loopback() {
+    if !addresses.local.ip().is_loopback() {
         return Err("the Maryport simulator requires a loopback address".to_owned());
     }
     let checkpoint = checkpoint.map(CheckpointStore::open).transpose()?;
@@ -54,11 +67,7 @@ pub fn serve(
             display.display()
         )
     })?;
-    let listener = TcpListener::bind(address)
-        .map_err(|error| format!("cannot listen for Maryport cab: {error}"))?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|error| format!("cannot set nonblocking Maryport listener: {error}"))?;
+    let listener = listen(addresses.local)?;
     let host = listener
         .local_addr()
         .map_err(|error| format!("cannot read Maryport listener address: {error}"))?
@@ -89,25 +98,25 @@ pub fn serve(
     }
     let mut server = Server {
         listener,
-        display,
+        phone: addresses.operator.map(PhoneStation::start).transpose()?,
+        display: display.into(),
         host,
         origin,
         interval,
         checkpoint,
     };
-    let mut pending_reset: Option<TcpStream> = None;
+    let mut pending_reset: Option<Responder> = None;
     loop {
         pending_reset = Some(with_maryport_live_pilot(
             run_id,
             braking_profile,
             pilot,
             |live| {
-                if let Some(mut stream) = pending_reset.take() {
+                if let Some(responder) = pending_reset.take() {
                     if let Some(gateway) = &mut gateway {
                         gateway.reset_clients();
                     }
-                    send_json(
-                        &mut stream,
+                    responder.send_json(
                         "200 OK",
                         json!({"snapshot": view(live, None), "outcome": "applied"}),
                     );
@@ -119,6 +128,9 @@ pub fn serve(
                         server.persist(live)?;
                     }
                     println!("Live Maryport at {}", server.origin);
+                    if let Some(phone) = &server.phone {
+                        println!("Phone operator station at {}", phone.origin());
+                    }
                     if let Some(gateway) = &gateway {
                         let bound = gateway.local_addr().map_err(|error| error.to_string())?;
                         println!("WiThrottle listening on {bound}");
@@ -135,9 +147,19 @@ pub fn serve(
     }
 }
 
+fn listen(address: SocketAddr) -> Result<TcpListener, String> {
+    let listener = TcpListener::bind(address)
+        .map_err(|error| format!("cannot listen for Maryport cab: {error}"))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| format!("cannot set nonblocking Maryport listener: {error}"))?;
+    Ok(listener)
+}
+
 struct Server {
     listener: TcpListener,
-    display: Vec<u8>,
+    phone: Option<PhoneStation>,
+    display: Arc<[u8]>,
     host: String,
     origin: String,
     interval: Duration,
@@ -156,7 +178,7 @@ impl Server {
         &mut self,
         live: &mut MaryportLive<'_, '_>,
         mut gateway: Option<&mut Gateway>,
-    ) -> Result<TcpStream, String> {
+    ) -> Result<Responder, String> {
         let mut next_tick = Instant::now() + self.interval;
         loop {
             let now = Instant::now();
@@ -169,59 +191,113 @@ impl Server {
                 gateway.poll(live)?;
                 self.persist(live)?;
             }
+            let mut handled_request = false;
             match self.listener.accept() {
-                Ok((stream, _)) => {
-                    if let Some(reset) = self.serve_request(stream, live)? {
+                Ok((mut stream, _)) => {
+                    handled_request = true;
+                    if let Some(request) = read_request(&mut stream, &self.host, &self.origin)
+                        && let Some(reset) =
+                            self.serve_request(request, Responder::Local(stream), live)?
+                    {
                         return Ok(reset);
                     }
                 }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(POLL_INTERVAL.min(next_tick.saturating_duration_since(now)));
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
                 Err(error) => return Err(format!("Maryport listener failed: {error}")),
+            }
+            if let Some(phone) = &mut self.phone
+                && let Some(pending) = phone
+                    .poll()
+                    .map_err(|error| format!("Maryport phone listener failed: {error}"))?
+            {
+                handled_request = true;
+                if let Some(reset) =
+                    self.serve_request(pending.request, Responder::Phone(pending.reply), live)?
+                {
+                    return Ok(reset);
+                }
+            }
+            if !handled_request {
+                thread::sleep(POLL_INTERVAL.min(next_tick.saturating_duration_since(now)));
             }
         }
     }
 
     fn serve_request(
         &mut self,
-        mut stream: TcpStream,
+        request: Request,
+        responder: Responder,
         live: &mut MaryportLive<'_, '_>,
-    ) -> Result<Option<TcpStream>, String> {
-        if stream
-            .set_nonblocking(false)
-            .and_then(|()| stream.set_write_timeout(Some(REQUEST_TIMEOUT)))
-            .is_err()
-        {
-            return Ok(None);
-        }
-        let request = match Request::read(&mut stream, &self.host, &self.origin) {
-            Ok(request) => request,
-            Err((status, message)) => {
-                send_json(&mut stream, status, json!({"error": message}));
-                return Ok(None);
-            }
+    ) -> Result<Option<Responder>, String> {
+        let local = matches!(responder, Responder::Local(_));
+        let paired_client = (!local)
+            .then(|| {
+                self.phone
+                    .as_ref()?
+                    .paired_client(request.credential.as_deref()?)
+            })
+            .flatten();
+        let view_client = if local {
+            request.client.as_deref()
+        } else {
+            paired_client
         };
         match (request.post, request.path.as_str()) {
-            (false, "/") => send(
-                &mut stream,
+            (false, "/") => responder.send(Response::new(
                 "303 See Other",
                 HTML,
                 "Location: /cab\r\n",
-                b"",
-            ),
-            (false, "/cab" | "/tv") => send(&mut stream, "200 OK", HTML, "", &self.display),
-            (false, "/favicon.ico") => send(&mut stream, "204 No Content", "text/plain", "", b""),
-            (false, "/api/state") => send_json(
-                &mut stream,
-                "200 OK",
-                json!(view(live, request.client.as_deref())),
-            ),
+                Arc::from([]),
+            )),
+            (false, "/cab" | "/tv") => {
+                responder.send(Response::new("200 OK", HTML, "", Arc::clone(&self.display)))
+            }
+            (false, "/favicon.ico") => responder.send(Response::new(
+                "204 No Content",
+                "text/plain",
+                "",
+                Arc::from([]),
+            )),
+            (false, "/api/operator") => {
+                let metadata = self.phone.as_ref().map_or_else(
+                    || json!({"enabled":false,"authorized":local,"trains":[]}),
+                    |phone| {
+                        let trains = live
+                            .roster()
+                            .iter()
+                            .map(|entry| entry.locomotive.as_str())
+                            .collect::<Vec<_>>();
+                        phone.metadata(local, paired_client.is_some(), &trains)
+                    },
+                );
+                responder.send_json("200 OK", metadata);
+            }
+            (true, "/api/operator/join") if !local => {
+                let phone = self
+                    .phone
+                    .as_mut()
+                    .expect("phone listener requires phone station");
+                match phone.join(&request.body) {
+                    Ok(joined) => responder.send_json("200 OK", joined),
+                    Err(error) => responder.reject(error),
+                }
+            }
+            (false, "/api/state")
+                if !local && request.credential.is_some() && paired_client.is_none() =>
+            {
+                responder.reject(PHONE_AUTH_REQUIRED);
+            }
+            (false, "/api/state") => responder.send_json("200 OK", json!(view(live, view_client))),
+            (false, "/api/replay") if !local && paired_client.is_none() => {
+                responder.reject(PHONE_AUTH_REQUIRED);
+            }
             (false, "/api/replay") => {
                 if live.snapshot().status != LiveStatus::Complete {
-                    send_json(
-                        &mut stream,
+                    responder.send_json(
                         "409 Conflict",
                         json!({"error": "Recording is available when the session completes."}),
                     );
@@ -241,46 +317,86 @@ impl Server {
                     };
                     let mut bytes = report.expect("serializable Maryport report");
                     bytes.push(b'\n');
-                    send(&mut stream, "200 OK", JSON, disposition, &bytes);
+                    responder.send(Response::new("200 OK", JSON, disposition, bytes.into()));
                 }
+            }
+            (true, "/api/cab") if !local && paired_client.is_none() => {
+                responder.reject(PHONE_AUTH_REQUIRED);
             }
             (true, "/api/cab") => {
                 let command: CabRequest = match serde_json::from_slice(&request.body) {
                     Ok(command) => command,
                     Err(_) => {
-                        send_json(
-                            &mut stream,
-                            "400 Bad Request",
-                            json!({"error": "Invalid cab command."}),
-                        );
+                        responder
+                            .send_json("400 Bad Request", json!({"error": "Invalid cab command."}));
                         return Ok(None);
                     }
                 };
                 let reset = matches!(command, CabRequest::Reset { .. });
                 let client = command.client().to_owned();
-                let outcome = live.command(command, Instant::now());
+                if !local && paired_client != Some(client.as_str()) {
+                    responder.reject((
+                        "403 Forbidden",
+                        "The command does not belong to this phone.",
+                    ));
+                    return Ok(None);
+                }
+                if let Err(rejection) =
+                    check_target(self.phone.is_some(), local, &request, &command)
+                {
+                    responder.reject(rejection);
+                    return Ok(None);
+                }
+                let now = Instant::now();
+                let outcome = match request.locomotive.as_deref() {
+                    Some(locomotive) => live.operator_command(locomotive, command, now),
+                    None => live.command(command, now),
+                };
                 self.persist(live)?;
                 match outcome {
-                    Ok(Outcome::Applied) if reset => return Ok(Some(stream)),
-                    Ok(outcome) => send_json(
-                        &mut stream,
+                    Ok(Outcome::Applied) if reset => return Ok(Some(responder)),
+                    Ok(outcome) => responder.send_json(
                         "200 OK",
                         json!({"snapshot":view(live, Some(&client)), "outcome":outcome}),
                     ),
-                    Err(error) => send_json(
-                        &mut stream,
+                    Err(error) => responder.send_json(
                         "409 Conflict",
                         json!({"snapshot":view(live, Some(&client)), "error":error}),
                     ),
                 }
             }
-            _ => send_json(
-                &mut stream,
-                "404 Not Found",
-                json!({"error": "Unknown Maryport path."}),
-            ),
+            _ => responder.send_json("404 Not Found", json!({"error": "Unknown Maryport path."})),
         }
         Ok(None)
+    }
+}
+
+fn check_target(
+    enabled: bool,
+    local: bool,
+    request: &Request,
+    command: &CabRequest,
+) -> Result<(), Rejection> {
+    let locomotive_command = matches!(
+        command,
+        CabRequest::Acquire { .. }
+            | CabRequest::Speed { .. }
+            | CabRequest::Sand { .. }
+            | CabRequest::Release { .. }
+            | CabRequest::Heartbeat { .. }
+            | CabRequest::CabDrive { .. }
+            | CabRequest::CabReverser { .. }
+            | CabRequest::CabHorn { .. }
+            | CabRequest::CabAwsAcknowledge { .. }
+    );
+    match request.locomotive.as_deref() {
+        Some(_) if !enabled || !locomotive_command => {
+            Err(("400 Bad Request", "Unexpected locomotive selection."))
+        }
+        None if !local && locomotive_command => {
+            Err(("400 Bad Request", "Select a locomotive for this command."))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -298,6 +414,8 @@ struct Request {
     post: bool,
     path: String,
     client: Option<String>,
+    credential: Option<String>,
+    locomotive: Option<String>,
     body: Vec<u8>,
 }
 
@@ -335,7 +453,7 @@ impl Request {
             })
             .collect::<Result<Vec<_>, _>>()?;
         if header(&headers, "Host")? != Some(host) {
-            return Err(("403 Forbidden", "Use the configured loopback address."));
+            return Err(("403 Forbidden", "Use the configured Maryport address."));
         }
         if header(&headers, "Transfer-Encoding")?.is_some() {
             return Err(("400 Bad Request", "Transfer encoding is unsupported."));
@@ -345,6 +463,8 @@ impl Request {
             .transpose()
             .map_err(|_| ("400 Bad Request", "Invalid content length."))?;
         let client = header(&headers, "X-Maryport-Cab")?.map(str::to_owned);
+        let credential = header(&headers, "X-Maryport-Phone")?.map(str::to_owned);
+        let locomotive = header(&headers, "X-Maryport-Locomotive")?.map(str::to_owned);
         let body_start = end + 4;
         if !post {
             if length.unwrap_or_default() != 0 {
@@ -354,6 +474,8 @@ impl Request {
                 post,
                 path,
                 client,
+                credential,
+                locomotive,
                 body: Vec::new(),
             });
         }
@@ -388,6 +510,8 @@ impl Request {
             post,
             path,
             client,
+            credential,
+            locomotive,
             body: bytes[body_start..body_end].to_vec(),
         })
     }
@@ -443,21 +567,167 @@ fn header<'a>(headers: &[(&str, &'a str)], name: &str) -> Result<Option<&'a str>
     Ok(value)
 }
 
-fn send_json(stream: &mut TcpStream, status: &str, body: Value) {
-    let encoded = body.to_string();
-    send(stream, status, JSON, "", encoded.as_bytes());
+fn read_request(stream: &mut TcpStream, host: &str, origin: &str) -> Option<Request> {
+    stream
+        .set_nonblocking(false)
+        .and_then(|()| stream.set_write_timeout(Some(REQUEST_TIMEOUT)))
+        .ok()?;
+    match Request::read(stream, host, origin) {
+        Ok(request) => Some(request),
+        Err((status, message)) => {
+            Response::json(status, json!({"error": message})).write(stream);
+            None
+        }
+    }
 }
 
-fn send(stream: &mut TcpStream, status: &str, kind: &str, extra: &str, body: &[u8]) {
-    let result = write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\
-         Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
-         Referrer-Policy: no-referrer\r\n{extra}\r\n",
-        body.len()
-    );
-    if result.is_ok() {
-        let _ = stream.write_all(body);
+enum Responder {
+    Local(TcpStream),
+    Phone(SyncSender<Response>),
+}
+
+impl Responder {
+    fn send(self, response: Response) {
+        match self {
+            Self::Local(mut stream) => response.write(&mut stream),
+            Self::Phone(reply) => {
+                let _ = reply.send(response);
+            }
+        }
+    }
+
+    fn send_json(self, status: &'static str, body: Value) {
+        self.send(Response::json(status, body));
+    }
+
+    fn reject(self, (status, message): Rejection) {
+        self.send_json(status, json!({"error": message}));
+    }
+}
+
+struct Response {
+    status: &'static str,
+    kind: &'static str,
+    extra: &'static str,
+    body: Arc<[u8]>,
+}
+
+impl Response {
+    fn new(status: &'static str, kind: &'static str, extra: &'static str, body: Arc<[u8]>) -> Self {
+        Self {
+            status,
+            kind,
+            extra,
+            body,
+        }
+    }
+
+    fn json(status: &'static str, body: Value) -> Self {
+        Self::new(status, JSON, "", body.to_string().into_bytes().into())
+    }
+
+    fn write(&self, stream: &mut TcpStream) {
+        let result = write!(
+            stream,
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+             Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\
+             Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
+             Referrer-Policy: no-referrer\r\n{}\r\n",
+            self.status,
+            self.kind,
+            self.body.len(),
+            self.extra
+        );
+        if result.is_ok() {
+            let _ = stream.write_all(&self.body);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn phone_commands_require_pairing_and_the_authenticated_identity() {
+        let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let phone =
+            PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
+        let invitation = phone.metadata(true, false, &[]);
+        let (_, code) = invitation["join_url"]
+            .as_str()
+            .unwrap()
+            .split_once("#join=")
+            .unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let mut server = Server {
+            listener,
+            display: Arc::from([]),
+            phone: Some(phone),
+            origin: format!("http://{host}"),
+            host,
+            interval: Duration::from_millis(100),
+            checkpoint: None,
+        };
+        with_maryport_live_pilot(12, None, Some(MaryportPilot::SignalledTimetable), |live| {
+            let mut call = |path: &str, credential: Option<&str>, payload: Value| {
+                let (reply, response) = mpsc::sync_channel(1);
+                let request = Request {
+                    post: true,
+                    path: path.to_owned(),
+                    client: None,
+                    credential: credential.map(str::to_owned),
+                    locomotive: None,
+                    body: payload.to_string().into_bytes(),
+                };
+                assert!(
+                    server
+                        .serve_request(request, Responder::Phone(reply), live)
+                        .unwrap()
+                        .is_none()
+                );
+                response.try_recv().unwrap()
+            };
+            let start = json!({"action":"start", "run_id":12, "client":"phone-1"});
+            assert_eq!(
+                call("/api/cab", None, start.clone()).status,
+                "403 Forbidden"
+            );
+            assert_eq!(
+                call("/api/cab", Some("stale"), start.clone()).status,
+                "403 Forbidden"
+            );
+            let joined = call("/api/operator/join", None, json!({"code":code}));
+            assert_eq!(joined.status, "200 OK");
+            let joined: Value = serde_json::from_slice(&joined.body).unwrap();
+            let credential = joined["credential"].as_str();
+            let foreign_command = json!({"action":"start", "run_id":12, "client":"phone-2"});
+            assert_eq!(
+                call("/api/cab", credential, foreign_command).status,
+                "403 Forbidden"
+            );
+            let unselected = json!({"action":"acquire", "run_id":12, "client":"phone-1"});
+            assert_eq!(
+                call("/api/cab", credential, unselected).status,
+                "400 Bad Request"
+            );
+            let started = call("/api/cab", credential, start);
+            let started: Value = serde_json::from_slice(&started.body).unwrap();
+            assert_eq!(started["outcome"], "applied");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn duplicate_phone_identity_or_locomotive_selection_is_rejected() {
+        for header_name in ["x-maryport-phone", "x-maryport-locomotive"] {
+            let headers = vec![(header_name, "one"), (header_name, "two")];
+            assert_eq!(
+                header(&headers, header_name),
+                Err(("400 Bad Request", "Duplicate HTTP header."))
+            );
+        }
     }
 }

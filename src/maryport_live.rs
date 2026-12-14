@@ -1,6 +1,9 @@
 //! Maryport's live operating sequence on the recorded virtual handover session.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -465,8 +468,14 @@ pub struct MaryportLive<'track, 'run> {
     physics_stop: Option<PhysicsStop>,
     operating_timetable: Option<OperatingTimetable>,
     operating_inputs: Vec<OperatingSessionInput>,
-    last_cab_contact: Option<Instant>,
+    cab_contacts: BTreeMap<&'static str, CabContact>,
     approach_drill_armed: bool,
+}
+
+struct CabContact {
+    client: String,
+    epoch: u64,
+    at: Instant,
 }
 
 pub fn with_maryport_live<T>(
@@ -667,7 +676,7 @@ pub fn with_maryport_live_pilot<T>(
                 )
             }),
             operating_inputs: Vec::new(),
-            last_cab_contact: None,
+            cab_contacts: BTreeMap::new(),
             approach_drill_armed: false,
         })
     })
@@ -845,6 +854,33 @@ impl MaryportLive<'_, '_> {
     }
 
     pub fn command(&mut self, request: CabRequest, now: Instant) -> Result<Outcome, String> {
+        self.command_for(self.cab_locomotive(), request, now)
+    }
+
+    /// Apply an explicitly addressed browser command on a signalled timetable.
+    pub fn operator_command(
+        &mut self,
+        locomotive: &str,
+        request: CabRequest,
+        now: Instant,
+    ) -> Result<Outcome, String> {
+        if !self.is_signalled_timetable() {
+            return Ok(Outcome::NoAuthority);
+        }
+        let target = match locomotive {
+            SHUNTER => SHUNTER,
+            PASSENGER => PASSENGER,
+            _ => return Ok(Outcome::NoAuthority),
+        };
+        self.command_for(target, request, now)
+    }
+
+    fn command_for(
+        &mut self,
+        locomotive: &'static str,
+        request: CabRequest,
+        now: Instant,
+    ) -> Result<Outcome, String> {
         let (run_id, client) = request.context();
         if run_id != self.run_id {
             return Err("This session has changed. Reload the cab state.".to_owned());
@@ -898,9 +934,12 @@ impl MaryportLive<'_, '_> {
         ) {
             return Ok(Outcome::NoAuthority);
         }
-        if matches!(request, CabRequest::Sand { .. }) && self.driving_physics.is_none() {
+        if matches!(request, CabRequest::Sand { .. })
+            && (locomotive != PASSENGER || self.driving_physics.is_none())
+        {
             return Ok(Outcome::NoAuthority);
         }
+        let advanced_desk = locomotive == PASSENGER && self.locomotive_cab.is_some();
         let locomotive_cab_command = matches!(
             request,
             CabRequest::CabDrive { .. }
@@ -908,8 +947,8 @@ impl MaryportLive<'_, '_> {
                 | CabRequest::CabHorn { .. }
                 | CabRequest::CabAwsAcknowledge { .. }
         );
-        if (locomotive_cab_command && self.locomotive_cab.is_none())
-            || (self.locomotive_cab.is_some()
+        if (locomotive_cab_command && !advanced_desk)
+            || (advanced_desk
                 && matches!(
                     request,
                     CabRequest::Speed {
@@ -1019,9 +1058,15 @@ impl MaryportLive<'_, '_> {
             return Ok(outcome);
         }
 
-        let locomotive = self.cab_locomotive();
         let (event, success, activity) = match request {
             CabRequest::Acquire { client, .. } => {
+                if self.state().leases.iter().any(|(other, lease)| {
+                    other != locomotive
+                        && lease.owner == Owner::Manual
+                        && lease.client.as_deref() == Some(client.as_str())
+                }) {
+                    return Ok(Outcome::NoAuthority);
+                }
                 if self.state().emergency_stop.is_none()
                     && self.state().leases[locomotive].owner == Owner::Automation
                     && self.train(locomotive).speed_mm_per_tick == 0
@@ -1034,7 +1079,7 @@ impl MaryportLive<'_, '_> {
                         client,
                     },
                     Outcome::Acquired,
-                    if self.locomotive_cab.is_some() {
+                    if advanced_desk {
                         "Locomotive desk has the train under its existing route authority."
                     } else if locomotive == PASSENGER {
                         "Browser cab has the passenger train under its existing route authority."
@@ -1056,7 +1101,7 @@ impl MaryportLive<'_, '_> {
                     speed_step,
                 },
                 Outcome::Applied,
-                if self.locomotive_cab.is_some() {
+                if advanced_desk {
                     "Locomotive desk requested a stop."
                 } else if locomotive == PASSENGER {
                     "Passenger speed request accepted."
@@ -1138,7 +1183,7 @@ impl MaryportLive<'_, '_> {
                     epoch,
                 },
                 Outcome::Released,
-                if self.locomotive_cab.is_some() {
+                if advanced_desk {
                     "Train returned to automation under its existing route authority."
                 } else if locomotive == PASSENGER {
                     "Passenger returned to automation with its existing route authority."
@@ -1152,7 +1197,7 @@ impl MaryportLive<'_, '_> {
                     && lease.epoch == epoch
                     && lease.client.as_deref() == Some(client.as_str())
                 {
-                    self.last_cab_contact = Some(now);
+                    self.note_cab_contact(locomotive, now);
                     return Ok(Outcome::Applied);
                 }
                 return Ok(Outcome::StaleLease);
@@ -1166,7 +1211,11 @@ impl MaryportLive<'_, '_> {
             .expect("cab action has an outcome");
         if outcome == success {
             self.activity = activity;
-            self.last_cab_contact = (outcome != Outcome::Released).then_some(now);
+            if outcome == Outcome::Released {
+                self.cab_contacts.remove(locomotive);
+            } else {
+                self.note_cab_contact(locomotive, now);
+            }
         } else if self.is_signalled_timetable() && speed_request && outcome == Outcome::InvalidSpeed
         {
             self.activity = "Cab demand above the protected approach limit. Speed request refused.";
@@ -1272,20 +1321,38 @@ impl MaryportLive<'_, '_> {
         Ok(Outcome::Applied)
     }
 
+    fn note_cab_contact(&mut self, locomotive: &'static str, at: Instant) {
+        let lease = &self.state().leases[locomotive];
+        let contact = CabContact {
+            client: lease.client.clone().expect("current browser cab lease"),
+            epoch: lease.epoch,
+            at,
+        };
+        self.cab_contacts.insert(locomotive, contact);
+    }
+
     fn expire_cab(&mut self, now: Instant) {
-        if !self.last_cab_contact.is_some_and(|last| {
-            now.checked_duration_since(last)
-                .is_some_and(|elapsed| elapsed >= CAB_TIMEOUT)
-        }) {
-            return;
-        }
-        self.last_cab_contact = None;
-        let lease = &self.state().leases[self.cab_locomotive()];
-        if let Some(client) = lease.client.clone() {
-            self.record_control(HandoverEvent::Disconnect { client });
-            self.activity = if self.locomotive_cab.is_some() {
+        for locomotive in [SHUNTER, PASSENGER] {
+            if !self.cab_contacts.get(locomotive).is_some_and(|contact| {
+                now.checked_duration_since(contact.at)
+                    .is_some_and(|elapsed| elapsed >= CAB_TIMEOUT)
+            }) {
+                continue;
+            }
+            let contact = self.cab_contacts.remove(locomotive).expect("expired cab");
+            let lease = &self.state().leases[locomotive];
+            if lease.owner != Owner::Manual
+                || lease.epoch != contact.epoch
+                || lease.client.as_deref() != Some(contact.client.as_str())
+            {
+                continue;
+            }
+            self.record_control(HandoverEvent::Disconnect {
+                client: contact.client,
+            });
+            self.activity = if locomotive == PASSENGER && self.locomotive_cab.is_some() {
                 "Cab connection expired. Train stop requested."
-            } else if self.driving_physics.is_some() {
+            } else if locomotive == PASSENGER {
                 "Cab connection expired. Passenger stop requested."
             } else {
                 "Cab connection expired. Shunter stop requested."

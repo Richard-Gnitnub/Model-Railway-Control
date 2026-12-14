@@ -1,0 +1,266 @@
+use std::{
+    fmt::Write as _,
+    io,
+    net::{IpAddr, SocketAddr, TcpListener},
+    sync::mpsc::{self, Receiver, SyncSender},
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use qrcode::{Color, QrCode};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{Rejection, Request, Response, listen, read_request};
+
+const PHONE_LIMIT: usize = 16;
+const CONNECTION_LIMIT: usize = 8;
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
+const BAD_INVITATION: Rejection = ("403 Forbidden", "Scan the pairing code on the local TV.");
+
+pub(super) struct PhoneStation {
+    listener: TcpListener,
+    host: String,
+    origin: String,
+    invitation: String,
+    qr: Vec<String>,
+    phones: Vec<Phone>,
+    responses: Receiver<PendingRequest>,
+    request_queue: SyncSender<PendingRequest>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+pub(super) struct PendingRequest {
+    pub(super) request: Request,
+    pub(super) reply: SyncSender<Response>,
+}
+
+struct Phone {
+    credential: String,
+    client: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Join {
+    code: String,
+}
+
+impl PhoneStation {
+    pub(super) fn start(address: SocketAddr) -> Result<Self, String> {
+        if !private_ipv4(address.ip()) {
+            return Err("The phone operator station requires a private IPv4 address.".to_owned());
+        }
+        Self::from_listener(listen(address)?)
+    }
+
+    pub(super) fn from_listener(listener: TcpListener) -> Result<Self, String> {
+        let host = listener
+            .local_addr()
+            .map_err(|error| error.to_string())?
+            .to_string();
+        let origin = format!("http://{host}");
+        let invitation = random_token::<16>()?;
+        let qr = qr_rows(&join_url(&origin, &invitation))?;
+        let (request_queue, responses) = mpsc::sync_channel(CONNECTION_LIMIT);
+        Ok(Self {
+            listener,
+            host,
+            origin,
+            invitation,
+            qr,
+            phones: Vec::new(),
+            responses,
+            request_queue,
+            workers: Vec::new(),
+        })
+    }
+
+    pub(super) fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    pub(super) fn poll(&mut self) -> io::Result<Option<PendingRequest>> {
+        self.workers.retain(|worker| !worker.is_finished());
+        if self.workers.len() < CONNECTION_LIMIT {
+            match self.listener.accept() {
+                Ok((mut stream, peer)) if private_ipv4(peer.ip()) => {
+                    let host = self.host.clone();
+                    let origin = self.origin.clone();
+                    let request_queue = self.request_queue.clone();
+                    let worker = thread::Builder::new()
+                        .name("maryport-phone-http".into())
+                        .spawn(move || {
+                            let Some(request) = read_request(&mut stream, &host, &origin) else {
+                                return;
+                            };
+                            let (reply, response) = mpsc::sync_channel(1);
+                            if request_queue
+                                .try_send(PendingRequest { request, reply })
+                                .is_ok()
+                                && let Ok(response) = response.recv_timeout(RESPONSE_TIMEOUT)
+                            {
+                                response.write(&mut stream);
+                            }
+                        })?;
+                    self.workers.push(worker);
+                }
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(self.responses.try_recv().ok())
+    }
+
+    pub(super) fn metadata(&self, local: bool, paired: bool, trains: &[&str]) -> Value {
+        if local {
+            json!({
+                "enabled": true,
+                "authorized": true,
+                "trains": trains,
+                "join_url": join_url(&self.origin, &self.invitation),
+                "qr": self.qr,
+            })
+        } else {
+            json!({"enabled": true, "authorized": paired, "trains": trains})
+        }
+    }
+
+    pub(super) fn paired_client(&self, credential: &str) -> Option<&str> {
+        self.phones
+            .iter()
+            .find(|phone| token_eq(credential, &phone.credential))
+            .map(|phone| phone.client.as_str())
+    }
+
+    pub(super) fn join(&mut self, body: &[u8]) -> Result<Value, Rejection> {
+        let join: Join = serde_json::from_slice(body)
+            .map_err(|_| ("400 Bad Request", "Invalid phone pairing request."))?;
+        if !token_eq(&join.code, &self.invitation) {
+            return Err(BAD_INVITATION);
+        }
+        if self.phones.len() >= PHONE_LIMIT {
+            return Err(("409 Conflict", "The phone pairing limit has been reached."));
+        }
+        let credential = random_token::<32>().map_err(|_| {
+            (
+                "503 Service Unavailable",
+                "Cannot allocate a phone credential.",
+            )
+        })?;
+        // The identity is recorded in replay. The credential remains in the transport.
+        let client = format!("phone-{}", self.phones.len() + 1);
+        let result = json!({"client": client, "credential": credential});
+        self.phones.push(Phone { credential, client });
+        Ok(result)
+    }
+}
+
+fn private_ipv4(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V4(address) if address.is_private())
+}
+
+fn random_token<const N: usize>() -> Result<String, String> {
+    let mut bytes = [0_u8; N];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| format!("cannot generate phone credential: {error}"))?;
+    let mut token = String::with_capacity(N * 2);
+    for byte in bytes {
+        write!(token, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    Ok(token)
+}
+
+fn token_eq(provided: &str, expected: &str) -> bool {
+    provided.len() == expected.len()
+        && provided
+            .bytes()
+            .zip(expected.bytes())
+            .fold(0, |difference, (left, right)| difference | (left ^ right))
+            == 0
+}
+
+fn join_url(origin: &str, invitation: &str) -> String {
+    format!("{origin}/cab#join={invitation}")
+}
+
+fn qr_rows(url: &str) -> Result<Vec<String>, String> {
+    let code =
+        QrCode::new(url).map_err(|error| format!("cannot encode phone pairing QR: {error}"))?;
+    Ok(code
+        .to_colors()
+        .chunks_exact(code.width())
+        .map(|row| {
+            row.iter()
+                .map(|color| if *color == Color::Dark { '1' } else { '0' })
+                .collect()
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_invite_pairs_distinct_phones_without_disclosing_their_credentials() {
+        let mut station =
+            PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
+        let trains = ["shunter", "passenger"];
+        let metadata = station.metadata(true, false, &trains);
+        let join_url = metadata["join_url"].as_str().unwrap();
+        let (_, invite) = join_url.split_once("#join=").unwrap();
+        let matrix = metadata["qr"].as_array().unwrap();
+        assert!(matrix.len() >= 21);
+        assert!(matrix.iter().all(|row| {
+            let row = row.as_str().unwrap();
+            row.len() == matrix.len() && row.bytes().all(|bit| bit == b'0' || bit == b'1')
+        }));
+        assert_eq!(station.join(br#"{"code":"bogus"}"#), Err(BAD_INVITATION));
+
+        let join = json!({"code":invite}).to_string();
+        let first = station.join(join.as_bytes()).unwrap();
+        let second = station.join(join.as_bytes()).unwrap();
+        assert_ne!(first["client"], second["client"]);
+        assert_ne!(first["credential"], second["credential"]);
+        assert_eq!(
+            station.paired_client(first["credential"].as_str().unwrap()),
+            first["client"].as_str()
+        );
+        assert_eq!(station.paired_client(invite), None);
+        assert_eq!(
+            station.paired_client(first["client"].as_str().unwrap()),
+            None
+        );
+        assert_eq!(
+            station.metadata(false, true, &trains),
+            json!({"enabled":true, "authorized":true, "trains":trains})
+        );
+        assert_eq!(
+            station.metadata(false, false, &trains),
+            json!({"enabled":true, "authorized":false, "trains":trains})
+        );
+    }
+
+    #[test]
+    fn operator_listener_allows_only_explicit_private_ipv4() {
+        for rejected in [
+            "0.0.0.0",
+            "127.0.0.1",
+            "169.254.1.2",
+            "172.32.0.1",
+            "8.8.8.8",
+            "::1",
+        ] {
+            assert!(!private_ipv4(rejected.parse().unwrap()), "{rejected}");
+        }
+        for allowed in ["10.0.0.1", "172.16.0.1", "172.31.0.1", "192.168.0.1"] {
+            assert!(private_ipv4(allowed.parse().unwrap()), "{allowed}");
+        }
+    }
+}
