@@ -230,7 +230,7 @@
       <button id="live-reset-emergency-stop" type="button" hidden disabled>Reset emergency stop</button>
     </section>
     <section id="separation-status" class="live-alert" role="alert" aria-atomic="true" hidden>
-      <div><strong>Train separated</strong><p id="separation-detail"></p></div>
+      <div><strong id="separation-headline"></strong><p id="separation-detail"></p></div>
     </section>
   </div>
   <div class="grid">
@@ -324,6 +324,9 @@
         <button type="button" id="live-test-stale-siding-feedback" hidden disabled>Test stale feedback</button>
         <button type="button" class="cab-primary" id="live-restore-siding-feedback" hidden disabled>Restore siding feedback</button>
         <button type="button" class="cab-primary" id="live-acknowledge-siding-recovery" hidden disabled>Acknowledge siding recovery</button>
+        <button type="button" id="live-confirm-separation-contact" hidden disabled>Check coupler contact</button>
+        <button type="button" id="live-recouple-separated-wagon" hidden disabled>Recouple wagon</button>
+        <button type="button" class="cab-primary" id="live-acknowledge-separation-recovery" hidden disabled>Acknowledge separation recovery</button>
         <button type="button" id="live-reset" hidden disabled>New session</button>
         <a id="live-recording" href="/api/replay" download="maryport-live-report.json" hidden>Download replay</a>
       </div>
@@ -361,7 +364,7 @@
   const elements = Object.fromEntries([
     "surface", "scenario", "fullscreen", "full-label", "scenario-title", "scenario-description", "tick",
     "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "unknown-key",
-    "live-alerts", "emergency-status", "emergency-headline", "emergency-detail", "separation-status", "separation-detail",
+    "live-alerts", "emergency-status", "emergency-headline", "emergency-detail", "separation-status", "separation-headline", "separation-detail",
     "signal-status", "signal-name", "signal-aspect",
     "point-proof", "point-proof-name", "point-proof-status", "point-proof-commanded", "point-proof-observed",
     "siding-feedback", "siding-feedback-name", "siding-feedback-status", "siding-feedback-reading-label", "siding-feedback-reported", "siding-feedback-known",
@@ -528,13 +531,16 @@
     const {
       railway, leases, detector_hold: detector, recovery_required: recoveryRequired,
       emergency_stop: emergencyStop, signal, point_proof: pointProof,
-      siding_detector: sidingDetector, siding_recovery: sidingRecovery,
+      siding_detector: sidingDetector, siding_recovery: sidingRecovery, separation_recovery: separationRecovery,
     } = snapshot.state;
     const wagon = railway.wagon && { ...railway.wagon };
     const pickup = railway.wagon_pickup;
     const separation = railway.train_separation;
     const pickupDrill = snapshot.wagon_pickup_drill === true;
-    let pickupPhase = pickupDrill && !snapshot.train_separation_drill && snapshot.status === "complete" ? "complete" : null;
+    const sidingClear = railway.occupancy["goods-siding"] === null;
+    const pickupComplete = pickupDrill && (!snapshot.train_separation_drill || snapshot.separation_recovery_drill)
+      && snapshot.status === "complete" && sidingClear;
+    let pickupPhase = pickupComplete ? "complete" : null;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
     const trains = {};
@@ -594,7 +600,7 @@
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
       detector, recoveryRequired, emergencyStop, signal, pointProof, sidingRecovery, sidingRestartReady,
       sidingDetector: snapshot.train_separation_drill ? null : sidingDetector,
-      wagon, pickupPhase, separation,
+      wagon, pickupPhase, separation, separationRecovery,
     };
   }
 
@@ -1032,7 +1038,7 @@
   }
 
   function renderTrainSeparation(scenario, frame) {
-    const { separation } = frame;
+    const { separation, separationRecovery: recovery } = frame;
     elements["separation-status"].hidden = !separation;
     if (!separation) return;
     const { locomotive, block, route } = separation;
@@ -1043,7 +1049,14 @@
     const held = train?.activeRoute === route && owner(separatedBlock?.lock) === locomotive;
     const speed = stopped ? `${trainName} stopped.` : `${trainName} stopping.`;
     const occupancy = displayLabel(block, scenario.blocks) + " · " + blockOccupancy(separatedBlock) + ".";
-    const detail = [speed, occupancy, held && "Route locks retained."].filter(Boolean).join(" ");
+    const headline = recovery?.recoupled ? "Recoupled · Awaiting acknowledgement"
+      : recovery ? "Train separated · Awaiting recovery" : "Train separated";
+    const next = !recovery ? null : !recovery.standstill_verified ? "Verifying standstill."
+      : !recovery.fresh_occupied ? "Fresh occupied siding feedback required."
+      : !recovery.contact_confirmed ? "Check coupler contact."
+      : !recovery.recoupled ? "Coupler contact confirmed. Recoupling required." : "Cab acknowledgement required.";
+    const detail = [speed, occupancy, held && "Route locks retained.", next].filter(Boolean).join(" ");
+    if (elements["separation-headline"].textContent !== headline) elements["separation-headline"].textContent = headline;
     if (elements["separation-detail"].textContent !== detail) elements["separation-detail"].textContent = detail;
   }
 
@@ -1109,7 +1122,7 @@
   }
 
   function renderWagonStatus(scenario, frame) {
-    const { wagon, pickupPhase } = frame;
+    const { wagon, pickupPhase, separation } = frame;
     const panel = elements["wagon-status"];
     panel.hidden = !wagon;
     if (!wagon) return;
@@ -1124,8 +1137,9 @@
       "withdrawal-held": "Wagon withdrawal held",
       complete: "Wagon clear of siding",
     }[pickupPhase];
-    const headline = frame.separation ? "Detached wagon" : pickupLabel ?? (attached ? "Wagon coupled" : "Wagon left in siding");
-    const block = pickupPhase ? "goods-siding" : wagon.block;
+    const headline = separation ? (attached ? "Wagon recoupled" : "Detached wagon")
+      : pickupLabel ?? (attached ? "Wagon coupled" : "Wagon left in siding");
+    const block = separation?.block ?? (pickupPhase ? "goods-siding" : wagon.block);
     const detail = block ? displayLabel(block, scenario.blocks) + " · " + blockOccupancy(frame.blocks[block])
       : displayLabel(wagon.attached_to, scenario.trains);
     if (elements["wagon-headline"].textContent !== headline) elements["wagon-headline"].textContent = headline;
@@ -1231,6 +1245,9 @@
     const testStaleSiding = byId("live-test-stale-siding-feedback");
     const restoreSiding = byId("live-restore-siding-feedback");
     const acknowledgeSiding = byId("live-acknowledge-siding-recovery");
+    const confirmSeparationContact = byId("live-confirm-separation-contact");
+    const recoupleWagon = byId("live-recouple-separated-wagon");
+    const acknowledgeSeparation = byId("live-acknowledge-separation-recovery");
     const reset = byId("live-reset");
     const emergencyStop = byId("live-emergency-stop");
     const resetEmergencyStop = byId("live-reset-emergency-stop");
@@ -1308,8 +1325,12 @@
       const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon || liveSnapshot?.false_clear_drill
         || liveSnapshot?.wagon_pickup_drill || liveSnapshot?.train_separation_drill);
       const sidingRecovery = liveSnapshot?.state.siding_recovery;
-      const sidingFeedbackReady = liveSnapshot?.siding_feedback_ready && (sidingRecovery
+      const separationRecovery = liveSnapshot?.state.separation_recovery;
+      const sidingFeedbackReady = liveSnapshot?.siding_feedback_ready && (sidingRecovery || separationRecovery
         || (!liveSnapshot.siding_restart_drill && liveSnapshot.state.siding_detector?.disagreement));
+      const separationProofReady = available && !stopLatched && separationRecovery?.standstill_verified
+        && separationRecovery.fresh_occupied;
+      const couplerProved = separationProofReady && separationRecovery.contact_confirmed;
       const pointHeld = proof && proof.status !== "proved";
       const pointOwner = proof && (owner(liveSnapshot.state.railway.locks[`point:${proof.point}`])
         ?? liveSnapshot.state.signal?.locomotive);
@@ -1330,8 +1351,12 @@
       testStaleSiding.hidden = acknowledgeSiding.hidden = !sidingRecovery;
       testStaleSiding.disabled = !available || !sidingRecovery;
       restoreSiding.hidden = !sidingFeedbackReady;
-      restoreSiding.disabled = !available || !sidingFeedbackReady;
+      restoreSiding.disabled = !available || !sidingFeedbackReady || Boolean(separationRecovery && stopLatched);
       acknowledgeSiding.disabled = !available || stopLatched || !sidingRecovery?.standstill_verified || !sidingRecovery.fresh_occupied;
+      confirmSeparationContact.hidden = recoupleWagon.hidden = acknowledgeSeparation.hidden = !separationRecovery;
+      confirmSeparationContact.disabled = !separationProofReady || separationRecovery.contact_confirmed;
+      recoupleWagon.disabled = !couplerProved || separationRecovery.recoupled;
+      acknowledgeSeparation.disabled = !couplerProved || !separationRecovery.recoupled;
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       emergencyStop.hidden = !running || stopLatched;
@@ -1373,6 +1398,7 @@
       const wagonDrill = Boolean(snapshot.state.railway.wagon);
       const pickupDrill = Boolean(snapshot.wagon_pickup_drill);
       const separationDrill = Boolean(snapshot.train_separation_drill);
+      const separationRecoveryDrill = Boolean(snapshot.separation_recovery_drill);
       const falseClearDrill = Boolean(snapshot.false_clear_drill);
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const changed = runChanged
@@ -1395,10 +1421,12 @@
         || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
         || Boolean(liveSnapshot?.wagon_pickup_drill) !== pickupDrill
         || Boolean(liveSnapshot?.train_separation_drill) !== separationDrill
+        || Boolean(liveSnapshot?.separation_recovery_drill) !== separationRecoveryDrill
         || Boolean(liveSnapshot?.false_clear_drill) !== falseClearDrill
         || Boolean(liveSnapshot?.siding_restart_drill) !== sidingRestartDrill
         || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
-        startDrill.textContent = separationDrill ? "Start train-separation drill"
+        startDrill.textContent = separationRecoveryDrill ? "Start separation recovery"
+          : separationDrill ? "Start train-separation drill"
           : sidingRestartDrill ? "Start occupied-siding restart drill"
           : falseClearDrill ? "Start false-clear drill" : pickupDrill ? "Start wagon pickup" : wagonDrill ? "Start wagon set-out"
           : pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
@@ -1481,7 +1509,8 @@
           acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
           applied: {
             speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
-            start_drill: liveSnapshot.train_separation_drill ? "Train-separation drill started."
+            start_drill: liveSnapshot.separation_recovery_drill ? "Separation recovery drill started."
+              : liveSnapshot.train_separation_drill ? "Train-separation drill started."
               : liveSnapshot.siding_restart_drill ? "Occupied-siding restart drill started."
               : liveSnapshot.false_clear_drill ? "False-clear drill started."
               : liveSnapshot.wagon_pickup_drill ? "Wagon pickup started."
@@ -1495,6 +1524,9 @@
             acknowledge_point_proof: "Point recovery acknowledged.",
             restore_siding_feedback: "Fresh occupied siding feedback received.",
             acknowledge_siding_recovery: "Siding recovery acknowledged.",
+            confirm_separation_contact: "Coupler contact confirmed.",
+            recouple_separated_wagon: "Wagon recoupled. Movement held for acknowledgement.",
+            acknowledge_separation_recovery: "Separation recovery acknowledged.",
             emergency_stop: "Emergency stop latched.",
             reset_emergency_stop: "Emergency stop reset.",
           }[action],
@@ -1511,6 +1543,9 @@
             test_stale_siding_feedback: "Stale siding feedback rejected.",
             restore_siding_feedback: "Siding recovery requires fresh occupied feedback.",
             acknowledge_siding_recovery: "Siding recovery requires verified standstill and fresh occupied feedback.",
+            confirm_separation_contact: "Contact check requires verified standstill and fresh occupied feedback.",
+            recouple_separated_wagon: "Recoupling requires verified coupler contact.",
+            acknowledge_separation_recovery: "Acknowledgement requires a verified stop and completed recoupling.",
             reset_emergency_stop: "Wait for verified standstill before resetting the emergency stop.",
           }[action] ?? "Wait for the observed and requested speeds to agree.",
           invalid_speed: "Choose a throttle step from 0 to 126.",
@@ -1574,6 +1609,9 @@
       testStaleSiding.addEventListener("click", () => command("test_stale_siding_feedback"));
       restoreSiding.addEventListener("click", () => command("restore_siding_feedback"));
       acknowledgeSiding.addEventListener("click", () => command("acknowledge_siding_recovery"));
+      confirmSeparationContact.addEventListener("click", () => command("confirm_separation_contact"));
+      recoupleWagon.addEventListener("click", () => command("recouple_separated_wagon"));
+      acknowledgeSeparation.addEventListener("click", () => command("acknowledge_separation_recovery"));
       reset.addEventListener("click", () => command("reset"));
       emergencyStop.addEventListener("click", () => command("emergency_stop"));
       resetEmergencyStop.addEventListener("click", () => command("reset_emergency_stop", {

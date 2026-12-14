@@ -61,6 +61,18 @@ pub enum CabRequest {
         run_id: u64,
         client: String,
     },
+    ConfirmSeparationContact {
+        run_id: u64,
+        client: String,
+    },
+    RecoupleSeparatedWagon {
+        run_id: u64,
+        client: String,
+    },
+    AcknowledgeSeparationRecovery {
+        run_id: u64,
+        client: String,
+    },
     AcknowledgeDetector {
         run_id: u64,
         client: String,
@@ -117,6 +129,9 @@ impl CabRequest {
             | Self::RestoreSidingFeedback { run_id, client }
             | Self::TestStaleSidingFeedback { run_id, client }
             | Self::AcknowledgeSidingRecovery { run_id, client }
+            | Self::ConfirmSeparationContact { run_id, client }
+            | Self::RecoupleSeparatedWagon { run_id, client }
+            | Self::AcknowledgeSeparationRecovery { run_id, client }
             | Self::AcknowledgeDetector { run_id, client }
             | Self::RestorePointFeedback { run_id, client }
             | Self::AcknowledgePointProof { run_id, client }
@@ -164,6 +179,8 @@ pub struct LiveSnapshot {
     pub wagon_pickup_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub train_separation_drill: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub separation_recovery_drill: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -182,6 +199,7 @@ pub enum MaryportPilot {
     SidingRestart,
     WagonPickup,
     TrainSeparation,
+    SeparationRecovery,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -203,6 +221,7 @@ enum WagonSetOut {
     RemovingWagon,
     SeparationStopping,
     SeparationHeld,
+    ResumingWithdrawal,
     OccupancyProved,
 }
 
@@ -222,6 +241,7 @@ pub struct MaryportLive<'track, 'run> {
     siding_restart_drill: bool,
     wagon_pickup_drill: bool,
     train_separation_drill: bool,
+    separation_recovery_drill: bool,
     last_cab_contact: Option<Instant>,
     approach_drill_armed: bool,
 }
@@ -287,7 +307,9 @@ pub fn with_maryport_live_pilot<T>(
             .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
     let siding_restart_drill = pilot == Some(MaryportPilot::SidingRestart);
     let false_clear_drill = siding_restart_drill || pilot == Some(MaryportPilot::FalseClear);
-    let train_separation_drill = pilot == Some(MaryportPilot::TrainSeparation);
+    let separation_recovery_drill = pilot == Some(MaryportPilot::SeparationRecovery);
+    let train_separation_drill =
+        separation_recovery_drill || pilot == Some(MaryportPilot::TrainSeparation);
     let wagon_pickup_drill = train_separation_drill || pilot == Some(MaryportPilot::WagonPickup);
     let wagon_set_out =
         wagon_pickup_drill || false_clear_drill || pilot == Some(MaryportPilot::WagonSetOut);
@@ -348,6 +370,7 @@ pub fn with_maryport_live_pilot<T>(
             length_mm: 80,
             set_out_block: GOODS_SIDING.to_owned(),
         }),
+        separation_recovery: separation_recovery_drill,
     };
     with_session(&scenario, |session| {
         let initial = session.state();
@@ -367,6 +390,7 @@ pub fn with_maryport_live_pilot<T>(
             siding_restart_drill,
             wagon_pickup_drill,
             train_separation_drill,
+            separation_recovery_drill,
             last_cab_contact: None,
             approach_drill_armed: false,
         })
@@ -404,6 +428,7 @@ impl MaryportLive<'_, '_> {
             siding_feedback_ready: self.siding_feedback_ready(),
             wagon_pickup_drill: self.wagon_pickup_drill,
             train_separation_drill: self.train_separation_drill,
+            separation_recovery_drill: self.separation_recovery_drill,
         }
     }
 
@@ -540,10 +565,25 @@ impl MaryportLive<'_, '_> {
             CabRequest::AcknowledgeSidingRecovery { .. } => {
                 return Ok(self.acknowledge_siding_recovery());
             }
+            CabRequest::AcknowledgeSeparationRecovery { .. } => {
+                return Ok(self.acknowledge_separation_recovery());
+            }
             _ => {}
         }
 
         let protective_action = match request {
+            CabRequest::ConfirmSeparationContact { .. } => Some((
+                HandoverEvent::ConfirmSeparationContact {
+                    locomotive: SHUNTER.to_owned(),
+                },
+                "Coupler contact verified at standstill.",
+            )),
+            CabRequest::RecoupleSeparatedWagon { .. } => Some((
+                HandoverEvent::RecoupleSeparatedWagon {
+                    locomotive: SHUNTER.to_owned(),
+                },
+                "Wagon recoupled under lock. Withdrawal awaits cab acknowledgement.",
+            )),
             CabRequest::RestoreFeedback { .. } => Some((
                 HandoverEvent::DetectorFresh {
                     block: LIFT_OUT.to_owned(),
@@ -846,8 +886,15 @@ impl MaryportLive<'_, '_> {
             }
             requests.push(request(SHUNTER, TO_SIDING));
         }
-        let passenger_may_start =
-            !self.train_separation_drill || self.wagon_set_out == Some(WagonSetOut::SeparationHeld);
+        let passenger_may_start = !self.train_separation_drill
+            || matches!(
+                self.wagon_set_out,
+                Some(
+                    WagonSetOut::SeparationHeld
+                        | WagonSetOut::ResumingWithdrawal
+                        | WagonSetOut::OccupancyProved
+                )
+            );
         if passenger_may_start
             && self.passenger_leg == PassengerLeg::Waiting
             && (cleared_headshunt || self.shunter_to_siding)
@@ -891,10 +938,10 @@ impl MaryportLive<'_, '_> {
 
         self.advance_wagon_set_out();
         let finished_shunting = match self.wagon_set_out {
-            Some(stage) => matches!(
-                stage,
-                WagonSetOut::OccupancyProved | WagonSetOut::SeparationHeld
-            ),
+            Some(stage) => {
+                stage == WagonSetOut::OccupancyProved
+                    || (!self.separation_recovery_drill && stage == WagonSetOut::SeparationHeld)
+            }
             None => self.arrived(SHUNTER, GOODS_SIDING),
         };
         if self.shunter_to_siding
@@ -908,7 +955,9 @@ impl MaryportLive<'_, '_> {
                 .all(|lease| lease.owner == Owner::Automation)
         {
             self.status = LiveStatus::Complete;
-            self.activity = if self.train_separation_drill {
+            self.activity = if self.separation_recovery_drill {
+                "Recovered wagon in the headshunt. Goods siding clear. Passenger back at the platform."
+            } else if self.train_separation_drill {
                 "Detached wagon and shunter protected under lock. Passenger back at the platform."
             } else if self.wagon_pickup_drill {
                 "Wagon back in the headshunt. Goods siding clear. Passenger back at the platform."
@@ -963,7 +1012,7 @@ impl MaryportLive<'_, '_> {
             Some(WagonSetOut::AtPickupContact) => self.couple_for_pickup(),
             Some(WagonSetOut::CoupledForPickup) => self.draw_out_wagon(),
             Some(WagonSetOut::SeparationStopping) => self.prove_separation_hold(),
-            Some(WagonSetOut::RemovingWagon)
+            Some(WagonSetOut::RemovingWagon | WagonSetOut::ResumingWithdrawal)
                 if self.arrived(SHUNTER, HEADSHUNT)
                     && self.state().railway.occupancy[GOODS_SIDING].is_none() =>
             {
@@ -1118,6 +1167,16 @@ impl MaryportLive<'_, '_> {
                 .as_ref()
                 .is_some_and(|recovery| !recovery.fresh_occupied);
         }
+        if self.separation_recovery_drill {
+            return self.wagon_set_out == Some(WagonSetOut::SeparationHeld)
+                && self
+                    .state()
+                    .separation_recovery
+                    .as_ref()
+                    .is_some_and(|recovery| {
+                        recovery.standstill_verified && !recovery.fresh_occupied
+                    });
+        }
         self.wagon_set_out == Some(WagonSetOut::AwaitingSidingFeedback)
             && self.passenger_leg == PassengerLeg::ViaDown
             && self.arrived(PASSENGER, "down-platform")
@@ -1125,7 +1184,7 @@ impl MaryportLive<'_, '_> {
     }
 
     fn restore_siding_feedback(&mut self) -> Outcome {
-        if !self.false_clear_drill {
+        if !self.false_clear_drill && !self.separation_recovery_drill {
             return Outcome::NoAuthority;
         }
         if !self.siding_feedback_ready() {
@@ -1141,7 +1200,10 @@ impl MaryportLive<'_, '_> {
         };
         let outcome = self.sample_siding(SidingDetectorOccupancy::Occupied, sample_id);
         if outcome == Outcome::Applied {
-            if self.siding_restart_drill {
+            if self.separation_recovery_drill {
+                self.activity =
+                    "Fresh Occupied feedback received. Check coupler contact before recoupling.";
+            } else if self.siding_restart_drill {
                 self.activity =
                     "Fresh Occupied feedback received. Siding recovery awaits cab acknowledgement.";
             } else {
@@ -1181,6 +1243,21 @@ impl MaryportLive<'_, '_> {
             self.wagon_set_out = Some(WagonSetOut::CheckingOccupiedSiding);
             self.activity =
                 "Siding recovery acknowledged. Passenger can resume under its route locks.";
+        }
+        outcome
+    }
+
+    fn acknowledge_separation_recovery(&mut self) -> Outcome {
+        let outcome = self
+            .record(HandoverEvent::AcknowledgeSeparationRecovery {
+                locomotive: SHUNTER.to_owned(),
+            })
+            .outcome
+            .expect("separation recovery acknowledgement has an outcome");
+        if outcome == Outcome::Applied {
+            self.wagon_set_out = Some(WagonSetOut::ResumingWithdrawal);
+            self.activity =
+                "Recovery acknowledged. Withdrawal can resume under the retained route locks.";
         }
         outcome
     }

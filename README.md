@@ -30,6 +30,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport occupied-siding restart drill | Passing | The parked wagon and passenger route locks survive a simulator restart. Recovery requires verified standstill, fresh occupied feedback and cab acknowledgement. | [Drill and TV](#run-the-occupied-siding-restart-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport separation recovery | Passing | Fresh occupied feedback, verified standstill and confirmed contact allow recoupling. Cab acknowledgement allows withdrawal under the same locks. | [Recovery and TV](#run-the-separation-recovery-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -301,6 +302,22 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 4. Download the recording. Run `replay <recording.json>` to verify the separation, stop, refusals and passenger arrival.
 
 Stock Engine Driver uses standard WiThrottle on port `12100`. For Android over USB, forward it with `adb reverse tcp:12100 tcp:12100`.
+
+## Run the separation recovery drill
+
+Build the live bundle as above, then start the separation recovery drill.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8809 500 127.0.0.1:12101 --separation-recovery-drill
+```
+
+1. Open the [browser cab](http://127.0.0.1:8809/cab) and [TV](http://127.0.0.1:8809/tv). Choose **Start separation recovery**. The shunter sets out and retrieves the wagon before the simulated separation. TV shows **Awaiting recovery** while the passenger runs independently.
+2. After verified standstill, choose **Restore siding feedback** to take a fresh **Occupied** sample. Choose **Check coupler contact** to verify the two coupling points still meet under the retained route.
+3. Choose **Recouple wagon**. TV shows **Recoupled** and the withdrawal remains held. Choose **Acknowledge separation recovery** to let the shunter resume on its original route.
+4. Watch the siding clear after the wagon's tail leaves it. Download the recording and run `replay <recording.json>` to verify the evidence, acknowledgement and route release.
+
+Stock Engine Driver uses standard WiThrottle on port `12101`. For Android over USB, forward it with `adb reverse tcp:12101 tcp:12101`.
 
 ## Benchmark timetable scalability
 

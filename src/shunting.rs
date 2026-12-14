@@ -380,6 +380,35 @@ struct WagonPickup {
 }
 
 impl ActiveMovement<'_> {
+    fn trailing_wagon_in_origin(
+        &self,
+        locomotive_length_mm: u32,
+        wagon_length_mm: u32,
+    ) -> Option<ParkedWagon> {
+        let origin = &self.route.segments[0];
+        let coupling = self
+            .station
+            .position_mm
+            .checked_sub(u64::from(locomotive_length_mm))?;
+        let tail = coupling.checked_sub(u64::from(wagon_length_mm))?;
+        if tail < origin.start_mm || coupling > origin.end_mm {
+            return None;
+        }
+        let coordinate = |progress| {
+            let distance = u32::try_from(progress - origin.start_mm)
+                .expect("wagon lies within its origin block");
+            origin
+                .facing
+                .distance_to_position(origin.block.length_mm, distance)
+        };
+        let coupling_mm = coordinate(coupling);
+        let tail_mm = coordinate(tail);
+        Some(ParkedWagon {
+            start_mm: coupling_mm.min(tail_mm),
+            end_mm: coupling_mm.max(tail_mm),
+        })
+    }
+
     fn effective_speed_limit(&self) -> u32 {
         if self.train_separated
             || self
@@ -638,7 +667,7 @@ struct Wagon<'a> {
     parked: Option<ParkedWagon>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct ParkedWagon {
     start_mm: u32,
     end_mm: u32,
@@ -1345,27 +1374,11 @@ impl<'a> Simulation<'a> {
         }
 
         let locomotive_length_mm = train.config.length_mm;
-        let coupling = head.checked_sub(u64::from(locomotive_length_mm))?;
-        let tail = head.checked_sub(u64::from(train.length_mm))?;
-        if train.length_mm.checked_sub(locomotive_length_mm)? != wagon.config.length_mm
-            || tail < origin.start_mm
-            || coupling > origin.end_mm
-        {
+        if train.length_mm.checked_sub(locomotive_length_mm)? != wagon.config.length_mm {
             return None;
         }
-        let coordinate = |progress| {
-            let distance = u32::try_from(progress - origin.start_mm)
-                .expect("wagon lies within its origin block");
-            origin
-                .facing
-                .distance_to_position(origin.block.length_mm, distance)
-        };
-        let coupling_mm = coordinate(coupling);
-        let tail_mm = coordinate(tail);
-        let parked = ParkedWagon {
-            start_mm: coupling_mm.min(tail_mm),
-            end_mm: coupling_mm.max(tail_mm),
-        };
+        let parked =
+            movement.trailing_wagon_in_origin(locomotive_length_mm, wagon.config.length_mm)?;
 
         // The train head and coupling boundary stay fixed. Track the wagon's former
         // portion of the footprint independently and retain the original route locks.
@@ -1381,6 +1394,115 @@ impl<'a> Simulation<'a> {
             .expect("the moving train has a route");
         movement.train_separated = true;
         Some(set_station_speed(&mut movement.station, locomotive, 0))
+    }
+
+    pub(crate) fn separation_occupies_siding(&self, block: &str) -> bool {
+        let Some(wagon) = self
+            .wagon
+            .as_ref()
+            .filter(|wagon| wagon.config.set_out_block == block)
+        else {
+            return false;
+        };
+        let locomotive = wagon.config.locomotive.as_str();
+        let Ok(index) = self.train_index(locomotive) else {
+            return false;
+        };
+        let train = &self.trains[index];
+        let Some(movement) = train
+            .movement
+            .as_ref()
+            .filter(|movement| movement.train_separated)
+        else {
+            return false;
+        };
+        let origin = &movement.route.segments[0];
+        if origin.block.id != block || !self.route_is_locked(movement.route, locomotive) {
+            return false;
+        }
+
+        if let Some(parked) = wagon.parked {
+            parked.end_mm <= origin.block.length_mm
+                && parked.end_mm.checked_sub(parked.start_mm) == Some(wagon.config.length_mm)
+        } else {
+            train.length_mm.checked_sub(train.config.length_mm) == Some(wagon.config.length_mm)
+                && movement
+                    .trailing_wagon_in_origin(train.config.length_mm, wagon.config.length_mm)
+                    .is_some()
+        }
+    }
+
+    fn stopped_separation(
+        &self,
+        locomotive: &str,
+    ) -> Option<(&Train<'a>, &Wagon<'a>, ParkedWagon)> {
+        let observed = self.control_observation(locomotive)?;
+        if !observed.train_separated
+            || !observed.route_locked
+            || !observed.position_reconciled
+            || observed.observation.speed_mm_per_tick != 0
+            || observed.requested_speed_mm_per_tick != 0
+        {
+            return None;
+        }
+        let wagon = self
+            .wagon
+            .as_ref()
+            .filter(|wagon| wagon.config.locomotive == locomotive)?;
+        let train = &self.trains[self.train_index(locomotive).ok()?];
+        let movement = train.movement.as_ref()?;
+        let origin = &movement.route.segments[0];
+        let destination = movement.route.segments.last().expect("validated route");
+        if train.direction != Direction::Forward
+            || origin.block.id != wagon.config.set_out_block
+            || origin.facing == wagon.buffer_end
+            || train.block.id != destination.block.id
+            || movement.station.position_mm <= destination.start_mm
+        {
+            return None;
+        }
+        let expected =
+            movement.trailing_wagon_in_origin(train.config.length_mm, wagon.config.length_mm)?;
+        Some((train, wagon, expected))
+    }
+
+    pub(crate) fn separation_coupler_contact(&self, locomotive: &str) -> bool {
+        self.stopped_separation(locomotive)
+            .is_some_and(|(train, wagon, expected)| {
+                train.length_mm == train.config.length_mm && wagon.parked == Some(expected)
+            })
+    }
+
+    pub(crate) fn recouple_separated_wagon(&mut self, locomotive: &str) -> bool {
+        if !self.separation_coupler_contact(locomotive) {
+            return false;
+        }
+        let index = self
+            .train_index(locomotive)
+            .expect("contact verifies the locomotive");
+        let wagon = self.wagon.as_mut().expect("contact verifies the wagon");
+        // The shunter still leads. Extending the tail reattaches the existing footprint.
+        self.trains[index].length_mm += wagon.config.length_mm;
+        wagon.parked = None;
+        true
+    }
+
+    pub(crate) fn acknowledge_separation_recovery(&mut self, locomotive: &str) -> bool {
+        let Some((train, wagon, _)) = self.stopped_separation(locomotive) else {
+            return false;
+        };
+        if wagon.parked.is_some()
+            || train.length_mm.checked_sub(train.config.length_mm) != Some(wagon.config.length_mm)
+        {
+            return false;
+        }
+        let index = self.train_index(locomotive).expect("verified locomotive");
+        let movement = self.trains[index]
+            .movement
+            .as_mut()
+            .expect("verified movement");
+        movement.train_separated = false;
+        true
     }
 
     pub(crate) fn uncouple_wagon(&mut self, locomotive: &str) -> bool {
@@ -1504,8 +1626,7 @@ fn is_reverse_route(approach: &PlannedRoute<'_>, withdrawal: &PlannedRoute<'_>) 
 mod tests {
     use super::*;
 
-    #[test]
-    fn train_separation_holds_the_original_route_and_both_footprints() {
+    fn separation_scenario() -> (ShuntingScenario, WagonConfig) {
         let mut scenario: ShuntingScenario =
             serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
         scenario.locomotives[0].start_block = "goods-siding".to_owned();
@@ -1521,6 +1642,12 @@ mod tests {
             length_mm: 80,
             set_out_block: "goods-siding".to_owned(),
         };
+        (scenario, wagon)
+    }
+
+    #[test]
+    fn train_separation_holds_the_original_route_and_both_footprints() {
+        let (scenario, wagon) = separation_scenario();
         with_wagon_simulation(
             &scenario.shunting,
             &scenario.locomotives,
@@ -1585,6 +1712,90 @@ mod tests {
                 assert_eq!(held.locks, moving.locks);
                 assert_eq!(held.wagon, separated.wagon);
                 assert_eq!(held.train_separation, separated.train_separation);
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn separation_recovery_requires_contact_and_preserves_occupancy_under_lock() {
+        let (scenario, wagon) = separation_scenario();
+        with_wagon_simulation(
+            &scenario.shunting,
+            &scenario.locomotives,
+            Some(&wagon),
+            |mut simulation| {
+                let shunter = "shunter";
+                let siding = "goods-siding";
+                simulation
+                    .reserve(&RouteRequest {
+                        locomotive: shunter.to_owned(),
+                        route: "siding-to-headshunt".to_owned(),
+                    })
+                    .unwrap();
+                simulation.advance_tick();
+                assert!(simulation.separate_wagon(shunter).is_some());
+                assert!(!simulation.separation_coupler_contact(shunter));
+                assert!(!simulation.recouple_separated_wagon(shunter));
+                simulation.advance_tick();
+                assert!(simulation.separation_coupler_contact(shunter));
+                assert!(!simulation.acknowledge_separation_recovery(shunter));
+                let held = simulation.state();
+
+                let wagon = simulation.wagon.as_mut().unwrap();
+                let contact = wagon.parked.unwrap();
+                wagon.parked = Some(ParkedWagon {
+                    start_mm: contact.start_mm - 1,
+                    end_mm: contact.end_mm - 1,
+                });
+                let gap = simulation.state();
+                assert!(simulation.separation_occupies_siding(siding));
+                assert!(!simulation.separation_coupler_contact(shunter));
+                assert!(!simulation.recouple_separated_wagon(shunter));
+                assert_eq!(simulation.state(), gap);
+                simulation.wagon.as_mut().unwrap().parked = Some(contact);
+
+                simulation
+                    .points
+                    .insert("xo3-yard".to_owned(), PointPosition::Reverse);
+                assert!(!simulation.separation_coupler_contact(shunter));
+                simulation
+                    .points
+                    .insert("xo3-yard".to_owned(), PointPosition::Normal);
+                assert!(simulation.recouple_separated_wagon(shunter));
+                assert!(!simulation.separation_coupler_contact(shunter));
+                let coupled = simulation.state();
+                assert_eq!(coupled.locomotives, held.locomotives);
+                assert_eq!(coupled.locks, held.locks);
+                assert_eq!(coupled.points, held.points);
+                assert_eq!(coupled.train_separation, held.train_separation);
+                assert_eq!(coupled.wagon.unwrap().attached_to.as_deref(), Some(shunter));
+                assert!(simulation.separation_occupies_siding(siding));
+                assert_eq!(simulation.occupant(siding), Some(shunter));
+                assert!(simulation.set_handover_speed(shunter, 1).is_none());
+                let observation = simulation.control_observation(shunter).unwrap();
+                assert_eq!(observation.speed_limit_mm_per_tick, Some(0));
+
+                let lock = simulation.locks.remove("block:goods-siding").unwrap();
+                assert!(!simulation.acknowledge_separation_recovery(shunter));
+                simulation
+                    .locks
+                    .insert("block:goods-siding".to_owned(), lock);
+                assert!(simulation.acknowledge_separation_recovery(shunter));
+                let acknowledged = simulation.state();
+                assert_eq!(acknowledged.train_separation, None);
+                assert_eq!(acknowledged.locks, held.locks);
+                assert_eq!(acknowledged.locomotives, held.locomotives);
+                simulation.advance_tick();
+                assert_eq!(simulation.state().locomotives, held.locomotives);
+
+                assert!(simulation.set_handover_speed(shunter, 120).is_some());
+                simulation.advance_tick();
+                assert_eq!(simulation.occupant(siding), Some(shunter));
+                assert_eq!(simulation.locks, held.locks);
+                simulation.advance_tick();
+                assert_eq!(simulation.occupant(siding), None);
+                assert!(simulation.locks.is_empty());
             },
         )
         .unwrap();
