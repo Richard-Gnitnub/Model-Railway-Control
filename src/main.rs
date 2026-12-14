@@ -49,6 +49,7 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
+      [--operator-station <private-ip:port>]
       [--operating-session | --signalled-timetable | --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
@@ -302,6 +303,7 @@ fn run() -> Result<(), String> {
             let mut checkpoint = None;
             let mut braking_profile = None;
             let mut pilot = None;
+            let mut operator_address = None;
             let mut flags = flags.iter();
             while let Some(flag) = flags.next() {
                 match flag {
@@ -312,6 +314,17 @@ fn run() -> Result<(), String> {
                     flag if flag == "--braking-profile" && braking_profile.is_none() => {
                         let file = flags.next().ok_or("expected a braking profile file")?;
                         braking_profile = Some(JsonInput::read(file)?.parse()?);
+                    }
+                    flag if flag == "--operator-station" && operator_address.is_none() => {
+                        operator_address = Some(
+                            flags
+                                .next()
+                                .and_then(|address| address.to_str())
+                                .and_then(|address| address.parse::<SocketAddr>().ok())
+                                .ok_or(
+                                    "--operator-station expects a private IPv4 address and port",
+                                )?,
+                        );
                     }
                     flag if flag == "--operating-session" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::OperatingSession);
@@ -376,6 +389,23 @@ fn run() -> Result<(), String> {
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
             }
+            if operator_address.is_some() {
+                match pilot {
+                    None => pilot = Some(MaryportPilot::SignalledTimetable),
+                    Some(
+                        MaryportPilot::SignalledTimetable
+                        | MaryportPilot::EngineDriverDemo
+                        | MaryportPilot::DrivingPhysics(_)
+                        | MaryportPilot::LocomotiveCab(_),
+                    ) => {}
+                    _ => {
+                        return Err(
+                            "The operator station requires a signalled virtual timetable."
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
             if pilot == Some(MaryportPilot::SidingRestart) && checkpoint.is_none() {
                 return Err("--siding-restart-drill requires --checkpoint <file>".to_owned());
             }
@@ -421,7 +451,10 @@ fn run() -> Result<(), String> {
                 .transpose()?;
             maryport_http::serve(
                 Path::new(display),
-                address,
+                maryport_http::ListenAddresses {
+                    local: address,
+                    operator: operator_address,
+                },
                 Duration::from_millis(tick_ms),
                 withrottle,
                 checkpoint,

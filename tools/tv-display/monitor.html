@@ -287,6 +287,43 @@
   .cab-tv dd { margin: 1px 0 0; font: 650 clamp(.76rem, .95vw, .96rem)/1.2 var(--mono); }
   #live-feedback { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .86rem; }
   #live-feedback[data-error] { color: var(--amber); }
+  #operator-train-group { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  #operator-train-group label { font-size: .87rem; font-weight: 750; color: var(--muted); }
+  #operator-train { flex: 1; min-width: 10rem; }
+  #operator-pairing { grid-column: 1 / -1; margin: 0; color: var(--amber); }
+  #operator-pair-dialog {
+    width: min(34rem, calc(100% - 28px)); max-height: calc(100dvh - 28px); overflow: auto;
+    padding: clamp(18px, 2.6vw, 32px); border: 1px solid #618690; border-radius: 14px;
+    background: var(--panel); color: var(--white);
+  }
+  #operator-pair-dialog::backdrop { background: #050e14df; }
+  .operator-pair-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .operator-pair-head h2 { margin: 0; font-size: clamp(1.25rem, 2vw, 1.65rem); }
+  .operator-pair-head button { min-height: 42px; padding: 7px 12px; }
+  #operator-pair-dialog p { margin-bottom: 0; color: var(--muted); }
+  #operator-qr { position: static; width: min(100%, 20rem); height: auto; margin: 18px auto; image-rendering: pixelated; }
+  #operator-pair-link { color: var(--accent); text-underline-offset: .2em; overflow-wrap: anywhere; }
+  .operator-connection { position: absolute; inset: 10px 10px auto; z-index: 1; margin: 0; padding: 9px 12px;
+    color: var(--amber); background: #332817; border: 1px solid #ba8849; border-radius: 7px; font-weight: 720; }
+  #operator-services { border-top: 1px solid var(--line); padding: 12px clamp(12px, 1.4vw, 26px) 18px; }
+  #operator-services .timetable-heading { margin-bottom: 9px; }
+  #operator-progress { color: var(--accent); font: 700 .92rem/1.15 var(--mono); }
+  #operator-services[data-stale] #operator-progress { color: var(--amber); }
+  #operator-service-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .operator-service {
+    background: #122630; border: 1px solid #2d505e; border-inline-start: 4px solid var(--train); border-radius: 8px;
+    padding: clamp(9px, 1.15vw, 17px); min-width: 0;
+  }
+  .operator-service h4 { margin: 0; font-size: clamp(1.13rem, 1.4vw, 1.65rem); line-height: 1.15; }
+  .operator-service-head { display: flex; justify-content: space-between; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; }
+  .operator-service-owner { color: var(--accent); font: 700 clamp(.78rem, 1vw, 1rem)/1.15 var(--mono); }
+  .operator-service-owner[data-owner="suspended"], .operator-service small[data-hold] { color: var(--amber); }
+  .operator-service dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 10px 0; align-items: baseline; }
+  .operator-service dt { font: 700 clamp(.76rem, .9vw, .93rem)/1.2 var(--mono); text-transform: uppercase; color: var(--muted); }
+  .operator-service dd { margin: 0; font-weight: 650; font-size: clamp(.92rem, 1.17vw, 1.2rem); line-height: 1.25; }
+  .operator-service small { display: block; color: var(--muted); font-size: clamp(.82rem, .98vw, 1rem); line-height: 1.2; }
+  #surface[data-operator-tv] .roster-heading, #surface[data-operator-tv] #trains { display: none; }
+  #surface[data-operator-tv] .diagram { grid-template-rows: auto minmax(285px, 1fr) auto auto; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   #load-error { margin: 2rem; }
   @media (min-width: 1500px) {
@@ -327,6 +364,15 @@
     #surface[data-mode="tv"][data-driving-physics] .train-speeds dd { white-space: nowrap; font-size: clamp(.7rem, .63vw, .85rem); }
     #surface[data-mode="tv"][data-signalled-timetable] .train-owner { margin-top: 3px; }
   }
+  @media (min-width: 1200px) {
+    #surface[data-mode="tv"][data-operator-tv][data-signalled-timetable] .diagram {
+      align-self: stretch; grid-template-rows: auto minmax(325px, 1fr) auto auto;
+    }
+    #surface[data-operator-tv] .side { min-width: 0; }
+    #surface[data-operator-tv] .route-signal-head strong { font-size: clamp(.96rem, 1.08vw, 1.19rem); }
+    #surface[data-operator-tv] .route-signal small { font-size: clamp(.86rem, .96vw, 1.06rem); }
+    #surface[data-operator-tv] .authority li { font-size: clamp(.86rem, 1vw, 1.12rem); }
+  }
   @media (max-width: 900px) {
     .grid { grid-template-columns: minmax(0, 1fr); }
     #surface { grid-template-rows: auto 1fr auto; }
@@ -357,6 +403,7 @@
     #surface[data-locomotive-cab] #live-session:not(:has(.cab-buttons > :not([hidden]))) { display: none; }
     #surface[data-locomotive-cab] #live-session:not(:has(.cab-buttons > :not([hidden]))) + .cab-group { padding: 0; border: 0; }
     .desk-demand { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #operator-service-list { grid-template-columns: minmax(0, 1fr); }
     .session-timetable th, .session-timetable td { padding-inline: 4px; }
   }
 </style>
@@ -371,6 +418,7 @@
         <a id="cab-link" href="/cab">Browser cab</a><a id="tv-link" href="/tv">TV display</a>
       </nav>
       <button id="live-emergency-stop" type="button" hidden disabled>Emergency stop</button>
+      <button id="operator-pair" type="button" hidden disabled>Pair phone</button>
       <button id="fullscreen" type="button" title="Toggle fullscreen"><span aria-hidden="true">⛶</span> <span id="full-label">Fullscreen</span></button>
     </div>
   </header>
@@ -424,6 +472,7 @@
       <div class="diagram-canvas">
         <canvas id="diagram" role="img" aria-label="Track schematic showing the simulation at the selected tick"></canvas>
         <p id="block-summary" class="sr-only"></p>
+        <p class="operator-connection" id="operator-connection" role="status" hidden>Connection lost · last received positions. Retrying.</p>
       </div>
       <div class="map-footer">
         <span><i class="key" aria-hidden="true"></i>Clear</span>
@@ -436,6 +485,10 @@
         <span id="route-signal-key" hidden><i class="key signal" aria-hidden="true"></i>Signal</span>
         <span id="source"></span>
       </div>
+      <section id="operator-services" aria-labelledby="operator-services-title" hidden>
+        <div class="timetable-heading"><h3 id="operator-services-title">Services</h3><output id="operator-progress" aria-live="off"></output></div>
+        <div id="operator-service-list"></div>
+      </section>
       <section id="session-timetable" class="session-timetable" aria-labelledby="timetable-title" hidden>
         <div class="timetable-heading"><h3 id="timetable-title">Timetable</h3><output id="session-progress" aria-live="off"></output></div>
         <table>
@@ -509,6 +562,7 @@
     </div>
   </section>
   <section id="cab-panel" class="cab-panel" aria-label="Browser cab" hidden>
+    <p id="operator-pairing" role="status" hidden></p>
     <div id="live-session" class="cab-group">
       <h2>Session</h2>
       <p id="live-run-status">Connecting to Maryport</p>
@@ -534,6 +588,10 @@
     </div>
     <div class="cab-group">
       <h2 id="live-cab-title">Shunter control</h2>
+      <div id="operator-train-group" hidden>
+        <label for="operator-train">Locomotive</label>
+        <select id="operator-train" disabled></select>
+      </div>
       <p id="live-owner">Waiting for live data</p>
       <div class="cab-buttons">
         <button type="button" class="cab-primary" id="live-acquire" disabled>Take over</button>
@@ -592,6 +650,12 @@
     </form>
     <p id="live-feedback" role="status" aria-live="polite" hidden></p>
   </section>
+  <dialog id="operator-pair-dialog" aria-labelledby="operator-pair-title" aria-describedby="operator-pair-description">
+    <div class="operator-pair-head"><h2 id="operator-pair-title">Pair a phone cab</h2><button id="operator-pair-close" type="button">Close</button></div>
+    <p id="operator-pair-description">Connect the phone to the same network and scan this code.</p>
+    <canvas id="operator-qr" role="img" aria-label="QR code for the Maryport phone cab"></canvas>
+    <a id="operator-pair-link">Open phone cab</a>
+  </dialog>
 </main>
 <p id="load-error" role="alert" hidden></p>
 <script id="simulation-data" type="application/json">__SIMULATION_DATA__</script>
@@ -831,6 +895,7 @@
         speed: observation.speed_mm_per_tick,
         activeRoute: observation.active_route,
         owner: lease.owner,
+        reservedResources: Object.values(railway.locks).filter((lock) => owner(lock) === id).length,
         withrottleCab: snapshot.withrottle_cabs?.includes(id),
         requestedSpeed: displaySpeeds ? lease.requested_speed_mm_per_tick : null,
         speedLimit: displaySpeeds ? lease.speed_limit_mm_per_tick : null,
@@ -1235,9 +1300,73 @@
     elements.trains.replaceChildren(...entries);
   }
 
+  function renderOperatorServices(scenario, frame, status) {
+    const panel = byId("operator-services");
+    const movements = frame.operatingSession?.movements;
+    panel.hidden = !elements.surface.hasAttribute("data-operator-tv") || !movements;
+    if (panel.hidden) return;
+    const stale = elements.surface.hasAttribute("data-operator-stale");
+    panel.toggleAttribute("data-stale", stale);
+    const completed = movements.filter((movement) => movement.status === "completed").length;
+    byId("operator-progress").value = stale ? "Last received timetable"
+      : status === "ready" ? "Ready to start" : `${completed} / ${movements.length} complete`;
+    const services = scenario.trains.map((train, index) => {
+      const state = frame.trains[train.id];
+      const pending = movements.filter((movement) => movement.locomotive === train.id && movement.status !== "completed");
+      const current = pending.find((movement) => movement.status === "running");
+      const next = pending.find((movement) => movement !== current);
+      const signal = frame.routeSignals?.find((entry) => entry.locomotive === train.id && entry.holds_movement);
+      const hold = frame.emergencyStop ? "Emergency stop"
+        : frame.recoveryRequired ? "Recovery required"
+        : state.owner === "suspended" ? "Cab disconnected. Route retained."
+        : signal ? (signal.proof === "awaiting_acknowledgement"
+          ? "Signal proof restored. Acknowledgement required."
+          : `Red at ${displayLabel(signal.protected_block, scenario.blocks)}`)
+        : frame.physicsTrain === train.id && frame.locomotiveCab?.aws === "brake_demand" ? "AWS brake applied"
+        : !current && next?.status === "waiting" ? next.wait_reason : "";
+      const card = document.createElement("article");
+      card.className = "operator-service";
+      card.dataset.train = train.id;
+      card.style.setProperty("--train", trackColor(index));
+      const head = document.createElement("div");
+      head.className = "operator-service-head";
+      const name = document.createElement("h4");
+      name.textContent = train.label ?? train.id;
+      const control = document.createElement("span");
+      control.className = "operator-service-owner";
+      control.dataset.owner = state.owner;
+      control.textContent = state.withrottleCab ? "WiThrottle cab"
+        : { automation: "Automation", manual: "Manual cab", suspended: "Cab disconnected" }[state.owner];
+      head.append(name, control);
+      const details = document.createElement("dl");
+      const location = displayLabel(state.block, scenario.blocks);
+      for (const [label, summary] of [
+        ["Now", current?.label ?? (status === "complete" ? "Finished" : `At ${location}`)],
+        ["Next", next?.label ?? "No further movement"],
+      ]) {
+        const term = document.createElement("dt");
+        term.textContent = label;
+        const reading = document.createElement("dd");
+        reading.textContent = summary;
+        details.append(term, reading);
+      }
+      const authority = document.createElement("small");
+      const count = state.reservedResources;
+      authority.textContent = [
+        state.footprintUnknown ? "Position unconfirmed" : location,
+        count > 0 ? `${count} route lock${count === 1 ? "" : "s"}` : "No route held",
+        hold,
+      ].filter(Boolean).join(" · ");
+      authority.toggleAttribute("data-hold", Boolean(hold));
+      card.append(head, details, authority);
+      return card;
+    });
+    byId("operator-service-list").replaceChildren(...services);
+  }
+
   function renderOperatingTimetable(session, status) {
-    elements["session-timetable"].hidden = !session;
-    if (!session) return;
+    elements["session-timetable"].hidden = !session || elements.surface.hasAttribute("data-operator-tv");
+    if (elements["session-timetable"].hidden) return;
     const { movements } = session;
     const completed = movements.filter((movement) => movement.status === "completed").length;
     elements["session-progress"].value = status === "ready" ? "Ready to start"
@@ -1441,6 +1570,7 @@
     renderWagonStatus(scenario, frame);
     renderDetectorStatus(scenario, frame);
     renderOperatingTimetable(frame.operatingSession, liveSnapshot?.status);
+    renderOperatorServices(scenario, frame, liveSnapshot?.status);
     renderTvDesk(frame);
     renderTraction(scenario, frame);
     renderTrainList(scenario, frame);
@@ -1744,7 +1874,31 @@
     const deskHorn = byId("desk-horn");
     const deskAwsAck = byId("desk-aws-acknowledge");
     const deskAudio = byId("desk-audio");
-    const client = isCab ? globalThis.crypto?.randomUUID?.() : null;
+    const operatorTrain = byId("operator-train");
+    const operatorPair = byId("operator-pair");
+    const pairDialog = byId("operator-pair-dialog");
+    const storageKey = "maryport-phone-cab";
+    const targetActions = new Set([
+      "acquire", "release", "speed", "sand", "heartbeat", "cab_drive", "cab_reverser", "cab_horn", "cab_aws_acknowledge",
+    ]);
+    const pairParams = new URLSearchParams(location.hash.slice(1));
+    let invite = isCab ? pairParams.get("join") : null;
+    if (invite !== null) history.replaceState(null, "", location.pathname + location.search);
+    const localClient = isCab ? globalThis.crypto?.randomUUID?.() : null;
+    let phone = null;
+    if (isCab) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(storageKey));
+        if (validPhone(saved)) phone = saved;
+      } catch {}
+    }
+    let client = phone?.client ?? localClient;
+    let station = null;
+    let stationProbe = false;
+    let stationNeedsProbe = true;
+    let stationRetry = 0;
+    let selectedTrain = null;
+    let joinLink = null;
     let online = false;
     let pending = null;
     let queued = null;
@@ -1768,10 +1922,122 @@
       feedback.toggleAttribute("data-error", error);
     }
 
-    const cabTrain = () => liveSnapshot?.state.railway.locomotives.find((train) => train.id === cabLocomotive(liveSnapshot));
-    const cabLease = () => liveSnapshot?.state.leases[cabLocomotive(liveSnapshot)];
-    const cabName = () => displayLabel(cabLocomotive(liveSnapshot), currentScenario().trains);
+    function validPhone(value) {
+      return typeof value?.client === "string" && value.client.length > 0 && value.client.length <= 64
+        && typeof value.credential === "string" && value.credential.length > 0 && value.credential.length <= 128;
+    }
+
+    function keepPhone(value) {
+      phone = value;
+      client = value?.client ?? localClient;
+      try {
+        if (value) sessionStorage.setItem(storageKey, JSON.stringify(value));
+        else sessionStorage.removeItem(storageKey);
+      } catch {}
+    }
+
+    const authorized = () => Boolean(client && station && (!station.enabled || station.authorized));
+    const stationHeaders = () => phone ? { "X-Maryport-Phone": phone.credential } : {};
+    const ownedTrain = (snapshot) => client && Object.entries(snapshot?.state.leases ?? {})
+      .find(([, lease]) => lease.owner === "manual" && lease.client === client)?.[0];
+    function selectedCab(snapshot) {
+      if (!station?.enabled) return cabLocomotive(snapshot);
+      const trains = station.trains;
+      return ownedTrain(snapshot)
+        ?? (trains.includes(selectedTrain) ? selectedTrain : null)
+        ?? (trains.includes(cabLocomotive(snapshot)) ? cabLocomotive(snapshot) : trains[0]);
+    }
+
+    const locomotiveDesk = (snapshot) => selectedCab(snapshot) === cabLocomotive(snapshot)
+      ? snapshot?.locomotive_cab : undefined;
+    const cabTrain = () => liveSnapshot?.state.railway.locomotives.find((train) => train.id === selectedCab(liveSnapshot));
+    const cabLease = () => liveSnapshot?.state.leases[selectedCab(liveSnapshot)];
+    const cabName = () => displayLabel(selectedCab(liveSnapshot), currentScenario().trains) ?? "Locomotive";
     const draftDrive = () => Object.fromEntries(deskDemand.map((input) => [input.name, input.valueAsNumber]));
+
+    function drawQr(rows) {
+      if (!Array.isArray(rows) || rows.length < 21 || rows.length > 177
+        || !rows.every((row) => typeof row === "string" && row.length === rows.length && /^[01]+$/.test(row))) return false;
+      const canvas = byId("operator-qr");
+      const moduleSize = 8;
+      const quietZone = 4;
+      const size = (rows.length + quietZone * 2) * moduleSize;
+      canvas.width = canvas.height = size;
+      const pixels = canvas.getContext("2d");
+      pixels.fillStyle = "#fff";
+      pixels.fillRect(0, 0, size, size);
+      pixels.fillStyle = "#000";
+      rows.forEach((row, y) => [...row].forEach((bit, x) => {
+        if (bit === "1") pixels.fillRect((x + quietZone) * moduleSize, (y + quietZone) * moduleSize, moduleSize, moduleSize);
+      }));
+      return true;
+    }
+
+    function setStation(status) {
+      station = {
+        enabled: status.enabled === true,
+        authorized: status.authorized === true,
+        trains: ["shunter", "passenger"].filter((id) => status.trains?.includes(id)),
+      };
+      if (phone && (!station.enabled || !station.authorized)) keepPhone(null);
+      elements.surface.toggleAttribute("data-operator-tv", isTv && station.enabled);
+      joinLink = null;
+      if (isTv && station.enabled && typeof status.join_url === "string") {
+        try {
+          const url = new URL(status.join_url);
+          if (url.protocol === "http:" && !url.username && !url.password && url.pathname === "/cab"
+            && new URLSearchParams(url.hash.slice(1)).has("join") && drawQr(status.qr)) joinLink = url.href;
+        } catch {}
+      }
+      operatorPair.hidden = !joinLink;
+      operatorPair.disabled = !online || !joinLink;
+      if (!joinLink && pairDialog.open) pairDialog.close();
+      if (liveSnapshot) render();
+      updateControls();
+    }
+
+    async function loadOperator() {
+      if (stationProbe) return;
+      stationProbe = true;
+      stationNeedsProbe = true;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2300);
+      try {
+        const response = await fetch("/api/operator", { cache: "no-store", headers: stationHeaders(), signal: controller.signal });
+        if (!response.ok && response.status !== 404) return;
+        const status = response.status === 404 ? { enabled: false, authorized: true, trains: [] } : await response.json();
+        if (invite !== null && status.enabled && !status.authorized) {
+          const joined = await fetch("/api/operator/join", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: invite }), signal: controller.signal,
+          });
+          if (joined.ok) {
+            const issued = await joined.json();
+            if (validPhone(issued)) {
+              keepPhone(issued);
+              status.authorized = true;
+            }
+          }
+        }
+        invite = null;
+        setStation(status);
+        stationNeedsProbe = false;
+      } catch {
+        // The live poll retries a failed metadata request as the station comes back.
+      } finally {
+        stationProbe = false;
+        stationRetry = performance.now() + 1000;
+        clearTimeout(timeout);
+      }
+    }
+
+    operatorPair.addEventListener("click", () => {
+      if (!joinLink || !online || pairDialog.open) return;
+      byId("operator-pair-link").href = joinLink;
+      pairDialog.showModal();
+    });
+    byId("operator-pair-close").addEventListener("click", () => pairDialog.close());
+    pairDialog.addEventListener("close", () => byId("operator-pair-link").removeAttribute("href"));
 
     function ownsCab() {
       const lease = cabLease();
@@ -1808,7 +2074,7 @@
     }
 
     function syncAwsSound() {
-      const aws = liveSnapshot?.locomotive_cab?.aws;
+      const aws = locomotiveDesk(liveSnapshot)?.aws;
       const sounding = online && ownsCab() && deskAudio.getAttribute("aria-pressed") === "true"
         && soundContext?.state === "running" && ["warning", "brake_demand"].includes(aws);
       if (!sounding && awsSound) {
@@ -1867,10 +2133,25 @@
       if (!isCab) return;
       const train = cabTrain();
       const lease = cabLease();
-      const locomotiveCab = liveSnapshot?.locomotive_cab;
+      const locomotiveCab = locomotiveDesk(liveSnapshot);
+      const sessionCab = liveSnapshot?.locomotive_cab;
       const trainName = cabName();
       const own = ownsCab();
-      const available = Boolean(client && online && !pending);
+      const available = authorized() && online && !pending;
+      const pairing = byId("operator-pairing");
+      pairing.hidden = station?.enabled !== true || station.authorized;
+      pairing.textContent = "Scan the code on the operator TV to enable this phone cab.";
+      byId("operator-train-group").hidden = station?.enabled !== true;
+      if (station?.enabled) {
+        const trains = currentScenario().trains;
+        const labels = station.trains.map((id) => displayLabel(id, trains));
+        if ([...operatorTrain.options].map((option) => option.text).join("\n") !== labels.join("\n")) {
+          operatorTrain.replaceChildren(...station.trains.map((id, index) => new Option(labels[index], id)));
+        }
+        operatorTrain.value = selectedCab(liveSnapshot);
+      }
+      operatorTrain.disabled = !available || Boolean(ownedTrain(liveSnapshot));
+      elements.surface.toggleAttribute("data-locomotive-cab", Boolean(locomotiveCab));
       const status = liveSnapshot?.status;
       const operatingSession = Boolean(liveSnapshot?.operating_session);
       const signalledTimetable = liveSnapshot?.signalled_timetable === true;
@@ -1878,7 +2159,7 @@
       const recoveryRequired = Boolean(liveSnapshot?.state.recovery_required);
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
       const stopLatched = Boolean(emergencyStatus);
-      const separated = liveSnapshot?.state.railway.train_separation?.locomotive === cabLocomotive(liveSnapshot);
+      const separated = liveSnapshot?.state.railway.train_separation?.locomotive === selectedCab(liveSnapshot);
       const observed = train?.speed_mm_per_tick;
       const requested = lease?.requested_speed_mm_per_tick;
       const reconciled = observed === requested;
@@ -1923,7 +2204,7 @@
       start.disabled = !available || status !== "ready" || recoveryRequired;
       startDrill.hidden = (operatingSession && !signalledTimetable) || status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
-      startAwsDrill.hidden = !locomotiveCab || isFreightCab(locomotiveCab) || start.hidden;
+      startAwsDrill.hidden = !sessionCab || isFreightCab(sessionCab) || start.hidden;
       startAwsDrill.disabled = start.disabled || startAwsDrill.hidden;
       restore.hidden = acknowledge.hidden = !detector;
       restore.disabled = !available || detector?.status !== "unknown";
@@ -1948,10 +2229,10 @@
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       emergencyStop.hidden = !running || stopLatched;
-      emergencyStop.disabled = !client || !online || !running || stopLatched || pending?.action === "emergency_stop";
+      emergencyStop.disabled = !authorized() || !online || !running || stopLatched || pending?.action === "emergency_stop";
       resetEmergencyStop.hidden = !stopLatched;
       resetEmergencyStop.disabled = !available || emergencyStatus !== "standstill_verified";
-      byId("live-recording").hidden = !online || !completed;
+      byId("live-recording").hidden = !online || !completed || (station?.enabled && !station.authorized);
       byId("live-cab-title").textContent = trainName + " control";
       acquire.disabled = !available || !mayAcquire;
       acquire.textContent = separated ? trainName + " held" : recoverable ? "Recover cab" : "Take over";
@@ -1976,6 +2257,7 @@
         : ({ ready: "Ready to start", running: operatingSession ? "Timetable running" : "Simulation running",
           complete: "Session complete" }[status] ?? "Session unavailable");
       byId("live-owner").textContent = !online ? "Waiting for live data"
+        : station?.enabled && !station.authorized ? "Observer access"
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
         : separated ? trainName + " held after train separation"
@@ -1994,13 +2276,13 @@
     function applySnapshot(snapshot) {
       const wasOnline = online;
       const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
-      const cabChanged = cabLocomotive(liveSnapshot) !== cabLocomotive(snapshot);
+      const cabChanged = selectedCab(liveSnapshot) !== selectedCab(snapshot);
       const operatingSession = Boolean(snapshot.operating_session);
       const operatingModeChanged = operatingSession !== Boolean(liveSnapshot?.operating_session);
       const signalledTimetable = snapshot.signalled_timetable === true;
       const signallingModeChanged = signalledTimetable !== (liveSnapshot?.signalled_timetable === true);
-      const locomotiveCab = snapshot.locomotive_cab;
-      const priorCab = liveSnapshot?.locomotive_cab;
+      const locomotiveCab = isCab ? locomotiveDesk(snapshot) : snapshot.locomotive_cab;
+      const priorCab = isCab ? locomotiveDesk(liveSnapshot) : liveSnapshot?.locomotive_cab;
       const locomotiveModeChanged = locomotiveCab?.kind !== priorCab?.kind;
       const engineDriverDemo = snapshot.engine_driver_demo === true;
       const engineDriverModeChanged = engineDriverDemo !== (liveSnapshot?.engine_driver_demo === true);
@@ -2046,7 +2328,7 @@
         elements.surface.toggleAttribute("data-locomotive-cab", Boolean(locomotiveCab));
       }
       if (isCab && (operatingModeChanged || signallingModeChanged || engineDriverModeChanged || locomotiveModeChanged)) {
-        start.textContent = locomotiveCab ? (isFreightCab(locomotiveCab) ? "Start freight timetable" : "Start Class 37 timetable")
+        start.textContent = snapshot.locomotive_cab ? (isFreightCab(snapshot.locomotive_cab) ? "Start freight timetable" : "Start Class 37 timetable")
           : engineDriverDemo ? "Start Engine Driver timetable"
           : signalledTimetable ? "Start signalled timetable"
           : operatingSession ? "Start operating session" : "Start session";
@@ -2071,13 +2353,17 @@
       }
       liveSnapshot = snapshot;
       online = true;
+      operatorPair.disabled = !joinLink;
       modeStatus.textContent = "Live simulation";
       modeStatus.removeAttribute("data-offline");
       elements["session-timetable"].removeAttribute("data-stale");
+      elements.surface.removeAttribute("data-operator-stale");
+      byId("operator-connection").hidden = true;
+      if (station?.enabled && (!wasOnline || runChanged)) void loadOperator();
       if (!wasOnline && feedback.hasAttribute("data-error")) message("");
       if (ownsCab() && (runChanged || cabChanged || cabLease().epoch !== previousEpoch)) {
         const requested = cabLease().requested_speed_mm_per_tick;
-        const speedScale = liveMetadata.cruiseSpeeds[cabLocomotive(snapshot)];
+        const speedScale = liveMetadata.cruiseSpeeds[selectedCab(snapshot)];
         setThrottle(Math.min(126, Math.ceil(requested * 126 / speedScale)));
         lastHeartbeat = performance.now();
       }
@@ -2100,9 +2386,16 @@
 
     function lostConnection() {
       online = false;
+      operatorPair.disabled = true;
+      if (pairDialog.open) pairDialog.close();
       if (isCab) syncAwsSound();
       modeStatus.textContent = "Connection lost";
       modeStatus.setAttribute("data-offline", "");
+      if (isTv && station?.enabled) {
+        elements.surface.setAttribute("data-operator-stale", "");
+        byId("operator-connection").hidden = false;
+        renderOperatorServices(currentScenario(), currentFrame(), liveSnapshot?.status);
+      }
       if ((liveFrame?.signal && liveFrame.signal.aspect !== "unavailable")
         || liveFrame?.routeSignals?.some((signal) => signal.aspect !== "unavailable")
         || (liveFrame?.pointProof && liveFrame.pointProof.status !== "unavailable")
@@ -2131,7 +2424,7 @@
     }
 
     async function command(action, parameters = {}) {
-      if (!client || !online || !liveSnapshot) return;
+      if (!authorized() || !online || !liveSnapshot) return;
       const heartbeat = action === "heartbeat";
       const runId = liveSnapshot.run_id;
       if (pending) {
@@ -2155,9 +2448,11 @@
       read = null;
       if (!heartbeat) updateControls();
       try {
+        const headers = { "Content-Type": "application/json", ...stationHeaders() };
+        if (station.enabled && targetActions.has(action)) headers["X-Maryport-Locomotive"] = selectedCab(liveSnapshot);
         const response = await fetch("/api/cab", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({ action, client, run_id: runId, ...parameters }),
           signal: controller.signal,
         });
@@ -2165,6 +2460,7 @@
         if (pending?.controller !== controller) return;
         if (result.snapshot) applySnapshot(result.snapshot);
         if (!response.ok) {
+          if (response.status === 403 && phone) forgetPhone();
           if (!heartbeat) message(result.error || "Cab request rejected.", true);
           return;
         }
@@ -2250,6 +2546,7 @@
     }
 
     async function poll() {
+      if (stationNeedsProbe && performance.now() >= stationRetry) void loadOperator();
       if (!pending) {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 2300);
@@ -2257,9 +2554,10 @@
         try {
           const response = await fetch("/api/state", {
             cache: "no-store",
-            headers: client ? { "X-Maryport-Cab": client } : {},
+            headers: phone ? stationHeaders() : client ? { "X-Maryport-Cab": client } : {},
             signal: controller.signal,
           });
+          if (read === controller && response.status === 403 && phone) forgetPhone();
           if (!response.ok) throw new Error("Live state unavailable");
           const snapshot = await response.json();
           if (read === controller) applySnapshot(snapshot);
@@ -2269,7 +2567,7 @@
           if (read === controller) read = null;
           clearTimeout(timeout);
         }
-        if (online && ownsCab() && performance.now() - lastHeartbeat >= 1000) {
+        if (online && authorized() && ownsCab() && performance.now() - lastHeartbeat >= 1000) {
           lastHeartbeat = performance.now();
           void command("heartbeat", { epoch: cabLease().epoch });
         }
@@ -2277,7 +2575,14 @@
       setTimeout(poll, 180);
     }
 
-    if (isCab && client) {
+    function forgetPhone() {
+      keepPhone(null);
+      if (station) station.authorized = false;
+      updateControls();
+      void loadOperator();
+    }
+
+    if (isCab) {
       const withEpoch = (action, rest = {}) => {
         if (ownsCab()) void command(action, { epoch: cabLease().epoch, ...rest });
       };
@@ -2303,6 +2608,36 @@
       }));
       acquire.addEventListener("click", () => command("acquire"));
       release.addEventListener("click", () => withEpoch("release"));
+      operatorTrain.addEventListener("change", () => {
+        if (!station?.trains.includes(operatorTrain.value) || ownedTrain(liveSnapshot) || pending) {
+          updateControls();
+          return;
+        }
+        selectedTrain = operatorTrain.value;
+        setThrottle(0);
+        const cab = locomotiveDesk(liveSnapshot);
+        if (cab) setDeskDemand(cab.drive);
+        syncAwsSound();
+        message("");
+        updateControls();
+      });
+      byId("live-recording").addEventListener("click", async (event) => {
+        if (!phone) return;
+        event.preventDefault();
+        const link = event.currentTarget;
+        try {
+          const recording = await fetch(link.href, { headers: stationHeaders(), signal: AbortSignal.timeout(5000) });
+          if (!recording.ok) throw new Error("Recording unavailable");
+          const url = URL.createObjectURL(await recording.blob());
+          const download = document.createElement("a");
+          download.href = url;
+          download.download = link.download;
+          download.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch {
+          message("Recording unavailable. Try again while the phone is paired.", true);
+        }
+      });
       throttle.addEventListener("input", () => setThrottle(throttle.value));
       byId("live-throttle").addEventListener("submit", (event) => {
         event.preventDefault();
@@ -2352,8 +2687,6 @@
           message("Cab sound unavailable in this browser.", true);
         }
       });
-    } else if (isCab) {
-      message("Open the browser cab using its local loopback address.", true);
     }
 
     void poll();
