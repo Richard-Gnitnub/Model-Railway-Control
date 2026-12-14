@@ -27,6 +27,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport XO2 Up point-proof drill | Passing | Commanded and observed point positions appear on TV. Disagreement holds the signal at red and stops the passenger under lock. | [Point-proof drill](#run-the-xo2-up-point-proof-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon set-out | Passing | The shunter leaves a wagon in the goods siding and withdraws. The wagon keeps the siding occupied while the passenger completes its run. | [Set-out and TV](#run-the-wagon-set-out) · [Occupancy](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport false-clear drill | Passing | The siding detector reports clear against a parked wagon. TV shows the disagreement and the controller refuses siding entry while the passenger finishes. | [Drill and TV](#run-the-false-clear-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport occupied-siding restart drill | Passing | The parked wagon and passenger route locks survive a simulator restart. Recovery requires verified standstill, fresh occupied feedback and cab acknowledgement. | [Drill and TV](#run-the-occupied-siding-restart-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -249,6 +250,23 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 4. Download the recording. Run `replay <recording.json>` to verify both refusals, the fresh feedback and the passenger's arrival.
 
 Stock Engine Driver uses standard WiThrottle on port `12097`. For Android over USB, forward it with `adb reverse tcp:12097 tcp:12097`.
+
+## Run the occupied-siding restart drill
+
+Build the live bundle as above. Start the controller with a dedicated checkpoint file.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8798 650 127.0.0.1:12098 \
+  --checkpoint target/maryport-siding-recovery.json --siding-restart-drill
+```
+
+1. Open the [browser cab](http://127.0.0.1:8798/cab) and [TV](http://127.0.0.1:8798/tv). Choose **Start occupied-siding restart drill**. Automation sets out the wagon, then stops the passenger under its own route while the siding detector disagrees. If a cab has the passenger, stop it under that route before restarting.
+2. When the cab shows the checkpoint is ready, stop the controller process and run the same command again. TV shows **Recovery required**, the parked wagon and the retained passenger route locks.
+3. **Test stale feedback** submits an old sample and leaves recovery latched. **Restore siding feedback** takes a fresh **Occupied** sample. After standstill is verified, choose **Acknowledge siding recovery** to let the passenger finish.
+4. Download the recording. Run `replay <recording.json>` to verify the retained locks, stale sample refusal, recovery and the siding request still blocked by the wagon.
+
+Stock Engine Driver uses standard WiThrottle on port `12098`. For Android over USB, forward it with `adb reverse tcp:12098 tcp:12098`.
 
 ## Benchmark timetable scalability
 

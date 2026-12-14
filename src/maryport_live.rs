@@ -52,6 +52,14 @@ pub enum CabRequest {
         run_id: u64,
         client: String,
     },
+    TestStaleSidingFeedback {
+        run_id: u64,
+        client: String,
+    },
+    AcknowledgeSidingRecovery {
+        run_id: u64,
+        client: String,
+    },
     AcknowledgeDetector {
         run_id: u64,
         client: String,
@@ -106,6 +114,8 @@ impl CabRequest {
             | Self::StartDrill { run_id, client }
             | Self::RestoreFeedback { run_id, client }
             | Self::RestoreSidingFeedback { run_id, client }
+            | Self::TestStaleSidingFeedback { run_id, client }
+            | Self::AcknowledgeSidingRecovery { run_id, client }
             | Self::AcknowledgeDetector { run_id, client }
             | Self::RestorePointFeedback { run_id, client }
             | Self::AcknowledgePointProof { run_id, client }
@@ -144,6 +154,10 @@ pub struct LiveSnapshot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub false_clear_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub siding_restart_drill: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub siding_checkpoint_ready: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub siding_feedback_ready: bool,
 }
 
@@ -160,6 +174,7 @@ pub enum MaryportPilot {
     PointProof,
     WagonSetOut,
     FalseClear,
+    SidingRestart,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -191,6 +206,7 @@ pub struct MaryportLive<'track, 'run> {
     shunter_to_siding: bool,
     wagon_set_out: Option<WagonSetOut>,
     false_clear_drill: bool,
+    siding_restart_drill: bool,
     last_cab_contact: Option<Instant>,
     approach_drill_armed: bool,
 }
@@ -254,7 +270,8 @@ pub fn with_maryport_live_pilot<T>(
     let mut fixture: ShuntingScenario =
         serde_json::from_str(include_str!("../tests/fixtures/b11.json"))
             .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
-    let false_clear_drill = pilot == Some(MaryportPilot::FalseClear);
+    let siding_restart_drill = pilot == Some(MaryportPilot::SidingRestart);
+    let false_clear_drill = siding_restart_drill || pilot == Some(MaryportPilot::FalseClear);
     let wagon_set_out = false_clear_drill || pilot == Some(MaryportPilot::WagonSetOut);
     if wagon_set_out {
         let mut blocks = fixture
@@ -329,6 +346,7 @@ pub fn with_maryport_live_pilot<T>(
             shunter_to_siding: false,
             wagon_set_out: wagon_set_out.then_some(WagonSetOut::Delivering),
             false_clear_drill,
+            siding_restart_drill,
             last_cab_contact: None,
             approach_drill_armed: false,
         })
@@ -357,6 +375,12 @@ impl MaryportLive<'_, '_> {
                 .iter()
                 .any(|train| train.motion_profile.is_some()),
             false_clear_drill: self.false_clear_drill,
+            siding_restart_drill: self.siding_restart_drill,
+            siding_checkpoint_ready: self.siding_restart_drill
+                && !self.state().recovery_required
+                && self.checkpoint_block() == Some(GOODS_SIDING)
+                && self.train(PASSENGER).speed_mm_per_tick == 0
+                && self.state().leases[PASSENGER].requested_speed_mm_per_tick == 0,
             siding_feedback_ready: self.siding_feedback_ready(),
         }
     }
@@ -373,13 +397,32 @@ impl MaryportLive<'_, '_> {
     }
 
     pub fn checkpoint_revision(&self) -> Option<(u64, usize)> {
+        self.checkpoint_block()?;
+        Some((self.run_id, self.steps.len()))
+    }
+
+    fn checkpoint_block(&self) -> Option<&'static str> {
+        if self.status != LiveStatus::Running {
+            return None;
+        }
         let state = self.state();
         let passenger = self.train(PASSENGER);
-        (self.status == LiveStatus::Running
-            && state
-                .detector_hold
-                .as_ref()
-                .is_some_and(|hold| hold.block == LIFT_OUT)
+        if self.siding_restart_drill {
+            return (self.arrived(SHUNTER, HEADSHUNT)
+                && matches!(
+                    passenger.active_route.as_deref(),
+                    Some(PASSENGER_UP | PASSENGER_DOWN)
+                )
+                && state.siding_detector.as_ref().is_some_and(|sample| {
+                    sample.block == GOODS_SIDING
+                        && (sample.disagreement || state.siding_recovery.is_some())
+                }))
+            .then_some(GOODS_SIDING);
+        }
+        (state
+            .detector_hold
+            .as_ref()
+            .is_some_and(|hold| hold.block == LIFT_OUT)
             && passenger.block == "up-east"
             && passenger.facing == BlockEnd::A
             && (1..=DRILL_APPROACH_MM).contains(&passenger.position_mm)
@@ -389,7 +432,7 @@ impl MaryportLive<'_, '_> {
                 .locks
                 .get(LIFT_OUT_RESOURCE)
                 .is_some_and(|lock| lock.locomotive == PASSENGER))
-        .then_some((self.run_id, self.steps.len()))
+        .then_some(LIFT_OUT)
     }
 
     pub fn restore_checkpoint(&mut self, recording: HandoverReport) -> Result<(), String> {
@@ -408,10 +451,18 @@ impl MaryportLive<'_, '_> {
             }
         }
         self.status = LiveStatus::Running;
-        if self.checkpoint_revision().is_none() {
-            return Err("recording does not contain the held Up lift-out approach".to_owned());
+        let block = self.checkpoint_block().ok_or_else(|| {
+            "recording does not contain the configured Maryport checkpoint".to_owned()
+        })?;
+        self.passenger_leg =
+            if self.train(PASSENGER).active_route.as_deref() == Some(PASSENGER_DOWN) {
+                PassengerLeg::ViaDown
+            } else {
+                PassengerLeg::ViaUp
+            };
+        if block == GOODS_SIDING {
+            self.wagon_set_out = Some(WagonSetOut::AwaitingSidingFeedback);
         }
-        self.passenger_leg = PassengerLeg::ViaUp;
         self.shunter_to_siding = self.steps.iter().any(|step| {
             step.route_decisions.iter().any(|decision| {
                 decision.locomotive == SHUNTER
@@ -420,7 +471,7 @@ impl MaryportLive<'_, '_> {
             })
         });
         let restart = self.record(HandoverEvent::RestartRecovery {
-            block: LIFT_OUT.to_owned(),
+            block: block.to_owned(),
         });
         if restart.outcome != Some(Outcome::Applied) {
             return Err("restart could not protect the saved authority".to_owned());
@@ -459,8 +510,15 @@ impl MaryportLive<'_, '_> {
             _ => {}
         }
         self.expire_cab(now);
-        if matches!(request, CabRequest::RestoreSidingFeedback { .. }) {
-            return Ok(self.restore_siding_feedback());
+        match request {
+            CabRequest::RestoreSidingFeedback { .. } => return Ok(self.restore_siding_feedback()),
+            CabRequest::TestStaleSidingFeedback { .. } => {
+                return Ok(self.test_stale_siding_feedback());
+            }
+            CabRequest::AcknowledgeSidingRecovery { .. } => {
+                return Ok(self.acknowledge_siding_recovery());
+            }
+            _ => {}
         }
 
         let protective_action = match request {
@@ -607,8 +665,13 @@ impl MaryportLive<'_, '_> {
             && state.signal.as_ref().is_some_and(|signal| {
                 signal.holds_movement && (signal.clear_sample_tick.is_none() || point_needs_sample)
             });
+        let verify_siding_standstill = state
+            .siding_recovery
+            .as_ref()
+            .is_some_and(|recovery| !recovery.standstill_verified);
         if emergency_stop == Some(EmergencyStopState::Stopping)
             || signal_needs_sample
+            || verify_siding_standstill
             || state.railway.locomotives.iter().any(|train| {
                 train.speed_mm_per_tick != 0
                     || state.leases[&train.id].requested_speed_mm_per_tick != 0
@@ -667,6 +730,12 @@ impl MaryportLive<'_, '_> {
 
     fn resume_automation(&mut self) {
         for id in [SHUNTER, PASSENGER] {
+            if id == PASSENGER
+                && self.siding_restart_drill
+                && self.wagon_set_out == Some(WagonSetOut::AwaitingSidingFeedback)
+            {
+                continue;
+            }
             let state = self.state();
             let lease = &state.leases[id];
             let detector_blocks_movement = state.detector_hold.is_some()
@@ -862,6 +931,17 @@ impl MaryportLive<'_, '_> {
             self.wagon_set_out = Some(WagonSetOut::AwaitingSidingFeedback);
             self.activity =
                 "Goods siding detector disagrees with the parked wagon. Siding entry refused.";
+            if self.siding_restart_drill {
+                let lease = &self.state().leases[PASSENGER];
+                if lease.owner == Owner::Automation && lease.requested_speed_mm_per_tick != 0 {
+                    self.record(HandoverEvent::AutoSpeed {
+                        locomotive: PASSENGER.to_owned(),
+                        epoch: lease.epoch,
+                        speed_mm_per_tick: 0,
+                    });
+                }
+                self.activity = "Siding detector disagreement. Stop the passenger under its route before restart.";
+            }
         }
     }
 
@@ -874,11 +954,19 @@ impl MaryportLive<'_, '_> {
     }
 
     fn siding_feedback_ready(&self) -> bool {
-        self.status == LiveStatus::Running
-            && self.wagon_set_out == Some(WagonSetOut::AwaitingSidingFeedback)
+        if self.status != LiveStatus::Running || self.state().emergency_stop.is_some() {
+            return false;
+        }
+        if self.siding_restart_drill {
+            return self
+                .state()
+                .siding_recovery
+                .as_ref()
+                .is_some_and(|recovery| !recovery.fresh_occupied);
+        }
+        self.wagon_set_out == Some(WagonSetOut::AwaitingSidingFeedback)
             && self.passenger_leg == PassengerLeg::ViaDown
             && self.arrived(PASSENGER, "down-platform")
-            && self.state().emergency_stop.is_none()
             && self.state().leases[SHUNTER].owner == Owner::Automation
     }
 
@@ -889,10 +977,56 @@ impl MaryportLive<'_, '_> {
         if !self.siding_feedback_ready() {
             return Outcome::Unreconciled;
         }
-        let outcome = self.sample_siding(SidingDetectorOccupancy::Occupied, 2);
+        let Some(sample_id) = self
+            .state()
+            .siding_detector
+            .as_ref()
+            .and_then(|sample| sample.sample_id.checked_add(1))
+        else {
+            return Outcome::Unreconciled;
+        };
+        let outcome = self.sample_siding(SidingDetectorOccupancy::Occupied, sample_id);
+        if outcome == Outcome::Applied {
+            if self.siding_restart_drill {
+                self.activity =
+                    "Fresh Occupied feedback received. Siding recovery awaits cab acknowledgement.";
+            } else {
+                self.wagon_set_out = Some(WagonSetOut::CheckingOccupiedSiding);
+                self.advance_operations();
+            }
+        }
+        outcome
+    }
+
+    fn test_stale_siding_feedback(&mut self) -> Outcome {
+        if !self.siding_restart_drill || self.state().siding_recovery.is_none() {
+            return Outcome::NoAuthority;
+        }
+        let Some(sample_id) = self
+            .state()
+            .siding_detector
+            .as_ref()
+            .map(|sample| sample.sample_id)
+        else {
+            return Outcome::Unreconciled;
+        };
+        self.sample_siding(SidingDetectorOccupancy::Occupied, sample_id)
+    }
+
+    fn acknowledge_siding_recovery(&mut self) -> Outcome {
+        if !self.siding_restart_drill {
+            return Outcome::NoAuthority;
+        }
+        let outcome = self
+            .record(HandoverEvent::AcknowledgeDetector {
+                block: GOODS_SIDING.to_owned(),
+            })
+            .outcome
+            .expect("siding recovery acknowledgement has an outcome");
         if outcome == Outcome::Applied {
             self.wagon_set_out = Some(WagonSetOut::CheckingOccupiedSiding);
-            self.advance_operations();
+            self.activity =
+                "Siding recovery acknowledged. Passenger can resume under its route locks.";
         }
         outcome
     }
