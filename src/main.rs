@@ -16,6 +16,7 @@ use model_railway_control::dcc_ex::{
 use model_railway_control::handover::{
     HandoverReport, HandoverScenario, replay_handover, simulate_handover,
 };
+use model_railway_control::maryport_live::{OperatingSessionReport, replay_operating_session};
 use model_railway_control::natural_language::{
     NaturalLanguageReport, NaturalLanguageScenario, replay_natural_language,
     simulate_natural_language,
@@ -48,7 +49,9 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--signal-pilot | --point-proof-pilot | --wagon-setout | --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill | --separation-recovery-drill]
+      [--operating-session | --signal-pilot | --point-proof-pilot | --wagon-setout |
+       --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill |
+       --separation-recovery-drill]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -133,7 +136,8 @@ impl ScenarioShape {
 
 #[derive(Deserialize)]
 struct ReportShape {
-    scenario: ScenarioShape,
+    scenario: Option<ScenarioShape>,
+    operating_session: Option<IgnoredAny>,
 }
 
 fn write_report(report: &impl Serialize) -> Result<(), String> {
@@ -231,7 +235,14 @@ fn run() -> Result<(), String> {
         }
         [command, source] if command == "replay" => {
             let input = JsonInput::read(source)?;
-            match input.parse::<ReportShape>()?.scenario.kind() {
+            let shape = input.parse::<ReportShape>()?;
+            if shape.operating_session.is_some() {
+                return write_report(&replay_operating_session(
+                    &input.parse::<OperatingSessionReport>()?,
+                )?);
+            }
+            let scenario = shape.scenario.ok_or("expected a scenario in the report")?;
+            match scenario.kind() {
                 ScenarioKind::TerminalBlock => write_report(&replay(&input.parse::<Report>()?)?),
                 ScenarioKind::ContinuousLoop => {
                     write_report(&replay_loop(&input.parse::<LoopReport>()?)?)
@@ -300,6 +311,9 @@ fn run() -> Result<(), String> {
                         let file = flags.next().ok_or("expected a braking profile file")?;
                         braking_profile = Some(JsonInput::read(file)?.parse()?);
                     }
+                    flag if flag == "--operating-session" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::OperatingSession);
+                    }
                     flag if flag == "--signal-pilot" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::Signal);
                     }
@@ -329,6 +343,9 @@ fn run() -> Result<(), String> {
             }
             if pilot == Some(MaryportPilot::SidingRestart) && checkpoint.is_none() {
                 return Err("--siding-restart-drill requires --checkpoint <file>".to_owned());
+            }
+            if pilot == Some(MaryportPilot::OperatingSession) && checkpoint.is_some() {
+                return Err("--operating-session does not support checkpoints".to_owned());
             }
             let address: SocketAddr = address
                 .to_str()

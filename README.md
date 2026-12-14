@@ -33,19 +33,20 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport separation recovery | Passing | Fresh occupied feedback, verified standstill and confirmed contact allow recoupling. Cab acknowledgement allows withdrawal under the same locks. | [Recovery and TV](#run-the-separation-recovery-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Live Maryport operating session | Passing | Passenger services and wagon set-out and pickup share one timetable. The passenger advances during a moving shunter takeover, with route authority retained on handback. | [Live timetable and TV](#run-the-live-maryport-timetable) · [Schedule](src/maryport_schedule.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
 
 ## Roadmap to the Afton Canyon demonstrations
 
 The goal is to run the two Afton Canyon demonstrations on Maryport. First, watch a complete passenger and goods session run itself with working signals, sound and lighting. Then take over one moving train from a phone, drive it under signal and speed supervision, and hand it back while the rest of the railway keeps running where routes permit. [Autonomous railway](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=75s) · [Sound and environment](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=170s) · [Layout operation](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=257s) · [Phone handover](https://www.youtube.com/watch?v=47D3Tf7XDhg&t=131s).
 
-The headless Maryport timetable, live cab and individual drills are in the [progress table](#progress). The next outcome brings them into one continuous live session. The tables below give each planned outcome a visible pass condition and link to its starting point in the repository.
+The [live Maryport timetable](#run-the-live-maryport-timetable) brings the R12 track plan, browser cab and goods drills into one continuous session. Working signals across that session are next. The tables give each outcome a pass condition and a link into the repository.
 
 ### Virtual Maryport
 
 | Order | Outcome | What earns a pass | Starting point |
 | --- | --- | --- | --- |
-| 1 | **Live Maryport operating session (next)** | Start one timetable on the full R12 plan with at least two virtual trains. The passenger stops at the platform and continues its circuit. The goods job sets out and later collects its wagon. Take over and return the moving shunter in the existing browser cab. On TV, see why a conflicting train waits, see the passenger advance on its own route, and see both jobs finish. Replay reproduces the session and handover. | [R12 scenario](tests/fixtures/b11.json) · [Timetable](src/timetable.rs) · [Live controller](src/maryport_live.rs) |
-| 2 | Working signals and movement protection | Equip every approach used by the demo with a configured signal and stop limit. TV shows the aspects, proved points and approach limits. An overspeed or a signal at danger triggers braking short under lock. Signals return to danger after passage, and route resources release only after proved clearance. | [Up lift-out signal](#run-the-up-lift-out-signal-drill) · [Point proof](#run-the-xo2-up-point-proof-drill) · [Braking pilot](#run-the-braking-pilot) |
+| 1 | Live Maryport operating session (passing) | Start one timetable on the full R12 plan with at least two virtual trains. The passenger stops at the platform and continues its circuit. The goods job sets out and later collects its wagon. Take over and return the moving shunter in the existing browser cab. On TV, see why a conflicting train waits, see the passenger advance on its own route, and see both jobs finish. Replay reproduces the session and handover. | [Live timetable and TV](#run-the-live-maryport-timetable) · [Schedule](src/maryport_schedule.rs) · [Live controller](src/maryport_live.rs) |
+| 2 | **Working signals and movement protection (next)** | Equip every approach used by the demo with a configured signal and stop limit. TV shows the aspects, proved points and approach limits. An overspeed or a signal at danger triggers braking short under lock. Signals return to danger after passage, and route resources release only after proved clearance. | [Up lift-out signal](#run-the-up-lift-out-signal-drill) · [Point proof](#run-the-xo2-up-point-proof-drill) · [Braking pilot](#run-the-braking-pilot) |
 | 3 | Moving takeover on stock Engine Driver | On an Android phone, connect the unmodified app and take one moving train. Both ownership changes preserve speed, direction and route locks until the next valid driving command. See the other train depart while the lease is held. Return the train from its observed position and speed, then watch it complete its next scheduled leg. Test a second cab contesting the lease and a dropped phone connection with locks retained. | [WiThrottle gateway](src/withrottle.rs) · [Live handover tests](tests/maryport_live_cli.rs) · [WiThrottle drill tests](tests/drill_withrottle_cli.rs) |
 | 4 | Driving physics for load, grade and adhesion | Drive light and heavy consists over the same grade. Recorded acceleration and stopping distance differ with mass. A low-adhesion run shows wheel slip. Reduce power and apply sand to recover grip where the locomotive supports it. The braking model enforces the stop limit in both automatic and manual control. | [Motion model](src/shunting.rs) · [Braking profile](tests/fixtures/maryport-braking-profile.json) |
 | 5 | Locomotive cab with realistic controls | Drive from an original British Rail browser cab, starting with a Class 37. Show power, reverser, train and locomotive brakes, speed, and the current limit. Use the horn and acknowledge period AWS warnings where fitted. Use a separate compatible virtual freight consist to exercise the reference video's distributed power and independent, automatic and dynamic braking. Each control has an observable effect, and the protection system can intervene. | [Browser cab and TV](tools/tv-display/monitor.html) · [Live controller](src/maryport_live.rs) |
@@ -154,6 +155,25 @@ Open the [browser cab](http://127.0.0.1:8766/cab) on the computer. Open the [liv
 Start a session in the cab. Wait for the shunter to clear the headshunt and start moving into the goods siding. Take control, change speed and wait for the cab to show the observed speed before returning to automation. The shunter keeps its route authority throughout the handover. The passenger follows its available routes while the cab is in use. After six seconds without a cab heartbeat, the simulator requests a stop and retains route authority. Reacquire the stopped shunter from a cab to resume.
 
 Download the recording from the completed session and verify it with `target/release/model-railway-control replay maryport-live-report.json`. The recording contains the applied events, observations and ownership transitions. The loopback simulator uses the virtual command station.
+
+## Run the live Maryport timetable
+
+Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start the operating session.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8812 650 --operating-session
+```
+
+Open the [browser cab](http://127.0.0.1:8812/cab) and the [TV view](http://127.0.0.1:8812/tv). Start the timetable in the cab. The passenger waits while the opening shunt holds the shared route. Watch the timetable show the reason and the actual departure once the route clears.
+
+Take over the moving shunter as it leaves the headshunt for the goods siding. Watch the passenger run on its separate route. Return the shunter to automation while it is moving. Both transfers preserve the current speed, direction and route locks. Automation sets out the wagon, later returns at crawl speed to collect it, and clears the siding once the wagon tail passes. The passenger stops at the platform and runs its next scheduled leg.
+
+Use **Download replay** after both jobs finish. The recording includes timetable results, cab inputs, dispatch decisions and the resulting railway state. The Rust replay runs the timetable again from the original R12 starting state.
+
+```sh
+target/release/model-railway-control replay maryport-operating-session.json
+```
 
 ## Run the detector-loss drill
 
