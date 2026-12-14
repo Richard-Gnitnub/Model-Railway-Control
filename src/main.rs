@@ -49,7 +49,8 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--operating-session | --signalled-timetable | --signal-pilot | --point-proof-pilot | --wagon-setout |
+      [--operating-session | --signalled-timetable | --engine-driver-demo |
+       --signal-pilot | --point-proof-pilot | --wagon-setout |
        --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill |
        --separation-recovery-drill]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
@@ -317,6 +318,9 @@ fn run() -> Result<(), String> {
                     flag if flag == "--signalled-timetable" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::SignalledTimetable);
                     }
+                    flag if flag == "--engine-driver-demo" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::EngineDriverDemo);
+                    }
                     flag if flag == "--signal-pilot" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::Signal);
                     }
@@ -349,10 +353,19 @@ fn run() -> Result<(), String> {
             }
             if matches!(
                 pilot,
-                Some(MaryportPilot::OperatingSession | MaryportPilot::SignalledTimetable)
+                Some(
+                    MaryportPilot::OperatingSession
+                        | MaryportPilot::SignalledTimetable
+                        | MaryportPilot::EngineDriverDemo
+                )
             ) && checkpoint.is_some()
             {
                 return Err("The operating timetable does not support checkpoints".to_owned());
+            }
+            if pilot == Some(MaryportPilot::EngineDriverDemo) && withrottle.is_none() {
+                return Err(
+                    "--engine-driver-demo requires a WiThrottle loopback address".to_owned(),
+                );
             }
             let address: SocketAddr = address
                 .to_str()

@@ -11,7 +11,7 @@ use crate::{
         RouteSignalConfig, Session, SidingDetectorOccupancy, SignalConfig, with_session,
     },
     maryport_schedule::{
-        GOODS_SIDING, HEADSHUNT, MOVEMENTS, Movement, MovementKind, OperatingTimetable,
+        GOODS_SIDING, HEADSHUNT, Movement, MovementKind, OperatingTimetable,
         OperatingTimetableSnapshot, PASSENGER, PASSENGER_DOWN, PASSENGER_UP, SHUNTER,
         SIDING_TO_HEADSHUNT, TO_HEADSHUNT, TO_SIDING,
     },
@@ -190,6 +190,10 @@ pub struct LiveSnapshot {
     pub separation_recovery_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signalled_timetable: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub engine_driver_demo: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub withrottle_cabs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operating_session: Option<OperatingTimetableSnapshot>,
 }
@@ -200,6 +204,8 @@ pub struct OperatingSessionReport {
     pub inputs: Vec<OperatingSessionInput>,
     pub handover: HandoverReport,
     pub operating_session: OperatingTimetableSnapshot,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub engine_driver_demo: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -216,7 +222,9 @@ pub enum OperatingSessionInput {
 pub fn replay_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<OperatingSessionReport, String> {
-    let pilot = if recorded.handover.scenario.route_signals.is_empty() {
+    let pilot = if recorded.engine_driver_demo {
+        MaryportPilot::EngineDriverDemo
+    } else if recorded.handover.scenario.route_signals.is_empty() {
         MaryportPilot::OperatingSession
     } else {
         MaryportPilot::SignalledTimetable
@@ -289,6 +297,7 @@ pub enum MaryportPilot {
     SeparationRecovery,
     OperatingSession,
     SignalledTimetable,
+    EngineDriverDemo,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -331,6 +340,7 @@ pub struct MaryportLive<'track, 'run> {
     wagon_pickup_drill: bool,
     train_separation_drill: bool,
     separation_recovery_drill: bool,
+    engine_driver_demo: bool,
     operating_timetable: Option<OperatingTimetable>,
     operating_inputs: Vec<OperatingSessionInput>,
     last_cab_contact: Option<Instant>,
@@ -372,11 +382,10 @@ pub fn with_maryport_live_pilot<T>(
     pilot: Option<MaryportPilot>,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let signalled_timetable = pilot == Some(MaryportPilot::SignalledTimetable);
-    let operating_session = matches!(
-        pilot,
-        Some(MaryportPilot::OperatingSession | MaryportPilot::SignalledTimetable)
-    );
+    let engine_driver_demo = pilot == Some(MaryportPilot::EngineDriverDemo);
+    let signalled_timetable =
+        engine_driver_demo || pilot == Some(MaryportPilot::SignalledTimetable);
+    let operating_session = signalled_timetable || pilot == Some(MaryportPilot::OperatingSession);
     if operating_session && rates.is_some() {
         return Err(
             "The Maryport operating timetable uses the built-in motion settings.".to_owned(),
@@ -501,7 +510,9 @@ pub fn with_maryport_live_pilot<T>(
             wagon_pickup_drill,
             train_separation_drill,
             separation_recovery_drill,
-            operating_timetable: operating_session.then(OperatingTimetable::default),
+            engine_driver_demo,
+            operating_timetable: operating_session
+                .then(|| OperatingTimetable::new(engine_driver_demo)),
             operating_inputs: Vec::new(),
             last_cab_contact: None,
             approach_drill_armed: false,
@@ -519,6 +530,22 @@ impl MaryportLive<'_, '_> {
     }
 
     pub fn snapshot(&self) -> LiveSnapshot {
+        let state = self.state();
+        let withrottle_cabs = if self.engine_driver_demo {
+            state
+                .leases
+                .iter()
+                .filter(|(_, lease)| {
+                    lease
+                        .client
+                        .as_deref()
+                        .is_some_and(|client| client.starts_with("withrottle-"))
+                })
+                .map(|(locomotive, _)| locomotive.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         LiveSnapshot {
             run_id: self.run_id,
             revision: self.steps.len(),
@@ -542,6 +569,8 @@ impl MaryportLive<'_, '_> {
             train_separation_drill: self.train_separation_drill,
             separation_recovery_drill: self.separation_recovery_drill,
             signalled_timetable: self.is_signalled_timetable(),
+            engine_driver_demo: self.engine_driver_demo,
+            withrottle_cabs,
             operating_session: self
                 .operating_timetable
                 .as_ref()
@@ -566,6 +595,7 @@ impl MaryportLive<'_, '_> {
             inputs: self.operating_inputs.clone(),
             handover: self.report(),
             operating_session: timetable.snapshot(self.state().railway.tick),
+            engine_driver_demo: self.engine_driver_demo,
         })
     }
 
@@ -1116,7 +1146,12 @@ impl MaryportLive<'_, '_> {
 
     fn advance_operating_timetable(&mut self) {
         let tick = self.state().railway.tick;
-        for (index, movement) in MOVEMENTS.iter().enumerate() {
+        let movements = self
+            .operating_timetable
+            .as_ref()
+            .expect("configured timetable")
+            .movements();
+        for (index, movement) in movements.iter().enumerate() {
             let owner = self.state().leases[movement.locomotive].owner;
             let timetable = self
                 .operating_timetable

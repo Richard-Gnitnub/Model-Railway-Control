@@ -663,6 +663,7 @@
         speed: observation.speed_mm_per_tick,
         activeRoute: observation.active_route,
         owner: lease.owner,
+        withrottleCab: snapshot.withrottle_cabs?.includes(id),
         requestedSpeed: displaySpeeds ? lease.requested_speed_mm_per_tick : null,
         speedLimit: displaySpeeds ? lease.speed_limit_mm_per_tick : null,
       };
@@ -686,6 +687,7 @@
       detector, recoveryRequired, emergencyStop, signal, routeSignals, pointProof, sidingRecovery, sidingRestartReady,
       sidingDetector: snapshot.train_separation_drill ? null : sidingDetector,
       wagon, pickupPhase, separation, separationRecovery, operatingSession,
+      engineDriverDemo: snapshot.engine_driver_demo === true,
     };
   }
 
@@ -1048,7 +1050,8 @@
         const control = document.createElement("span");
         control.className = "train-owner";
         control.dataset.owner = state.owner;
-        control.textContent = { automation: "Automation", manual: "Manual cab", suspended: "Cab disconnected" }[state.owner];
+        control.textContent = state.withrottleCab ? "WiThrottle cab"
+          : { automation: "Automation", manual: "Manual cab", suspended: "Cab disconnected" }[state.owner];
         main.append(control);
       }
       item.append(main);
@@ -1128,7 +1131,9 @@
     const scenario = currentScenario();
     const frame = currentFrame();
     elements["scenario-title"].textContent = scenario.title;
-    elements["scenario-description"].textContent = frame.operatingSession
+    elements["scenario-description"].textContent = frame.engineDriverDemo
+      ? "Take over the moving shunter in Engine Driver before the passenger departs."
+      : frame.operatingSession
       ? "Live timetable with passenger services and goods shunting." : scenario.description ?? "";
     elements["train-panel"].dataset.dense = String(scenario.trains.length > 4);
     const services = Object.values(frame.movements ?? {});
@@ -1620,6 +1625,8 @@
       const operatingModeChanged = operatingSession !== Boolean(liveSnapshot?.operating_session);
       const signalledTimetable = snapshot.signalled_timetable === true;
       const signallingModeChanged = signalledTimetable !== (liveSnapshot?.signalled_timetable === true);
+      const engineDriverDemo = snapshot.engine_driver_demo === true;
+      const engineDriverModeChanged = engineDriverDemo !== (liveSnapshot?.engine_driver_demo === true);
       const emergencyChanged = liveSnapshot?.state.emergency_stop !== snapshot.state.emergency_stop;
       const signalDrill = Boolean(snapshot.state.signal);
       const pointDrill = Boolean(snapshot.state.point_proof);
@@ -1632,6 +1639,7 @@
       const changed = runChanged
         || operatingModeChanged
         || signallingModeChanged
+        || engineDriverModeChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
@@ -1654,8 +1662,9 @@
           byId("live-recording").download = operatingSession ? "maryport-operating-session.json" : "maryport-live-report.json";
         }
       }
-      if (isCab && (operatingModeChanged || signallingModeChanged)) {
-        start.textContent = signalledTimetable ? "Start signalled timetable"
+      if (isCab && (operatingModeChanged || signallingModeChanged || engineDriverModeChanged)) {
+        start.textContent = engineDriverDemo ? "Start Engine Driver timetable"
+          : signalledTimetable ? "Start signalled timetable"
           : operatingSession ? "Start operating session" : "Start session";
       }
       if (signallingModeChanged) elements.surface.toggleAttribute("data-signalled-timetable", signalledTimetable);
