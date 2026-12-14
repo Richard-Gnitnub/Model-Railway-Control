@@ -14,7 +14,7 @@ use model_railway_control::{
     handover::Outcome,
     maryport_live::{
         BrakingRates, CabRequest, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot,
-        with_maryport_live_pilot,
+        with_maryport_live_environment,
     },
     withrottle::Gateway,
 };
@@ -43,19 +43,24 @@ pub struct ListenAddresses {
     pub operator: Option<SocketAddr>,
 }
 
+pub struct SessionOptions<'a> {
+    pub checkpoint: Option<&'a Path>,
+    pub braking_profile: Option<BrakingRates>,
+    pub pilot: Option<MaryportPilot>,
+    pub layout_effects: bool,
+}
+
 pub fn serve(
     display: &Path,
     addresses: ListenAddresses,
     interval: Duration,
     withrottle: Option<SocketAddr>,
-    checkpoint: Option<&Path>,
-    braking_profile: Option<BrakingRates>,
-    pilot: Option<MaryportPilot>,
+    options: SessionOptions<'_>,
 ) -> Result<(), String> {
     if !addresses.local.ip().is_loopback() {
         return Err("the Maryport simulator requires a loopback address".to_owned());
     }
-    let checkpoint = checkpoint.map(CheckpointStore::open).transpose()?;
+    let checkpoint = options.checkpoint.map(CheckpointStore::open).transpose()?;
     let mut saved = checkpoint
         .as_ref()
         .map(CheckpointStore::load)
@@ -75,9 +80,13 @@ pub fn serve(
     let origin = format!("http://{host}");
     let mut gateway = withrottle
         .map(|address| {
-            with_maryport_live_pilot(0, braking_profile, pilot, |live| {
-                Gateway::bind(address, live.roster(), live.locomotives())
-            })
+            with_maryport_live_environment(
+                0,
+                options.braking_profile,
+                options.pilot,
+                options.layout_effects,
+                |live| Gateway::bind(address, live.roster(), live.locomotives()),
+            )
         })
         .transpose()?;
     // The run ID scopes cab requests, including across restarts. Replay uses
@@ -107,10 +116,11 @@ pub fn serve(
     };
     let mut pending_reset: Option<Responder> = None;
     loop {
-        pending_reset = Some(with_maryport_live_pilot(
+        pending_reset = Some(with_maryport_live_environment(
             run_id,
-            braking_profile,
-            pilot,
+            options.braking_profile,
+            options.pilot,
+            options.layout_effects,
             |live| {
                 if let Some(responder) = pending_reset.take() {
                     if let Some(gateway) = &mut gateway {
@@ -647,6 +657,7 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use model_railway_control::maryport_live::with_maryport_live_pilot;
     use std::sync::mpsc;
 
     #[test]

@@ -1,6 +1,7 @@
 """Project verified Rust simulation reports onto original TV track schematics."""
 
 import argparse
+import base64
 import hashlib
 import json
 import math
@@ -478,6 +479,19 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
     return display
 
 
+def layout_audio_script():
+    directory = Path(__file__).parent
+    script = (directory / "layout-audio.js").read_text(encoding="utf-8")
+    marker = "/*__RADIO_CLIPS__*/ {}"
+    if script.count(marker) != 1:
+        raise ValueError("Expected one voice clip marker in layout-audio.js")
+    clips = {
+        cue: base64.b64encode((directory / "sound" / f"{cue}.wav").read_bytes()).decode("ascii")
+        for cue in ("signal_clearance", "brake_test")
+    }
+    return script.replace(marker, json.dumps(clips, separators=(",", ":")))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Built model-railway-control release binary")
@@ -497,11 +511,15 @@ def main():
         output.write_text(data + "\n", encoding="utf-8")
     if options.html:
         marker = "__SIMULATION_DATA__"
+        audio_marker = "/*__LAYOUT_AUDIO__*/"
         template = Path(__file__).with_name("monitor.html").read_text(encoding="utf-8")
         if template.count(marker) != 1:
             raise ValueError("Expected one replay data marker in monitor.html")
+        if template.count(audio_marker) != 1:
+            raise ValueError("Expected one layout audio marker in monitor.html")
         options.html.parent.mkdir(parents=True, exist_ok=True)
-        options.html.write_text(template.replace(marker, data.replace("<", "\\u003c")), encoding="utf-8")
+        bundled = template.replace(marker, data.replace("<", "\\u003c"))
+        options.html.write_text(bundled.replace(audio_marker, layout_audio_script()), encoding="utf-8")
     for scenario in scenarios:
         print(f"{scenario['id']} {len(scenario['frames'])} verified frames · {scenario['reportSha256']}")
 

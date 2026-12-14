@@ -39,12 +39,13 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport driving physics | Passing | Light and heavy consists accelerate and brake differently on the same grade. TV shows wheel slip, sanding and stopping distance. Automatic and manual control stop short of red under lock. | [Physics comparison and TV](#run-the-maryport-driving-physics-comparison) · [Traction model](src/shunting/traction.rs) · [Replay tests](tests/maryport_driving_physics_cli.rs) |
 | Maryport locomotive cab | Passing | The Class 37 cab drives under a retained route and exercises AWS. A separate freight cab exercises distributed power and three braking controls. TV shows the drive state and any intervention. | [Cab and TV](#drive-the-maryport-locomotive-cab) · [Control authority](src/handover/cab_controls.rs) · [Replay tests](tests/maryport_locomotive_cab_cli.rs) |
 | Maryport TV and phone operator station | Passing | The fullscreen TV shows live services, route locks, signal proof and cab ownership. A phone scans a pairing QR, selects a train and takes over under its existing route. Independent cab timeouts preserve authority on disconnect. | [Run the operator station](#run-the-tv-and-phone-operator-station) · [Live web server](src/maryport_http.rs) · [Replay tests](tests/maryport_operator_station_cli.rs) |
+| Maryport layout sound, lighting and weather | Passing | The live layout follows a day and night clock, with clear, rain and fog scenes. Movement sounds and crew calls follow verified operating events. Display effects can be muted or switched off while the timetable runs. | [Run layout effects](#run-maryport-with-layout-effects) · [Cue projection](src/maryport_live/layout_effects.rs) · [Replay tests](tests/maryport_layout_effects_cli.rs) |
 
 ## Roadmap to the Afton Canyon demonstrations
 
 The goal is to run the two Afton Canyon demonstrations on Maryport. First, watch a complete passenger and goods session run itself with working signals, sound and lighting. Then take over one moving train from a phone, drive it under signal and speed supervision, and hand it back while the rest of the railway keeps running where routes permit. [Autonomous railway](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=75s) · [Sound and environment](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=170s) · [Layout operation](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=257s) · [Phone handover](https://www.youtube.com/watch?v=47D3Tf7XDhg&t=131s).
 
-The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings the R12 track plan, goods drills and movement protection into one continuous session. The [Engine Driver rehearsal](#rehearse-moving-takeover-with-engine-driver) covers moving handover from the stock Android app. The [browser locomotive cab](#drive-the-maryport-locomotive-cab) adds driving controls to the [load, grade and adhesion model](#run-the-maryport-driving-physics-comparison). The [TV and phone operator station](#run-the-tv-and-phone-operator-station) shows the same timetable to observers and paired cabs. Layout sound, lighting and weather are next.
+The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings the R12 track plan, goods drills and movement protection into one continuous session. The [Engine Driver rehearsal](#rehearse-moving-takeover-with-engine-driver) covers moving handover from the stock Android app. The [browser locomotive cab](#drive-the-maryport-locomotive-cab) adds driving controls to the [load, grade and adhesion model](#run-the-maryport-driving-physics-comparison). The [TV and phone operator station](#run-the-tv-and-phone-operator-station) shows the same timetable to observers and paired cabs. [Layout effects](#run-maryport-with-layout-effects) give the timetable a clock, weather and event-driven audio. Live text and voice operation are next.
 
 ### Virtual Maryport
 
@@ -56,8 +57,8 @@ The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings
 | 4 | Driving physics for load, grade and adhesion (passing) | Drive light and heavy consists over the same grade. Recorded acceleration and stopping distance differ with mass. A low-adhesion run shows wheel slip. Reduce demand and apply sand to recover grip. Automatic and manual control stop short of red under route locks. | [Physics comparison](#run-the-maryport-driving-physics-comparison) · [Presets](tests/fixtures/maryport-driving-physics.json) · [Replay tests](tests/maryport_driving_physics_cli.rs) |
 | 5 | Locomotive cab with realistic controls (passing) | Drive the Class 37 from an original browser desk with a reverser, power, two brakes, horn and AWS. Use the separate freight consist to compare local and remote traction, automatic and independent air brakes, and dynamic braking. Both cabs show observed speed and the protected limit. | [Drive the cab](#drive-the-maryport-locomotive-cab) · [Traction model](src/shunting/traction.rs) · [Replay tests](tests/maryport_locomotive_cab_cli.rs) |
 | 6 | Fullscreen TV and phone operator station (passing) | A shared TV shows current and next services, occupancy, point and signal state, route authority, cab owner and holds. A paired phone can select and take over an authorised train. A disconnected TV marks its state stale and resynchronises. A disconnected cab stops only its own train under the existing locks. | [TV and phone operator station](#run-the-tv-and-phone-operator-station) · [Live web server](src/maryport_http.rs) · [Replay tests](tests/maryport_operator_station_cli.rs) |
-| 7 | **Layout sound, lighting and weather (next)** | Hear location and movement cues as trains pass, see day and night lighting follow the session clock, and trigger a weather scene. Hear crew brake-test and signaller clearance calls tied to verified operating events. Mute or disconnect the effects while trains continue under the same authority. | [Live events](src/maryport_live.rs) · [TV display](tools/tv-display/monitor.html) |
-| 8 | Live text and voice operation | Request a named train movement in text and then speech. Show the interpreted request and its acceptance or refusal. Ambiguous, stale or unauthorised requests leave railway state unchanged. Manual control and the timetable continue if the interpreter is unavailable. | [Validated natural-language commands](#issue-natural-language-commands) · [Intent tests](tests/b07_cli.rs) |
+| 7 | Layout sound, lighting and weather (passing) | Hear location and movement cues as trains pass, see day and night lighting follow the session clock, and select a weather scene. Hear the brake-test request after verified coupling and the signaller call at a proved green signal. Mute or disconnect the effects while trains continue under the same authority. | [Run layout effects](#run-maryport-with-layout-effects) · [Cue projection](src/maryport_live/layout_effects.rs) · [Replay tests](tests/maryport_layout_effects_cli.rs) |
+| 8 | **Live text and voice operation (next)** | Request a named train movement in text and then speech. Show the interpreted request and its acceptance or refusal. Ambiguous, stale or unauthorised requests leave railway state unchanged. Manual control and the timetable continue if the interpreter is unavailable. | [Validated natural-language commands](#issue-natural-language-commands) · [Intent tests](tests/b07_cli.rs) |
 | 9 | Whole-session fault and restart recovery | Rehearse detector and point faults, cab and command-station loss, and an interrupted freight job in the live timetable. Refuse overlength trains and show why any deadlocked service is held. Restore train positions, detached stock, timetable state and route holds after a restart. Stay stopped until fresh evidence and acknowledgement permit movement. Replay proves that stale or reordered feedback and duplicate commands cannot grant conflicting authority. | [Checkpoints](src/maryport_checkpoint.rs) · [Separation recovery](#run-the-separation-recovery-drill) · [Emergency stop](#run-the-emergency-stop-drill) |
 | 10 | Installed virtual rehearsal and release evidence | On a clean install, run both reference sequences on the TV and phone. Repeat the handover with Engine Driver, the browser cab and validated natural-language requests. Review screen readability and the driving sequence against the clips. Keep the video, event recording and replay tied to the build. Run 10,000 generated conflict scenarios and an eight-hour simulated endurance run with zero conflicting grants. Record event and command latency, CPU and memory for 2, 4, 8, 16, 32 and 64 trains on suitable layouts. Exercise upgrade and rollback. | [Repository verification](#verify) · [Timetable benchmark](#benchmark-timetable-scalability) |
 
@@ -86,6 +87,8 @@ flowchart LR
     Cab["Local or paired phone cab"] -->|Selected train lease and commands| Sim
     EngineDriver["Engine Driver"] -->|WiThrottle lease and speed requests| Sim
     Sim -->|Live state| Display
+    Sim -->|Verified events and virtual clock| Effects["Layout sound, lighting and weather"]
+    Effects --> Display
   end
   subgraph BENCH["B08 · Supervised physical bench"]
     Operator["On-site operator"] -->|Typed intents and physical confirmation| Authority["Rust route authority"]
@@ -258,6 +261,21 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 3. Other screens on the same network can watch `/tv` at the second listener's address. If TV polling drops, the display marks the last state stale and refreshes on reconnect. If a phone cab loses contact, its train stops under the retained route. A second cab keeps its own authority.
 
 The optional listener uses local HTTP for the virtual simulator on a trusted private network. The simulator computer's loopback listener remains available for local operation. The second listener requires a paired credential for commands.
+
+## Run Maryport with layout effects
+
+Build the [local TV bundle](#watch-the-simulation-on-a-tv) and start the signalled virtual timetable with layout effects.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8850 700 --layout-effects
+```
+
+Open the [TV display](http://127.0.0.1:8850/tv) and turn on layout sound. Start the timetable from the [cab](http://127.0.0.1:8850/cab). The clock starts at 16:30 and advances ten layout minutes per simulation tick, through dusk, night and dawn. Select **Clear**, **Rain** or **Fog** in the cab and watch the conditions change on the TV.
+
+Movement sounds follow observed departures, block entries and arrivals. The signaller calls when a signal first shows proved green. The crew requests a brake test after verified coupling at standstill. Captions remain available with sound muted. The TV's local effects controls affect that screen and its audio. Weather, cues and their evidence replay with the timetable.
+
+Add the optional [phone operator station](#run-the-tv-and-phone-operator-station) to drive from a paired phone during the same session.
 
 ## Run the detector-loss drill
 

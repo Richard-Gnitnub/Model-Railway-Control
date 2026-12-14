@@ -86,6 +86,53 @@
   .tick output { color: var(--accent); font-size: clamp(1.5rem, 3.1vw, 3rem); font-weight: 720; line-height: 1; font-variant-numeric: tabular-nums; }
   .diagram-canvas { min-height: 0; position: relative; background: #0b1920; border-block: 1px solid #213742; }
   canvas { width: 100%; height: 100%; position: absolute; inset: 0; display: block; }
+  .layout-environment { display: grid; gap: 4px; margin-top: 8px; }
+  .layout-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+  .layout-status { color: #b9d2dd; font: 650 clamp(.77rem, .95vw, 1.03rem)/1.3 var(--mono); }
+  .layout-status time { margin-right: .55em; color: #e3f3fa; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .layout-environment[data-stale] .layout-status { color: var(--amber); }
+  .layout-strip button { min-height: 33px; padding: 4px 9px; font-size: .79rem; font-weight: 750; }
+  .layout-strip button[aria-pressed="true"] { border-color: #488378; color: var(--accent); background: #15342f; }
+  .layout-callout { display: flex; flex-wrap: wrap; gap: 3px 14px; align-items: baseline; }
+  .layout-environment .layout-caption { margin: 0; color: #c2d4de; font-size: clamp(.79rem, .9vw, .98rem); }
+  .layout-caption strong { margin-right: .42em; color: #e9cb8f; }
+  .layout-caption[data-channel="crew"] strong { color: #9ed6f4; }
+  .layout-weather-field { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 9px; color: var(--muted); font-size: .87rem; font-weight: 750; }
+  .layout-weather-field select { margin: 0; min-width: 9rem; }
+  .diagram-canvas[data-layout-active] { isolation: isolate; overflow: hidden; }
+  .diagram-canvas[data-layout-active][data-layout-light="day"] { background: linear-gradient(168deg, #2a4653, #12222d 74%); }
+  .diagram-canvas[data-layout-active][data-layout-light="dusk"] { background: linear-gradient(173deg, #513b42, #222934 63%, #10202b); }
+  .diagram-canvas[data-layout-active][data-layout-light="night"] { background: linear-gradient(164deg, #17263d, #091319 70%); }
+  .diagram-canvas[data-layout-active][data-layout-light="dawn"] { background: linear-gradient(168deg, #4d464d, #26394b 59%, #132733); }
+  .diagram-canvas[data-layout-active]::before,
+  .diagram-canvas[data-layout-active]::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+  .diagram-canvas[data-layout-active][data-layout-weather="rain"]::before {
+    background: repeating-linear-gradient(117deg, #9dcbe52e 0 1px, transparent 1px 13px);
+    mask-image: linear-gradient(180deg, transparent, #000 38%, #0006);
+    opacity: .64;
+    animation: layout-rain .85s linear infinite;
+  }
+  .diagram-canvas[data-layout-active][data-layout-weather="rain"]::after {
+    inset: -22px 0 0;
+    background: repeating-linear-gradient(117deg, transparent 0 27px, #83b9d632 28px, transparent 29px 39px);
+    mask-image: repeating-linear-gradient(166deg, #0009 0 10px, transparent 10px 33px);
+    animation: layout-rain .48s linear infinite;
+  }
+  .diagram-canvas[data-layout-active][data-layout-weather="fog"]::before {
+    inset: 0 -6%;
+    background: radial-gradient(ellipse at 24% 55%, #c5dae64a, transparent 56%),
+      radial-gradient(ellipse at 76% 27%, #d3e5eb32, transparent 58%);
+    filter: blur(12px);
+    animation: layout-fog 13s ease-in-out alternate infinite;
+  }
+  .diagram-canvas[data-layout-active] #diagram { z-index: 1; }
+  .diagram-canvas[data-layout-active] .operator-connection { z-index: 2; }
+  .diagram-canvas[data-layout-stale]::before, .diagram-canvas[data-layout-stale]::after { animation-play-state: paused !important; }
+  @keyframes layout-rain { to { background-position: -13px 26px; } }
+  @keyframes layout-fog { to { transform: translateX(4%); } }
+  @media (prefers-reduced-motion: reduce) {
+    .diagram-canvas[data-layout-active]::before, .diagram-canvas[data-layout-active]::after { animation: none !important; }
+  }
   .map-footer { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; min-height: 52px; padding: 12px clamp(13px, 1.4vw, 26px); }
   .map-footer span { display: inline-flex; align-items: center; gap: 9px; font-size: clamp(.8rem, 1.08vw, 1.06rem); font-weight: 650; white-space: nowrap; color: var(--muted); }
   .session-timetable { border-top: 1px solid var(--line); padding: 12px clamp(13px, 1.4vw, 26px) 16px; }
@@ -436,6 +483,17 @@
       <div class="diagram-head">
         <div>
           <h2 id="scenario-title"></h2><p id="scenario-description"></p>
+          <section id="layout-environment" class="layout-environment" aria-label="Layout environment" hidden>
+            <div class="layout-strip">
+              <div class="layout-status"><span class="sr-only">Layout time</span><time id="layout-clock"></time><span id="layout-conditions"></span></div>
+              <button id="layout-sound" type="button" aria-pressed="false" hidden>Layout sound</button>
+              <button id="layout-effects" type="button" aria-pressed="true">Scene effects</button>
+            </div>
+            <div class="layout-callout" aria-live="polite">
+              <p id="layout-signaller-caption" class="layout-caption" hidden><strong>Last signaller call</strong><span></span></p>
+              <p id="layout-crew-caption" class="layout-caption" data-channel="crew" hidden><strong>Last crew call</strong><span></span></p>
+            </div>
+          </section>
           <section id="traction" class="traction" aria-labelledby="traction-title" hidden>
             <div class="traction-heading">
               <h3 id="traction-title"></h3>
@@ -469,7 +527,7 @@
         </div>
         <div class="tick"><span>Tick</span><output id="tick" aria-live="off"></output></div>
       </div>
-      <div class="diagram-canvas">
+      <div id="layout-map" class="diagram-canvas">
         <canvas id="diagram" role="img" aria-label="Track schematic showing the simulation at the selected tick"></canvas>
         <p id="block-summary" class="sr-only"></p>
         <p class="operator-connection" id="operator-connection" role="status" hidden>Connection lost · last received positions. Retrying.</p>
@@ -593,6 +651,9 @@
         <select id="operator-train" disabled></select>
       </div>
       <p id="live-owner">Waiting for live data</p>
+      <label id="layout-weather-field" class="layout-weather-field" for="layout-weather" hidden>Weather scene
+        <select id="layout-weather" disabled><option value="clear">Clear</option><option value="rain">Rain</option><option value="fog">Fog</option></select>
+      </label>
       <div class="cab-buttons">
         <button type="button" class="cab-primary" id="live-acquire" disabled>Take over</button>
         <button type="button" id="live-release" disabled>Return to automation</button>
@@ -659,6 +720,7 @@
 </main>
 <p id="load-error" role="alert" hidden></p>
 <script id="simulation-data" type="application/json">__SIMULATION_DATA__</script>
+<script>/*__LAYOUT_AUDIO__*/</script>
 <script>
 "use strict";
 
@@ -721,6 +783,16 @@
   let playing = !isLive && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let playbackTimer;
   let liveSnapshot, liveFrame;
+  let layoutVisual = true;
+  let layoutStale = false;
+  let layoutSound = false;
+  let layoutSoundPending = false;
+  let layoutSoundError = false;
+  let layoutSoundRequest = 0;
+  const layoutAudio = isLive && typeof createMaryportLayoutAudio === "function"
+    ? createMaryportLayoutAudio() : null;
+  const lightingLabels = { dawn: "Dawn", day: "Day", dusk: "Dusk", night: "Night" };
+  const weatherLabels = { clear: "Clear", rain: "Rain", fog: "Fog" };
 
   for (const [index, item] of scenarios.entries()) {
     const option = document.createElement("option");
@@ -926,7 +998,55 @@
       physicsTrain: cabLocomotive(snapshot),
       physicsStop: snapshot.physics_stop,
       locomotiveCab: snapshot.locomotive_cab,
+      layoutEffects: snapshot.layout_effects,
     };
+  }
+
+  function updateLayoutAudio(snapshot) {
+    const effects = snapshot?.layout_effects;
+    if (!effects || layoutStale) {
+      layoutAudio?.update({ online: false });
+      return;
+    }
+    const clearSignals = new Set(snapshot.state.route_signals
+      ?.filter((signal) => signal.aspect === "green" && !signal.restricted && !signal.holds_movement)
+      .map((signal) => signal.id));
+    const latestClearances = new Map(effects.cues
+      .filter((cue) => cue.kind === "signal_clearance").map((cue) => [cue.signal, cue.id]));
+    layoutAudio?.update({
+      online: true,
+      runId: snapshot.run_id,
+      tick: snapshot.state.railway.tick,
+      cues: effects.cues.filter((cue) => cue.kind !== "signal_clearance"
+        || (clearSignals.has(cue.signal) && latestClearances.get(cue.signal) === cue.id)),
+      weather: effects.weather,
+      panForBlock(id) {
+        const path = currentScenario().blocks.find((block) => block.id === id)?.path;
+        return path && Math.max(-1, Math.min(1, pathLocation(path, .5).position[0] / 500 - 1));
+      },
+    });
+  }
+
+  function muteLayoutSound() {
+    layoutSoundRequest++;
+    layoutSound = false;
+    layoutSoundPending = false;
+    layoutAudio?.mute();
+  }
+
+  function paintLayoutLamps(tracks, height, effects) {
+    if (!layoutVisual || !effects || effects.lighting === "day") return;
+    const strength = effects.lighting === "night" ? .45 : .27;
+    for (const track of tracks.filter(({ id }) => ["down-platform", "goods-siding", "headshunt"].includes(id))) {
+      const [x, y] = pathLocation(track.screen, .55).position;
+      const radius = Math.max(24, Math.min(75, height / 5));
+      const glow = context.createRadialGradient(x, y, 2, x, y, radius);
+      glow.addColorStop(0, `rgba(252, 200, 124, ${strength})`);
+      glow.addColorStop(.38, `rgba(228, 160, 83, ${strength * .4})`);
+      glow.addColorStop(1, "#cf975600");
+      context.fillStyle = glow;
+      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
   }
 
   function strokePath(path, color, width, dash = []) {
@@ -1037,6 +1157,7 @@
       top: y - labelSize / 2 - 3, bottom: y + labelSize / 2 + 3,
     });
 
+    paintLayoutLamps(tracks, height, frame.layoutEffects);
     context.fillStyle = "#28424d";
     for (let y = 18; y < height; y += 24) {
       for (let x = 20; x < width; x += 24) context.fillRect(x, y, 1, 1);
@@ -1517,6 +1638,49 @@
     }
   }
 
+  function renderLayout(scenario, effects) {
+    const panel = byId("layout-environment");
+    panel.hidden = !effects;
+    const map = byId("layout-map");
+    map.toggleAttribute("data-layout-active", layoutVisual && Boolean(effects));
+    map.toggleAttribute("data-layout-stale", layoutStale && Boolean(effects));
+    if (!effects) {
+      delete map.dataset.layoutLight;
+      delete map.dataset.layoutWeather;
+      return;
+    }
+    map.dataset.layoutLight = effects.lighting;
+    map.dataset.layoutWeather = effects.weather;
+    panel.toggleAttribute("data-stale", layoutStale);
+    const hours = String(Math.floor(effects.minute_of_day / 60)).padStart(2, "0");
+    const minutes = String(effects.minute_of_day % 60).padStart(2, "0");
+    const clock = byId("layout-clock");
+    clock.dateTime = clock.textContent = `${hours}:${minutes}`;
+    byId("layout-conditions").textContent = [
+      lightingLabels[effects.lighting], weatherLabels[effects.weather],
+      layoutStale ? "Last received" : "",
+    ].filter(Boolean).join(" · ");
+    const sound = byId("layout-sound");
+    sound.hidden = !layoutAudio;
+    sound.disabled = !layoutVisual || layoutStale || layoutSoundPending;
+    sound.textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
+    sound.setAttribute("aria-pressed", String(layoutSound));
+    byId("layout-effects").setAttribute("aria-pressed", String(layoutVisual));
+    for (const [kind, selector, text] of [
+      ["signal_clearance", "layout-signaller-caption", "The route is proved and the signal has cleared."],
+      ["brake_test", "layout-crew-caption", "Coupling confirmed. Start the brake test."],
+    ]) {
+      const caption = byId(selector);
+      const cue = effects.cues.findLast((item) => item.kind === kind);
+      caption.hidden = !cue || layoutStale;
+      if (cue) {
+        const label = `${displayLabel(cue.block, scenario.blocks)} · ${text}`;
+        const value = caption.lastElementChild;
+        if (value.textContent !== label) value.textContent = label;
+      }
+    }
+  }
+
   function render() {
     const scenario = currentScenario();
     const frame = currentFrame();
@@ -1573,6 +1737,7 @@
     renderOperatorServices(scenario, frame, liveSnapshot?.status);
     renderTvDesk(frame);
     renderTraction(scenario, frame);
+    renderLayout(scenario, frame.layoutEffects);
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
     paint();
@@ -2138,6 +2303,11 @@
       const trainName = cabName();
       const own = ownsCab();
       const available = authorized() && online && !pending;
+      const effects = liveSnapshot?.layout_effects;
+      const weather = byId("layout-weather");
+      byId("layout-weather-field").hidden = !effects;
+      weather.disabled = !effects || !available;
+      if (effects) weather.value = effects.weather;
       const pairing = byId("operator-pairing");
       pairing.hidden = station?.enabled !== true || station.authorized;
       pairing.textContent = "Scan the code on the operator TV to enable this phone cab.";
@@ -2295,10 +2465,16 @@
       const separationRecoveryDrill = Boolean(snapshot.separation_recovery_drill);
       const falseClearDrill = Boolean(snapshot.false_clear_drill);
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
+      const effects = snapshot.layout_effects;
+      const previousEffects = liveSnapshot?.layout_effects;
       const changed = runChanged
         || cabChanged
         || locomotiveModeChanged
         || liveSnapshot?.driving_physics !== snapshot.driving_physics
+        || previousEffects?.minute_of_day !== effects?.minute_of_day
+        || previousEffects?.lighting !== effects?.lighting
+        || previousEffects?.weather !== effects?.weather
+        || previousEffects?.cues.at(-1)?.id !== effects?.cues.at(-1)?.id
         || operatingModeChanged
         || signallingModeChanged
         || engineDriverModeChanged
@@ -2353,6 +2529,8 @@
       }
       liveSnapshot = snapshot;
       online = true;
+      layoutStale = false;
+      updateLayoutAudio(snapshot);
       operatorPair.disabled = !joinLink;
       modeStatus.textContent = "Live simulation";
       modeStatus.removeAttribute("data-offline");
@@ -2386,6 +2564,12 @@
 
     function lostConnection() {
       online = false;
+      if (liveSnapshot?.layout_effects) {
+        layoutStale = true;
+        muteLayoutSound();
+        updateLayoutAudio();
+        renderLayout(currentScenario(), liveFrame?.layoutEffects);
+      }
       operatorPair.disabled = true;
       if (pairDialog.open) pairDialog.close();
       if (isCab) syncAwsSound();
@@ -2474,6 +2658,7 @@
             cab_reverser: "Reverser selected.",
             cab_horn: "Horn sounded.",
             cab_aws_acknowledge: "AWS acknowledged.",
+            set_weather: "Weather scene set.",
             start: liveSnapshot.operating_session ? "Operating session started." : "Session started.",
             reset: "New session ready.",
             start_drill: liveSnapshot.signalled_timetable ? "Signal protection drill started."
@@ -2582,11 +2767,46 @@
       void loadOperator();
     }
 
+    byId("layout-effects").addEventListener("click", () => {
+      layoutVisual = !layoutVisual;
+      if (!layoutVisual) muteLayoutSound();
+      renderLayout(currentScenario(), liveFrame?.layoutEffects);
+      paint();
+    });
+    byId("layout-sound").addEventListener("click", async () => {
+      if (!layoutAudio || !online || !layoutVisual || layoutSoundPending) return;
+      if (layoutSound) {
+        muteLayoutSound();
+        renderLayout(currentScenario(), liveFrame?.layoutEffects);
+        return;
+      }
+      const request = ++layoutSoundRequest;
+      layoutSoundPending = true;
+      layoutSoundError = false;
+      renderLayout(currentScenario(), liveFrame?.layoutEffects);
+      try {
+        const enabled = await layoutAudio.enable();
+        if (request !== layoutSoundRequest) return;
+        layoutSound = enabled;
+        layoutSoundError = !enabled;
+      } catch {
+        if (request === layoutSoundRequest) layoutSoundError = true;
+      } finally {
+        if (request === layoutSoundRequest) {
+          layoutSoundPending = false;
+          renderLayout(currentScenario(), liveFrame?.layoutEffects);
+        }
+      }
+    });
+
     if (isCab) {
       const withEpoch = (action, rest = {}) => {
         if (ownsCab()) void command(action, { epoch: cabLease().epoch, ...rest });
       };
       start.addEventListener("click", () => command("start"));
+      byId("layout-weather").addEventListener("change", (event) => {
+        if (!event.currentTarget.disabled) void command("set_weather", { weather: event.currentTarget.value });
+      });
       startDrill.addEventListener("click", () => command("start_drill"));
       startAwsDrill.addEventListener("click", () => command("start_aws_drill"));
       restore.addEventListener("click", () => command("restore_feedback"));
