@@ -13,6 +13,7 @@ pub(super) const HEADSHUNT: &str = "headshunt";
 pub(super) const GOODS_SIDING: &str = "goods-siding";
 pub(super) const PASSENGER_UP: &str = "passenger-via-up";
 pub(super) const PASSENGER_DOWN: &str = "passenger-via-down";
+const ENGINE_DRIVER_PASSENGER_DELAY_TICKS: u64 = 17;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +46,7 @@ pub(super) enum MovementKind {
     PickupWithdrawal,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Movement {
     id: &'static str,
     label: &'static str,
@@ -57,7 +59,7 @@ pub(super) struct Movement {
     pub kind: MovementKind,
 }
 
-pub(super) const MOVEMENTS: [Movement; 9] = [
+const MOVEMENTS: [Movement; 9] = [
     Movement {
         id: "goods-headshunt",
         label: "Goods to headshunt",
@@ -159,8 +161,8 @@ pub(super) const MOVEMENTS: [Movement; 9] = [
     },
 ];
 
-#[derive(Default)]
 pub(super) struct OperatingTimetable {
+    movements: [Movement; MOVEMENTS.len()],
     progress: [MovementProgress; MOVEMENTS.len()],
 }
 
@@ -173,8 +175,31 @@ struct MovementProgress {
 }
 
 impl OperatingTimetable {
+    pub(super) fn new(engine_driver_demo: bool) -> Self {
+        let mut movements = MOVEMENTS;
+        if engine_driver_demo {
+            // Give the phone cab time to acquire the moving shunter before the passenger leaves.
+            for movement in &mut movements {
+                if movement.locomotive == PASSENGER {
+                    movement.due_tick += ENGINE_DRIVER_PASSENGER_DELAY_TICKS;
+                    movement.due_arrival_tick += ENGINE_DRIVER_PASSENGER_DELAY_TICKS;
+                }
+            }
+            movements.sort_by_key(|movement| movement.due_tick);
+        }
+        Self {
+            movements,
+            progress: Default::default(),
+        }
+    }
+
+    pub(super) fn movements(&self) -> [Movement; MOVEMENTS.len()] {
+        self.movements
+    }
+
     pub(super) fn snapshot(&self, tick: u64) -> OperatingTimetableSnapshot {
-        let movements = MOVEMENTS
+        let movements = self
+            .movements
             .iter()
             .zip(&self.progress)
             .map(|(movement, progress)| OperatingMovementSnapshot {
@@ -204,7 +229,7 @@ impl OperatingTimetable {
     }
 
     pub(super) fn ready(&mut self, index: usize, tick: u64, owner: Owner) -> bool {
-        let movement = &MOVEMENTS[index];
+        let movement = &self.movements[index];
         if tick < movement.due_tick
             || !matches!(
                 self.progress[index].status,
@@ -213,7 +238,7 @@ impl OperatingTimetable {
         {
             return false;
         }
-        let previous = MOVEMENTS[..index]
+        let previous = self.movements[..index]
             .iter()
             .rposition(|earlier| earlier.locomotive == movement.locomotive);
         let wait = if let Some(previous) = previous {
