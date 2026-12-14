@@ -107,6 +107,7 @@ fn trial(
         LiveFeatures {
             layout_effects: true,
             live_language: enabled,
+            ..LiveFeatures::default()
         },
         |live| {
             Ok(action(&mut Trial {

@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 mod layout_effects;
 mod live_language;
 mod locomotive_cab;
-pub use crate::handover::{CabAws, CabReverser};
+mod session_recovery;
+pub use crate::handover::{CabAws, CabReverser, SessionRecoveryReason};
 use layout_effects::LayoutEffects;
 pub use layout_effects::{
     LayoutCue, LayoutCueKind, LayoutEffectsReport, LayoutEffectsSnapshot, LayoutLighting,
@@ -18,6 +19,7 @@ pub use layout_effects::{
 };
 pub use live_language::{LanguageReply, LanguageSource, LiveLanguageOutcome, LiveLanguageRefusal};
 pub use locomotive_cab::{CabKind, LocomotiveCabSnapshot};
+pub use session_recovery::SessionRecoverySnapshot;
 
 use crate::{
     handover::{
@@ -79,6 +81,22 @@ pub enum CabRequest {
         observed_revision: usize,
         source: LanguageSource,
         text: String,
+    },
+    InjectSessionFault {
+        run_id: u64,
+        client: String,
+        fault: SessionRecoveryReason,
+    },
+    SampleSessionRecovery {
+        run_id: u64,
+        client: String,
+        hold_id: usize,
+        sample_id: u64,
+    },
+    AcknowledgeSessionRecovery {
+        run_id: u64,
+        client: String,
+        hold_id: usize,
     },
     RestoreSignalProof {
         run_id: u64,
@@ -202,6 +220,9 @@ impl CabRequest {
             | Self::StartDrill { run_id, client }
             | Self::SetWeather { run_id, client, .. }
             | Self::LanguageCommand { run_id, client, .. }
+            | Self::InjectSessionFault { run_id, client, .. }
+            | Self::SampleSessionRecovery { run_id, client, .. }
+            | Self::AcknowledgeSessionRecovery { run_id, client, .. }
             | Self::RestoreSignalProof { run_id, client }
             | Self::AcknowledgeSignalProof { run_id, client }
             | Self::RestoreFeedback { run_id, client }
@@ -286,6 +307,8 @@ pub struct LiveSnapshot {
     pub layout_effects: Option<LayoutEffectsSnapshot>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub live_language: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_recovery: Option<SessionRecoverySnapshot>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -306,6 +329,8 @@ pub struct OperatingSessionReport {
     pub layout_effects: Option<LayoutEffectsReport>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live_language: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_recovery: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -325,6 +350,17 @@ pub enum OperatingSessionInput {
         source: LanguageSource,
         text: String,
         reply: LanguageReply,
+    },
+    InjectSessionFault {
+        fault: SessionRecoveryReason,
+    },
+    RestartSession,
+    SampleSessionRecovery {
+        hold_id: usize,
+        sample_id: u64,
+    },
+    AcknowledgeSessionRecovery {
+        hold_id: usize,
     },
     Tick,
     Control {
@@ -349,6 +385,7 @@ pub fn replay_operating_session(
     let features = LiveFeatures {
         layout_effects: recorded.layout_effects.is_some(),
         live_language: recorded.live_language,
+        session_recovery: recorded.session_recovery,
     };
     with_maryport_live_features(1, None, Some(pilot), features, |live| {
         if let (Some(effects), Some(recorded_effects)) =
@@ -356,48 +393,7 @@ pub fn replay_operating_session(
         {
             effects.set_radio_policy(recorded_effects.radio_policy);
         }
-        for input in &recorded.inputs {
-            match input {
-                OperatingSessionInput::Start => {
-                    live.start(false)?;
-                }
-                OperatingSessionInput::StartSignalDrill if live.is_signalled_timetable() => {
-                    live.start(true)?;
-                }
-                OperatingSessionInput::StartAwsDrill
-                    if live.locomotive_cab == Some(CabKind::Class37) =>
-                {
-                    live.start_aws_drill()?;
-                }
-                OperatingSessionInput::RestoreSignalProof if live.is_signalled_timetable() => {
-                    live.timetable_proof_action(false);
-                }
-                OperatingSessionInput::AcknowledgeSignalProof if live.is_signalled_timetable() => {
-                    live.timetable_proof_action(true);
-                }
-                OperatingSessionInput::SetWeather { weather } if live.layout_effects.is_some() => {
-                    live.set_weather(*weather);
-                }
-                OperatingSessionInput::LanguageCommand {
-                    client,
-                    observed_revision,
-                    source,
-                    text,
-                    ..
-                } if live.live_language => {
-                    live.language_command(1, client, *observed_revision, *source, text);
-                }
-                OperatingSessionInput::Tick if live.status == LiveStatus::Running => {
-                    live.tick_session();
-                }
-                OperatingSessionInput::Control { event }
-                    if live.status == LiveStatus::Running && live.accepts_control_event(event) =>
-                {
-                    live.record_control(event.clone());
-                }
-                _ => return Err("Invalid operating-session replay input.".to_owned()),
-            }
-        }
+        live.replay_operating_inputs(&recorded.inputs)?;
         let report = live
             .operating_session_report()
             .expect("operating session has a timetable");
@@ -406,6 +402,74 @@ pub fn replay_operating_session(
         }
         Ok(report)
     })
+}
+
+impl MaryportLive<'_, '_> {
+    fn replay_operating_inputs(&mut self, inputs: &[OperatingSessionInput]) -> Result<(), String> {
+        for input in inputs {
+            match input {
+                OperatingSessionInput::Start => {
+                    self.start(false)?;
+                }
+                OperatingSessionInput::StartSignalDrill if self.is_signalled_timetable() => {
+                    self.start(true)?;
+                }
+                OperatingSessionInput::StartAwsDrill
+                    if self.locomotive_cab == Some(CabKind::Class37) =>
+                {
+                    self.start_aws_drill()?;
+                }
+                OperatingSessionInput::RestoreSignalProof if self.is_signalled_timetable() => {
+                    self.timetable_proof_action(false);
+                }
+                OperatingSessionInput::AcknowledgeSignalProof if self.is_signalled_timetable() => {
+                    self.timetable_proof_action(true);
+                }
+                OperatingSessionInput::SetWeather { weather } if self.layout_effects.is_some() => {
+                    self.set_weather(*weather);
+                }
+                OperatingSessionInput::LanguageCommand {
+                    client,
+                    observed_revision,
+                    source,
+                    text,
+                    ..
+                } if self.live_language => {
+                    self.language_command(1, client, *observed_revision, *source, text);
+                }
+                OperatingSessionInput::InjectSessionFault { fault }
+                    if self.session_recovery && self.status == LiveStatus::Running =>
+                {
+                    self.inject_session_fault(*fault);
+                }
+                OperatingSessionInput::RestartSession
+                    if self.session_recovery && self.status == LiveStatus::Running =>
+                {
+                    self.restart_operating_session();
+                }
+                OperatingSessionInput::SampleSessionRecovery { hold_id, sample_id }
+                    if self.session_recovery && self.status == LiveStatus::Running =>
+                {
+                    self.sample_operating_session(*hold_id, *sample_id);
+                }
+                OperatingSessionInput::AcknowledgeSessionRecovery { hold_id }
+                    if self.session_recovery && self.status == LiveStatus::Running =>
+                {
+                    self.acknowledge_operating_session(*hold_id);
+                }
+                OperatingSessionInput::Tick if self.status == LiveStatus::Running => {
+                    self.tick_session();
+                }
+                OperatingSessionInput::Control { event }
+                    if self.status == LiveStatus::Running && self.accepts_control_event(event) =>
+                {
+                    self.record_control(event.clone());
+                }
+                _ => return Err("Invalid operating-session replay input.".to_owned()),
+            }
+        }
+        Ok(())
+    }
 }
 
 fn is_control_event(event: &HandoverEvent) -> bool {
@@ -543,6 +607,7 @@ pub struct MaryportLive<'track, 'run> {
     operating_inputs: Vec<OperatingSessionInput>,
     layout_effects: Option<LayoutEffects>,
     live_language: bool,
+    session_recovery: bool,
     cab_contacts: BTreeMap<&'static str, CabContact>,
     approach_drill_armed: bool,
 }
@@ -605,6 +670,7 @@ pub fn with_maryport_live_environment<T>(
         LiveFeatures {
             layout_effects,
             live_language: false,
+            session_recovery: false,
         },
         run,
     )
@@ -614,6 +680,7 @@ pub fn with_maryport_live_environment<T>(
 pub struct LiveFeatures {
     pub layout_effects: bool,
     pub live_language: bool,
+    pub session_recovery: bool,
 }
 
 pub fn with_maryport_live_features<T>(
@@ -626,9 +693,12 @@ pub fn with_maryport_live_features<T>(
     let LiveFeatures {
         layout_effects,
         live_language,
+        session_recovery,
     } = features;
-    let pilot = pilot
-        .or_else(|| (layout_effects || live_language).then_some(MaryportPilot::SignalledTimetable));
+    let pilot = pilot.or_else(|| {
+        (layout_effects || live_language || session_recovery)
+            .then_some(MaryportPilot::SignalledTimetable)
+    });
     let engine_driver_demo = pilot == Some(MaryportPilot::EngineDriverDemo);
     let driving_physics = match pilot {
         Some(MaryportPilot::DrivingPhysics(preset)) => Some(preset),
@@ -647,6 +717,11 @@ pub fn with_maryport_live_features<T>(
     }
     if live_language && !signalled_timetable {
         return Err("Maryport live language needs a signalled operating timetable.".to_owned());
+    }
+    if session_recovery && !signalled_timetable {
+        return Err(
+            "Maryport whole-session recovery needs a signalled operating timetable.".to_owned(),
+        );
     }
     let operating_session = signalled_timetable || pilot == Some(MaryportPilot::OperatingSession);
     if operating_session && rates.is_some() {
@@ -800,6 +875,7 @@ pub fn with_maryport_live_features<T>(
             operating_inputs: Vec::new(),
             layout_effects: layout_effects.then(LayoutEffects::default),
             live_language,
+            session_recovery,
             cab_contacts: BTreeMap::new(),
             approach_drill_armed: false,
         })
@@ -870,15 +946,13 @@ impl MaryportLive<'_, '_> {
                 .then_some(PASSENGER),
             locomotive_cab: self.locomotive_cab_snapshot(),
             physics_stop: self.physics_stop.as_ref().map(|stop| stop.observation),
-            operating_session: self
-                .operating_timetable
-                .as_ref()
-                .map(|timetable| timetable.snapshot(state.railway.tick)),
+            operating_session: self.operating_timetable_snapshot(),
             layout_effects: self
                 .layout_effects
                 .as_ref()
                 .map(|environment| environment.snapshot(state.railway.tick)),
             live_language: self.live_language,
+            session_recovery: self.session_recovery_snapshot(),
         }
     }
 
@@ -894,11 +968,11 @@ impl MaryportLive<'_, '_> {
     }
 
     pub fn operating_session_report(&self) -> Option<OperatingSessionReport> {
-        let timetable = self.operating_timetable.as_ref()?;
+        let timetable = self.operating_timetable_snapshot()?;
         Some(OperatingSessionReport {
             inputs: self.operating_inputs.clone(),
             handover: self.report(),
-            operating_session: timetable.snapshot(self.state().railway.tick),
+            operating_session: timetable,
             engine_driver_demo: self.engine_driver_demo,
             driving_physics: self.driving_physics,
             locomotive_cab: self.locomotive_cab,
@@ -908,6 +982,7 @@ impl MaryportLive<'_, '_> {
                 .as_ref()
                 .map(|environment| environment.report(self.state().railway.tick)),
             live_language: self.live_language,
+            session_recovery: self.session_recovery,
         })
     }
 
@@ -1055,6 +1130,20 @@ impl MaryportLive<'_, '_> {
             _ => {}
         }
         self.expire_cab(now);
+        match request {
+            CabRequest::InjectSessionFault { fault, .. } => {
+                return Ok(self.inject_session_fault(fault));
+            }
+            CabRequest::SampleSessionRecovery {
+                hold_id, sample_id, ..
+            } => {
+                return Ok(self.sample_operating_session(hold_id, sample_id));
+            }
+            CabRequest::AcknowledgeSessionRecovery { hold_id, .. } => {
+                return Ok(self.acknowledge_operating_session(hold_id));
+            }
+            _ => {}
+        }
         if self.is_signalled_timetable() {
             match request {
                 CabRequest::RestoreSignalProof { .. } => {
@@ -1373,6 +1462,13 @@ impl MaryportLive<'_, '_> {
         let recovering = self.state().recovery_required;
         let emergency_stop = self.state().emergency_stop;
         let operating_session = self.operating_timetable.is_some();
+        let recovery_braking = self.session_recovery_needs_tick();
+        if self.state().session_recovery.is_some()
+            && !recovery_braking
+            && emergency_stop != Some(EmergencyStopState::Stopping)
+        {
+            return;
+        }
         if operating_session {
             if emergency_stop == Some(EmergencyStopState::StandstillVerified) {
                 return;
@@ -1401,6 +1497,7 @@ impl MaryportLive<'_, '_> {
         if emergency_stop == Some(EmergencyStopState::Stopping)
             || signal_needs_sample
             || verify_siding_standstill
+            || recovery_braking
             || (operating_session && !recovering && emergency_stop.is_none())
             || state.railway.locomotives.iter().any(|train| {
                 train.speed_mm_per_tick != 0
@@ -1488,6 +1585,9 @@ impl MaryportLive<'_, '_> {
             self.record_control(HandoverEvent::Disconnect {
                 client: contact.client,
             });
+            if self.state().session_recovery.is_some() {
+                return;
+            }
             self.activity = if locomotive == PASSENGER && self.locomotive_cab.is_some() {
                 "Cab connection expired. Train stop requested."
             } else if locomotive == PASSENGER {
@@ -2337,6 +2437,20 @@ impl MaryportLive<'_, '_> {
             debug_assert!(self.accepts_control_event(&event));
             self.operating_inputs.push(OperatingSessionInput::Control {
                 event: event.clone(),
+            });
+        }
+        if self.session_recovery
+            && let HandoverEvent::Disconnect { client } = &event
+            && self
+                .state()
+                .leases
+                .values()
+                .any(|lease| lease.client.as_ref() == Some(client))
+        {
+            self.cab_contacts.clear();
+            self.activity = "Recovery required after cab loss. Route locks retained.";
+            return self.record(HandoverEvent::SessionCabDisconnected {
+                client: client.clone(),
             });
         }
         self.record(event)

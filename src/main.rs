@@ -49,7 +49,7 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--operator-station <private-ip:port>] [--layout-effects] [--live-language]
+      [--operator-station <private-ip:port>] [--layout-effects] [--live-language] [--session-recovery]
       [--operating-session | --signalled-timetable | --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
@@ -308,6 +308,7 @@ fn run() -> Result<(), String> {
             let mut operator_address = None;
             let mut layout_effects = false;
             let mut live_language = false;
+            let mut session_recovery = false;
             let mut flags = flags.iter();
             while let Some(flag) = flags.next() {
                 match flag {
@@ -316,6 +317,9 @@ fn run() -> Result<(), String> {
                     }
                     flag if flag == "--live-language" && !live_language => {
                         live_language = true;
+                    }
+                    flag if flag == "--session-recovery" && !session_recovery => {
+                        session_recovery = true;
                     }
                     flag if flag == "--checkpoint" && checkpoint.is_none() => {
                         let file = flags.next().ok_or("expected a checkpoint file")?;
@@ -399,7 +403,7 @@ fn run() -> Result<(), String> {
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
             }
-            if operator_address.is_some() || layout_effects || live_language {
+            if operator_address.is_some() || layout_effects || live_language || session_recovery {
                 match pilot {
                     None => pilot = Some(MaryportPilot::SignalledTimetable),
                     Some(
@@ -408,6 +412,11 @@ fn run() -> Result<(), String> {
                         | MaryportPilot::DrivingPhysics(_)
                         | MaryportPilot::LocomotiveCab(_),
                     ) => {}
+                    _ if session_recovery => {
+                        return Err(
+                            "Session recovery requires a signalled virtual timetable.".to_owned()
+                        );
+                    }
                     _ if live_language => {
                         return Err(
                             "Live language requires a signalled virtual timetable.".to_owned()
@@ -429,6 +438,9 @@ fn run() -> Result<(), String> {
             if pilot == Some(MaryportPilot::SidingRestart) && checkpoint.is_none() {
                 return Err("--siding-restart-drill requires --checkpoint <file>".to_owned());
             }
+            if session_recovery && checkpoint.is_none() {
+                return Err("--session-recovery requires --checkpoint <file>".to_owned());
+            }
             if matches!(
                 pilot,
                 Some(
@@ -439,6 +451,7 @@ fn run() -> Result<(), String> {
                         | MaryportPilot::LocomotiveCab(_)
                 )
             ) && checkpoint.is_some()
+                && !session_recovery
             {
                 return Err("The operating timetable does not support checkpoints".to_owned());
             }
@@ -484,6 +497,7 @@ fn run() -> Result<(), String> {
                     features: LiveFeatures {
                         layout_effects,
                         live_language,
+                        session_recovery,
                     },
                 },
             )

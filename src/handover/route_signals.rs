@@ -160,19 +160,28 @@ impl RouteSignal {
         }
     }
 
-    fn observe(&mut self, simulation: &Simulation<'_>, feedback_unavailable: bool) {
+    fn observe(
+        &mut self,
+        simulation: &Simulation<'_>,
+        detector_unavailable: bool,
+        points_unavailable: bool,
+    ) {
         self.sample = (self.proof != RouteSignalProof::FeedbackLost).then(|| Sample {
             tick: simulation.tick(),
-            entrance: self.observe_entrance(simulation, feedback_unavailable),
-            points: simulation
-                .route_point_requirements(&self.config.route)
-                .into_iter()
-                .filter_map(|(id, _)| {
-                    simulation
-                        .point_position(id)
-                        .map(|observed| (id.to_owned(), observed))
-                })
-                .collect(),
+            entrance: self.observe_entrance(simulation, detector_unavailable),
+            points: if points_unavailable {
+                BTreeMap::new()
+            } else {
+                simulation
+                    .route_point_requirements(&self.config.route)
+                    .into_iter()
+                    .filter_map(|(id, _)| {
+                        simulation
+                            .point_position(id)
+                            .map(|observed| (id.to_owned(), observed))
+                    })
+                    .collect()
+            },
         });
     }
 
@@ -234,22 +243,35 @@ impl Session<'_> {
     }
 
     pub(super) fn observe_route_signals(&mut self) {
+        let (detectors_unavailable, points_unavailable) = self
+            .session_recovery
+            .hold
+            .as_ref()
+            .map_or((false, false), |hold| {
+                (!hold.detectors_ready, !hold.points_ready)
+            });
         for signal in &mut self.route_signals {
-            let unavailable = self
-                .detector_hold
-                .as_ref()
-                .is_some_and(|hold| hold.block == signal.config.protected_block)
+            let unavailable = detectors_unavailable
+                || self
+                    .detector_hold
+                    .as_ref()
+                    .is_some_and(|hold| hold.block == signal.config.protected_block)
                 || self.siding_detector.as_ref().is_some_and(|detector| {
                     detector.block == signal.config.protected_block && detector.disagreement
                 });
-            signal.observe(&self.simulation, unavailable);
+            signal.observe(&self.simulation, unavailable, points_unavailable);
         }
     }
 
     fn route_entrance_unavailable(&self, signal: &RouteSignal) -> bool {
-        self.detector_hold
+        self.session_recovery
+            .hold
             .as_ref()
-            .is_some_and(|hold| hold.block == signal.config.protected_block)
+            .is_some_and(|hold| !hold.detectors_ready)
+            || self
+                .detector_hold
+                .as_ref()
+                .is_some_and(|hold| hold.block == signal.config.protected_block)
             || self.siding_detector.as_ref().is_some_and(|detector| {
                 detector.block == signal.config.protected_block && detector.disagreement
             })

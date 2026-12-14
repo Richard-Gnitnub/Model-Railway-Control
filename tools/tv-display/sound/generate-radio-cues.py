@@ -10,18 +10,11 @@ from ctypes.util import find_library
 from pathlib import Path
 import wave
 
+from radio_lines import RADIO_LINES
 
-LINES = {
-    "signal_at_danger": (
-        "Maryport box, passenger driver here. Standing at the Up lift-out signal at danger.",
-        157,
-        44,
-    ),
-    "brake_test": (
-        "Ground crew to driver. Coupling confirmed. Start the brake test.",
-        151,
-        53,
-    ),
+VOICE_SETTINGS = {
+    "signal_at_danger": (157, 44),
+    "brake_test": (151, 53),
 }
 
 
@@ -53,7 +46,8 @@ def main():
         return 0
 
     engine.espeak_SetSynthCallback(collect)
-    for cue, (phrase, rate, pitch) in LINES.items():
+    for cue, phrase in RADIO_LINES.items():
+        rate, pitch = VOICE_SETTINGS[cue]
         del samples[:]
         engine.espeak_SetParameter(1, rate, 0)
         engine.espeak_SetParameter(3, pitch, 0)

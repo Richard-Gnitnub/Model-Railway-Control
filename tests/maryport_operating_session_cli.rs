@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use model_railway_control::{
     handover::{HandoverEvent, HandoverReport, HandoverState, Outcome, Owner},
@@ -52,6 +52,8 @@ struct Snapshot {
     status: String,
     state: HandoverState,
     operating_session: OperatingTimetableSnapshot,
+    #[serde(default)]
+    session_recovery: Value,
 }
 
 #[derive(Deserialize)]
@@ -73,12 +75,29 @@ fn movement<'a>(
 
 impl Server {
     fn start() -> Self {
+        Self::spawn(&["--operating-session"], None)
+    }
+
+    fn recovery(checkpoint: &Path) -> Self {
+        Self::spawn(
+            &["--session-recovery", "--layout-effects"],
+            Some(checkpoint),
+        )
+    }
+
+    fn spawn(options: &[&str], checkpoint: Option<&Path>) -> Self {
         let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
+        let mut command = Command::new(BINARY);
+        command
+            .arg("serve-maryport")
+            .arg(display)
+            .args(["127.0.0.1:0", "120"])
+            .args(options);
+        if let Some(checkpoint) = checkpoint {
+            command.arg("--checkpoint").arg(checkpoint);
+        }
         let mut process = Process(
-            Command::new(BINARY)
-                .arg("serve-maryport")
-                .arg(display)
-                .args(["127.0.0.1:0", "120", "--operating-session"])
+            command
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("start live Maryport operating session"),
@@ -175,6 +194,252 @@ impl Server {
             thread::sleep(Duration::from_millis(15));
         }
     }
+}
+
+struct TestCheckpoint(PathBuf);
+
+impl TestCheckpoint {
+    fn new() -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("maryport-recovery-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&directory).expect("create private test checkpoint directory");
+        Self(directory)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.0.join("session.json")
+    }
+}
+
+impl Drop for TestCheckpoint {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn recovery_command(server: &Server, snapshot: &Snapshot, action: &str, fields: Value) -> CabReply {
+    let mut command = json!({"action": action, "run_id": snapshot.run_id, "client": CAB});
+    command
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    server.command(command)
+}
+
+fn wait_for_recovery_standstill(server: &Server, held: &Snapshot) -> Snapshot {
+    let started = held.session_recovery["hold"]["started_tick"]
+        .as_u64()
+        .unwrap();
+    server.wait_for(|snapshot| {
+        let state = &snapshot.state;
+        state.railway.tick > started
+            && state
+                .railway
+                .locomotives
+                .iter()
+                .all(|train| train.speed_mm_per_tick == 0)
+            && state
+                .leases
+                .values()
+                .all(|lease| lease.requested_speed_mm_per_tick == 0)
+    })
+}
+
+fn clear_session_hold(server: &Server, held: &Snapshot) -> Snapshot {
+    let hold = &held.session_recovery["hold"];
+    let id = hold["id"].as_u64().expect("numbered recovery hold");
+    let floor = hold["feedback_floor"]
+        .as_u64()
+        .expect("recovery feedback floor");
+    let acknowledge = |hold_id| {
+        recovery_command(
+            server,
+            held,
+            "acknowledge_session_recovery",
+            json!({"hold_id": hold_id}),
+        )
+    };
+    let sample = |sample_id| {
+        recovery_command(
+            server,
+            held,
+            "sample_session_recovery",
+            json!({"hold_id": id, "sample_id": sample_id}),
+        )
+    };
+    assert_ne!(acknowledge(id).outcome, Outcome::Applied);
+    for rejected_id in [floor, floor + 2] {
+        let refused = sample(rejected_id);
+        assert_ne!(refused.outcome, Outcome::Applied);
+        assert_eq!(
+            refused.snapshot.session_recovery["hold"]["feedback_floor"],
+            floor
+        );
+        assert_eq!(
+            refused.snapshot.state.railway.locks,
+            held.state.railway.locks
+        );
+    }
+    let stopped = wait_for_recovery_standstill(server, held);
+    assert_eq!(stopped.state.railway.locks, held.state.railway.locks);
+    let proved = sample(floor + 1);
+    assert_eq!(proved.outcome, Outcome::Applied);
+    for field in [
+        "standstill_verified",
+        "station_ready",
+        "detectors_ready",
+        "points_ready",
+    ] {
+        assert_eq!(
+            proved.snapshot.session_recovery["hold"][field], true,
+            "{field}"
+        );
+    }
+    assert_ne!(sample(floor + 1).outcome, Outcome::Applied);
+    assert_ne!(acknowledge(id + 1).outcome, Outcome::Applied);
+    let resumed = acknowledge(id);
+    assert_eq!(resumed.outcome, Outcome::Applied);
+    assert!(resumed.snapshot.session_recovery["hold"].is_null());
+    assert_ne!(acknowledge(id).outcome, Outcome::Applied);
+    resumed.snapshot
+}
+
+#[test]
+fn signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let server = Server::recovery(&path);
+    let ready = server.state();
+    assert_eq!(
+        recovery_command(&server, &ready, "start", json!({})).outcome,
+        Outcome::Applied
+    );
+    let underway = server.wait_for(|snapshot| {
+        snapshot.state.railway.occupancy[SIDING].as_deref() == Some("wagon")
+            && train(&snapshot.state, PASSENGER).speed_mm_per_tick > 0
+    });
+    drop(server);
+    let persisted: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("durable session checkpoint")).unwrap();
+    assert_eq!(persisted["version"], 2);
+    let recording: OperatingSessionReport =
+        serde_json::from_value(persisted["recording"].clone()).unwrap();
+    let saved = &recording
+        .handover
+        .steps
+        .last()
+        .expect("moving checkpoint")
+        .state;
+    assert!(!saved.railway.locks.is_empty());
+    assert_eq!(saved.railway.occupancy[SIDING].as_deref(), Some("wagon"));
+
+    let restarted = Server::recovery(&path);
+    let held = restarted.state();
+    assert_ne!(held.run_id, underway.run_id);
+    assert_eq!(held.session_recovery["hold"]["reason"], "restart");
+    assert_eq!(held.state.railway.locks, saved.railway.locks);
+    assert_eq!(held.state.railway.wagon, saved.railway.wagon);
+    assert_eq!(held.state.railway.occupancy, saved.railway.occupancy);
+    for (restored, prior) in held
+        .operating_session
+        .movements
+        .iter()
+        .zip(&recording.operating_session.movements)
+    {
+        assert_eq!(restored.id, prior.id);
+        assert_eq!(restored.status, prior.status);
+        assert_eq!(restored.departed_tick, prior.departed_tick);
+        assert_eq!(restored.arrived_tick, prior.arrived_tick);
+    }
+    for train_before in &saved.railway.locomotives {
+        let stopped = train(&held.state, &train_before.id);
+        assert_eq!(stopped.speed_mm_per_tick, 0);
+        assert_eq!(stopped.position_mm, train_before.position_mm);
+        assert_eq!(stopped.block, train_before.block);
+        assert_eq!(stopped.active_route, train_before.active_route);
+    }
+    let stopped = wait_for_recovery_standstill(&restarted, &held);
+    let proved_before_crash = recovery_command(
+        &restarted,
+        &stopped,
+        "sample_session_recovery",
+        json!({
+            "hold_id": held.session_recovery["hold"]["id"], "sample_id": 1
+        }),
+    );
+    assert_eq!(proved_before_crash.outcome, Outcome::Applied);
+    let old_id = held.session_recovery["hold"]["id"].clone();
+    drop(restarted);
+
+    let restarted = Server::recovery(&path);
+    let held_again = restarted.state();
+    assert_eq!(held_again.session_recovery["hold"]["reason"], "restart");
+    assert_ne!(held_again.session_recovery["hold"]["id"], old_id);
+    assert_eq!(held_again.session_recovery["hold"]["feedback_floor"], 1);
+    assert_eq!(
+        held_again.session_recovery["hold"]["standstill_verified"],
+        false
+    );
+    assert_eq!(held_again.state.railway.locks, saved.railway.locks);
+    let stale_ack = recovery_command(
+        &restarted,
+        &held_again,
+        "acknowledge_session_recovery",
+        json!({"hold_id": old_id}),
+    );
+    assert_ne!(stale_ack.outcome, Outcome::Applied);
+    let resumed = clear_session_hold(&restarted, &held_again);
+    for fault in ["detector", "point", "command_station"] {
+        let faulted = recovery_command(
+            &restarted,
+            &resumed,
+            "inject_session_fault",
+            json!({"fault": fault}),
+        );
+        assert_eq!(faulted.outcome, Outcome::Applied);
+        assert!(!faulted.snapshot.session_recovery["hold"].is_null());
+        assert_eq!(
+            faulted.snapshot.state.railway.occupancy[SIDING].as_deref(),
+            Some("wagon")
+        );
+        clear_session_hold(&restarted, &faulted.snapshot);
+    }
+    let completed = restarted.wait_for(|snapshot| snapshot.status == "complete");
+    assert!(
+        completed
+            .operating_session
+            .movements
+            .iter()
+            .all(|movement| movement.status == MovementStatus::Completed)
+    );
+    let recorded = restarted.request("/api/replay", None);
+    let replayed = replay(&recorded);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recorded);
+    let mut forged: Value = serde_json::from_slice(&recorded).unwrap();
+    forged["inputs"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|event| event["type"] == "sample_session_recovery")
+        .unwrap()["sample_id"] = json!(0);
+    assert!(
+        !replay(&serde_json::to_vec(&forged).unwrap())
+            .status
+            .success()
+    );
+    drop(restarted);
+    let reopened = Server::recovery(&path);
+    assert_eq!(reopened.state().status, "complete");
+    assert_eq!(reopened.request("/api/replay", None), recorded);
 }
 
 fn train<'a>(state: &'a HandoverState, id: &str) -> &'a ShuntingObservation {

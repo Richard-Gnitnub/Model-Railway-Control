@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 mod cab_controls;
 mod route_signals;
+mod session_recovery;
 
 use cab_controls::CabControls;
 pub use cab_controls::{CabAws, CabControlsObservation, CabReverser};
@@ -13,6 +14,8 @@ use route_signals::RouteSignal;
 pub use route_signals::{
     RouteSignalConfig, RouteSignalObservation, RouteSignalPointObservation, RouteSignalProof,
 };
+use session_recovery::SessionRecovery;
+pub use session_recovery::{SessionRecoveryHold, SessionRecoveryReason};
 
 use crate::{
     passing_loop::{PointPosition, RouteRequest},
@@ -172,6 +175,19 @@ pub enum HandoverEvent {
     RestartRecovery {
         block: String,
     },
+    HoldSession {
+        reason: SessionRecoveryReason,
+    },
+    SessionCabDisconnected {
+        client: String,
+    },
+    SampleSessionRecovery {
+        hold_id: usize,
+        sample_id: u64,
+    },
+    AcknowledgeSessionRecovery {
+        hold_id: usize,
+    },
     DetectorFresh {
         block: String,
     },
@@ -289,6 +305,8 @@ pub struct HandoverState {
     pub detector_hold: Option<DetectorHold>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recovery_required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_recovery: Option<SessionRecoveryHold>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emergency_stop: Option<EmergencyStopState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -514,6 +532,7 @@ pub fn with_session<T>(
                 siding_recovery: None,
                 separation_recovery_enabled: scenario.separation_recovery,
                 separation_recovery: None,
+                session_recovery: SessionRecovery::default(),
             };
             session.observe_route_signals();
             run(&mut session)
@@ -598,6 +617,7 @@ pub struct Session<'a> {
     siding_recovery: Option<SidingRecovery>,
     separation_recovery_enabled: bool,
     separation_recovery: Option<SeparationRecovery>,
+    session_recovery: SessionRecovery,
 }
 
 struct SidingRecovery {
@@ -681,6 +701,7 @@ impl Session<'_> {
             leases,
             detector_hold: self.detector_hold.clone(),
             recovery_required: self.recovery_required(),
+            session_recovery: self.session_recovery.hold.clone(),
             emergency_stop: self.emergency_stop.map(|(_, state)| state),
             emergency_stop_id: self.emergency_stop.map(|(id, _)| id),
             signal: self.signal.as_ref().map(|signal| {
@@ -877,6 +898,21 @@ impl Session<'_> {
             HandoverEvent::RestartRecovery { block } => {
                 Some(self.restart_recovery(block, &mut effects))
             }
+            HandoverEvent::HoldSession { reason } => Some(self.hold_session(*reason, &mut effects)),
+            HandoverEvent::SessionCabDisconnected { client } => {
+                if self.leases.values().any(|lease| {
+                    lease.owner == Owner::Manual && lease.client.as_deref() == Some(client)
+                }) {
+                    self.hold_session(SessionRecoveryReason::CabDisconnected, &mut effects);
+                }
+                Some(Outcome::Disconnected)
+            }
+            HandoverEvent::SampleSessionRecovery { hold_id, sample_id } => {
+                Some(self.sample_session_recovery(*hold_id, *sample_id))
+            }
+            HandoverEvent::AcknowledgeSessionRecovery { hold_id } => {
+                Some(self.acknowledge_session_recovery(*hold_id))
+            }
             HandoverEvent::DetectorFresh { block } => Some(self.refresh_detector(block)),
             HandoverEvent::AcknowledgeDetector { block } => Some(self.acknowledge_detector(block)),
             HandoverEvent::PointFeedbackFailed { point } => Some(self.fail_point_feedback(point)),
@@ -923,7 +959,9 @@ impl Session<'_> {
             let entrance = self.simulation.approaching_point(owner, &proof.point)?;
             Some((owner, entrance))
         });
-        let release_arrivals = self.emergency_stop.is_none() && self.siding_recovery.is_none();
+        let release_arrivals = self.emergency_stop.is_none()
+            && self.siding_recovery.is_none()
+            && self.session_recovery.hold.is_none();
         let route_signals = self.route_signal_barriers();
         if protected.is_some() || unproved.is_some() || !route_signals.is_empty() {
             let unproved = unproved.map(|(owner, entrance)| (owner.to_owned(), entrance));
@@ -963,7 +1001,9 @@ impl Session<'_> {
     }
 
     fn recovery_required(&self) -> bool {
-        self.detector_recovery_required || self.siding_recovery.is_some()
+        self.detector_recovery_required
+            || self.siding_recovery.is_some()
+            || self.session_recovery.hold.is_some()
     }
 
     fn signal_entrance(&self, config: &SignalConfig) -> Option<u64> {
