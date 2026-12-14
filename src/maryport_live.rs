@@ -32,6 +32,7 @@ const LIFT_OUT_RESOURCE: &str = "block:up-ne-liftout";
 const XO2_UP: &str = "xo2-up";
 const DRILL_APPROACH_MM: u32 = 1_200;
 const CAB_TIMEOUT: Duration = Duration::from_secs(6);
+const SEPARATION_SIDING_SAMPLE_ID: u64 = 1;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -161,6 +162,8 @@ pub struct LiveSnapshot {
     pub siding_feedback_ready: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub wagon_pickup_drill: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub train_separation_drill: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -178,6 +181,7 @@ pub enum MaryportPilot {
     FalseClear,
     SidingRestart,
     WagonPickup,
+    TrainSeparation,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -197,6 +201,8 @@ enum WagonSetOut {
     AtPickupContact,
     CoupledForPickup,
     RemovingWagon,
+    SeparationStopping,
+    SeparationHeld,
     OccupancyProved,
 }
 
@@ -215,6 +221,7 @@ pub struct MaryportLive<'track, 'run> {
     false_clear_drill: bool,
     siding_restart_drill: bool,
     wagon_pickup_drill: bool,
+    train_separation_drill: bool,
     last_cab_contact: Option<Instant>,
     approach_drill_armed: bool,
 }
@@ -280,7 +287,8 @@ pub fn with_maryport_live_pilot<T>(
             .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
     let siding_restart_drill = pilot == Some(MaryportPilot::SidingRestart);
     let false_clear_drill = siding_restart_drill || pilot == Some(MaryportPilot::FalseClear);
-    let wagon_pickup_drill = pilot == Some(MaryportPilot::WagonPickup);
+    let train_separation_drill = pilot == Some(MaryportPilot::TrainSeparation);
+    let wagon_pickup_drill = train_separation_drill || pilot == Some(MaryportPilot::WagonPickup);
     let wagon_set_out =
         wagon_pickup_drill || false_clear_drill || pilot == Some(MaryportPilot::WagonSetOut);
     if wagon_set_out {
@@ -358,6 +366,7 @@ pub fn with_maryport_live_pilot<T>(
             false_clear_drill,
             siding_restart_drill,
             wagon_pickup_drill,
+            train_separation_drill,
             last_cab_contact: None,
             approach_drill_armed: false,
         })
@@ -394,6 +403,7 @@ impl MaryportLive<'_, '_> {
                 && self.state().leases[PASSENGER].requested_speed_mm_per_tick == 0,
             siding_feedback_ready: self.siding_feedback_ready(),
             wagon_pickup_drill: self.wagon_pickup_drill,
+            train_separation_drill: self.train_separation_drill,
         }
     }
 
@@ -836,7 +846,10 @@ impl MaryportLive<'_, '_> {
             }
             requests.push(request(SHUNTER, TO_SIDING));
         }
-        if self.passenger_leg == PassengerLeg::Waiting
+        let passenger_may_start =
+            !self.train_separation_drill || self.wagon_set_out == Some(WagonSetOut::SeparationHeld);
+        if passenger_may_start
+            && self.passenger_leg == PassengerLeg::Waiting
             && (cleared_headshunt || self.shunter_to_siding)
         {
             requests.push(request(PASSENGER, PASSENGER_UP));
@@ -878,7 +891,10 @@ impl MaryportLive<'_, '_> {
 
         self.advance_wagon_set_out();
         let finished_shunting = match self.wagon_set_out {
-            Some(stage) => stage == WagonSetOut::OccupancyProved,
+            Some(stage) => matches!(
+                stage,
+                WagonSetOut::OccupancyProved | WagonSetOut::SeparationHeld
+            ),
             None => self.arrived(SHUNTER, GOODS_SIDING),
         };
         if self.shunter_to_siding
@@ -892,7 +908,9 @@ impl MaryportLive<'_, '_> {
                 .all(|lease| lease.owner == Owner::Automation)
         {
             self.status = LiveStatus::Complete;
-            self.activity = if self.wagon_pickup_drill {
+            self.activity = if self.train_separation_drill {
+                "Detached wagon and shunter protected under lock. Passenger back at the platform."
+            } else if self.wagon_pickup_drill {
                 "Wagon back in the headshunt. Goods siding clear. Passenger back at the platform."
             } else if self.false_clear_drill {
                 "Siding feedback agrees. Wagon still occupies the siding. Passenger back at the platform."
@@ -905,6 +923,10 @@ impl MaryportLive<'_, '_> {
     }
 
     fn advance_wagon_set_out(&mut self) {
+        if self.train_separation_drill && self.wagon_set_out == Some(WagonSetOut::RemovingWagon) {
+            self.inject_train_separation();
+            return;
+        }
         if self.wagon_set_out.is_none() || self.state().leases[SHUNTER].owner != Owner::Automation {
             return;
         }
@@ -940,6 +962,7 @@ impl MaryportLive<'_, '_> {
             }
             Some(WagonSetOut::AtPickupContact) => self.couple_for_pickup(),
             Some(WagonSetOut::CoupledForPickup) => self.draw_out_wagon(),
+            Some(WagonSetOut::SeparationStopping) => self.prove_separation_hold(),
             Some(WagonSetOut::RemovingWagon)
                 if self.arrived(SHUNTER, HEADSHUNT)
                     && self.state().railway.occupancy[GOODS_SIDING].is_none() =>
@@ -959,6 +982,15 @@ impl MaryportLive<'_, '_> {
             .as_ref()
             .is_some_and(|wagon| wagon.block.as_deref() == Some(GOODS_SIDING));
         if !wagon_parked_in_siding {
+            return;
+        }
+        if self.train_separation_drill
+            && self.state().siding_detector.is_none()
+            && self.sample_siding(
+                SidingDetectorOccupancy::Occupied,
+                SEPARATION_SIDING_SAMPLE_ID,
+            ) != Outcome::Applied
+        {
             return;
         }
         if self.request_set_out_route(TO_SIDING, BlockEnd::A) != ShuntingResult::BlockOccupied {
@@ -1006,6 +1038,40 @@ impl MaryportLive<'_, '_> {
         if step.route_decisions[0].result == ShuntingResult::Granted {
             self.wagon_set_out = Some(WagonSetOut::RemovingWagon);
             self.activity = "Drawing the coupled wagon out under lock.";
+        }
+    }
+
+    fn inject_train_separation(&mut self) {
+        let train = self.train(SHUNTER);
+        if train.block != HEADSHUNT || train.speed_mm_per_tick == 0 {
+            return;
+        }
+        let step = self.record(HandoverEvent::TrainSeparated {
+            locomotive: SHUNTER.to_owned(),
+        });
+        if step.outcome == Some(Outcome::Applied) {
+            self.wagon_set_out = Some(WagonSetOut::SeparationStopping);
+            self.activity =
+                "Train separated. Shunter stop requested under the retained route locks.";
+        }
+    }
+
+    fn prove_separation_hold(&mut self) {
+        if self.train(SHUNTER).speed_mm_per_tick != 0
+            || self.state().leases[SHUNTER].requested_speed_mm_per_tick != 0
+        {
+            return;
+        }
+        let stale = self.sample_siding(SidingDetectorOccupancy::Clear, SEPARATION_SIDING_SAMPLE_ID);
+        let step = self.record(HandoverEvent::ReserveRoutes {
+            requests: vec![request(SHUNTER, TO_SIDING)],
+        });
+        if stale == Outcome::Unreconciled
+            && step.route_decisions[0].result == ShuntingResult::RouteConflict
+        {
+            self.wagon_set_out = Some(WagonSetOut::SeparationHeld);
+            self.activity =
+                "Shunter stopped under lock. Stale Clear and conflicting siding entry refused.";
         }
     }
 

@@ -50,12 +50,13 @@
   .live-views a[aria-current] { color: var(--accent); background: #163a33; }
   .status[data-offline] { color: var(--amber); }
   #surface[data-mode="tv"] { grid-template-rows: auto minmax(400px, 1fr); }
-  #surface[data-emergency] { grid-template-rows: auto auto minmax(400px, 1fr) auto; }
-  #surface[data-mode="tv"][data-emergency] { grid-template-rows: auto auto minmax(400px, 1fr); }
-  .emergency-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px clamp(13px, 1.5vw, 25px); color: #fff1f1; background: #402026; border: 1px solid #d26d76; border-left: 6px solid #ff828b; border-radius: 8px; }
-  .emergency-status strong { display: block; font-size: clamp(1.15rem, 2vw, 1.85rem); }
-  .emergency-status p { margin: 3px 0 0; color: #ffd0d3; }
-  .emergency-status button { min-height: 42px; padding: 7px 12px; }
+  #surface[data-alerts] { grid-template-rows: auto auto minmax(400px, 1fr) auto; }
+  #surface[data-mode="tv"][data-alerts] { grid-template-rows: auto auto minmax(400px, 1fr); }
+  .live-alerts { display: grid; gap: 8px; }
+  .live-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px clamp(13px, 1.5vw, 25px); color: #fff1f1; background: #402026; border: 1px solid #d26d76; border-left: 6px solid #ff828b; border-radius: 8px; }
+  .live-alert strong { display: block; font-size: clamp(1.15rem, 2vw, 1.85rem); }
+  .live-alert p { margin: 3px 0 0; color: #ffd0d3; }
+  .live-alert button { min-height: 42px; padding: 7px 12px; }
   #live-emergency-stop { background: #971f30; border-color: #dc717c; color: #fff1f1; font-weight: 800; white-space: nowrap; }
   #live-emergency-stop:hover:enabled { background: #ba2b3e; border-color: #ffa7ad; }
   .toolbar label, .speed label { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: .95rem; font-weight: 650; }
@@ -223,10 +224,15 @@
       <button id="fullscreen" type="button" title="Toggle fullscreen"><span aria-hidden="true">⛶</span> <span id="full-label">Fullscreen</span></button>
     </div>
   </header>
-  <section id="emergency-status" class="emergency-status" hidden>
-    <div role="alert"><strong id="emergency-headline"></strong><p id="emergency-detail"></p></div>
-    <button id="live-reset-emergency-stop" type="button" hidden disabled>Reset emergency stop</button>
-  </section>
+  <div id="live-alerts" class="live-alerts" hidden>
+    <section id="emergency-status" class="live-alert" hidden>
+      <div role="alert"><strong id="emergency-headline"></strong><p id="emergency-detail"></p></div>
+      <button id="live-reset-emergency-stop" type="button" hidden disabled>Reset emergency stop</button>
+    </section>
+    <section id="separation-status" class="live-alert" role="alert" aria-atomic="true" hidden>
+      <div><strong>Train separated</strong><p id="separation-detail"></p></div>
+    </section>
+  </div>
   <div class="grid">
     <section class="diagram" aria-labelledby="scenario-title">
       <div class="diagram-head">
@@ -355,7 +361,7 @@
   const elements = Object.fromEntries([
     "surface", "scenario", "fullscreen", "full-label", "scenario-title", "scenario-description", "tick",
     "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "unknown-key",
-    "emergency-status", "emergency-headline", "emergency-detail",
+    "live-alerts", "emergency-status", "emergency-headline", "emergency-detail", "separation-status", "separation-detail",
     "signal-status", "signal-name", "signal-aspect",
     "point-proof", "point-proof-name", "point-proof-status", "point-proof-commanded", "point-proof-observed",
     "siding-feedback", "siding-feedback-name", "siding-feedback-status", "siding-feedback-reading-label", "siding-feedback-reported", "siding-feedback-known",
@@ -526,8 +532,9 @@
     } = snapshot.state;
     const wagon = railway.wagon && { ...railway.wagon };
     const pickup = railway.wagon_pickup;
+    const separation = railway.train_separation;
     const pickupDrill = snapshot.wagon_pickup_drill === true;
-    let pickupPhase = pickupDrill && snapshot.status === "complete" ? "complete" : null;
+    let pickupPhase = pickupDrill && !snapshot.train_separation_drill && snapshot.status === "complete" ? "complete" : null;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
     const trains = {};
@@ -549,7 +556,8 @@
       } else if (withdrawingWagon) {
         pickupPhase = moving ? "withdrawing" : "withdrawal-held";
       }
-      const displaySpeeds = approachingWagon || withdrawingWagon || (snapshot.braking_pilot === true && id === "passenger");
+      const displaySpeeds = approachingWagon || withdrawingWagon || separation?.locomotive === id
+        || (snapshot.braking_pilot === true && id === "passenger");
       const trainHead = coupled && wagon.leading ? offsetBehind(head, wagon.length_mm, tracks) : head;
       const footprintUnknown = observation.block === unknownBlock || occupied.includes(unknownBlock);
       if (coupled) {
@@ -584,7 +592,9 @@
     const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
     return {
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
-      detector, recoveryRequired, emergencyStop, signal, pointProof, sidingDetector, sidingRecovery, sidingRestartReady, wagon, pickupPhase,
+      detector, recoveryRequired, emergencyStop, signal, pointProof, sidingRecovery, sidingRestartReady,
+      sidingDetector: snapshot.train_separation_drill ? null : sidingDetector,
+      wagon, pickupPhase, separation,
     };
   }
 
@@ -995,7 +1005,11 @@
       return (block.label ?? block.id) + ": " + occupancy +
         (lockOwner ? ", locked by " + displayLabel(lockOwner, scenario.trains) : "");
     }).join(". ");
+    const hasAlerts = Boolean(frame.emergencyStop || frame.separation);
+    elements["live-alerts"].hidden = !hasAlerts;
+    elements.surface.toggleAttribute("data-alerts", hasAlerts);
     renderEmergencyStatus(frame);
+    renderTrainSeparation(scenario, frame);
     renderSignal(scenario, frame.signal);
     renderPointProof(scenario, frame.pointProof);
     renderSidingFeedback(scenario, frame);
@@ -1011,11 +1025,26 @@
     if (elements["emergency-status"].dataset.status === (status ?? "")) return;
     elements["emergency-status"].dataset.status = status ?? "";
     elements["emergency-status"].hidden = !status;
-    elements.surface.toggleAttribute("data-emergency", Boolean(status));
     elements["emergency-headline"].textContent = status ? "Emergency stop active" : "";
     elements["emergency-detail"].textContent = status === "standstill_verified"
       ? "Standstill verified. Route locks held. Reset from the browser cab."
       : status ? "Stopping both trains. Route locks held." : "";
+  }
+
+  function renderTrainSeparation(scenario, frame) {
+    const { separation } = frame;
+    elements["separation-status"].hidden = !separation;
+    if (!separation) return;
+    const { locomotive, block, route } = separation;
+    const train = frame.trains[locomotive];
+    const trainName = displayLabel(locomotive, scenario.trains);
+    const separatedBlock = frame.blocks[block];
+    const stopped = train?.speed === 0 && train.requestedSpeed === 0;
+    const held = train?.activeRoute === route && owner(separatedBlock?.lock) === locomotive;
+    const speed = stopped ? `${trainName} stopped.` : `${trainName} stopping.`;
+    const occupancy = displayLabel(block, scenario.blocks) + " · " + blockOccupancy(separatedBlock) + ".";
+    const detail = [speed, occupancy, held && "Route locks retained."].filter(Boolean).join(" ");
+    if (elements["separation-detail"].textContent !== detail) elements["separation-detail"].textContent = detail;
   }
 
   function renderSignal(scenario, signal) {
@@ -1095,7 +1124,7 @@
       "withdrawal-held": "Wagon withdrawal held",
       complete: "Wagon clear of siding",
     }[pickupPhase];
-    const headline = pickupLabel ?? (attached ? "Wagon coupled" : "Wagon left in siding");
+    const headline = frame.separation ? "Detached wagon" : pickupLabel ?? (attached ? "Wagon coupled" : "Wagon left in siding");
     const block = pickupPhase ? "goods-siding" : wagon.block;
     const detail = block ? displayLabel(block, scenario.blocks) + " · " + blockOccupancy(frame.blocks[block])
       : displayLabel(wagon.attached_to, scenario.trains);
@@ -1258,12 +1287,14 @@
       const recoveryRequired = Boolean(liveSnapshot?.state.recovery_required);
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
       const stopLatched = Boolean(emergencyStatus);
+      const separated = liveSnapshot?.state.railway.train_separation?.locomotive === "shunter";
       const observed = train?.speed_mm_per_tick;
       const requested = lease?.requested_speed_mm_per_tick;
       const reconciled = observed === requested;
       const moving = Boolean(train?.active_route && observed > 0);
       const recoverable = lease?.owner === "suspended" && observed === 0 && reconciled;
-      const mayAcquire = running && !recoveryRequired && !stopLatched && (recoverable || (moving && lease?.owner === "automation"));
+      const mayAcquire = running && !recoveryRequired && !stopLatched && !separated
+        && (recoverable || (moving && lease?.owner === "automation"));
       const completed = status === "complete";
       const detector = liveSnapshot?.state.detector_hold;
       const heldBy = detector && owner(liveSnapshot.state.railway.locks[`block:${detector.block}`]);
@@ -1274,7 +1305,8 @@
         item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0
       ) : holdStopped;
       const proof = liveSnapshot?.state.point_proof;
-      const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon || liveSnapshot?.false_clear_drill || liveSnapshot?.wagon_pickup_drill);
+      const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon || liveSnapshot?.false_clear_drill
+        || liveSnapshot?.wagon_pickup_drill || liveSnapshot?.train_separation_drill);
       const sidingRecovery = liveSnapshot?.state.siding_recovery;
       const sidingFeedbackReady = liveSnapshot?.siding_feedback_ready && (sidingRecovery
         || (!liveSnapshot.siding_restart_drill && liveSnapshot.state.siding_detector?.disagreement));
@@ -1308,9 +1340,9 @@
       resetEmergencyStop.disabled = !available || emergencyStatus !== "standstill_verified";
       byId("live-recording").hidden = !online || !completed;
       acquire.disabled = !available || !mayAcquire;
-      acquire.textContent = recoverable ? "Recover cab" : "Take over";
-      release.disabled = !available || !own || !reconciled || recoveryRequired || stopLatched;
-      throttle.disabled = !available || !own || !train?.active_route || recoveryRequired || stopLatched;
+      acquire.textContent = separated ? "Shunter held" : recoverable ? "Recover cab" : "Take over";
+      release.disabled = !available || !own || !reconciled || recoveryRequired || stopLatched || separated;
+      throttle.disabled = !available || !own || !train?.active_route || recoveryRequired || stopLatched || separated;
       byId("live-apply-speed").disabled = throttle.disabled;
       byId("live-stop").disabled = throttle.disabled;
       byId("live-run-status").textContent = !online ? "Waiting for live data"
@@ -1321,6 +1353,7 @@
       byId("live-owner").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
+        : separated ? "Shunter held after train separation"
         : own ? (reconciled ? "Manual control held here" : "Waiting for speed confirmation")
         : lease?.owner === "manual" ? "Cab held by another client"
         : recoverable ? "Stopped after cab disconnect"
@@ -1339,6 +1372,7 @@
       const pointDrill = Boolean(snapshot.state.point_proof);
       const wagonDrill = Boolean(snapshot.state.railway.wagon);
       const pickupDrill = Boolean(snapshot.wagon_pickup_drill);
+      const separationDrill = Boolean(snapshot.train_separation_drill);
       const falseClearDrill = Boolean(snapshot.false_clear_drill);
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const changed = runChanged
@@ -1360,10 +1394,12 @@
       if (Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
         || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
         || Boolean(liveSnapshot?.wagon_pickup_drill) !== pickupDrill
+        || Boolean(liveSnapshot?.train_separation_drill) !== separationDrill
         || Boolean(liveSnapshot?.false_clear_drill) !== falseClearDrill
         || Boolean(liveSnapshot?.siding_restart_drill) !== sidingRestartDrill
         || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
-        startDrill.textContent = sidingRestartDrill ? "Start occupied-siding restart drill"
+        startDrill.textContent = separationDrill ? "Start train-separation drill"
+          : sidingRestartDrill ? "Start occupied-siding restart drill"
           : falseClearDrill ? "Start false-clear drill" : pickupDrill ? "Start wagon pickup" : wagonDrill ? "Start wagon set-out"
           : pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
           : snapshot.braking_pilot ? "Start braking pilot" : "Start detector-loss drill";
@@ -1445,7 +1481,8 @@
           acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
           applied: {
             speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
-            start_drill: liveSnapshot.siding_restart_drill ? "Occupied-siding restart drill started."
+            start_drill: liveSnapshot.train_separation_drill ? "Train-separation drill started."
+              : liveSnapshot.siding_restart_drill ? "Occupied-siding restart drill started."
               : liveSnapshot.false_clear_drill ? "False-clear drill started."
               : liveSnapshot.wagon_pickup_drill ? "Wagon pickup started."
               : liveSnapshot.state.railway.wagon ? "Wagon set-out started."
