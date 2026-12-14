@@ -3036,6 +3036,9 @@
               : liveSnapshot.state.signal ? "Signal drill started."
               : liveSnapshot.braking_pilot ? "Braking pilot started." : "Detector-loss drill started.",
             start_aws_drill: "AWS drill started.",
+            inject_session_fault: recoveryReason[parameters.fault] + " Movement held for recovery.",
+            sample_session_recovery: "Fresh recovery feedback confirmed.",
+            acknowledge_session_recovery: "Session recovery acknowledged.",
             restore_feedback: "Fresh detector feedback received.",
             acknowledge_detector: "Recovery acknowledged.",
             restore_point_feedback: "Fresh point feedback received.",

@@ -19,3 +19,23 @@ jobs:
           persist-credentials: false
       - name: Verify repository and B00 simulation
         run: ./scripts/verify.sh
+
+  browser-guis:
+    name: Browser GUI checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build simulator and TV bundle
+        run: |
+          cargo build --release --locked
+          python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures --html target/tv-display/index.html
+      - name: Install pinned browser test dependencies
+        working-directory: tools/gui-checks
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm exec -- playwright install --with-deps chromium
+      - name: Verify TV and browser cabs
+        run: npm --prefix tools/gui-checks test
