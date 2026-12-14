@@ -534,8 +534,8 @@ def layout_audio_script(radio_voices=None):
         raise ValueError("Expected one voice clip marker in layout-audio.js")
     clips = {}
     imported = False
-    for cue in RADIO_SLOTS:
-        sources = [directory / "sound" / f"{cue}.wav"]
+    for cue in (*RADIO_SLOTS, "wagon_set_out"):
+        sources = [directory / "sound" / f"{cue}.wav"] if cue in RADIO_SLOTS else []
         if radio_voices is not None:
             candidates = [radio_voices / f"{cue}{extension}" for extension in (".wav", ".mp3")]
             supplied = [candidate for candidate in candidates if candidate.exists()]
@@ -544,9 +544,10 @@ def layout_audio_script(radio_voices=None):
             if supplied:
                 sources.insert(0, supplied[0])
                 imported = True
-        clips[cue] = [base64.b64encode(read_radio_clip(source)).decode("ascii") for source in sources]
+        if sources:
+            clips[cue] = [base64.b64encode(read_radio_clip(source)).decode("ascii") for source in sources]
     if radio_voices is not None and not imported:
-        raise ValueError("Supply signal_at_danger.wav, brake_test.wav or their MP3 equivalents in --radio-voices")
+        raise ValueError("Supply signal_at_danger.wav, brake_test.wav, wagon_set_out.wav or their MP3 equivalents")
     return script.replace(marker, json.dumps(clips, separators=(",", ":")))
 
 
@@ -557,7 +558,7 @@ def main():
     parser.add_argument("--output", type=Path, help="Write the JSON data separately")
     parser.add_argument("--html", type=Path, help="Write a standalone HTML replay display")
     parser.add_argument("--radio-voices", type=Path, metavar="DIR",
-                        help="Use local signal_at_danger and/or brake_test WAV or MP3 exports in the HTML")
+                        help="Use local signal_at_danger, brake_test or wagon_set_out WAV or MP3 exports in the HTML")
     options = parser.parse_args()
     if options.radio_voices is not None and not options.html:
         parser.error("--radio-voices requires --html")

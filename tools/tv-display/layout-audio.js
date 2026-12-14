@@ -63,6 +63,7 @@
     let audibleWeather = "clear";
     let ambience = null;
     let radio = null;
+    let pendingSetOut = null;
     let weatherBuffer = null;
     const motionBuffers = new Map();
     const decodedClips = new Map();
@@ -83,6 +84,7 @@
 
     function silence() {
       if (master) master.gain.value = 0;
+      pendingSetOut = null;
       for (const note of active) stop(note);
       audibleWeather = "clear";
     }
@@ -156,8 +158,20 @@
       const buffer = decodedClips.get(cue.kind);
       if (!buffer || (radio && cue.kind !== "signal_at_danger")) return;
       stop(radio);
-      radio = play(buffer, 0.43, 0, [["highpass", 320], ["lowpass", 3700]]);
-      if (cue.kind === "signal_at_danger") radio.incidentId = cue.id;
+      const note = play(buffer, 0.43, 0, [["highpass", 320], ["lowpass", 3700]]);
+      radio = note;
+      if (cue.kind === "signal_at_danger") note.incidentId = cue.id;
+      note.source.onended = () => {
+        disconnect(note);
+        playPendingSetOut();
+      };
+    }
+
+    function playPendingSetOut() {
+      if (!pendingSetOut || radio || !online || !enabled || context.state !== "running") return;
+      const cue = pendingSetOut;
+      pendingSetOut = null;
+      playRadio(cue);
     }
 
     async function enable() {
@@ -187,7 +201,7 @@
                 decodedClips.set(kind, await context.decodeAudioData(bytes.buffer));
                 return;
               } catch {
-                // A local export can have a codec this browser cannot decode. Try the bundled WAV.
+                // If the browser cannot decode an export, try any remaining source for this cue.
               }
             }
           }));
@@ -217,8 +231,10 @@
       }
       const cues = Array.isArray(scene.cues) ? scene.cues : [];
       const latest = cues.reduce((max, cue) => Number.isSafeInteger(cue.id) ? Math.max(max, cue.id) : max, 0);
+      // Consume even a cue whose current proof no longer permits playback.
+      const available = scene.cueIsCurrent ? cues.filter(scene.cueIsCurrent) : cues;
       const fresh = online && run === scene.runId
-        ? cues.filter((cue) => Number.isSafeInteger(cue.id) && cue.id > cueId && cue.tick <= scene.tick
+        ? available.filter((cue) => Number.isSafeInteger(cue.id) && cue.id > cueId && cue.tick <= scene.tick
           && scene.tick - cue.tick <= 2)
         : [];
       if (run !== scene.runId) silence();
@@ -227,7 +243,10 @@
       online = true;
       weather = ["rain", "fog"].includes(scene.weather) ? scene.weather : "clear";
       if (!enabled || context.state !== "running") return;
-      if (radio?.incidentId !== undefined && !cues.some((cue) => cue.id === radio.incidentId)) stop(radio);
+      if (pendingSetOut && !available.some((cue) => cue.id === pendingSetOut.id)) pendingSetOut = null;
+      const setOut = fresh.find((cue) => cue.kind === "wagon_set_out");
+      if (setOut && decodedClips.has(setOut.kind)) pendingSetOut = setOut;
+      if (radio?.incidentId !== undefined && !available.some((cue) => cue.id === radio.incidentId)) stop(radio);
       refreshWeather();
       for (const cue of fresh) {
         if (Object.hasOwn(durations, cue.kind)) playMotion(cue, scene.panForBlock);
@@ -235,6 +254,7 @@
       const call = fresh.find((cue) => cue.kind === "signal_at_danger")
         ?? fresh.find((cue) => cue.kind === "brake_test");
       if (call) playRadio(call);
+      playPendingSetOut();
     }
 
     return { enable, mute, update };

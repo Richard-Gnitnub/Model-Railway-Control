@@ -1101,7 +1101,9 @@
     return {
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
       detector, recoveryRequired, emergencyStop, signal, routeSignals, pointProof, sidingRecovery, sidingRestartReady,
-      sidingDetector: snapshot.train_separation_drill ? null : sidingDetector,
+      // The timetable's set-out reading proves the call. The detector comparison
+      // panel belongs to the dedicated feedback drills.
+      sidingDetector: snapshot.train_separation_drill || operatingSession ? null : sidingDetector,
       wagon, pickupPhase, separation, separationRecovery, operatingSession,
       sessionRecovery: snapshot.session_recovery?.hold,
       engineDriverDemo: snapshot.engine_driver_demo === true,
@@ -1121,6 +1123,19 @@
       && snapshot.state.leases[signal.locomotive]?.requested_speed_mm_per_tick === 0);
   }
 
+  function confirmedWagonSetOut(snapshot, cue) {
+    const { railway, leases, siding_detector: detector, detector_hold: hold } = snapshot.state;
+    const wagon = railway.wagon;
+    return cue.locomotive === "shunter" && cue.block === "headshunt"
+      && !railway.train_separation && wagon?.block === "goods-siding" && !wagon.attached_to
+      && railway.occupancy["goods-siding"] === wagon.id && railway.occupancy.headshunt === cue.locomotive
+      && detector?.block === wagon.block && detector.reported === "occupied" && detector.disagreement === false
+      && ![cue.block, wagon.block].includes(hold?.block)
+      && railway.locomotives.some((train) => train.id === cue.locomotive && train.block === cue.block
+        && !train.active_route && train.speed_mm_per_tick === 0)
+      && leases[cue.locomotive]?.requested_speed_mm_per_tick === 0;
+  }
+
   function updateLayoutAudio(snapshot) {
     const effects = snapshot?.layout_effects;
     if (!effects || layoutStale) {
@@ -1131,8 +1146,12 @@
       online: true,
       runId: snapshot.run_id,
       tick: snapshot.state.railway.tick,
-      cues: effects.cues.filter((cue) => cue.kind !== "signal_clearance"
-        && (cue.kind !== "signal_at_danger" || activeDangerSignal(snapshot, cue))),
+      cues: effects.cues,
+      cueIsCurrent(cue) {
+        if (cue.kind === "signal_at_danger") return activeDangerSignal(snapshot, cue);
+        if (cue.kind === "wagon_set_out") return confirmedWagonSetOut(snapshot, cue);
+        return cue.kind !== "signal_clearance";
+      },
       weather: effects.weather,
       panForBlock(id) {
         const path = currentScenario().blocks.find((block) => block.id === id)?.path;
@@ -1782,19 +1801,21 @@
     sound.textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
     sound.setAttribute("aria-pressed", String(layoutSound));
     byId("layout-effects").setAttribute("aria-pressed", String(layoutVisual));
-    for (const [kind, selector] of [
-      ["signal_at_danger", "layout-signaller-caption"],
-      ["brake_test", "layout-crew-caption"],
+    for (const [selector, cue] of [
+      ["layout-signaller-caption", effects.cues.findLast((item) =>
+        item.kind === "signal_at_danger" && activeDangerSignal(liveSnapshot, item))],
+      ["layout-crew-caption", effects.cues.findLast((item) =>
+        item.kind === "brake_test" || item.kind === "wagon_set_out")],
     ]) {
       const caption = byId(selector);
-      const cue = effects.cues.findLast((item) => item.kind === kind
-        && (kind !== "signal_at_danger" || activeDangerSignal(liveSnapshot, item)));
       caption.hidden = !cue || layoutStale;
       if (cue) {
         const signal = liveSnapshot?.state.route_signals?.find((entry) => entry.id === cue.signal);
-        const label = kind === "signal_at_danger"
+        const label = cue.kind === "signal_at_danger"
           ? `${displayLabel(cue.locomotive, scenario.trains)} driver standing at the ${displayLabel(signal?.protected_block ?? cue.block, scenario.blocks)} signal at danger.`
-          : `${displayLabel(cue.block, scenario.blocks)} · Coupling confirmed. Start the brake test.`;
+          : `${displayLabel(cue.block, scenario.blocks)} · ${cue.kind === "wagon_set_out"
+            ? "Crew reported one wagon left in the goods siding."
+            : "Coupling confirmed. Start the brake test."}`;
         const value = caption.lastElementChild;
         if (value.textContent !== label) value.textContent = label;
       }

@@ -28,6 +28,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport Up lift-out signal | Passing | The TV signal clears for a proved route, returns to red on detector loss, and protects the lift-out until recovery. | [Signal drill](#run-the-up-lift-out-signal-drill) · [Signal configuration](tests/fixtures/maryport-up-liftout-signal.json) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport XO2 Up point-proof drill | Passing | Commanded and observed point positions appear on TV. Disagreement holds the signal at red and stops the passenger under lock. | [Point-proof drill](#run-the-xo2-up-point-proof-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon set-out | Passing | The shunter leaves a wagon in the goods siding and withdraws. The wagon keeps the siding occupied while the passenger completes its run. | [Set-out and TV](#run-the-wagon-set-out) · [Occupancy](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport wagon set-out call | Passing | TV announces the parked wagon once the shunter stops in the headshunt and fresh siding feedback agrees with the detached wagon's position. | [Radio cue and TV](#hear-the-wagon-set-out-call) · [Cue projection](src/maryport_live/layout_effects.rs) · [Replay tests](tests/maryport_layout_effects_cli.rs) |
 | Maryport false-clear drill | Passing | The siding detector reports clear against a parked wagon. TV shows the disagreement and the controller refuses siding entry while the passenger finishes. | [Drill and TV](#run-the-false-clear-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport occupied-siding restart drill | Passing | The parked wagon and passenger route locks survive a simulator restart. Recovery requires verified standstill, fresh occupied feedback and cab acknowledgement. | [Drill and TV](#run-the-occupied-siding-restart-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
@@ -444,6 +445,12 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 3. Download the completed recording and run `replay <recording.json>`. It records the shunter clearing the siding and releasing the withdrawal route, the following request being refused with `BlockOccupied`, and the passenger completing its run at the down platform.
 
 Stock Engine Driver uses standard WiThrottle on port `12096`. For Android over USB, forward it with `adb reverse tcp:12096 tcp:12096`.
+
+### Hear the wagon set-out call
+
+Start the [signalled virtual timetable with layout effects](#run-maryport-with-layout-effects). The TV shows the call once the shunter stands in the headshunt with zero speed demand and a fresh **Occupied** detector report confirms the detached wagon is still in the goods siding. Stale or contradictory feedback keeps the call silent.
+
+Put a local `wagon_set_out.mp3` or `wagon_set_out.wav` in the directory supplied to the TV builder's `--radio-voices` option. Use one format for this cue. The same directory can hold the existing brake-test and stop-at-danger recordings.
 
 ## Run the false-clear drill
 

@@ -1,6 +1,14 @@
-import { pathToFileURL } from 'node:url';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
-import { displayPath, launchMaryport } from './support.mjs';
+import { binaryPath, displayPath, launchMaryport } from './support.mjs';
+
+const run = promisify(execFile);
+const repository = fileURLToPath(new URL('../../', import.meta.url));
 
 function expectNoBrowserErrors(page) {
   const errors = [];
@@ -69,6 +77,118 @@ test('standalone replay changes scenarios and plays without network requests', a
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   expect(requests).toEqual([]);
   noErrors();
+});
+
+test('TV plays a verified wagon set-out call once and drops it if proof changes while queued', async ({ page, context }) => {
+  const directory = await mkdtemp(join(tmpdir(), 'maryport-set-out-'));
+  try {
+    const clip = join(directory, 'wagon_set_out.wav');
+    const withVoice = join(directory, 'tv.html');
+    await run('python3', ['-c', `import sys, wave
+with wave.open(sys.argv[1], "wb") as clip:
+    clip.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+    clip.writeframes(bytes((1, 0)))`, clip]);
+    await run('python3', ['tools/tv-display/build-data.py', binaryPath, 'tests/fixtures', '--html',
+      withVoice, '--radio-voices', directory], { cwd: repository });
+
+    const brake = join(repository, 'tools/tv-display/sound/brake_test.wav');
+    await page.addInitScript(({ wagonSize, brakeSize }) => {
+      const heard = [];
+      let playing;
+      const node = () => ({
+        threshold: {}, ratio: {}, gain: {}, frequency: {}, pan: {},
+        connect: destination => destination, disconnect() {},
+      });
+      window.radioProbe = { heard, finish: () => playing?.onended?.() };
+      // Hold each radio source until the test finishes it. The real TV renderer,
+      // packer and audio scheduler still handle the cue and its constituent bytes.
+      window.AudioContext = class {
+        state = 'running';
+        destination = node();
+        resume() {}
+        addEventListener() {}
+        createGain = node;
+        createDynamicsCompressor = node;
+        createBiquadFilter = node;
+        createStereoPanner = node;
+        decodeAudioData(bytes) {
+          return bytes.byteLength === wagonSize ? 'wagon_set_out'
+            : bytes.byteLength === brakeSize ? 'brake_test' : 'other';
+        }
+        createBufferSource() {
+          return Object.assign(node(), {
+            start() { heard.push(this.buffer); playing = this; },
+            stop() { queueMicrotask(() => this.onended?.()); },
+          });
+        }
+      };
+    }, { wagonSize: (await stat(clip)).size, brakeSize: (await stat(brake)).size });
+
+    const live = await launchMaryport({ args: ['--layout-effects'], tickMs: 150 });
+    try {
+      const noErrors = expectNoBrowserErrors(page);
+      const cab = await context.newPage();
+      await cab.goto(`${live.origin}/cab`);
+      await cab.getByRole('button', { name: 'Start signalled timetable', exact: true }).click();
+      let parked;
+      await expect.poll(async () => {
+        parked = await live.state();
+        const { locomotives, wagon } = parked.state.railway;
+        const shunter = locomotives.find(train => train.id === 'shunter');
+        return shunter.block === 'headshunt' && !shunter.active_route && shunter.speed_mm_per_tick === 0
+          && wagon?.block === 'goods-siding' && !wagon.attached_to;
+      }, { intervals: [80], timeout: 15000 }).toBe(true);
+
+      let frame = { ...parked, layout_effects: { ...parked.layout_effects, cues: [] } };
+      await page.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
+      await page.route('**/api/state', route => route.fulfill({ json: frame }));
+      await page.goto(`${live.origin}/tv`);
+      const sound = page.getByRole('button', { name: 'Layout sound' });
+      await sound.click();
+      await expect(sound).toHaveAttribute('aria-pressed', 'true');
+      const heard = () => page.evaluate(() => window.radioProbe.heard);
+      const finish = () => page.evaluate(() => window.radioProbe.finish());
+      const cue = (id, tick, kind) => ({ id, tick, kind, locomotive: 'shunter', block: 'headshunt' });
+
+      async function publish(tick, cues, { clear = false, moving = false } = {}) {
+        const state = structuredClone(parked.state);
+        state.railway.tick = tick;
+        state.siding_detector = {
+          block: 'goods-siding', reported: clear ? 'clear' : 'occupied', sample_id: 1, disagreement: clear,
+        };
+        if (moving) state.railway.locomotives.find(train => train.id === 'shunter').speed_mm_per_tick = 1;
+        frame = { ...parked, revision: tick, state, layout_effects: { ...parked.layout_effects, cues } };
+        await expect(page.locator('#tick')).toHaveText(String(tick));
+      }
+
+      const first = [cue(1, 100, 'brake_test'), cue(2, 100, 'wagon_set_out')];
+      await publish(100, first);
+      await expect(page.locator('#layout-crew-caption')).toContainText('Crew reported one wagon left in the goods siding.');
+      await expect(page.locator('#siding-feedback')).toBeHidden();
+      expect(await heard()).toEqual(['brake_test']);
+      await finish();
+      expect(await heard()).toEqual(['brake_test', 'wagon_set_out']);
+      await finish();
+      await publish(101, first);
+      expect(await heard()).toEqual(['brake_test', 'wagon_set_out']);
+
+      const second = [cue(3, 102, 'brake_test'), cue(4, 102, 'wagon_set_out')];
+      await publish(102, second);
+      await publish(103, second, { clear: true });
+      await finish();
+      await publish(104, second);
+      const whileMoving = [cue(5, 105, 'wagon_set_out')];
+      await publish(105, whileMoving, { moving: true });
+      await publish(106, whileMoving);
+      await publish(107, [cue(6, 103, 'wagon_set_out')]);
+      expect(await heard()).toEqual(['brake_test', 'wagon_set_out', 'brake_test']);
+      noErrors();
+    } finally {
+      await live.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('live TV keeps track geometry through tick growth and connection loss', async ({ page }) => {

@@ -9,7 +9,7 @@ use crate::{
 };
 
 use super::{
-    LiveStatus, MaryportLive, OperatingSessionInput, OperatingSessionReport,
+    LayoutRadioPolicy, LiveStatus, MaryportLive, OperatingSessionInput, OperatingSessionReport,
     replay_operating_session,
 };
 
@@ -133,26 +133,38 @@ impl MaryportLive<'_, '_> {
             .expect("recovery-enabled timetable");
         let mut saved_scenario = recorded.handover.scenario.clone();
         saved_scenario.events.clear();
+        let current_radio = current
+            .layout_effects
+            .as_ref()
+            .map(|effects| effects.radio_policy);
+        let recorded_radio = recorded
+            .layout_effects
+            .as_ref()
+            .map(|effects| effects.radio_policy);
+        let compatible_radio = current_radio == recorded_radio
+            || matches!(
+                (current_radio, recorded_radio),
+                (
+                    Some(LayoutRadioPolicy::DriverAtDangerAndSetOut),
+                    Some(LayoutRadioPolicy::DriverAtDanger)
+                )
+            );
         if current.handover.scenario != saved_scenario
             || current.handover.initial != recorded.handover.initial
             || current.engine_driver_demo != recorded.engine_driver_demo
             || current.driving_physics != recorded.driving_physics
             || current.locomotive_cab != recorded.locomotive_cab
             || current.live_language != recorded.live_language
-            || current
-                .layout_effects
-                .as_ref()
-                .map(|effects| effects.radio_policy)
-                != recorded
-                    .layout_effects
-                    .as_ref()
-                    .map(|effects| effects.radio_policy)
+            || !compatible_radio
         {
             return Err(
                 "Checkpoint does not match the configured Maryport operating session.".to_owned(),
             );
         }
         replay_operating_session(recorded)?;
+        if let (Some(effects), Some(radio_policy)) = (&mut self.layout_effects, recorded_radio) {
+            effects.set_radio_policy(radio_policy);
+        }
         self.replay_operating_inputs(&recorded.inputs)?;
         if self.status == LiveStatus::Running {
             self.restart_operating_session();
@@ -236,6 +248,49 @@ mod tests {
 
     use super::super::{CAB_TIMEOUT, CabRequest, LiveFeatures, with_maryport_live_features};
     use super::*;
+
+    #[test]
+    fn earlier_layout_radio_checkpoint_restores_without_a_new_set_out_call() -> Result<(), String> {
+        let features = LiveFeatures {
+            layout_effects: true,
+            session_recovery: true,
+            ..LiveFeatures::default()
+        };
+        let recorded = with_maryport_live_features(1, None, None, features, |live| {
+            live.layout_effects
+                .as_mut()
+                .unwrap()
+                .set_radio_policy(LayoutRadioPolicy::DriverAtDanger);
+            live.start(false)?;
+            let mut now = Instant::now();
+            for _ in 0..40 {
+                now += Duration::from_millis(100);
+                live.tick(now);
+            }
+            assert_eq!(live.status, LiveStatus::Running);
+            assert!(live.wagon_parked_in_siding());
+            assert!(live.state().siding_detector.is_none());
+            Ok(live.operating_session_report().unwrap())
+        })?;
+        assert_eq!(replay_operating_session(&recorded)?, recorded);
+
+        with_maryport_live_features(2, None, None, features, |live| {
+            let ready = live.operating_session_report().unwrap();
+            assert_eq!(
+                ready.layout_effects.unwrap().radio_policy,
+                LayoutRadioPolicy::DriverAtDangerAndSetOut
+            );
+            live.restore_operating_checkpoint(&recorded)?;
+            assert_eq!(
+                live.state().session_recovery.as_ref().unwrap().reason,
+                SessionRecoveryReason::Restart
+            );
+            let restarted = live.operating_session_report().unwrap();
+            assert_eq!(restarted.layout_effects, recorded.layout_effects);
+            assert_eq!(replay_operating_session(&restarted)?, restarted);
+            Ok(())
+        })
+    }
 
     #[test]
     fn cab_timeout_stops_both_trains_and_replays_the_recovered_session() -> Result<(), String> {

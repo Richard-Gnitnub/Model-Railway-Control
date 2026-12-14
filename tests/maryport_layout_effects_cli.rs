@@ -7,7 +7,10 @@ use std::{
 };
 
 use model_railway_control::{
-    handover::{HandoverEvent, HandoverState, Outcome, RouteSignalProof, SignalAspect},
+    handover::{
+        HandoverEvent, HandoverState, Outcome, RouteSignalProof, SidingDetectorOccupancy,
+        SignalAspect,
+    },
     maryport_live::{
         CabRequest, LayoutWeather, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot,
         OperatingSessionInput, OperatingSessionReport, with_maryport_live_environment,
@@ -206,7 +209,26 @@ fn weather_and_lighting_replay_without_changing_any_railway_transition() {
     };
     let baseline = run(false);
     let with_effects = run(true);
-    assert_eq!(with_effects.handover, baseline.handover);
+    let mut observed = with_effects.handover.clone();
+    let sample_at = observed
+        .scenario
+        .events
+        .iter()
+        .position(|event| matches!(event, HandoverEvent::SidingDetectorSample { .. }))
+        .expect("fresh simulated radio observation");
+    observed.scenario.events.remove(sample_at);
+    let sample = observed.steps.remove(sample_at);
+    assert!(sample.commands.is_empty());
+    assert!(sample.acknowledgements.is_empty());
+    assert!(sample.route_decisions.is_empty());
+    for step in &mut observed.steps[sample_at..] {
+        step.sequence -= 1;
+        assert_eq!(
+            step.state.siding_detector.take(),
+            sample.state.siding_detector
+        );
+    }
+    assert_eq!(observed, baseline.handover);
     assert_eq!(with_effects.operating_session, baseline.operating_session);
     assert_eq!(
         with_effects
@@ -318,10 +340,52 @@ fn assert_cue_evidence(report: &OperatingSessionReport) {
                 );
                 assert_eq!(cue["block"], now.block);
             }
+            "wagon_set_out" => {
+                let sample = step
+                    .state
+                    .siding_detector
+                    .as_ref()
+                    .expect("fresh siding sample");
+                assert!(matches!(&report.handover.scenario.events[position],
+                    HandoverEvent::SidingDetectorSample {
+                        block,
+                        reported: SidingDetectorOccupancy::Occupied,
+                        sample_id,
+                    } if block == "goods-siding" && *sample_id == sample.sample_id));
+                assert_eq!(step.outcome, Some(Outcome::Applied));
+                assert_eq!(sample.block, "goods-siding");
+                assert_eq!(sample.reported, SidingDetectorOccupancy::Occupied);
+                assert!(!sample.disagreement);
+                assert_eq!(id, "shunter");
+                assert_eq!(now.block, "headshunt");
+                assert_eq!(now.active_route, None);
+                assert_eq!(now.speed_mm_per_tick, 0);
+                assert_eq!(step.state.leases[id].requested_speed_mm_per_tick, 0);
+                let wagon = step.state.railway.wagon.as_ref().expect("parked wagon");
+                assert_eq!(wagon.attached_to, None);
+                assert_eq!(wagon.block.as_deref(), Some("goods-siding"));
+                assert_eq!(
+                    step.state.railway.occupancy["goods-siding"].as_deref(),
+                    Some(wagon.id.as_str())
+                );
+                assert!(step.state.railway.train_separation.is_none());
+            }
             _ => panic!("unexpected effect cue {kind}"),
         }
     }
-    let mut expected = BTreeSet::from(["arrival", "brake_test", "departure", "passing"]);
+    assert_eq!(
+        cues.iter()
+            .filter(|cue| cue["kind"] == "wagon_set_out")
+            .count(),
+        1
+    );
+    let mut expected = BTreeSet::from([
+        "arrival",
+        "brake_test",
+        "departure",
+        "passing",
+        "wagon_set_out",
+    ]);
     if report
         .inputs
         .contains(&OperatingSessionInput::StartSignalDrill)

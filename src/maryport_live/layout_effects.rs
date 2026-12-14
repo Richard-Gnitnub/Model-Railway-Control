@@ -5,8 +5,10 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::handover::{
-    HandoverEvent, HandoverState, HandoverStep, Outcome, RouteSignalProof, SignalAspect,
+    HandoverEvent, HandoverState, HandoverStep, Outcome, RouteSignalProof, SidingDetectorOccupancy,
+    SignalAspect,
 };
+use crate::maryport_schedule::{GOODS_SIDING, HEADSHUNT, SHUNTER};
 
 const START_MINUTE: u64 = 990;
 const MINUTES_PER_TICK: u64 = 10;
@@ -40,6 +42,7 @@ pub enum LayoutCueKind {
     SignalClearance,
     SignalAtDanger,
     BrakeTest,
+    WagonSetOut,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -48,6 +51,7 @@ pub enum LayoutRadioPolicy {
     #[default]
     LegacyClearance,
     DriverAtDanger,
+    DriverAtDangerAndSetOut,
 }
 
 impl LayoutRadioPolicy {
@@ -87,6 +91,7 @@ pub(super) struct LayoutEffects {
     weather: LayoutWeather,
     radio_policy: LayoutRadioPolicy,
     reported_signals: BTreeSet<String>,
+    pending_wagon_set_out: bool,
     cues: Vec<LayoutCue>,
     pub(super) weather_revision: usize,
 }
@@ -95,8 +100,9 @@ impl Default for LayoutEffects {
     fn default() -> Self {
         Self {
             weather: LayoutWeather::default(),
-            radio_policy: LayoutRadioPolicy::DriverAtDanger,
+            radio_policy: LayoutRadioPolicy::DriverAtDangerAndSetOut,
             reported_signals: BTreeSet::new(),
+            pending_wagon_set_out: false,
             cues: Vec::new(),
             weather_revision: 0,
         }
@@ -106,6 +112,10 @@ impl Default for LayoutEffects {
 impl LayoutEffects {
     pub(super) fn set_radio_policy(&mut self, radio_policy: LayoutRadioPolicy) {
         self.radio_policy = radio_policy;
+    }
+
+    pub(super) fn reports_wagon_set_out(&self) -> bool {
+        self.radio_policy == LayoutRadioPolicy::DriverAtDangerAndSetOut
     }
 
     pub(super) fn set_weather(&mut self, weather: LayoutWeather) -> bool {
@@ -151,7 +161,9 @@ impl LayoutEffects {
     ) {
         match self.radio_policy {
             LayoutRadioPolicy::LegacyClearance => self.observe_legacy_clearances(previous, step),
-            LayoutRadioPolicy::DriverAtDanger => self.observe_danger_reports(step),
+            LayoutRadioPolicy::DriverAtDanger | LayoutRadioPolicy::DriverAtDangerAndSetOut => {
+                self.observe_danger_reports(step);
+            }
         }
         for train in &step.state.railway.locomotives {
             let old = previous
@@ -196,6 +208,38 @@ impl LayoutEffects {
                 &train.block,
                 None,
             );
+        }
+        if self.reports_wagon_set_out() {
+            self.observe_wagon_set_out(step, event);
+        }
+    }
+
+    fn observe_wagon_set_out(&mut self, step: &HandoverStep, event: &HandoverEvent) {
+        if step.outcome != Some(Outcome::Applied) {
+            return;
+        }
+        match event {
+            HandoverEvent::UncoupleWagon { locomotive } if locomotive == SHUNTER => {
+                self.pending_wagon_set_out = true;
+            }
+            HandoverEvent::CoupleWagon { locomotive }
+            | HandoverEvent::TrainSeparated { locomotive }
+                if locomotive == SHUNTER =>
+            {
+                self.pending_wagon_set_out = false;
+            }
+            HandoverEvent::SidingDetectorSample {
+                block,
+                reported: SidingDetectorOccupancy::Occupied,
+                sample_id,
+            } if self.pending_wagon_set_out
+                && block == GOODS_SIDING
+                && verified_wagon_set_out(&step.state, *sample_id) =>
+            {
+                self.pending_wagon_set_out = false;
+                self.push(step, LayoutCueKind::WagonSetOut, SHUNTER, HEADSHUNT, None);
+            }
+            _ => {}
         }
     }
 
@@ -283,5 +327,205 @@ impl LayoutEffects {
             block: block.to_owned(),
             signal: signal.map(str::to_owned),
         });
+    }
+}
+
+fn verified_wagon_set_out(state: &HandoverState, sample_id: u64) -> bool {
+    let railway = &state.railway;
+    let stopped = railway.locomotives.iter().any(|train| {
+        train.id == SHUNTER
+            && train.block == HEADSHUNT
+            && train.active_route.is_none()
+            && train.speed_mm_per_tick == 0
+    }) && railway.occupancy.get(HEADSHUNT).and_then(Option::as_deref)
+        == Some(SHUNTER)
+        && state
+            .leases
+            .get(SHUNTER)
+            .is_some_and(|lease| lease.requested_speed_mm_per_tick == 0);
+    let wagon_parked = railway.wagon.as_ref().is_some_and(|wagon| {
+        wagon.attached_to.is_none()
+            && wagon.block.as_deref() == Some(GOODS_SIDING)
+            && railway
+                .occupancy
+                .get(GOODS_SIDING)
+                .and_then(Option::as_deref)
+                == Some(wagon.id.as_str())
+    });
+    let siding_proved = state.siding_detector.as_ref().is_some_and(|sample| {
+        sample.block == GOODS_SIDING
+            && sample.sample_id == sample_id
+            && sample.reported == SidingDetectorOccupancy::Occupied
+            && !sample.disagreement
+    }) && state
+        .detector_hold
+        .as_ref()
+        .is_none_or(|hold| hold.block != GOODS_SIDING && hold.block != HEADSHUNT);
+    stopped && wagon_parked && siding_proved && railway.train_separation.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use crate::handover::{DetectorHold, DetectorStatus, HandoverScenario, Session, with_session};
+    use crate::maryport_schedule::SIDING_TO_HEADSHUNT;
+    use crate::shunting::TrainSeparationObservation;
+
+    use super::super::{MaryportPilot, with_maryport_live_environment};
+    use super::*;
+
+    fn withdrawal_recording() -> Result<HandoverScenario, String> {
+        with_maryport_live_environment(
+            1,
+            None,
+            Some(MaryportPilot::SignalledTimetable),
+            false,
+            |live| {
+                live.start(false)?;
+                let mut now = Instant::now();
+                for _ in 0..100 {
+                    now += Duration::from_millis(100);
+                    live.tick(now);
+                    if live.arrived(SHUNTER, HEADSHUNT) && live.wagon_parked_in_siding() {
+                        return Ok(live.operating_session_report().unwrap().handover.scenario);
+                    }
+                }
+                Err("The shunter did not finish the set-out withdrawal.".to_owned())
+            },
+        )
+    }
+
+    fn apply_observed(
+        effects: &mut LayoutEffects,
+        session: &mut Session<'_>,
+        event: &HandoverEvent,
+    ) -> HandoverStep {
+        let previous = session.state();
+        let step = session.apply(event);
+        effects.observe(&previous, &step, event);
+        step
+    }
+
+    #[test]
+    fn wagon_radio_requires_new_matching_proof_and_stationary_normal_set_out() -> Result<(), String>
+    {
+        let scenario = withdrawal_recording()?;
+        let count = |effects: &LayoutEffects| {
+            effects
+                .cues
+                .iter()
+                .filter(|cue| cue.kind == LayoutCueKind::WagonSetOut)
+                .count()
+        };
+        let sample = |reported, sample_id| HandoverEvent::SidingDetectorSample {
+            block: GOODS_SIDING.to_owned(),
+            reported,
+            sample_id,
+        };
+        let occupied = |id| sample(SidingDetectorOccupancy::Occupied, id);
+        with_session(&scenario, |session| {
+            let mut effects = LayoutEffects::default();
+            let mut moving_checked = false;
+            for event in &scenario.events {
+                let step = apply_observed(&mut effects, session, event);
+                if !moving_checked
+                    && step.state.railway.locomotives.iter().any(|train| {
+                        train.id == SHUNTER
+                            && train.active_route.as_deref() == Some(SIDING_TO_HEADSHUNT)
+                            && train.speed_mm_per_tick > 0
+                    })
+                    && step.state.railway.locks.contains_key("block:goods-siding")
+                {
+                    let early = apply_observed(&mut effects, session, &occupied(1));
+                    assert_eq!(early.outcome, Some(Outcome::Unreconciled));
+                    moving_checked = true;
+                }
+                assert_eq!(count(&effects), 0);
+            }
+            assert!(moving_checked, "replayed the moving withdrawal");
+            assert!(effects.pending_wagon_set_out);
+            assert!(session.state().siding_detector.is_none());
+
+            // Seed a previously accepted observation without notifying the
+            // presentation projection. It must not report on a duplicate.
+            let old = session.apply(&occupied(1));
+            assert_eq!(old.outcome, Some(Outcome::Applied));
+            let stale = apply_observed(&mut effects, session, &occupied(1));
+            assert_eq!(stale.outcome, Some(Outcome::Unreconciled));
+            assert_eq!(stale.state.siding_detector, old.state.siding_detector);
+            assert_eq!(count(&effects), 0);
+
+            let false_clear = apply_observed(
+                &mut effects,
+                session,
+                &sample(SidingDetectorOccupancy::Clear, 2),
+            );
+            assert_eq!(false_clear.outcome, Some(Outcome::Applied));
+            assert!(false_clear.state.siding_detector.unwrap().disagreement);
+            assert_eq!(count(&effects), 0);
+
+            let next = occupied(3);
+            let previous = session.state();
+            let fresh = session.apply(&next);
+            assert_eq!(fresh.outcome, Some(Outcome::Applied));
+
+            // An accepted detector sample alone says nothing about the shunter.
+            let mut moving = fresh.clone();
+            moving
+                .state
+                .railway
+                .locomotives
+                .iter_mut()
+                .find(|train| train.id == SHUNTER)
+                .unwrap()
+                .speed_mm_per_tick = 1;
+            effects.observe_wagon_set_out(&moving, &next);
+            assert_eq!(count(&effects), 0);
+
+            let mut commanded = fresh.clone();
+            commanded
+                .state
+                .leases
+                .get_mut(SHUNTER)
+                .unwrap()
+                .requested_speed_mm_per_tick = 1;
+            effects.observe_wagon_set_out(&commanded, &next);
+            assert_eq!(count(&effects), 0);
+
+            let mut unknown = fresh.clone();
+            unknown.state.detector_hold = Some(DetectorHold {
+                block: HEADSHUNT.to_owned(),
+                status: DetectorStatus::Unknown,
+            });
+            effects.observe_wagon_set_out(&unknown, &next);
+            assert_eq!(count(&effects), 0);
+
+            let mut unoccupied = fresh.clone();
+            unoccupied
+                .state
+                .railway
+                .occupancy
+                .insert(HEADSHUNT.to_owned(), None);
+            effects.observe_wagon_set_out(&unoccupied, &next);
+            assert_eq!(count(&effects), 0);
+
+            let mut separated = fresh.clone();
+            separated.state.railway.train_separation = Some(TrainSeparationObservation {
+                locomotive: SHUNTER.to_owned(),
+                block: GOODS_SIDING.to_owned(),
+                route: SIDING_TO_HEADSHUNT.to_owned(),
+            });
+            effects.observe_wagon_set_out(&separated, &next);
+            assert_eq!(count(&effects), 0);
+
+            effects.observe(&previous, &fresh, &next);
+            assert_eq!(count(&effects), 1);
+            assert_eq!(effects.cues.last().unwrap().sequence, fresh.sequence);
+            let repeated = apply_observed(&mut effects, session, &occupied(4));
+            assert_eq!(repeated.outcome, Some(Outcome::Applied));
+            assert_eq!(count(&effects), 1);
+            Ok(())
+        })
     }
 }

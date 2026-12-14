@@ -1841,14 +1841,49 @@ impl MaryportLive<'_, '_> {
                     .outcome
                     == Some(Outcome::Applied);
         }
-        self.arrived(movement.locomotive, movement.destination)
-            && match movement.kind {
-                MovementKind::SetOutWithdrawal => self.wagon_parked_in_siding(),
-                MovementKind::PickupWithdrawal => {
-                    self.state().railway.occupancy[GOODS_SIDING].is_none()
-                }
-                _ => true,
+        if !self.arrived(movement.locomotive, movement.destination) {
+            return false;
+        }
+        match movement.kind {
+            MovementKind::SetOutWithdrawal if self.wagon_parked_in_siding() => {
+                self.sample_wagon_set_out_for_radio();
+                true
             }
+            MovementKind::SetOutWithdrawal => false,
+            MovementKind::PickupWithdrawal => {
+                self.state().railway.occupancy[GOODS_SIDING].is_none()
+            }
+            _ => true,
+        }
+    }
+
+    fn sample_wagon_set_out_for_radio(&mut self) {
+        let state = self.state();
+        if !self
+            .layout_effects
+            .as_ref()
+            .is_some_and(LayoutEffects::reports_wagon_set_out)
+            || state.leases[SHUNTER].requested_speed_mm_per_tick != 0
+            || state
+                .detector_hold
+                .as_ref()
+                .is_some_and(|hold| hold.block == GOODS_SIDING || hold.block == HEADSHUNT)
+            || state
+                .siding_detector
+                .as_ref()
+                .is_some_and(|sample| sample.block == GOODS_SIDING && sample.disagreement)
+        {
+            return;
+        }
+        let previous_sample = state
+            .siding_detector
+            .as_ref()
+            .map_or(0, |sample| sample.sample_id);
+        if let Some(sample_id) = previous_sample.checked_add(1) {
+            // The virtual detector observes the parked wagon once the booked withdrawal
+            // ends. A refused sample leaves the timetable and route decisions alone.
+            self.sample_siding(SidingDetectorOccupancy::Occupied, sample_id);
+        }
     }
 
     fn dispatch_operating_move(
