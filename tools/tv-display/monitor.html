@@ -98,6 +98,7 @@
   .key.unknown { background: repeating-linear-gradient(90deg, var(--unknown) 0 4px, transparent 4px 7px); }
   .key.lock { background: repeating-linear-gradient(90deg, var(--amber) 0 6px, transparent 6px 9px); }
   .key.point { width: 9px; height: 9px; margin-inline: 8px; border: 1.5px solid #dbeff5; background: transparent; transform: rotate(45deg); border-radius: 0; }
+  .key.signal { width: 8px; height: 15px; margin-inline: 8px; border: 1px solid #a9bbc4; border-radius: 3px; background: linear-gradient(var(--signal-red) 50%, var(--signal-green) 50%); }
   .key.joint { width: 3px; height: 12px; margin-inline: 10px; background: #dbeff5; }
   .key.wagon { width: 17px; height: 9px; background: var(--wagon); border: 2px solid #78639c; }
   #source { margin-left: auto; font-family: var(--mono); font-size: .75rem; }
@@ -111,6 +112,19 @@
   .signal-status[data-aspect="red"] .signal-aspect { color: var(--signal-red); }
   .signal-status[data-aspect="green"] .signal-aspect { color: var(--signal-green); }
   .signal-status:is([data-aspect="red"], [data-aspect="green"]) .signal-aspect::before { background: currentColor; }
+  .route-signals ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  .route-signal { border-bottom: 1px solid #263e49; padding: 5px 0; }
+  .route-signal:last-child { border-bottom: 0; }
+  .route-signal[data-hold], .route-signal[data-restricted] { padding-inline: 8px; border-left: 3px solid currentColor; background: #182733; }
+  .route-signal[data-hold] { color: var(--signal-red); }
+  .route-signal[data-restricted] { color: var(--amber); }
+  .route-signal-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 8px; }
+  .route-signal-head strong { font-size: clamp(.83rem, 1vw, 1.04rem); }
+  .route-signal[data-aspect="red"] .signal-aspect { color: var(--signal-red); }
+  .route-signal[data-aspect="green"] .signal-aspect { color: var(--signal-green); }
+  .route-signal[data-restricted] .signal-aspect { color: var(--amber); }
+  .route-signal:is([data-aspect="red"], [data-aspect="green"]) .signal-aspect::before { background: currentColor; }
+  .route-signal small { display: block; color: var(--muted); margin-top: 3px; font-size: clamp(.72rem, .9vw, .91rem); line-height: 1.25; }
   .feedback-comparison { display: grid; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: #12232c; }
   .feedback-comparison[data-status="disagreement"] { border-color: #a45b63; background: #302027; }
   .feedback-comparison[data-status="awaiting_acknowledgement"] { border-color: #8f754d; }
@@ -161,6 +175,7 @@
   .authority li { background: #2b261e; border: 1px solid #59462e; color: #ffe0ae; padding: 7px 9px; border-radius: 6px; font-size: .86rem; overflow-wrap: anywhere; }
   .authority p, #activity { color: var(--muted); font-size: clamp(.8rem, 1vw, 1rem); line-height: 1.35; margin: 0; }
   #activity { margin-top: auto; border-top: 1px solid var(--line); padding-top: 10px; }
+  #surface[data-signalled-timetable] #activity { order: -1; margin-top: 0; padding: 0 0 9px; border-top: 0; border-bottom: 1px solid var(--line); color: var(--white); }
   .transport { display: grid; grid-template-columns: auto minmax(80px, 1fr) auto; gap: clamp(10px, 1.25vw, 25px); align-items: center; padding: 12px clamp(12px, 1.4vw, 24px); min-width: 0; }
   .buttons { display: flex; gap: 7px; }
   .buttons button { width: 42px; height: 43px; padding: 0; display: grid; place-items: center; font-size: 1.43rem; line-height: 1; }
@@ -201,6 +216,33 @@
     .map-footer { min-height: 60px; }
     .buttons button { width: 48px; height: 48px; }
     #play { width: 56px; }
+  }
+  @media (min-width: 1200px) {
+    #surface[data-mode="tv"][data-signalled-timetable] .diagram {
+      align-self: start;
+      grid-template-rows: auto clamp(250px, 25vh, 410px) auto auto;
+    }
+    #surface[data-mode="tv"][data-signalled-timetable] .diagram-head { padding-block: 22px; }
+    #surface[data-mode="tv"][data-signalled-timetable] .side { gap: 7px; padding: 14px; }
+    #surface[data-mode="tv"][data-signalled-timetable] .route-signals ul {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2px 12px;
+    }
+    #surface[data-mode="tv"][data-signalled-timetable] .route-signal { padding-block: 4px; }
+    #surface[data-mode="tv"][data-signalled-timetable] .route-signal[data-hold] { grid-column: 1 / -1; }
+    #surface[data-mode="tv"][data-signalled-timetable] .route-signal small { margin-top: 2px; line-height: 1.2; }
+    #surface[data-mode="tv"][data-signalled-timetable] .authority li { padding-block: 5px; }
+    #surface[data-mode="tv"][data-signalled-timetable] .session-timetable { padding-bottom: 8px; }
+    #surface[data-mode="tv"][data-signalled-timetable] .session-timetable :is(th, td) { padding-block: 3px; }
+    #surface[data-mode="tv"][data-signalled-timetable] .timetable-wait { display: inline; margin-inline-start: .5em; }
+  }
+  @media (min-width: 1600px) {
+    #surface[data-mode="tv"][data-signalled-timetable] .trains { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #surface[data-mode="tv"][data-signalled-timetable] .train-main { padding: 7px 8px; }
+    #surface[data-mode="tv"][data-signalled-timetable] .train-speeds { gap: 4px 6px; margin-top: 5px; }
+    #surface[data-mode="tv"][data-signalled-timetable] .train-speeds dd { font-size: clamp(.77rem, .69vw, .9rem); }
+    #surface[data-mode="tv"][data-signalled-timetable] .train-owner { margin-top: 3px; }
   }
   @media (max-width: 900px) {
     .grid { grid-template-columns: minmax(0, 1fr); }
@@ -270,6 +312,7 @@
         <span><i class="key point" aria-hidden="true"></i>Point</span>
         <span id="joint-key" hidden><i class="key joint" aria-hidden="true"></i>Plain join</span>
         <span id="wagon-key" hidden><i class="key wagon" aria-hidden="true"></i>Wagon</span>
+        <span id="route-signal-key" hidden><i class="key signal" aria-hidden="true"></i>Signal</span>
         <span id="source"></span>
       </div>
       <section id="session-timetable" class="session-timetable" aria-labelledby="timetable-title" hidden>
@@ -294,6 +337,10 @@
           <div><dt>Commanded</dt><dd id="point-proof-commanded"></dd></div>
           <div><dt>Observed</dt><dd id="point-proof-observed"></dd></div>
         </dl>
+      </section>
+      <section id="route-signal-panel" class="route-signals" aria-labelledby="route-signal-title" hidden>
+        <h3 id="route-signal-title">Signals</h3>
+        <ul id="route-signals"></ul>
       </section>
       <section id="siding-feedback" class="feedback-comparison" role="status" aria-atomic="true" hidden>
         <div class="feedback-comparison-heading"><strong id="siding-feedback-name"></strong><span id="siding-feedback-status"></span></div>
@@ -351,6 +398,8 @@
         <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
         <button type="button" class="cab-primary" id="live-restore-point-feedback" hidden disabled>Restore point feedback</button>
         <button type="button" id="live-acknowledge-point-proof" hidden disabled>Acknowledge point recovery</button>
+        <button type="button" class="cab-primary" id="live-restore-signal-proof" hidden disabled>Restore signal proof</button>
+        <button type="button" id="live-acknowledge-signal-proof" hidden disabled>Acknowledge signal recovery</button>
         <button type="button" id="live-test-stale-siding-feedback" hidden disabled>Test stale feedback</button>
         <button type="button" class="cab-primary" id="live-restore-siding-feedback" hidden disabled>Restore siding feedback</button>
         <button type="button" class="cab-primary" id="live-acknowledge-siding-recovery" hidden disabled>Acknowledge siding recovery</button>
@@ -395,7 +444,7 @@
     "surface", "scenario", "fullscreen", "full-label", "scenario-title", "scenario-description", "tick",
     "diagram", "block-summary", "train-panel", "trains", "arrivals", "locks", "no-locks", "activity", "source", "joint-key", "unknown-key",
     "live-alerts", "emergency-status", "emergency-headline", "emergency-detail", "separation-status", "separation-headline", "separation-detail",
-    "signal-status", "signal-name", "signal-aspect",
+    "signal-status", "signal-name", "signal-aspect", "route-signal-key", "route-signal-panel", "route-signals",
     "point-proof", "point-proof-name", "point-proof-status", "point-proof-commanded", "point-proof-observed",
     "siding-feedback", "siding-feedback-name", "siding-feedback-status", "siding-feedback-reading-label", "siding-feedback-reported", "siding-feedback-known",
     "wagon-key", "wagon-status", "wagon-headline", "wagon-detail",
@@ -561,7 +610,7 @@
   function liveFrameFrom(snapshot) {
     const {
       railway, leases, detector_hold: detector, recovery_required: recoveryRequired,
-      emergency_stop: emergencyStop, signal, point_proof: pointProof,
+      emergency_stop: emergencyStop, signal, route_signals: routeSignals, point_proof: pointProof,
       siding_detector: sidingDetector, siding_recovery: sidingRecovery, separation_recovery: separationRecovery,
     } = snapshot.state;
     const wagon = railway.wagon && { ...railway.wagon };
@@ -597,6 +646,7 @@
         pickupPhase = moving ? "withdrawing" : "withdrawal-held";
       }
       const displaySpeeds = approachingWagon || withdrawingWagon || separation?.locomotive === id
+        || (routeSignals?.some((entry) => entry.locomotive === id) && lease.speed_limit_mm_per_tick != null)
         || (operatingSession && lease.owner === "manual")
         || (snapshot.braking_pilot === true && id === "passenger");
       const trainHead = coupled && wagon.leading ? offsetBehind(head, wagon.length_mm, tracks) : head;
@@ -633,7 +683,7 @@
     const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
     return {
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
-      detector, recoveryRequired, emergencyStop, signal, pointProof, sidingRecovery, sidingRestartReady,
+      detector, recoveryRequired, emergencyStop, signal, routeSignals, pointProof, sidingRecovery, sidingRestartReady,
       sidingDetector: snapshot.train_separation_drill ? null : sidingDetector,
       wagon, pickupPhase, separation, separationRecovery, operatingSession,
     };
@@ -657,7 +707,7 @@
     return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
   }
 
-  function paintSignal(signal, tracks, widthUnit, captions) {
+  function paintSignal(signal, tracks, widthUnit, captions, compact = false) {
     if (!signal) return null;
     const approach = tracks.find((block) => block.id === signal.approach_block)?.screen;
     const protectedPath = tracks.find((block) => block.id === signal.protected_block)?.screen;
@@ -673,15 +723,17 @@
     if (!span) return null;
     const dx = (x - fromX) / span;
     const dy = (y - fromY) / span;
-    const upstream = Math.max(10, widthUnit * 2.6);
-    const offset = Math.max(14, widthUnit * 3.7);
+    const upstream = compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
+      : Math.max(10, widthUnit * 2.6);
+    const offset = compact ? Math.max(12, widthUnit * 2.8) : Math.max(14, widthUnit * 3.7);
     const anchor = [x - dx * upstream, y - dy * upstream];
-    const radius = Math.max(3, Math.min(6, widthUnit * .95));
+    const radius = compact ? Math.max(3, Math.min(5, widthUnit * .72)) : Math.max(3, Math.min(6, widthUnit * .95));
     const halfWidth = radius + 3;
     const halfHeight = radius * 2 + 5;
-    const positions = [0, 3, 5, 7, 9].map((steps) => {
-      const cx = anchor[0] + dy * offset - dx * steps * radius;
-      const cy = anchor[1] - dx * offset - dy * steps * radius;
+    const positions = (compact ? [[0, 1], [3, 1], [0, -1], [3, -1], [5, 1], [5, -1], [0, 1.7], [0, -1.7]]
+      : [0, 3, 5, 7, 9].map((step) => [step, 1])).map(([steps, side]) => {
+      const cx = anchor[0] + dy * offset * side - dx * steps * radius;
+      const cy = anchor[1] - dx * offset * side - dy * steps * radius;
       return {
         center: [cx, cy],
         area: {
@@ -690,8 +742,11 @@
         },
       };
     });
-    const { center, area } = positions.find(({ area }) => !captions.some((caption) => overlaps(area, caption)))
-      ?? positions[0];
+    const visible = ({ area }) => area.left > 2 && area.top > 2
+      && area.right < viewport.width - 2 && area.bottom < viewport.height - 2;
+    const candidates = compact ? positions.filter(visible) : positions;
+    const { center, area } = candidates.find(({ area }) => !captions.some((caption) => overlaps(area, caption)))
+      ?? candidates[0] ?? positions[0];
     strokePath([anchor, center], "#55717c", 2);
     context.save();
     context.translate(...center);
@@ -706,6 +761,13 @@
       context.beginPath();
       context.arc(0, (index * 2 - 1) * (radius + 1), radius, 0, Math.PI * 2);
       context.fillStyle = signal.aspect !== aspect ? "#2b414b" : aspect === "red" ? "#ff626f" : "#61f38d";
+      context.fill();
+    }
+    if (signal.restricted && signal.aspect !== "unavailable") {
+      context.fillStyle = "#fff5dc";
+      context.beginPath();
+      context.arc(-1.8, radius + 2.5, 1.6, 0, Math.PI * 2);
+      context.arc(1.8, radius - .5, 1.6, 0, Math.PI * 2);
       context.fill();
     }
     context.restore();
@@ -741,6 +803,7 @@
     }
     context.lineJoin = "round";
     context.lineCap = "round";
+    const routeProtected = new Set(frame.routeSignals?.map((signal) => signal.protected_block));
     for (const track of tracks) {
       strokePath(track.screen, "#071117", widthUnit + 8);
     }
@@ -763,7 +826,7 @@
       context.textBaseline = "middle";
       const textWidth = context.measureText(label).width;
       if (isLive) {
-        const reservedWidth = frame.signal?.protected_block === track.id
+        const reservedWidth = (frame.signal?.protected_block === track.id || routeProtected.has(track.id))
           ? context.measureText(name + " · Unknown").width : textWidth;
         captions.push(captionArea(x, labelY, reservedWidth));
       }
@@ -798,8 +861,9 @@
       const [x, y] = fit(point.at);
       const radius = Math.max(4, widthUnit * .9);
       const state = frame.points?.[point.id];
-      const disagreement = frame.pointProof?.point === point.id
-        && frame.pointProof.status === "disagreement";
+      const disagreement = (frame.pointProof?.point === point.id && frame.pointProof.status === "disagreement")
+        || frame.routeSignals?.some((signal) => signal.holds_movement
+          && signal.points.some((proof) => proof.id === point.id && proof.observed !== proof.commanded));
       context.save();
       context.translate(x, y);
       if (disagreement) {
@@ -833,6 +897,10 @@
 
     const signalMarker = paintSignal(frame.signal, tracks, widthUnit, captions);
     if (signalMarker) captions.push(signalMarker);
+    for (const signal of frame.routeSignals ?? []) {
+      const marker = paintSignal(signal, tracks, widthUnit, captions, true);
+      if (marker) captions.push(marker);
+    }
 
     if (frame.wagon?.body && !frame.wagon.footprintUnknown) {
       const body = frame.wagon.body.map(fit);
@@ -1070,6 +1138,7 @@
     elements.source.title = scenario.source ?? "";
     elements["joint-key"].hidden = !scenario.joins?.length;
     elements["wagon-key"].hidden = !frame.wagon;
+    elements["route-signal-key"].hidden = !frame.routeSignals?.length;
     elements["unknown-key"].hidden = frame.detector?.status !== "unknown";
     elements.tick.value = frame.tick;
     elements.scrub.max = scenario.frames.length - 1;
@@ -1098,6 +1167,7 @@
     renderEmergencyStatus(frame);
     renderTrainSeparation(scenario, frame);
     renderSignal(scenario, frame.signal);
+    renderRouteSignals(scenario, frame);
     renderPointProof(scenario, frame.pointProof);
     renderSidingFeedback(scenario, frame);
     renderWagonStatus(scenario, frame);
@@ -1151,6 +1221,58 @@
     const aspect = { red: "Red · Stop", green: "Green · Proceed" }[signal.aspect] ?? "Unavailable";
     if (elements["signal-name"].textContent !== name) elements["signal-name"].textContent = name;
     if (elements["signal-aspect"].textContent !== aspect) elements["signal-aspect"].textContent = aspect;
+  }
+
+  function renderRouteSignals(scenario, frame) {
+    const signals = frame.routeSignals ?? [];
+    elements["route-signal-panel"].hidden = signals.length === 0;
+    if (!signals.length) return;
+    const rows = signals.map((signal) => {
+      const row = document.createElement("li");
+      row.className = "route-signal";
+      row.dataset.signal = signal.id;
+      row.dataset.aspect = signal.aspect;
+      row.toggleAttribute("data-hold", signal.holds_movement);
+      row.toggleAttribute("data-restricted", signal.restricted);
+      const heading = document.createElement("div");
+      heading.className = "route-signal-head";
+      const name = document.createElement("strong");
+      const approach = displayLabel(signal.approach_block, scenario.blocks);
+      const protectedBlock = displayLabel(signal.protected_block, scenario.blocks);
+      name.textContent = approach + " to " + protectedBlock;
+      const aspect = document.createElement("span");
+      aspect.className = "signal-aspect";
+      aspect.textContent = signal.restricted ? "Red · Call-on"
+        : ({ red: "Red · Stop", green: "Green · Proceed" }[signal.aspect] ?? "Unavailable");
+      heading.append(name, aspect);
+      row.append(heading);
+
+      const approachSpeed = signal.approach_speed_mm_per_tick;
+      const limit = signal.effective_speed_limit_mm_per_tick;
+      const profile = limit != null && limit !== approachSpeed
+        ? `Limit ${limit} · approach ${approachSpeed} mm/tick` : `Approach ${approachSpeed} mm/tick`;
+      const train = frame.trains[signal.locomotive];
+      const intervention = signal.holds_movement && train
+        ? (train.speed === 0 ? "Stopped under lock" : "Braking under lock") : "";
+      const proof = {
+        feedback_lost: "Proof lost", awaiting_acknowledgement: "Proof restored · acknowledge",
+      }[signal.proof] ?? "";
+      const points = signal.points;
+      const disagreeing = signal.holds_movement
+        ? points.filter((point) => point.commanded !== point.observed) : [];
+      const pointStatus = (point) =>
+        `${displayLabel(point.id, scenario.points)} ${point.commanded ?? "unknown"} commanded, ${point.observed ?? "no reading"} observed`;
+      const pointSummary = disagreeing.length
+        ? pointStatus(disagreeing[0]) + (disagreeing.length > 1 ? ` · ${disagreeing.length - 1} more unproved` : "")
+        : points.length > 0 && (signal.aspect === "green" || signal.restricted)
+        ? `${points.length} point${points.length === 1 ? "" : "s"} proved` : "";
+      const detail = document.createElement("small");
+      detail.textContent = [intervention, proof, profile, pointSummary].filter(Boolean).join(" · ");
+      if (disagreeing.length > 1) detail.title = disagreeing.map(pointStatus).join(" · ");
+      row.append(detail);
+      return row;
+    });
+    elements["route-signals"].replaceChildren(...rows);
   }
 
   function renderPointProof(scenario, proof) {
@@ -1325,6 +1447,8 @@
     const acknowledge = byId("live-acknowledge-detector");
     const restorePoint = byId("live-restore-point-feedback");
     const acknowledgePoint = byId("live-acknowledge-point-proof");
+    const restoreSignal = byId("live-restore-signal-proof");
+    const acknowledgeSignal = byId("live-acknowledge-signal-proof");
     const testStaleSiding = byId("live-test-stale-siding-feedback");
     const restoreSiding = byId("live-restore-siding-feedback");
     const acknowledgeSiding = byId("live-acknowledge-siding-recovery");
@@ -1384,6 +1508,7 @@
       const available = Boolean(client && online && !pending);
       const status = liveSnapshot?.status;
       const operatingSession = Boolean(liveSnapshot?.operating_session);
+      const signalledTimetable = liveSnapshot?.signalled_timetable === true;
       const running = status === "running";
       const recoveryRequired = Boolean(liveSnapshot?.state.recovery_required);
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
@@ -1421,10 +1546,17 @@
       const pointTrain = pointOwner && liveSnapshot.state.railway.locomotives.find((item) => item.id === pointOwner);
       const pointStopped = !pointOwner || (pointTrain?.speed_mm_per_tick === 0
         && liveSnapshot.state.leases[pointOwner]?.requested_speed_mm_per_tick === 0);
+      const routeSignal = liveSnapshot?.state.route_signals?.find((signal) => signal.id === "up-lift-out");
+      const lostSignalProof = routeSignal?.proof === "feedback_lost";
+      const signalAwaitsAcknowledgement = routeSignal?.proof === "awaiting_acknowledgement";
+      const signalTrain = routeSignal && liveSnapshot.state.railway.locomotives
+        .find((item) => item.id === routeSignal.locomotive);
+      const signalStopped = signalTrain?.speed_mm_per_tick === 0
+        && liveSnapshot.state.leases[routeSignal.locomotive]?.requested_speed_mm_per_tick === 0;
       start.hidden = operatingSession ? status !== "ready" || recoveryRequired
         : wagonDrill || completed || Boolean(detector) || recoveryRequired || Boolean(pointHeld);
       start.disabled = !available || status !== "ready" || recoveryRequired;
-      startDrill.hidden = operatingSession || status !== "ready" || recoveryRequired;
+      startDrill.hidden = (operatingSession && !signalledTimetable) || status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
       restore.hidden = acknowledge.hidden = !detector;
       restore.disabled = !available || detector?.status !== "unknown";
@@ -1433,6 +1565,10 @@
       restorePoint.disabled = !available || proof?.status !== "disagreement";
       acknowledgePoint.hidden = !pointHeld;
       acknowledgePoint.disabled = !available || proof?.status !== "awaiting_acknowledgement" || !pointStopped;
+      restoreSignal.hidden = !(signalledTimetable && lostSignalProof);
+      restoreSignal.disabled = !available || stopLatched || !lostSignalProof || !signalStopped;
+      acknowledgeSignal.hidden = !(signalledTimetable && signalAwaitsAcknowledgement);
+      acknowledgeSignal.disabled = !available || stopLatched || !signalAwaitsAcknowledgement || !signalStopped;
       testStaleSiding.hidden = acknowledgeSiding.hidden = !sidingRecovery;
       testStaleSiding.disabled = !available || !sidingRecovery;
       restoreSiding.hidden = !sidingFeedbackReady;
@@ -1472,7 +1608,9 @@
         : running ? "Takeover available when moving"
         : "Automation";
       byId("live-measured-speed").textContent = online && train
-        ? `Observed ${observed} mm/tick · requested ${requested} mm/tick` : "Waiting for live data";
+        ? `Observed ${observed} mm/tick · requested ${requested} mm/tick`
+          + (signalledTimetable && lease.speed_limit_mm_per_tick != null ? ` · limit ${lease.speed_limit_mm_per_tick} mm/tick` : "")
+        : "Waiting for live data";
     }
 
     function applySnapshot(snapshot) {
@@ -1480,6 +1618,8 @@
       const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
       const operatingSession = Boolean(snapshot.operating_session);
       const operatingModeChanged = operatingSession !== Boolean(liveSnapshot?.operating_session);
+      const signalledTimetable = snapshot.signalled_timetable === true;
+      const signallingModeChanged = signalledTimetable !== (liveSnapshot?.signalled_timetable === true);
       const emergencyChanged = liveSnapshot?.state.emergency_stop !== snapshot.state.emergency_stop;
       const signalDrill = Boolean(snapshot.state.signal);
       const pointDrill = Boolean(snapshot.state.point_proof);
@@ -1491,6 +1631,7 @@
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const changed = runChanged
         || operatingModeChanged
+        || signallingModeChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
@@ -1510,12 +1651,16 @@
         if (isCab) {
           if (operatingSession) elements.diagram.closest(".grid").before(cabPanel);
           else byId("replay-controls").after(cabPanel);
-          start.textContent = operatingSession ? "Start operating session" : "Start session";
           byId("live-recording").download = operatingSession ? "maryport-operating-session.json" : "maryport-live-report.json";
         }
       }
+      if (isCab && (operatingModeChanged || signallingModeChanged)) {
+        start.textContent = signalledTimetable ? "Start signalled timetable"
+          : operatingSession ? "Start operating session" : "Start session";
+      }
+      if (signallingModeChanged) elements.surface.toggleAttribute("data-signalled-timetable", signalledTimetable);
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
-      if (Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
+      if (signallingModeChanged || Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
         || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
         || Boolean(liveSnapshot?.wagon_pickup_drill) !== pickupDrill
         || Boolean(liveSnapshot?.train_separation_drill) !== separationDrill
@@ -1523,7 +1668,8 @@
         || Boolean(liveSnapshot?.false_clear_drill) !== falseClearDrill
         || Boolean(liveSnapshot?.siding_restart_drill) !== sidingRestartDrill
         || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
-        startDrill.textContent = separationRecoveryDrill ? "Start separation recovery"
+        startDrill.textContent = signalledTimetable ? "Start signal protection drill"
+          : separationRecoveryDrill ? "Start separation recovery"
           : separationDrill ? "Start train-separation drill"
           : sidingRestartDrill ? "Start occupied-siding restart drill"
           : falseClearDrill ? "Start false-clear drill" : pickupDrill ? "Start wagon pickup" : wagonDrill ? "Start wagon set-out"
@@ -1550,11 +1696,16 @@
       modeStatus.textContent = "Connection lost";
       modeStatus.setAttribute("data-offline", "");
       if ((liveFrame?.signal && liveFrame.signal.aspect !== "unavailable")
+        || liveFrame?.routeSignals?.some((signal) => signal.aspect !== "unavailable")
         || (liveFrame?.pointProof && liveFrame.pointProof.status !== "unavailable")
         || liveFrame?.sidingDetector?.reported) {
         liveFrame = {
           ...liveFrame,
           signal: liveFrame.signal && { ...liveFrame.signal, aspect: "unavailable" },
+          routeSignals: liveFrame.routeSignals?.map((signal) => ({
+            ...signal, aspect: "unavailable", restricted: false, holds_movement: false,
+            proof: null, effective_speed_limit_mm_per_tick: null,
+          })),
           pointProof: liveFrame.pointProof && { ...liveFrame.pointProof, status: "unavailable" },
           sidingDetector: liveFrame.sidingDetector && { ...liveFrame.sidingDetector, reported: null },
           sidingRestartReady: false,
@@ -1614,7 +1765,8 @@
             speed: "Throttle command accepted.",
             start: liveSnapshot.operating_session ? "Operating session started." : "Session started.",
             reset: "New session ready.",
-            start_drill: liveSnapshot.separation_recovery_drill ? "Separation recovery drill started."
+            start_drill: liveSnapshot.signalled_timetable ? "Signal protection drill started."
+              : liveSnapshot.separation_recovery_drill ? "Separation recovery drill started."
               : liveSnapshot.train_separation_drill ? "Train-separation drill started."
               : liveSnapshot.siding_restart_drill ? "Occupied-siding restart drill started."
               : liveSnapshot.false_clear_drill ? "False-clear drill started."
@@ -1627,6 +1779,8 @@
             acknowledge_detector: "Recovery acknowledged.",
             restore_point_feedback: "Fresh point feedback received.",
             acknowledge_point_proof: "Point recovery acknowledged.",
+            restore_signal_proof: "Fresh signal proof received.",
+            acknowledge_signal_proof: "Signal recovery acknowledged.",
             restore_siding_feedback: "Fresh occupied siding feedback received.",
             acknowledge_siding_recovery: "Siding recovery acknowledged.",
             confirm_separation_contact: "Coupler contact confirmed.",
@@ -1645,6 +1799,8 @@
             acknowledge_detector: "Recovery requires fresh feedback and a confirmed stop.",
             restore_point_feedback: "Fresh feedback did not confirm the commanded point position.",
             acknowledge_point_proof: "Point recovery requires matching feedback and a confirmed stop.",
+            restore_signal_proof: "Signal recovery requires a confirmed stop and fresh proof.",
+            acknowledge_signal_proof: "Acknowledge only after fresh proof and confirmed standstill.",
             test_stale_siding_feedback: "Stale siding feedback rejected.",
             restore_siding_feedback: "Siding recovery requires fresh occupied feedback.",
             acknowledge_siding_recovery: "Siding recovery requires verified standstill and fresh occupied feedback.",
@@ -1653,7 +1809,8 @@
             acknowledge_separation_recovery: "Acknowledgement requires a verified stop and completed recoupling.",
             reset_emergency_stop: "Wait for verified standstill before resetting the emergency stop.",
           }[action] ?? "Wait for the observed and requested speeds to agree.",
-          invalid_speed: "Choose a throttle step from 0 to 126.",
+          invalid_speed: liveSnapshot.signalled_timetable && action === "speed"
+            ? "Demand refused. Stay within the protected approach limit." : "Choose a throttle step from 0 to 126.",
         }[result.outcome];
         message(confirmation ?? explanation ?? "Cab request rejected.", !confirmation);
       } catch {
@@ -1711,6 +1868,8 @@
       acknowledge.addEventListener("click", () => command("acknowledge_detector"));
       restorePoint.addEventListener("click", () => command("restore_point_feedback"));
       acknowledgePoint.addEventListener("click", () => command("acknowledge_point_proof"));
+      restoreSignal.addEventListener("click", () => command("restore_signal_proof"));
+      acknowledgeSignal.addEventListener("click", () => command("acknowledge_signal_proof"));
       testStaleSiding.addEventListener("click", () => command("test_stale_siding_feedback"));
       restoreSiding.addEventListener("click", () => command("restore_siding_feedback"));
       acknowledgeSiding.addEventListener("click", () => command("acknowledge_siding_recovery"));

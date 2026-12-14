@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     handover::{
         EmergencyStopState, HandoverEvent, HandoverReport, HandoverScenario, HandoverState,
-        HandoverStep, Outcome, Owner, PointProofConfig, PointProofStatus, RosterEntry, Session,
-        SidingDetectorOccupancy, SignalConfig, with_session,
+        HandoverStep, Outcome, Owner, PointProofConfig, PointProofStatus, RosterEntry,
+        RouteSignalConfig, Session, SidingDetectorOccupancy, SignalConfig, with_session,
     },
     maryport_schedule::{
         GOODS_SIDING, HEADSHUNT, MOVEMENTS, Movement, MovementKind, OperatingTimetable,
@@ -24,6 +24,7 @@ use crate::{
 };
 
 const LIFT_OUT: &str = "up-ne-liftout";
+const TIMETABLE_DRILL_SIGNAL: &str = "up-lift-out";
 const LIFT_OUT_RESOURCE: &str = "block:up-ne-liftout";
 const XO2_UP: &str = "xo2-up";
 const DRILL_APPROACH_MM: u32 = 1_200;
@@ -38,6 +39,14 @@ pub enum CabRequest {
         client: String,
     },
     StartDrill {
+        run_id: u64,
+        client: String,
+    },
+    RestoreSignalProof {
+        run_id: u64,
+        client: String,
+    },
+    AcknowledgeSignalProof {
         run_id: u64,
         client: String,
     },
@@ -121,6 +130,8 @@ impl CabRequest {
         match self {
             Self::Start { run_id, client }
             | Self::StartDrill { run_id, client }
+            | Self::RestoreSignalProof { run_id, client }
+            | Self::AcknowledgeSignalProof { run_id, client }
             | Self::RestoreFeedback { run_id, client }
             | Self::RestoreSidingFeedback { run_id, client }
             | Self::TestStaleSidingFeedback { run_id, client }
@@ -177,6 +188,8 @@ pub struct LiveSnapshot {
     pub train_separation_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separation_recovery_drill: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub signalled_timetable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operating_session: Option<OperatingTimetableSnapshot>,
 }
@@ -193,6 +206,9 @@ pub struct OperatingSessionReport {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OperatingSessionInput {
     Start,
+    StartSignalDrill,
+    RestoreSignalProof,
+    AcknowledgeSignalProof,
     Tick,
     Control { event: HandoverEvent },
 }
@@ -200,11 +216,25 @@ pub enum OperatingSessionInput {
 pub fn replay_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<OperatingSessionReport, String> {
-    with_maryport_live_pilot(1, None, Some(MaryportPilot::OperatingSession), |live| {
+    let pilot = if recorded.handover.scenario.route_signals.is_empty() {
+        MaryportPilot::OperatingSession
+    } else {
+        MaryportPilot::SignalledTimetable
+    };
+    with_maryport_live_pilot(1, None, Some(pilot), |live| {
         for input in &recorded.inputs {
             match input {
                 OperatingSessionInput::Start => {
                     live.start(false)?;
+                }
+                OperatingSessionInput::StartSignalDrill if live.is_signalled_timetable() => {
+                    live.start(true)?;
+                }
+                OperatingSessionInput::RestoreSignalProof if live.is_signalled_timetable() => {
+                    live.timetable_proof_action(false);
+                }
+                OperatingSessionInput::AcknowledgeSignalProof if live.is_signalled_timetable() => {
+                    live.timetable_proof_action(true);
                 }
                 OperatingSessionInput::Tick if live.status == LiveStatus::Running => {
                     live.tick_session();
@@ -258,6 +288,7 @@ pub enum MaryportPilot {
     TrainSeparation,
     SeparationRecovery,
     OperatingSession,
+    SignalledTimetable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -341,7 +372,11 @@ pub fn with_maryport_live_pilot<T>(
     pilot: Option<MaryportPilot>,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let operating_session = pilot == Some(MaryportPilot::OperatingSession);
+    let signalled_timetable = pilot == Some(MaryportPilot::SignalledTimetable);
+    let operating_session = matches!(
+        pilot,
+        Some(MaryportPilot::OperatingSession | MaryportPilot::SignalledTimetable)
+    );
     if operating_session && rates.is_some() {
         return Err(
             "The Maryport operating timetable uses the built-in motion settings.".to_owned(),
@@ -367,6 +402,14 @@ pub fn with_maryport_live_pilot<T>(
         )
     } else {
         None
+    };
+    let route_signals: Vec<RouteSignalConfig> = if signalled_timetable {
+        serde_json::from_str(include_str!(
+            "../tests/fixtures/maryport-timetable-signals.json"
+        ))
+        .map_err(|error| format!("invalid Maryport timetable signal configuration: {error}"))?
+    } else {
+        Vec::new()
     };
     let mut fixture: ShuntingScenario =
         serde_json::from_str(include_str!("../tests/fixtures/b11.json"))
@@ -427,6 +470,7 @@ pub fn with_maryport_live_pilot<T>(
         .into(),
         events: Vec::new(),
         signal,
+        route_signals,
         point_proof: (pilot == Some(MaryportPilot::PointProof)).then(|| PointProofConfig {
             point: XO2_UP.to_owned(),
         }),
@@ -497,6 +541,7 @@ impl MaryportLive<'_, '_> {
             wagon_pickup_drill: self.wagon_pickup_drill,
             train_separation_drill: self.train_separation_drill,
             separation_recovery_drill: self.separation_recovery_drill,
+            signalled_timetable: self.is_signalled_timetable(),
             operating_session: self
                 .operating_timetable
                 .as_ref()
@@ -625,6 +670,9 @@ impl MaryportLive<'_, '_> {
 
         match request {
             CabRequest::Start { .. } => return self.start(false),
+            CabRequest::StartDrill { .. } if self.is_signalled_timetable() => {
+                return self.start(true);
+            }
             CabRequest::StartDrill { .. } if self.operating_timetable.is_some() => {
                 return Ok(Outcome::NoAuthority);
             }
@@ -641,6 +689,23 @@ impl MaryportLive<'_, '_> {
             _ => {}
         }
         self.expire_cab(now);
+        if self.is_signalled_timetable() {
+            match request {
+                CabRequest::RestoreSignalProof { .. } => {
+                    return Ok(self.timetable_proof_action(false));
+                }
+                CabRequest::AcknowledgeSignalProof { .. } => {
+                    return Ok(self.timetable_proof_action(true));
+                }
+                _ => {}
+            }
+        }
+        if matches!(
+            request,
+            CabRequest::RestoreSignalProof { .. } | CabRequest::AcknowledgeSignalProof { .. }
+        ) {
+            return Ok(Outcome::NoAuthority);
+        }
         if self.operating_timetable.is_some()
             && !matches!(
                 request,
@@ -792,6 +857,7 @@ impl MaryportLive<'_, '_> {
             }
             _ => unreachable!("session and protective commands handled before cab commands"),
         };
+        let speed_request = matches!(event, HandoverEvent::ManualSpeed { .. });
         let outcome = self
             .record_control(event)
             .outcome
@@ -799,6 +865,9 @@ impl MaryportLive<'_, '_> {
         if outcome == success {
             self.activity = activity;
             self.last_cab_contact = (outcome != Outcome::Released).then_some(now);
+        } else if self.is_signalled_timetable() && speed_request && outcome == Outcome::InvalidSpeed
+        {
+            self.activity = "Cab demand above the protected approach limit. Speed request refused.";
         }
         Ok(outcome)
     }
@@ -872,7 +941,13 @@ impl MaryportLive<'_, '_> {
             return Err("The Maryport session has already started.".to_owned());
         }
         if self.operating_timetable.is_some() {
-            self.operating_inputs.push(OperatingSessionInput::Start);
+            let signalled_drill = self.is_signalled_timetable() && approach_drill_armed;
+            self.operating_inputs.push(if signalled_drill {
+                OperatingSessionInput::StartSignalDrill
+            } else {
+                OperatingSessionInput::Start
+            });
+            self.approach_drill_armed = signalled_drill;
             self.status = LiveStatus::Running;
             self.activity = "Running the Maryport passenger and goods timetable.";
             self.advance_operating_timetable();
@@ -975,7 +1050,14 @@ impl MaryportLive<'_, '_> {
             && train.position_mm <= DRILL_APPROACH_MM
         {
             self.approach_drill_armed = false;
-            let (failure, activity) = if self.scenario.point_proof.is_some() {
+            let (failure, activity) = if self.is_signalled_timetable() {
+                (
+                    HandoverEvent::RouteSignalFeedbackLost {
+                        signal: TIMETABLE_DRILL_SIGNAL.to_owned(),
+                    },
+                    "Up lift-out signal at danger. Passenger braking under the retained route.",
+                )
+            } else if self.scenario.point_proof.is_some() {
                 (
                     HandoverEvent::PointFeedbackFailed {
                         point: XO2_UP.to_owned(),
@@ -994,6 +1076,42 @@ impl MaryportLive<'_, '_> {
             debug_assert_eq!(loss.outcome, Some(Outcome::Applied));
             self.activity = activity;
         }
+    }
+
+    fn is_signalled_timetable(&self) -> bool {
+        !self.scenario.route_signals.is_empty()
+    }
+
+    fn timetable_proof_action(&mut self, acknowledge: bool) -> Outcome {
+        if self.status != LiveStatus::Running {
+            return Outcome::NoAuthority;
+        }
+        let (input, event, activity) = if acknowledge {
+            (
+                OperatingSessionInput::AcknowledgeSignalProof,
+                HandoverEvent::AcknowledgeRouteSignal {
+                    signal: TIMETABLE_DRILL_SIGNAL.to_owned(),
+                },
+                "Up lift-out proof acknowledged. Passenger may resume under the retained route.",
+            )
+        } else {
+            (
+                OperatingSessionInput::RestoreSignalProof,
+                HandoverEvent::RestoreRouteSignalFeedback {
+                    signal: TIMETABLE_DRILL_SIGNAL.to_owned(),
+                },
+                "Up lift-out feedback restored. Signal stays red until cab acknowledgement.",
+            )
+        };
+        self.operating_inputs.push(input);
+        let outcome = self
+            .record(event)
+            .outcome
+            .expect("signal proof action has an outcome");
+        if outcome == Outcome::Applied {
+            self.activity = activity;
+        }
+        outcome
     }
 
     fn advance_operating_timetable(&mut self) {

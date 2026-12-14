@@ -4,6 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+mod route_signals;
+use route_signals::RouteSignal;
+pub use route_signals::{
+    RouteSignalConfig, RouteSignalObservation, RouteSignalPointObservation, RouteSignalProof,
+};
+
 use crate::{
     passing_loop::{PointPosition, RouteRequest},
     shunting::{
@@ -24,6 +30,8 @@ pub struct HandoverScenario {
     pub events: Vec<HandoverEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<SignalConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route_signals: Vec<RouteSignalConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_proof: Option<PointProofConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +152,15 @@ pub enum HandoverEvent {
     AcknowledgePointProof {
         point: String,
     },
+    RouteSignalFeedbackLost {
+        signal: String,
+    },
+    RestoreRouteSignalFeedback {
+        signal: String,
+    },
+    AcknowledgeRouteSignal {
+        signal: String,
+    },
     EmergencyStop {},
     ResetEmergencyStop {
         stop_id: usize,
@@ -243,6 +260,8 @@ pub struct HandoverState {
     pub emergency_stop_id: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<SignalObservation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route_signals: Vec<RouteSignalObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_proof: Option<PointProofObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,6 +427,7 @@ pub fn with_session<T>(
                     ));
                 }
             }
+            let route_signals = RouteSignal::configure(&scenario.route_signals, &simulation)?;
             let point_proof = scenario
                 .point_proof
                 .as_ref()
@@ -439,7 +459,7 @@ pub fn with_session<T>(
                     )
                 })
                 .collect();
-            run(&mut Session {
+            let mut session = Session {
                 simulation,
                 leases,
                 sequence: 0,
@@ -450,12 +470,15 @@ pub fn with_session<T>(
                     config,
                     clear_sample_tick: None,
                 }),
+                route_signals,
                 point_proof,
                 siding_detector: None,
                 siding_recovery: None,
                 separation_recovery_enabled: scenario.separation_recovery,
                 separation_recovery: None,
-            })
+            };
+            session.observe_route_signals();
+            run(&mut session)
         },
     )?
 }
@@ -530,6 +553,7 @@ pub struct Session<'a> {
     detector_recovery_required: bool,
     emergency_stop: Option<(usize, EmergencyStopState)>,
     signal: Option<Signal>,
+    route_signals: Vec<RouteSignal>,
     point_proof: Option<PointProof>,
     siding_detector: Option<SidingDetectorObservation>,
     siding_recovery: Option<SidingRecovery>,
@@ -590,7 +614,11 @@ impl Session<'_> {
                         client: authority.client.clone(),
                         epoch: authority.epoch,
                         requested_speed_mm_per_tick: observed.requested_speed_mm_per_tick,
-                        speed_limit_mm_per_tick: if observed.profiled_motion
+                        speed_limit_mm_per_tick: if self.route_signal_holds(locomotive) {
+                            Some(0)
+                        } else if let Some(limit) = self.simulation.signal_speed_limit(locomotive) {
+                            Some(limit)
+                        } else if observed.profiled_motion
                             || observed.restricted_pickup
                             || observed.train_separated
                         {
@@ -627,6 +655,7 @@ impl Session<'_> {
                     clear_sample_tick: signal.clear_sample_tick,
                 }
             }),
+            route_signals: self.route_signal_observations(),
             point_proof: self
                 .point_proof
                 .as_ref()
@@ -781,11 +810,21 @@ impl Session<'_> {
             HandoverEvent::AcknowledgePointProof { point } => {
                 Some(self.acknowledge_point_proof(point))
             }
+            HandoverEvent::RouteSignalFeedbackLost { signal } => {
+                Some(self.lose_route_signal_feedback(signal))
+            }
+            HandoverEvent::RestoreRouteSignalFeedback { signal } => {
+                Some(self.restore_route_signal_feedback(signal))
+            }
+            HandoverEvent::AcknowledgeRouteSignal { signal } => {
+                Some(self.acknowledge_route_signal(signal))
+            }
             HandoverEvent::EmergencyStop {} => Some(self.latch_emergency_stop(&mut effects)),
             HandoverEvent::ResetEmergencyStop { stop_id } => {
                 Some(self.reset_emergency_stop(*stop_id))
             }
         };
+        self.observe_route_signals();
         self.protect_movements(&mut effects);
         HandoverStep {
             sequence: self.sequence,
@@ -809,17 +848,22 @@ impl Session<'_> {
             Some((owner, entrance))
         });
         let release_arrivals = self.emergency_stop.is_none() && self.siding_recovery.is_none();
-        if protected.is_some() || unproved.is_some() {
+        let route_signals = self.route_signal_barriers();
+        if protected.is_some() || unproved.is_some() || !route_signals.is_empty() {
             let unproved = unproved.map(|(owner, entrance)| (owner.to_owned(), entrance));
-            self.simulation.advance_tick_protecting_entrances(
-                &[
-                    protected,
-                    unproved
-                        .as_ref()
-                        .map(|(owner, entrance)| (owner.as_str(), *entrance)),
-                ],
-                release_arrivals,
+            let mut barriers = vec![
+                protected,
+                unproved
+                    .as_ref()
+                    .map(|(owner, entrance)| (owner.as_str(), *entrance)),
+            ];
+            barriers.extend(
+                route_signals
+                    .iter()
+                    .map(|(owner, entrance)| Some((owner.as_str(), *entrance))),
             );
+            self.simulation
+                .advance_tick_protecting_entrances(&barriers, release_arrivals);
         } else if !release_arrivals {
             self.simulation.advance_tick_holding_routes();
         } else {
@@ -886,6 +930,7 @@ impl Session<'_> {
     fn protect_movements(&mut self, effects: &mut Effects) {
         self.protect_unproved_point(effects);
         self.protect_red_signal(effects);
+        self.protect_route_signals(effects);
     }
 
     fn sample_signal_feedback(&mut self) {
@@ -1141,18 +1186,20 @@ impl Session<'_> {
                 )
         }) {
             ShuntingResult::SignalHeld
-        } else {
-            let start_stopped = self.signal.as_ref().is_some_and(|signal| {
-                request.route == signal.config.route && !self.signal_feedback_is_proven(signal)
-            }) || self.point_proof.as_ref().is_some_and(|proof| {
-                self.simulation
-                    .route_point_position(&request.route, &proof.point)
-                    .is_some_and(|position| {
-                        proof
-                            .sample
-                            .is_none_or(|sample| sample.position != position)
-                    })
-            });
+        } else if let Ok(signal_limit) = self.booked_signal_limit(request) {
+            let start_stopped = signal_limit.is_some()
+                || self.signal.as_ref().is_some_and(|signal| {
+                    request.route == signal.config.route && !self.signal_feedback_is_proven(signal)
+                })
+                || self.point_proof.as_ref().is_some_and(|proof| {
+                    self.simulation
+                        .route_point_position(&request.route, &proof.point)
+                        .is_some_and(|position| {
+                            proof
+                                .sample
+                                .is_none_or(|sample| sample.position != position)
+                        })
+                });
             let reserved = match movement {
                 RouteMovement::Running => self.simulation.reserve_movement(request, start_stopped),
                 RouteMovement::WagonPickup => {
@@ -1168,12 +1215,21 @@ impl Session<'_> {
             };
             match reserved {
                 Ok(pair) => {
+                    if let Some(limit) = signal_limit {
+                        self.simulation.restrict_signal_speed(
+                            &request.locomotive,
+                            limit.speed,
+                            limit.braking,
+                        );
+                    }
                     effects.record(pair);
                     self.sample_point_feedback();
                     ShuntingResult::Granted
                 }
                 Err(result) => result,
             }
+        } else {
+            ShuntingResult::SignalHeld
         };
         ShuntingDecision {
             locomotive: request.locomotive.clone(),
@@ -1775,6 +1831,7 @@ impl Session<'_> {
                     self.simulation.block_lock_owner(&hold.block) == Some(locomotive)
                 })
                 || self.signal_holds_movement(locomotive)
+                || self.route_signal_holds(locomotive)
             {
                 return Outcome::NoAuthority;
             }
@@ -1826,6 +1883,7 @@ mod tests {
                 .into(),
             events: Vec::new(),
             signal: None,
+            route_signals: Vec::new(),
             point_proof: None,
             wagon: None,
             separation_recovery: false,

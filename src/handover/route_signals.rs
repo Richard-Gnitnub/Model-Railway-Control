@@ -1,0 +1,415 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::{Effects, Outcome, Session, SignalAspect};
+use crate::{
+    passing_loop::{PointPosition, RouteRequest},
+    shunting::{ShuntingResult, Simulation},
+};
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteSignalConfig {
+    pub id: String,
+    pub route: String,
+    pub locomotive: String,
+    pub approach_block: String,
+    pub protected_block: String,
+    pub approach_speed_mm_per_tick: u32,
+    pub braking_mm_per_tick_squared: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteSignalObservation {
+    pub id: String,
+    pub route: String,
+    pub locomotive: String,
+    pub approach_block: String,
+    pub protected_block: String,
+    pub aspect: SignalAspect,
+    pub restricted: bool,
+    pub holds_movement: bool,
+    pub clear_sample_tick: Option<u64>,
+    pub proof: RouteSignalProof,
+    pub points: Vec<RouteSignalPointObservation>,
+    pub approach_speed_mm_per_tick: u32,
+    pub effective_speed_limit_mm_per_tick: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteSignalProof {
+    Ready,
+    FeedbackLost,
+    AwaitingAcknowledgement,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteSignalPointObservation {
+    pub id: String,
+    pub commanded: PointPosition,
+    pub observed: Option<PointPosition>,
+}
+
+pub(super) struct RouteSignal {
+    config: RouteSignalConfig,
+    proof: RouteSignalProof,
+    sample: Option<Sample>,
+}
+
+struct Sample {
+    tick: u64,
+    entrance: EntranceObservation,
+    points: BTreeMap<String, PointPosition>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EntranceObservation {
+    Clear,
+    ParkedPickupWagon,
+    Unproved,
+}
+
+pub(super) struct RouteSignalLimit {
+    pub speed: u32,
+    pub braking: u32,
+}
+
+impl RouteSignal {
+    pub(super) fn configure(
+        configs: &[RouteSignalConfig],
+        simulation: &Simulation<'_>,
+    ) -> Result<Vec<Self>, String> {
+        let mut ids = BTreeSet::new();
+        let mut entrances = BTreeSet::new();
+        configs
+            .iter()
+            .map(|config| {
+                if config.id.trim().is_empty() || !ids.insert(config.id.as_str()) {
+                    return Err(format!(
+                        "blank or duplicate route signal ID: {:?}",
+                        config.id
+                    ));
+                }
+                if config.approach_speed_mm_per_tick == 0 || config.braking_mm_per_tick_squared == 0
+                {
+                    return Err(format!(
+                        "route signal {} needs a positive speed and braking rate",
+                        config.id
+                    ));
+                }
+                if simulation.control_observation(&config.locomotive).is_none()
+                    || !simulation.route_uses_signal(
+                        &config.route,
+                        &config.approach_block,
+                        &config.protected_block,
+                    )
+                {
+                    return Err(format!(
+                        "route signal {} needs adjacent route blocks and a known train",
+                        config.id
+                    ));
+                }
+                if !entrances.insert((
+                    &config.route,
+                    &config.locomotive,
+                    &config.approach_block,
+                    &config.protected_block,
+                )) {
+                    return Err(format!("duplicate route signal entrance: {}", config.id));
+                }
+                Ok(Self {
+                    config: config.clone(),
+                    proof: RouteSignalProof::Ready,
+                    sample: None,
+                })
+            })
+            .collect()
+    }
+
+    fn on_route(&self, request: &RouteRequest) -> bool {
+        self.config.route == request.route && self.config.locomotive == request.locomotive
+    }
+
+    fn boundary(&self, simulation: &Simulation<'_>) -> Option<u64> {
+        simulation.approaching_signal(
+            &self.config.locomotive,
+            &self.config.route,
+            &self.config.approach_block,
+            &self.config.protected_block,
+        )
+    }
+
+    fn observe_entrance(
+        &self,
+        simulation: &Simulation<'_>,
+        feedback_unavailable: bool,
+    ) -> EntranceObservation {
+        let block = &self.config.protected_block;
+        if feedback_unavailable {
+            EntranceObservation::Unproved
+        } else if simulation.block_is_clear(block) == Some(true) {
+            EntranceObservation::Clear
+        } else if simulation.restricted_pickup_is_proven(&self.config.locomotive, block) {
+            EntranceObservation::ParkedPickupWagon
+        } else {
+            EntranceObservation::Unproved
+        }
+    }
+
+    fn observe(&mut self, simulation: &Simulation<'_>, feedback_unavailable: bool) {
+        self.sample = (self.proof != RouteSignalProof::FeedbackLost).then(|| Sample {
+            tick: simulation.tick(),
+            entrance: self.observe_entrance(simulation, feedback_unavailable),
+            points: simulation
+                .route_point_requirements(&self.config.route)
+                .into_iter()
+                .filter_map(|(id, _)| {
+                    simulation
+                        .point_position(id)
+                        .map(|observed| (id.to_owned(), observed))
+                })
+                .collect(),
+        });
+    }
+
+    fn fresh_proof(
+        &self,
+        simulation: &Simulation<'_>,
+        feedback_unavailable: bool,
+    ) -> EntranceObservation {
+        let Some(sample) = &self.sample else {
+            return EntranceObservation::Unproved;
+        };
+        if sample.tick != simulation.tick()
+            || sample.entrance != self.observe_entrance(simulation, feedback_unavailable)
+            || !simulation
+                .route_point_requirements(&self.config.route)
+                .iter()
+                .all(|(point, position)| sample.points.get(*point) == Some(position))
+        {
+            return EntranceObservation::Unproved;
+        }
+        sample.entrance
+    }
+}
+
+impl Session<'_> {
+    pub(super) fn booked_signal_limit(
+        &self,
+        request: &RouteRequest,
+    ) -> Result<Option<RouteSignalLimit>, ShuntingResult> {
+        let applies = |signal: &RouteSignal| {
+            self.simulation.route_uses_signal(
+                &request.route,
+                &signal.config.approach_block,
+                &signal.config.protected_block,
+            )
+        };
+        let mut limit: Option<RouteSignalLimit> = None;
+        for signal in self.route_signals.iter().filter(|signal| applies(signal)) {
+            if signal.on_route(request) {
+                let restriction = limit.get_or_insert(RouteSignalLimit {
+                    speed: signal.config.approach_speed_mm_per_tick,
+                    braking: signal.config.braking_mm_per_tick_squared,
+                });
+                restriction.speed = restriction
+                    .speed
+                    .min(signal.config.approach_speed_mm_per_tick);
+                restriction.braking = restriction
+                    .braking
+                    .min(signal.config.braking_mm_per_tick_squared);
+            } else if !self.route_signals.iter().any(|candidate| {
+                candidate.on_route(request)
+                    && candidate.config.approach_block == signal.config.approach_block
+                    && candidate.config.protected_block == signal.config.protected_block
+            }) {
+                return Err(ShuntingResult::SignalHeld);
+            }
+        }
+        Ok(limit)
+    }
+
+    pub(super) fn observe_route_signals(&mut self) {
+        for signal in &mut self.route_signals {
+            let unavailable = self
+                .detector_hold
+                .as_ref()
+                .is_some_and(|hold| hold.block == signal.config.protected_block)
+                || self.siding_detector.as_ref().is_some_and(|detector| {
+                    detector.block == signal.config.protected_block && detector.disagreement
+                });
+            signal.observe(&self.simulation, unavailable);
+        }
+    }
+
+    fn route_entrance_unavailable(&self, signal: &RouteSignal) -> bool {
+        self.detector_hold
+            .as_ref()
+            .is_some_and(|hold| hold.block == signal.config.protected_block)
+            || self.siding_detector.as_ref().is_some_and(|detector| {
+                detector.block == signal.config.protected_block && detector.disagreement
+            })
+    }
+
+    fn authorized_entrance(&self, signal: &RouteSignal) -> EntranceObservation {
+        if self.emergency_stop.is_some()
+            || self.recovery_required()
+            || signal.proof != RouteSignalProof::Ready
+            || self.point_holds_movement(&signal.config.locomotive)
+            || !self
+                .simulation
+                .control_observation(&signal.config.locomotive)
+                .is_some_and(|observed| observed.route_locked && observed.position_reconciled)
+        {
+            return EntranceObservation::Unproved;
+        }
+        signal.fresh_proof(&self.simulation, self.route_entrance_unavailable(signal))
+    }
+
+    pub(super) fn route_signal_barriers(&self) -> Vec<(String, u64)> {
+        self.route_signals
+            .iter()
+            .filter_map(|signal| {
+                let boundary = signal.boundary(&self.simulation)?;
+                (self.authorized_entrance(signal) == EntranceObservation::Unproved)
+                    .then(|| (signal.config.locomotive.clone(), boundary))
+            })
+            .collect()
+    }
+
+    pub(super) fn route_signal_holds(&self, locomotive: &str) -> bool {
+        self.route_signals.iter().any(|signal| {
+            signal.config.locomotive == locomotive
+                && signal.boundary(&self.simulation).is_some()
+                && self.authorized_entrance(signal) == EntranceObservation::Unproved
+        })
+    }
+
+    pub(super) fn protect_route_signals(&mut self, effects: &mut Effects) {
+        for (locomotive, _) in self.route_signal_barriers() {
+            if self
+                .simulation
+                .control_observation(&locomotive)
+                .is_some_and(|observed| observed.requested_speed_mm_per_tick != 0)
+            {
+                effects.record(
+                    self.simulation
+                        .set_handover_speed(&locomotive, 0)
+                        .expect("a held train has an active route"),
+                );
+            }
+        }
+    }
+
+    pub(super) fn route_signal_observations(&self) -> Vec<RouteSignalObservation> {
+        self.route_signals
+            .iter()
+            .map(|signal| {
+                let config = &signal.config;
+                let approaching = signal.boundary(&self.simulation).is_some();
+                let entrance = if approaching {
+                    self.authorized_entrance(signal)
+                } else {
+                    EntranceObservation::Unproved
+                };
+                let holds_movement = approaching && entrance == EntranceObservation::Unproved;
+                RouteSignalObservation {
+                    id: config.id.clone(),
+                    route: config.route.clone(),
+                    locomotive: config.locomotive.clone(),
+                    approach_block: config.approach_block.clone(),
+                    protected_block: config.protected_block.clone(),
+                    aspect: if entrance == EntranceObservation::Clear {
+                        SignalAspect::Green
+                    } else {
+                        SignalAspect::Red
+                    },
+                    restricted: entrance == EntranceObservation::ParkedPickupWagon,
+                    holds_movement,
+                    clear_sample_tick: signal.sample.as_ref().and_then(|sample| {
+                        (sample.entrance == EntranceObservation::Clear).then_some(sample.tick)
+                    }),
+                    proof: signal.proof,
+                    points: self
+                        .simulation
+                        .route_point_requirements(&config.route)
+                        .into_iter()
+                        .map(|(id, commanded)| RouteSignalPointObservation {
+                            id: id.to_owned(),
+                            commanded,
+                            observed: signal
+                                .sample
+                                .as_ref()
+                                .and_then(|sample| sample.points.get(id).copied()),
+                        })
+                        .collect(),
+                    approach_speed_mm_per_tick: config.approach_speed_mm_per_tick,
+                    effective_speed_limit_mm_per_tick: approaching
+                        .then(|| {
+                            if self.route_signal_holds(&config.locomotive) {
+                                Some(0)
+                            } else {
+                                self.simulation.signal_speed_limit(&config.locomotive)
+                            }
+                        })
+                        .flatten(),
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn lose_route_signal_feedback(&mut self, id: &str) -> Outcome {
+        let Some(signal) = self
+            .route_signals
+            .iter_mut()
+            .find(|signal| signal.config.id == id)
+        else {
+            return Outcome::NoAuthority;
+        };
+        signal.proof = RouteSignalProof::FeedbackLost;
+        signal.sample = None;
+        Outcome::Applied
+    }
+
+    pub(super) fn restore_route_signal_feedback(&mut self, id: &str) -> Outcome {
+        let Some(index) = self
+            .route_signals
+            .iter()
+            .position(|signal| signal.config.id == id)
+        else {
+            return Outcome::NoAuthority;
+        };
+        let signal = &self.route_signals[index];
+        if signal.proof != RouteSignalProof::FeedbackLost
+            || !self.stopped_and_reconciled(&signal.config.locomotive)
+        {
+            return Outcome::Unreconciled;
+        }
+        self.route_signals[index].proof = RouteSignalProof::AwaitingAcknowledgement;
+        Outcome::Applied
+    }
+
+    pub(super) fn acknowledge_route_signal(&mut self, id: &str) -> Outcome {
+        let Some(index) = self
+            .route_signals
+            .iter()
+            .position(|signal| signal.config.id == id)
+        else {
+            return Outcome::NoAuthority;
+        };
+        let signal = &self.route_signals[index];
+        if signal.proof != RouteSignalProof::AwaitingAcknowledgement
+            || signal.fresh_proof(&self.simulation, self.route_entrance_unavailable(signal))
+                == EntranceObservation::Unproved
+            || !self.stopped_and_reconciled(&signal.config.locomotive)
+        {
+            return Outcome::Unreconciled;
+        }
+        self.route_signals[index].proof = RouteSignalProof::Ready;
+        Outcome::Applied
+    }
+}

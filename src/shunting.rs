@@ -142,27 +142,35 @@ pub struct BrakingApproach {
     pub observation_window_mm: u32,
 }
 
+fn distance_to_stop(speed: u32, braking: u32) -> u64 {
+    let speed = u64::from(speed);
+    let braking = u64::from(braking);
+    let ticks = speed.div_ceil(braking);
+    ticks * speed - braking * ticks * ticks.saturating_sub(1) / 2
+}
+
+fn braking_speed_limit(distance: u64, maximum: u32, braking: u32) -> u32 {
+    let (mut lower, mut upper) = (0, maximum);
+    while lower < upper {
+        let speed = lower + (upper - lower).div_ceil(2);
+        if distance_to_stop(speed, braking) <= distance {
+            lower = speed;
+        } else {
+            upper = speed - 1;
+        }
+    }
+    lower
+}
+
 impl MotionProfile {
     // Includes the tick at the current speed before its observation can
     // trigger braking. Later ticks slow down before advancing the train.
     fn distance_to_stop(&self, speed: u32) -> u64 {
-        let braking = u64::from(self.braking_mm_per_tick_squared);
-        let speed = u64::from(speed);
-        let ticks = speed.div_ceil(braking);
-        ticks * speed - braking * ticks * ticks.saturating_sub(1) / 2
+        distance_to_stop(speed, self.braking_mm_per_tick_squared)
     }
 
     fn safe_speed(&self, distance: u64, maximum: u32) -> u32 {
-        let (mut lower, mut upper) = (0, maximum);
-        while lower < upper {
-            let speed = lower + (upper - lower).div_ceil(2);
-            if self.distance_to_stop(speed) <= distance {
-                lower = speed;
-            } else {
-                upper = speed - 1;
-            }
-        }
-        lower
+        braking_speed_limit(distance, maximum, self.braking_mm_per_tick_squared)
     }
 
     fn validate(&self, layout: &Layout<'_>) -> Result<(), &'static str> {
@@ -371,6 +379,7 @@ struct ActiveMovement<'a> {
     speed_limit_mm_per_tick: u32,
     pickup: Option<WagonPickup>,
     train_separated: bool,
+    signal_braking: Option<u32>,
 }
 
 struct WagonPickup {
@@ -439,6 +448,16 @@ impl ActiveMovement<'_> {
             .filter(|pickup| !pickup.coupled)
             .map_or_else(|| self.route.length_mm(), |pickup| pickup.stop_progress_mm);
         let Some(profile) = profile else {
+            if let (Some(limit), Some(braking)) = (protected_limit, self.signal_braking) {
+                let remaining = limit.min(endpoint).saturating_sub(self.station.position_mm);
+                let target = self.station.drive_speed_mm_per_tick;
+                let service_speed = target.max(observed_speed.saturating_sub(braking));
+                // Late proof loss still imposes the absolute signal boundary.
+                let speed = braking_speed_limit(remaining, service_speed, braking);
+                self.station.position_mm += u64::from(speed);
+                self.station.tick += 1;
+                return speed;
+            }
             self.station
                 .tick_bounded(protected_limit.unwrap_or(endpoint).min(endpoint));
             return self.station.drive_speed_mm_per_tick;
@@ -561,6 +580,7 @@ impl<'a> Train<'a> {
             speed_limit_mm_per_tick: limit,
             pickup,
             train_separated: false,
+            signal_braking: None,
         };
         let speed = if start_stopped {
             0
@@ -974,6 +994,58 @@ impl<'a> Simulation<'a> {
 
     pub(crate) fn point_position(&self, point: &str) -> Option<PointPosition> {
         self.points.get(point).copied()
+    }
+
+    pub(crate) fn route_point_requirements(&self, route: &str) -> Vec<(&str, PointPosition)> {
+        self.layout.routes[route]
+            .points
+            .iter()
+            .map(|point| (point.id, point.position))
+            .collect()
+    }
+
+    pub(crate) fn restrict_signal_speed(&mut self, locomotive: &str, speed: u32, braking: u32) {
+        let index = self
+            .train_index(locomotive)
+            .expect("a reserved train exists");
+        let train = &mut self.trains[index];
+        let movement = train.movement.as_mut().expect("a reserved route exists");
+        movement.speed_limit_mm_per_tick = movement
+            .speed_limit_mm_per_tick
+            .min(train.config.cruise_speed_mm_per_tick)
+            .min(speed);
+        movement.signal_braking = Some(braking);
+    }
+
+    pub(crate) fn signal_speed_limit(&self, locomotive: &str) -> Option<u32> {
+        self.trains[self.train_index(locomotive).ok()?]
+            .movement
+            .as_ref()
+            .filter(|movement| movement.signal_braking.is_some())
+            .map(ActiveMovement::effective_speed_limit)
+    }
+
+    pub(crate) fn restricted_pickup_is_proven(&self, locomotive: &str, block: &str) -> bool {
+        let movement = self
+            .train_index(locomotive)
+            .ok()
+            .and_then(|index| self.trains[index].movement.as_ref());
+        movement.is_some_and(|movement| {
+            movement
+                .pickup
+                .as_ref()
+                .is_some_and(|pickup| !pickup.coupled)
+                && movement
+                    .route
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.block.id == block)
+                && movement.speed_limit_mm_per_tick <= WAGON_PICKUP_SPEED_MM_PER_TICK
+        }) && self
+            .wagon
+            .as_ref()
+            .is_some_and(|wagon| wagon.config.locomotive == locomotive)
+            && self.parked_wagon_is_alone(block) == Some(true)
     }
 
     pub(crate) fn route_point_position(&self, route: &str, point: &str) -> Option<PointPosition> {
@@ -1935,6 +2007,7 @@ mod tests {
                 coupled: false,
             }),
             train_separated: false,
+            signal_braking: None,
         };
         let mut speed = 0;
         for _ in 0..20 {
