@@ -11,8 +11,11 @@ use crate::{
 };
 
 mod topology;
+mod traction;
 
 use topology::{Layout, PlannedRoute};
+use traction::MovementSample;
+pub use traction::{TrackGrade, TractionObservation, TractionProfile};
 
 const WAGON_PICKUP_SPEED_MM_PER_TICK: u32 = 60;
 
@@ -124,6 +127,8 @@ pub struct ShuntingLocomotive {
     pub cruise_speed_mm_per_tick: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_profile: Option<MotionProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traction_profile: Option<TractionProfile>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -324,6 +329,8 @@ pub struct ShuntingObservation {
     pub active_route: Option<String>,
     pub direction: Direction,
     pub facing: BlockEnd,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traction: Option<TractionObservation>,
 }
 
 pub fn simulate_shunting(scenario: ShuntingScenario) -> Result<ShuntingReport, String> {
@@ -431,6 +438,52 @@ impl ActiveMovement<'_> {
         }
     }
 
+    fn endpoint(&self) -> u64 {
+        self.pickup
+            .as_ref()
+            .filter(|pickup| !pickup.coupled)
+            .map_or_else(|| self.route.length_mm(), |pickup| pickup.stop_progress_mm)
+    }
+
+    fn advance_traction(
+        &mut self,
+        profile: &TractionProfile,
+        observation: &mut TractionObservation,
+        cruise_speed: u32,
+        observed_speed: u32,
+        protected_limit: Option<u64>,
+    ) -> u32 {
+        let endpoint = self.endpoint();
+        let progress = self.station.position_mm;
+        let segment = self.route.locate_head(progress);
+        let remaining_mm = protected_limit
+            .map_or(endpoint, |limit| limit.min(endpoint))
+            .saturating_sub(progress);
+        let speed = profile.advance(
+            MovementSample {
+                block: &segment.block.id,
+                facing: segment.facing,
+                observed_speed,
+                requested_speed: if self.train_separated {
+                    observation.sanding = false;
+                    0
+                } else {
+                    self.station.drive_speed_mm_per_tick
+                },
+                cruise_speed,
+                maximum_speed: self.effective_speed_limit(),
+                remaining_mm,
+            },
+            observation,
+        );
+        self.station.position_mm += u64::from(speed);
+        self.station.tick += 1;
+        if self.pickup.is_some() && self.station.position_mm == endpoint {
+            self.station.drive_speed_mm_per_tick = 0;
+        }
+        speed
+    }
+
     fn advance(
         &mut self,
         profile: Option<&MotionProfile>,
@@ -442,11 +495,7 @@ impl ActiveMovement<'_> {
             self.station.tick_bounded(self.station.position_mm);
             return 0;
         }
-        let endpoint = self
-            .pickup
-            .as_ref()
-            .filter(|pickup| !pickup.coupled)
-            .map_or_else(|| self.route.length_mm(), |pickup| pickup.stop_progress_mm);
+        let endpoint = self.endpoint();
         let Some(profile) = profile else {
             if let (Some(limit), Some(braking)) = (protected_limit, self.signal_braking) {
                 let remaining = limit.min(endpoint).saturating_sub(self.station.position_mm);
@@ -500,6 +549,7 @@ struct Train<'a> {
     direction: Direction,
     facing: BlockEnd,
     movement: Option<ActiveMovement<'a>>,
+    traction: Option<TractionObservation>,
 }
 
 impl<'a> Train<'a> {
@@ -515,6 +565,10 @@ impl<'a> Train<'a> {
             direction: Direction::Forward,
             facing: config.start_facing,
             movement: None,
+            traction: config
+                .traction_profile
+                .as_ref()
+                .map(|profile| profile.observation(&block.id, config.start_facing)),
         }
     }
 
@@ -541,6 +595,13 @@ impl<'a> Train<'a> {
                 .map(|movement| movement.route.id.to_owned()),
             direction: self.direction,
             facing: self.facing,
+            traction: self.traction.clone().map(|mut observation| {
+                observation.route_progress_mm = self
+                    .movement
+                    .as_ref()
+                    .map(|movement| movement.station.position_mm);
+                observation
+            }),
         }
     }
 
@@ -568,6 +629,10 @@ impl<'a> Train<'a> {
                     profile.safe_speed(u64::from(profile.approach.observation_window_mm), limit);
             }
         }
+        if self.traction.is_some() {
+            limit = limit.min(self.config.cruise_speed_mm_per_tick);
+        }
+        self.idle_traction();
         if pickup.is_some() {
             limit = limit.min(WAGON_PICKUP_SPEED_MM_PER_TICK);
         }
@@ -597,13 +662,25 @@ impl<'a> Train<'a> {
         release_arrivals: bool,
         protected_limit: Option<u64>,
     ) -> Option<&'a PlannedRoute<'a>> {
-        let movement = self.movement.as_mut()?;
+        let Some(movement) = self.movement.as_mut() else {
+            self.idle_traction();
+            return None;
+        };
         let route = movement.route;
-        self.speed_mm_per_tick = movement.advance(
-            self.config.motion_profile.as_ref(),
-            self.speed_mm_per_tick,
-            protected_limit,
-        );
+        self.speed_mm_per_tick = match (&self.config.traction_profile, &mut self.traction) {
+            (Some(profile), Some(observation)) => movement.advance_traction(
+                profile,
+                observation,
+                self.config.cruise_speed_mm_per_tick,
+                self.speed_mm_per_tick,
+                protected_limit,
+            ),
+            _ => movement.advance(
+                self.config.motion_profile.as_ref(),
+                self.speed_mm_per_tick,
+                protected_limit,
+            ),
+        };
         let head = movement.station.position_mm;
         let segment = route.locate_head(head);
         let distance = u32::try_from(head - segment.start_mm).expect("position within route block");
@@ -621,9 +698,23 @@ impl<'a> Train<'a> {
             && tail > segment.start_mm
         {
             self.movement = None;
+            if let Some(observation) = &mut self.traction {
+                observation.sanding = false;
+            }
             Some(route)
         } else {
             None
+        }
+    }
+
+    fn idle_traction(&mut self) {
+        if let (Some(profile), Some(observation)) =
+            (&self.config.traction_profile, &mut self.traction)
+        {
+            observation.rest(
+                &self.block.id,
+                profile.signed_grade(&self.block.id, self.facing),
+            );
         }
     }
 
@@ -641,6 +732,7 @@ impl<'a> Train<'a> {
         };
         self.facing = self.facing.opposite();
         self.direction = self.direction.opposite();
+        self.idle_traction();
         ShuntingCommand::SetDirection {
             locomotive: self.config.id.clone(),
             direction: self.direction,
@@ -855,9 +947,20 @@ impl<'a> Simulation<'a> {
                 ));
             }
             if let Some(profile) = &config.motion_profile {
+                if config.traction_profile.is_some() {
+                    return Err(format!(
+                        "locomotive {} must choose either a motion profile or a traction profile",
+                        config.id
+                    ));
+                }
                 profile
                     .validate(layout)
                     .map_err(|error| format!("locomotive {} motion profile: {error}", config.id))?;
+            }
+            if let Some(profile) = &config.traction_profile {
+                profile.validate(layout).map_err(|error| {
+                    format!("locomotive {} traction profile: {error}", config.id)
+                })?;
             }
             trains.push(Train::new(config, length_mm, block));
         }
@@ -1160,7 +1263,7 @@ impl<'a> Simulation<'a> {
             observation: train.observe(),
             route_locked: route.is_some_and(|route| self.route_is_locked(route, locomotive)),
             speed_limit_mm_per_tick: movement.map(ActiveMovement::effective_speed_limit),
-            profiled_motion: train.config.motion_profile.is_some(),
+            profiled_motion: train.config.motion_profile.is_some() || train.traction.is_some(),
             restricted_pickup: movement.is_some_and(|movement| movement.pickup.is_some()),
             train_separated: movement.is_some_and(|movement| movement.train_separated),
             requested_speed_mm_per_tick: movement
@@ -1186,8 +1289,9 @@ impl<'a> Simulation<'a> {
         speed_mm_per_tick: u32,
     ) -> Option<(ShuntingCommand, ShuntingCommand)> {
         let index = self.train_index(locomotive).ok()?;
-        let movement = self.trains[index].movement.as_mut()?;
-        if (movement.pickup.is_some() || movement.train_separated)
+        let train = &mut self.trains[index];
+        let movement = train.movement.as_mut()?;
+        if (movement.pickup.is_some() || movement.train_separated || train.traction.is_some())
             && speed_mm_per_tick > movement.effective_speed_limit()
         {
             return None;
@@ -1197,6 +1301,26 @@ impl<'a> Simulation<'a> {
             locomotive,
             speed_mm_per_tick,
         ))
+    }
+
+    pub(crate) fn set_sand(&mut self, locomotive: &str, enabled: bool) -> bool {
+        let Ok(index) = self.train_index(locomotive) else {
+            return false;
+        };
+        let train = &mut self.trains[index];
+        let Some(observation) = &mut train.traction else {
+            return false;
+        };
+        if !observation.sanding_supported
+            || !train
+                .movement
+                .as_ref()
+                .is_some_and(|movement| !movement.train_separated || !enabled)
+        {
+            return false;
+        }
+        observation.sanding = enabled;
+        true
     }
 
     pub(crate) fn reserve(

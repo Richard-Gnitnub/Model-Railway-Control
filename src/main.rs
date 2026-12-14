@@ -50,6 +50,7 @@ Usage:
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
       [--operating-session | --signalled-timetable | --engine-driver-demo |
+       --driving-physics <light|heavy|low-adhesion> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
        --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill |
        --separation-recovery-drill]
@@ -290,7 +291,7 @@ fn run() -> Result<(), String> {
             live_cli::run(JsonInput::read(source)?.parse()?)
         }
         [command, display, address, tick_ms, options @ ..] if command == "serve-maryport" => {
-            use model_railway_control::maryport_live::MaryportPilot;
+            use model_railway_control::maryport_live::{MaryportPilot, PhysicsPreset};
 
             let (withrottle, flags) = match options {
                 [port, flags @ ..] if !port.as_encoded_bytes().starts_with(b"--") => {
@@ -320,6 +321,20 @@ fn run() -> Result<(), String> {
                     }
                     flag if flag == "--engine-driver-demo" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::EngineDriverDemo);
+                    }
+                    flag if flag == "--driving-physics" && pilot.is_none() => {
+                        let preset = match flags.next().and_then(|name| name.to_str()) {
+                            Some("light") => PhysicsPreset::Light,
+                            Some("heavy") => PhysicsPreset::Heavy,
+                            Some("low-adhesion") => PhysicsPreset::LowAdhesion,
+                            _ => {
+                                return Err(
+                                    "--driving-physics expects light, heavy or low-adhesion"
+                                        .to_owned(),
+                                );
+                            }
+                        };
+                        pilot = Some(MaryportPilot::DrivingPhysics(preset));
                     }
                     flag if flag == "--signal-pilot" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::Signal);
@@ -357,6 +372,7 @@ fn run() -> Result<(), String> {
                     MaryportPilot::OperatingSession
                         | MaryportPilot::SignalledTimetable
                         | MaryportPilot::EngineDriverDemo
+                        | MaryportPilot::DrivingPhysics(_)
                 )
             ) && checkpoint.is_some()
             {

@@ -17,8 +17,8 @@ use crate::{
     },
     passing_loop::RouteRequest,
     shunting::{
-        BlockEnd, BrakingApproach, Direction, MotionProfile, ShuntingLocomotive, ShuntingResult,
-        ShuntingRoute, ShuntingScenario, WagonConfig,
+        BlockEnd, BrakingApproach, Direction, MotionProfile, ShuntingCommand, ShuntingLocomotive,
+        ShuntingResult, ShuntingRoute, ShuntingScenario, TractionProfile, WagonConfig,
     },
     withrottle::ThrottleSession,
 };
@@ -113,6 +113,12 @@ pub enum CabRequest {
         epoch: u64,
         speed_step: u8,
     },
+    Sand {
+        run_id: u64,
+        client: String,
+        epoch: u64,
+        enabled: bool,
+    },
     Release {
         run_id: u64,
         client: String,
@@ -147,6 +153,7 @@ impl CabRequest {
             | Self::Reset { run_id, client }
             | Self::Acquire { run_id, client }
             | Self::Speed { run_id, client, .. }
+            | Self::Sand { run_id, client, .. }
             | Self::Release { run_id, client, .. }
             | Self::Heartbeat { run_id, client, .. } => (*run_id, client),
         }
@@ -195,6 +202,12 @@ pub struct LiveSnapshot {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withrottle_cabs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub driving_physics: Option<PhysicsPreset>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cab_locomotive: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub physics_stop: Option<PhysicsStopObservation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub operating_session: Option<OperatingTimetableSnapshot>,
 }
 
@@ -206,6 +219,10 @@ pub struct OperatingSessionReport {
     pub operating_session: OperatingTimetableSnapshot,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub engine_driver_demo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driving_physics: Option<PhysicsPreset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics_stop: Option<PhysicsStopObservation>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -222,7 +239,9 @@ pub enum OperatingSessionInput {
 pub fn replay_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<OperatingSessionReport, String> {
-    let pilot = if recorded.engine_driver_demo {
+    let pilot = if let Some(preset) = recorded.driving_physics {
+        MaryportPilot::DrivingPhysics(preset)
+    } else if recorded.engine_driver_demo {
         MaryportPilot::EngineDriverDemo
     } else if recorded.handover.scenario.route_signals.is_empty() {
         MaryportPilot::OperatingSession
@@ -271,6 +290,7 @@ fn is_control_event(event: &HandoverEvent) -> bool {
         HandoverEvent::Acquire { .. }
             | HandoverEvent::Release { .. }
             | HandoverEvent::ManualSpeed { .. }
+            | HandoverEvent::ManualSand { .. }
             | HandoverEvent::ManualDirection { .. }
             | HandoverEvent::Disconnect { .. }
             | HandoverEvent::EmergencyStop {}
@@ -283,6 +303,54 @@ fn is_control_event(event: &HandoverEvent) -> bool {
 pub struct BrakingRates {
     pub acceleration_mm_per_tick_squared: u32,
     pub braking_mm_per_tick_squared: u32,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhysicsPreset {
+    Light,
+    Heavy,
+    LowAdhesion,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhysicsProfiles {
+    light: TractionProfile,
+    heavy_consist_mass_kg: u32,
+    low_adhesion_permille: u32,
+    sanded_adhesion_permille: u32,
+}
+
+impl PhysicsPreset {
+    fn profile(self) -> Result<TractionProfile, String> {
+        let profiles: PhysicsProfiles = serde_json::from_str(include_str!(
+            "../tests/fixtures/maryport-driving-physics.json"
+        ))
+        .map_err(|error| format!("invalid Maryport traction profiles: {error}"))?;
+        let mut profile = profiles.light;
+        match self {
+            Self::Light => {}
+            Self::Heavy => profile.consist_mass_kg = profiles.heavy_consist_mass_kg,
+            Self::LowAdhesion => {
+                profile.adhesion_permille = profiles.low_adhesion_permille;
+                profile.sanded_adhesion_permille = Some(profiles.sanded_adhesion_permille);
+            }
+        }
+        Ok(profile)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhysicsStopObservation {
+    pub distance_mm: u64,
+    pub verified: bool,
+}
+
+struct PhysicsStop {
+    start_mm: u64,
+    observation: PhysicsStopObservation,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -298,6 +366,7 @@ pub enum MaryportPilot {
     OperatingSession,
     SignalledTimetable,
     EngineDriverDemo,
+    DrivingPhysics(PhysicsPreset),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -341,6 +410,8 @@ pub struct MaryportLive<'track, 'run> {
     train_separation_drill: bool,
     separation_recovery_drill: bool,
     engine_driver_demo: bool,
+    driving_physics: Option<PhysicsPreset>,
+    physics_stop: Option<PhysicsStop>,
     operating_timetable: Option<OperatingTimetable>,
     operating_inputs: Vec<OperatingSessionInput>,
     last_cab_contact: Option<Instant>,
@@ -383,8 +454,13 @@ pub fn with_maryport_live_pilot<T>(
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let engine_driver_demo = pilot == Some(MaryportPilot::EngineDriverDemo);
-    let signalled_timetable =
-        engine_driver_demo || pilot == Some(MaryportPilot::SignalledTimetable);
+    let driving_physics = match pilot {
+        Some(MaryportPilot::DrivingPhysics(preset)) => Some(preset),
+        _ => None,
+    };
+    let signalled_timetable = engine_driver_demo
+        || driving_physics.is_some()
+        || pilot == Some(MaryportPilot::SignalledTimetable);
     let operating_session = signalled_timetable || pilot == Some(MaryportPilot::OperatingSession);
     if operating_session && rates.is_some() {
         return Err(
@@ -462,6 +538,14 @@ pub fn with_maryport_live_pilot<T>(
             },
         });
     }
+    if let Some(preset) = driving_physics {
+        let passenger = fixture
+            .locomotives
+            .iter_mut()
+            .find(|train| train.id == PASSENGER)
+            .ok_or("Maryport's driving physics needs a passenger locomotive")?;
+        passenger.traction_profile = Some(preset.profile()?);
+    }
     let scenario = HandoverScenario {
         schema_version: fixture.schema_version,
         handover: fixture.shunting,
@@ -511,6 +595,8 @@ pub fn with_maryport_live_pilot<T>(
             train_separation_drill,
             separation_recovery_drill,
             engine_driver_demo,
+            driving_physics,
+            physics_stop: None,
             operating_timetable: operating_session
                 .then(|| OperatingTimetable::new(engine_driver_demo)),
             operating_inputs: Vec::new(),
@@ -571,6 +657,9 @@ impl MaryportLive<'_, '_> {
             signalled_timetable: self.is_signalled_timetable(),
             engine_driver_demo: self.engine_driver_demo,
             withrottle_cabs,
+            driving_physics: self.driving_physics,
+            cab_locomotive: self.driving_physics.map(|_| PASSENGER),
+            physics_stop: self.physics_stop.as_ref().map(|stop| stop.observation),
             operating_session: self
                 .operating_timetable
                 .as_ref()
@@ -596,6 +685,8 @@ impl MaryportLive<'_, '_> {
             handover: self.report(),
             operating_session: timetable.snapshot(self.state().railway.tick),
             engine_driver_demo: self.engine_driver_demo,
+            driving_physics: self.driving_physics,
+            physics_stop: self.physics_stop.as_ref().map(|stop| stop.observation),
         })
     }
 
@@ -736,11 +827,15 @@ impl MaryportLive<'_, '_> {
         ) {
             return Ok(Outcome::NoAuthority);
         }
+        if matches!(request, CabRequest::Sand { .. }) && self.driving_physics.is_none() {
+            return Ok(Outcome::NoAuthority);
+        }
         if self.operating_timetable.is_some()
             && !matches!(
                 request,
                 CabRequest::Acquire { .. }
                     | CabRequest::Speed { .. }
+                    | CabRequest::Sand { .. }
                     | CabRequest::Release { .. }
                     | CabRequest::Heartbeat { .. }
                     | CabRequest::EmergencyStop { .. }
@@ -833,21 +928,26 @@ impl MaryportLive<'_, '_> {
             return Ok(outcome);
         }
 
+        let locomotive = self.cab_locomotive();
         let (event, success, activity) = match request {
             CabRequest::Acquire { client, .. } => {
                 if self.state().emergency_stop.is_none()
-                    && self.state().leases[SHUNTER].owner == Owner::Automation
-                    && self.train(SHUNTER).speed_mm_per_tick == 0
+                    && self.state().leases[locomotive].owner == Owner::Automation
+                    && self.train(locomotive).speed_mm_per_tick == 0
                 {
                     return Ok(Outcome::NoAuthority);
                 }
                 (
                     HandoverEvent::Acquire {
-                        locomotive: SHUNTER.to_owned(),
+                        locomotive: locomotive.to_owned(),
                         client,
                     },
                     Outcome::Acquired,
-                    "Browser cab has the shunter. Its route authority is unchanged.",
+                    if locomotive == PASSENGER {
+                        "Browser cab has the passenger train under its existing route authority."
+                    } else {
+                        "Browser cab has the shunter. Its route authority is unchanged."
+                    },
                 )
             }
             CabRequest::Speed {
@@ -857,25 +957,52 @@ impl MaryportLive<'_, '_> {
                 ..
             } => (
                 HandoverEvent::ManualSpeed {
-                    locomotive: SHUNTER.to_owned(),
+                    locomotive: locomotive.to_owned(),
                     client,
                     epoch,
                     speed_step,
                 },
                 Outcome::Applied,
-                "Shunter speed request accepted.",
+                if locomotive == PASSENGER {
+                    "Passenger speed request accepted."
+                } else {
+                    "Shunter speed request accepted."
+                },
+            ),
+            CabRequest::Sand {
+                client,
+                epoch,
+                enabled,
+                ..
+            } => (
+                HandoverEvent::ManualSand {
+                    locomotive: locomotive.to_owned(),
+                    client,
+                    epoch,
+                    enabled,
+                },
+                Outcome::Applied,
+                if enabled {
+                    "Sanding applied."
+                } else {
+                    "Sanding released."
+                },
             ),
             CabRequest::Release { client, epoch, .. } => (
                 HandoverEvent::Release {
-                    locomotive: SHUNTER.to_owned(),
+                    locomotive: locomotive.to_owned(),
                     client,
                     epoch,
                 },
                 Outcome::Released,
-                "Shunter returned to automation with its existing route authority.",
+                if locomotive == PASSENGER {
+                    "Passenger returned to automation with its existing route authority."
+                } else {
+                    "Shunter returned to automation with its existing route authority."
+                },
             ),
             CabRequest::Heartbeat { client, epoch, .. } => {
-                let lease = &self.state().leases[SHUNTER];
+                let lease = &self.state().leases[locomotive];
                 if lease.owner == Owner::Manual
                     && lease.epoch == epoch
                     && lease.client.as_deref() == Some(client.as_str())
@@ -1008,10 +1135,22 @@ impl MaryportLive<'_, '_> {
             return;
         }
         self.last_cab_contact = None;
-        let lease = &self.state().leases[SHUNTER];
+        let lease = &self.state().leases[self.cab_locomotive()];
         if let Some(client) = lease.client.clone() {
             self.record_control(HandoverEvent::Disconnect { client });
-            self.activity = "Cab connection expired. Shunter stop requested.";
+            self.activity = if self.driving_physics.is_some() {
+                "Cab connection expired. Passenger stop requested."
+            } else {
+                "Cab connection expired. Shunter stop requested."
+            };
+        }
+    }
+
+    fn cab_locomotive(&self) -> &'static str {
+        if self.driving_physics.is_some() {
+            PASSENGER
+        } else {
+            SHUNTER
         }
     }
 
@@ -1696,9 +1835,75 @@ impl MaryportLive<'_, '_> {
     }
 
     fn record(&mut self, event: HandoverEvent) -> &HandoverStep {
-        self.steps.push(self.session.apply(&event));
+        let moving_progress = if self.driving_physics.is_some() {
+            let train = self.train(PASSENGER);
+            train
+                .traction
+                .as_ref()
+                .filter(|_| train.speed_mm_per_tick != 0)
+                .and_then(|traction| traction.route_progress_mm)
+        } else {
+            None
+        };
+        let step = self.session.apply(&event);
+        if self.driving_physics.is_some() {
+            self.observe_physics_stop(moving_progress, &step);
+        }
+        self.steps.push(step);
         self.events.push(event);
         self.steps.last().expect("recorded step")
+    }
+
+    fn observe_physics_stop(&mut self, moving_progress: Option<u64>, step: &HandoverStep) {
+        if let Some(start_mm) = moving_progress
+            && self
+                .physics_stop
+                .as_ref()
+                .is_none_or(|stop| stop.observation.verified)
+            && step.commands.iter().any(|command| {
+                matches!(
+                    command,
+                    ShuntingCommand::SetSpeed { locomotive, speed_mm_per_tick: 0 }
+                    if locomotive == PASSENGER
+                )
+            })
+        {
+            self.physics_stop = Some(PhysicsStop {
+                start_mm,
+                observation: PhysicsStopObservation {
+                    distance_mm: 0,
+                    verified: false,
+                },
+            });
+        }
+        let Some(stop) = self
+            .physics_stop
+            .as_mut()
+            .filter(|stop| !stop.observation.verified)
+        else {
+            return;
+        };
+        let passenger = step
+            .state
+            .railway
+            .locomotives
+            .iter()
+            .find(|train| train.id == PASSENGER)
+            .expect("configured passenger");
+        if step.state.leases[PASSENGER].requested_speed_mm_per_tick != 0 {
+            self.physics_stop = None;
+        } else if let Some(progress) = passenger
+            .traction
+            .as_ref()
+            .and_then(|traction| traction.route_progress_mm)
+        {
+            stop.observation = PhysicsStopObservation {
+                distance_mm: progress.saturating_sub(stop.start_mm),
+                verified: passenger.speed_mm_per_tick == 0,
+            };
+        } else {
+            self.physics_stop = None;
+        }
     }
 
     fn record_control(&mut self, event: HandoverEvent) -> &HandoverStep {

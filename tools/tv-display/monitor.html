@@ -71,6 +71,16 @@
   .diagram-head { padding: clamp(13px, 1.4vw, 26px); display: flex; justify-content: space-between; align-items: start; gap: 20px; }
   .diagram-head h2 { margin: 0; font-size: clamp(1.45rem, 2.55vw, 2.9rem); letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
   .diagram-head p { margin: 8px 0 0; color: var(--muted); font-size: clamp(.86rem, 1.2vw, 1.16rem); line-height: 1.35; }
+  .traction { margin-top: 12px; }
+  .traction-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; }
+  .traction-heading h3 { margin: 0; font-size: clamp(.93rem, 1.2vw, 1.15rem); }
+  .traction-flag { padding: 2px 7px; border-radius: 4px; font-size: clamp(.75rem, .95vw, .91rem); font-weight: 750; }
+  #traction-slip { background: #3c291e; border: 1px solid #8f6237; color: var(--amber); }
+  #traction-sand { background: #153330; border: 1px solid #416d61; color: var(--accent); }
+  .traction dl { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 6px 0 0; }
+  .traction dt { color: var(--muted); font-size: clamp(.73rem, .9vw, .88rem); }
+  .traction dd { margin: 1px 0 0; font: 650 clamp(.78rem, 1.02vw, 1rem)/1.25 var(--mono); }
+  #live-sand[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   .tick { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; padding-top: 2px; font-family: var(--mono); }
   .tick span { color: var(--muted); text-transform: uppercase; letter-spacing: .09em; font-size: .79rem; font-weight: 700; }
   .tick output { color: var(--accent); font-size: clamp(1.5rem, 3.1vw, 3rem); font-weight: 720; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -242,6 +252,7 @@
     #surface[data-mode="tv"][data-signalled-timetable] .train-main { padding: 7px 8px; }
     #surface[data-mode="tv"][data-signalled-timetable] .train-speeds { gap: 4px 6px; margin-top: 5px; }
     #surface[data-mode="tv"][data-signalled-timetable] .train-speeds dd { font-size: clamp(.77rem, .69vw, .9rem); }
+    #surface[data-mode="tv"][data-driving-physics] .train-speeds dd { white-space: nowrap; font-size: clamp(.7rem, .63vw, .85rem); }
     #surface[data-mode="tv"][data-signalled-timetable] .train-owner { margin-top: 3px; }
   }
   @media (max-width: 900px) {
@@ -297,7 +308,24 @@
   <div class="grid">
     <section class="diagram" aria-labelledby="scenario-title">
       <div class="diagram-head">
-        <div><h2 id="scenario-title"></h2><p id="scenario-description"></p></div>
+        <div>
+          <h2 id="scenario-title"></h2><p id="scenario-description"></p>
+          <section id="traction" class="traction" aria-labelledby="traction-title" hidden>
+            <div class="traction-heading">
+              <h3 id="traction-title"></h3>
+              <strong id="traction-slip" class="traction-flag" role="status" hidden>Wheel slip</strong>
+              <strong id="traction-sand" class="traction-flag" role="status" hidden>Sanding active</strong>
+            </div>
+            <p id="traction-unavailable" hidden>Traction feedback unavailable</p>
+            <dl id="traction-values">
+              <div><dt>Consist mass</dt><dd id="traction-mass"></dd></div>
+              <div><dt>Gradient</dt><dd id="traction-gradient"></dd></div>
+              <div><dt>Acceleration</dt><dd id="traction-acceleration"></dd></div>
+              <div><dt>Tractive effort (request / rail)</dt><dd id="traction-effort"></dd></div>
+              <div id="traction-stop" hidden><dt>Last braking distance</dt><dd id="traction-distance"></dd></div>
+            </dl>
+          </section>
+        </div>
         <div class="tick"><span>Tick</span><output id="tick" aria-live="off"></output></div>
       </div>
       <div class="diagram-canvas">
@@ -411,7 +439,7 @@
       </div>
     </div>
     <div class="cab-group">
-      <h2>Shunter control</h2>
+      <h2 id="live-cab-title">Shunter control</h2>
       <p id="live-owner">Waiting for live data</p>
       <div class="cab-buttons">
         <button type="button" class="cab-primary" id="live-acquire" disabled>Take over</button>
@@ -428,6 +456,7 @@
       <div class="cab-buttons">
         <button type="submit" class="cab-primary" id="live-apply-speed" disabled>Set throttle</button>
         <button type="button" id="live-stop" disabled>Stop shunter</button>
+        <button type="button" id="live-sand" aria-pressed="false" hidden disabled>Sand</button>
       </div>
     </form>
     <p id="live-feedback" role="status" aria-live="polite" hidden></p>
@@ -503,6 +532,7 @@
 
   const currentScenario = () => isLive ? maryport : scenarios[scenarioIndex];
   const currentFrame = () => liveFrame ?? currentScenario().frames[frameIndex];
+  const cabLocomotive = (snapshot) => snapshot?.cab_locomotive ?? "shunter";
   const owner = (lock) => typeof lock === "string" ? lock : lock?.locomotive;
   const displayLabel = (id, items) => items.find((item) => item.id === id)?.label ?? id;
   const blockNames = (ids, scenario) => ids.map((id) => displayLabel(id, scenario.blocks));
@@ -645,7 +675,7 @@
       } else if (withdrawingWagon) {
         pickupPhase = moving ? "withdrawing" : "withdrawal-held";
       }
-      const displaySpeeds = approachingWagon || withdrawingWagon || separation?.locomotive === id
+      const displaySpeeds = observation.traction || approachingWagon || withdrawingWagon || separation?.locomotive === id
         || (routeSignals?.some((entry) => entry.locomotive === id) && lease.speed_limit_mm_per_tick != null)
         || (operatingSession && lease.owner === "manual")
         || (snapshot.braking_pilot === true && id === "passenger");
@@ -666,6 +696,7 @@
         withrottleCab: snapshot.withrottle_cabs?.includes(id),
         requestedSpeed: displaySpeeds ? lease.requested_speed_mm_per_tick : null,
         speedLimit: displaySpeeds ? lease.speed_limit_mm_per_tick : null,
+        traction: observation.traction,
       };
     }
     if (wagon && !wagon.attached_to) {
@@ -688,6 +719,9 @@
       sidingDetector: snapshot.train_separation_drill ? null : sidingDetector,
       wagon, pickupPhase, separation, separationRecovery, operatingSession,
       engineDriverDemo: snapshot.engine_driver_demo === true,
+      drivingPhysics: snapshot.driving_physics,
+      physicsTrain: cabLocomotive(snapshot),
+      physicsStop: snapshot.physics_stop,
     };
   }
 
@@ -997,10 +1031,12 @@
       const speed = document.createElement("span");
       speed.className = "train-speed";
       const state = frame.trains[train.id];
-      const magnitude = Number.isFinite(state?.speed) ? Math.abs(state.speed) : null;
+      const speedUnavailable = Boolean(state?.traction && frame.tractionUnavailable);
+      const magnitude = !speedUnavailable && Number.isFinite(state?.speed) ? Math.abs(state.speed) : null;
       const showSpeeds = Number.isFinite(state?.requestedSpeed) && magnitude !== null;
       if (showSpeeds || frame.operatingSession) item.dataset.train = train.id;
-      speed.textContent = magnitude === null ? "" : magnitude === 0 ? "Stopped" : magnitude + " mm/tick";
+      speed.textContent = speedUnavailable ? "Speed unavailable"
+        : magnitude === null ? "" : magnitude === 0 ? "Stopped" : magnitude + " mm/tick";
       const waitingMovement = frame.operatingSession?.movements.find((movement) =>
         movement.locomotive === train.id && movement.status === "waiting");
       const waitingReplay = magnitude === 0 && !state.activeRoute && scenario.timetable?.find(
@@ -1127,12 +1163,51 @@
     elements["no-locks"].hidden = list.length > 0;
   }
 
+  const profileLabels = {
+    light: "Light load",
+    heavy: "Heavy load",
+    low_adhesion: "Low adhesion",
+  };
+  const tractionNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+  const signedAcceleration = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
+
+  function renderTraction(scenario, frame) {
+    const panel = byId("traction");
+    const profile = profileLabels[frame.drivingPhysics];
+    panel.hidden = !profile;
+    elements.surface.toggleAttribute("data-driving-physics", Boolean(profile));
+    if (!profile) return;
+    const traction = frame.trains[frame.physicsTrain]?.traction;
+    byId("traction-title").textContent = displayLabel(frame.physicsTrain, scenario.trains) + " · " + profile;
+    const visible = Boolean(traction && !frame.tractionUnavailable);
+    byId("traction-unavailable").hidden = visible;
+    byId("traction-values").hidden = !visible;
+    byId("traction-slip").hidden = !visible || !traction.wheel_slip;
+    byId("traction-sand").hidden = !visible || !traction.sanding;
+    if (!visible) return;
+    const format = (value) => tractionNumber.format(value);
+    const grade = traction.grade_permille;
+    const gradient = grade === 0 ? "Level" : format(Math.abs(grade)) + "‰ " + (grade > 0 ? "uphill" : "downhill");
+    byId("traction-mass").textContent = format(traction.consist_mass_kg / 1000) + " t";
+    byId("traction-gradient").textContent = gradient + " · " + displayLabel(traction.grade_block, scenario.blocks);
+    byId("traction-acceleration").textContent =
+      signedAcceleration.format(traction.acceleration_mm_per_tick_squared) + " mm/tick²";
+    byId("traction-effort").textContent =
+      format(traction.requested_tractive_effort_n / 1000) + " / " + format(traction.applied_tractive_effort_n / 1000) + " kN";
+    byId("traction-stop").hidden = !frame.physicsStop;
+    if (frame.physicsStop) {
+      byId("traction-distance").textContent = format(frame.physicsStop.distance_mm) + " mm · "
+        + (frame.physicsStop.verified ? "verified" : "tracking");
+    }
+  }
+
   function render() {
     const scenario = currentScenario();
     const frame = currentFrame();
     elements["scenario-title"].textContent = scenario.title;
     elements["scenario-description"].textContent = frame.engineDriverDemo
       ? "Take over the moving shunter in Engine Driver before the passenger departs."
+      : frame.drivingPhysics ? "Live traction and braking on the signalled Maryport timetable."
       : frame.operatingSession
       ? "Live timetable with passenger services and goods shunting." : scenario.description ?? "";
     elements["train-panel"].dataset.dense = String(scenario.trains.length > 4);
@@ -1178,6 +1253,7 @@
     renderWagonStatus(scenario, frame);
     renderDetectorStatus(scenario, frame);
     renderOperatingTimetable(frame.operatingSession, liveSnapshot?.status);
+    renderTraction(scenario, frame);
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
     paint();
@@ -1465,11 +1541,12 @@
     const resetEmergencyStop = byId("live-reset-emergency-stop");
     const acquire = byId("live-acquire");
     const release = byId("live-release");
+    const stop = byId("live-stop");
+    const sand = byId("live-sand");
     const throttle = byId("live-speed");
     const step = byId("live-step");
     const feedback = byId("live-feedback");
     const client = isCab ? globalThis.crypto?.randomUUID?.() : null;
-    const speedScale = liveMetadata.cruiseSpeeds.shunter;
     let online = false;
     let pending = null;
     let queued = null;
@@ -1491,12 +1568,12 @@
       feedback.toggleAttribute("data-error", error);
     }
 
-    function shunter() {
-      return liveSnapshot?.state.railway.locomotives.find((train) => train.id === "shunter");
-    }
+    const cabTrain = () => liveSnapshot?.state.railway.locomotives.find((train) => train.id === cabLocomotive(liveSnapshot));
+    const cabLease = () => liveSnapshot?.state.leases[cabLocomotive(liveSnapshot)];
+    const cabName = () => displayLabel(cabLocomotive(liveSnapshot), maryport.trains);
 
     function ownsCab() {
-      const lease = liveSnapshot?.state.leases.shunter;
+      const lease = cabLease();
       return client && lease?.owner === "manual" && lease.client === client;
     }
 
@@ -1507,8 +1584,9 @@
 
     function updateControls() {
       if (!isCab) return;
-      const train = shunter();
-      const lease = liveSnapshot?.state.leases.shunter;
+      const train = cabTrain();
+      const lease = cabLease();
+      const trainName = cabName();
       const own = ownsCab();
       const available = Boolean(client && online && !pending);
       const status = liveSnapshot?.status;
@@ -1518,7 +1596,7 @@
       const recoveryRequired = Boolean(liveSnapshot?.state.recovery_required);
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
       const stopLatched = Boolean(emergencyStatus);
-      const separated = liveSnapshot?.state.railway.train_separation?.locomotive === "shunter";
+      const separated = liveSnapshot?.state.railway.train_separation?.locomotive === cabLocomotive(liveSnapshot);
       const observed = train?.speed_mm_per_tick;
       const requested = lease?.requested_speed_mm_per_tick;
       const reconciled = observed === requested;
@@ -1590,12 +1668,17 @@
       resetEmergencyStop.hidden = !stopLatched;
       resetEmergencyStop.disabled = !available || emergencyStatus !== "standstill_verified";
       byId("live-recording").hidden = !online || !completed;
+      byId("live-cab-title").textContent = trainName + " control";
       acquire.disabled = !available || !mayAcquire;
-      acquire.textContent = separated ? "Shunter held" : recoverable ? "Recover cab" : "Take over";
+      acquire.textContent = separated ? trainName + " held" : recoverable ? "Recover cab" : "Take over";
       release.disabled = !available || !own || !reconciled || recoveryRequired || stopLatched || separated;
       throttle.disabled = !available || !own || !train?.active_route || recoveryRequired || stopLatched || separated;
       byId("live-apply-speed").disabled = throttle.disabled;
-      byId("live-stop").disabled = throttle.disabled;
+      stop.disabled = throttle.disabled;
+      stop.textContent = "Stop " + trainName.toLowerCase();
+      sand.hidden = !train?.traction?.sanding_supported;
+      sand.disabled = throttle.disabled || sand.hidden;
+      sand.setAttribute("aria-pressed", String(Boolean(online && train?.traction?.sanding)));
       byId("live-run-status").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Emergency stop active"
         : recoveryRequired ? "Recovery required"
@@ -1605,7 +1688,7 @@
       byId("live-owner").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
-        : separated ? "Shunter held after train separation"
+        : separated ? trainName + " held after train separation"
         : own ? (reconciled ? "Manual control held here" : "Waiting for speed confirmation")
         : lease?.owner === "manual" ? "Cab held by another client"
         : recoverable ? "Stopped after cab disconnect"
@@ -1621,6 +1704,7 @@
     function applySnapshot(snapshot) {
       const wasOnline = online;
       const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
+      const cabChanged = cabLocomotive(liveSnapshot) !== cabLocomotive(snapshot);
       const operatingSession = Boolean(snapshot.operating_session);
       const operatingModeChanged = operatingSession !== Boolean(liveSnapshot?.operating_session);
       const signalledTimetable = snapshot.signalled_timetable === true;
@@ -1637,6 +1721,8 @@
       const falseClearDrill = Boolean(snapshot.false_clear_drill);
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const changed = runChanged
+        || cabChanged
+        || liveSnapshot?.driving_physics !== snapshot.driving_physics
         || operatingModeChanged
         || signallingModeChanged
         || engineDriverModeChanged
@@ -1645,8 +1731,8 @@
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
         || emergencyChanged
         || liveSnapshot?.activity !== snapshot.activity;
-      const previousEpoch = ownsCab() ? liveSnapshot.state.leases.shunter.epoch : null;
-      if (runChanged) {
+      const previousEpoch = ownsCab() ? cabLease().epoch : null;
+      if (runChanged || cabChanged) {
         queued = null;
         if (isCab) setThrottle(0);
       }
@@ -1691,8 +1777,9 @@
       modeStatus.removeAttribute("data-offline");
       elements["session-timetable"].removeAttribute("data-stale");
       if (!wasOnline && feedback.hasAttribute("data-error")) message("");
-      if (ownsCab() && (runChanged || snapshot.state.leases.shunter.epoch !== previousEpoch)) {
-        const requested = snapshot.state.leases.shunter.requested_speed_mm_per_tick;
+      if (ownsCab() && (runChanged || cabChanged || cabLease().epoch !== previousEpoch)) {
+        const requested = cabLease().requested_speed_mm_per_tick;
+        const speedScale = liveMetadata.cruiseSpeeds[cabLocomotive(snapshot)];
         setThrottle(Math.min(126, Math.ceil(requested * 126 / speedScale)));
         lastHeartbeat = performance.now();
       }
@@ -1707,7 +1794,7 @@
       if ((liveFrame?.signal && liveFrame.signal.aspect !== "unavailable")
         || liveFrame?.routeSignals?.some((signal) => signal.aspect !== "unavailable")
         || (liveFrame?.pointProof && liveFrame.pointProof.status !== "unavailable")
-        || liveFrame?.sidingDetector?.reported) {
+        || liveFrame?.sidingDetector?.reported || (liveFrame?.drivingPhysics && !liveFrame.tractionUnavailable)) {
         liveFrame = {
           ...liveFrame,
           signal: liveFrame.signal && { ...liveFrame.signal, aspect: "unavailable" },
@@ -1718,6 +1805,7 @@
           pointProof: liveFrame.pointProof && { ...liveFrame.pointProof, status: "unavailable" },
           sidingDetector: liveFrame.sidingDetector && { ...liveFrame.sidingDetector, reported: null },
           sidingRestartReady: false,
+          tractionUnavailable: true,
         };
         render();
       }
@@ -1769,9 +1857,10 @@
         }
         if (heartbeat) return;
         const confirmation = {
-          acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
+          acquired: cabName() + " cab acquired.", released: cabName() + " returned to automation.",
           applied: {
             speed: "Throttle command accepted.",
+            sand: parameters.enabled ? "Sand applied." : "Sanding stopped.",
             start: liveSnapshot.operating_session ? "Operating session started." : "Session started.",
             reset: "New session ready.",
             start_drill: liveSnapshot.signalled_timetable ? "Signal protection drill started."
@@ -1801,7 +1890,7 @@
         }[result.outcome];
         const explanation = {
           already_owned: "Another client holds the cab.", stale_lease: "This browser no longer holds the cab.",
-          no_authority: "The shunter has no movement authority for this command.",
+          no_authority: "The " + cabName().toLowerCase() + " has no movement authority for this command.",
           emergency_stop_active: "Movement held by emergency stop.",
           unreconciled: {
             restore_feedback: "Fresh detector feedback did not confirm the lift-out clear.",
@@ -1861,7 +1950,7 @@
         }
         if (online && ownsCab() && performance.now() - lastHeartbeat >= 1000) {
           lastHeartbeat = performance.now();
-          void command("heartbeat", { epoch: liveSnapshot.state.leases.shunter.epoch });
+          void command("heartbeat", { epoch: cabLease().epoch });
         }
       }
       setTimeout(poll, 180);
@@ -1869,7 +1958,7 @@
 
     if (isCab && client) {
       const withEpoch = (action, rest = {}) => {
-        if (ownsCab()) void command(action, { epoch: liveSnapshot.state.leases.shunter.epoch, ...rest });
+        if (ownsCab()) void command(action, { epoch: cabLease().epoch, ...rest });
       };
       start.addEventListener("click", () => command("start"));
       startDrill.addEventListener("click", () => command("start_drill"));
@@ -1897,9 +1986,12 @@
         event.preventDefault();
         withEpoch("speed", { speed_step: Number(throttle.value) });
       });
-      byId("live-stop").addEventListener("click", () => {
+      stop.addEventListener("click", () => {
         setThrottle(0);
         withEpoch("speed", { speed_step: 0 });
+      });
+      sand.addEventListener("click", () => {
+        if (!sand.disabled) withEpoch("sand", { enabled: !cabTrain()?.traction?.sanding });
       });
     } else if (isCab) {
       message("Open the browser cab using its local loopback address.", true);

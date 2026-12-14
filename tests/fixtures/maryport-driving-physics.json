@@ -1,0 +1,17 @@
+{
+  "light": {
+    "locomotive_mass_kg": 80000,
+    "consist_mass_kg": 120000,
+    "tractive_effort_n": 52000,
+    "service_brake_force_n": 30000,
+    "adhesion_permille": 110,
+    "grades": [
+      {"block": "down-platform", "uphill_towards": "a", "gradient_permille": 8},
+      {"block": "down-platform-south", "uphill_towards": "a", "gradient_permille": 8},
+      {"block": "up-east", "uphill_towards": "b", "gradient_permille": 8}
+    ]
+  },
+  "heavy_consist_mass_kg": 240000,
+  "low_adhesion_permille": 20,
+  "sanded_adhesion_permille": 50
+}

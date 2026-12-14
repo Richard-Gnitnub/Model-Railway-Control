@@ -112,6 +112,12 @@ pub enum HandoverEvent {
         epoch: u64,
         speed_step: u8,
     },
+    ManualSand {
+        locomotive: String,
+        client: String,
+        epoch: u64,
+        enabled: bool,
+    },
     ManualDirection {
         locomotive: String,
         client: String,
@@ -782,6 +788,12 @@ impl Session<'_> {
                 epoch,
                 speed_step,
             } => Some(self.manual_speed(locomotive, client, *epoch, *speed_step, &mut effects)),
+            HandoverEvent::ManualSand {
+                locomotive,
+                client,
+                epoch,
+                enabled,
+            } => Some(self.manual_sand(locomotive, client, *epoch, *enabled)),
             HandoverEvent::ManualDirection {
                 locomotive,
                 client,
@@ -1118,6 +1130,7 @@ impl Session<'_> {
 
     fn stop_all_movements(&mut self, effects: &mut Effects) {
         for locomotive in self.leases.keys() {
+            self.simulation.set_sand(locomotive, false);
             let observed = self
                 .simulation
                 .control_observation(locomotive)
@@ -1490,6 +1503,7 @@ impl Session<'_> {
             return Outcome::Unreconciled;
         }
         lease.transition(Owner::Automation, None);
+        self.simulation.set_sand(locomotive, false);
         Outcome::Released
     }
 
@@ -1544,6 +1558,32 @@ impl Session<'_> {
         }
     }
 
+    fn manual_sand(
+        &mut self,
+        locomotive: &str,
+        client: &str,
+        epoch: u64,
+        enabled: bool,
+    ) -> Outcome {
+        if let Err(outcome) = self.check_lease(locomotive, Some(client), epoch) {
+            return outcome;
+        }
+        if enabled && self.emergency_stop.is_some() {
+            return Outcome::EmergencyStopActive;
+        }
+        let observation = self
+            .simulation
+            .control_observation(locomotive)
+            .expect("known locomotive");
+        if !observation.route_locked
+            || observation.train_separated
+            || !self.simulation.set_sand(locomotive, enabled)
+        {
+            return Outcome::NoAuthority;
+        }
+        Outcome::Applied
+    }
+
     fn disconnect(&mut self, client: &str, effects: &mut Effects) {
         for (locomotive, lease) in &mut self.leases {
             if lease.owner != Owner::Manual || lease.client.as_deref() != Some(client) {
@@ -1560,6 +1600,7 @@ impl Session<'_> {
                     .expect("a requested speed has an active movement");
                 effects.record(pair);
             }
+            self.simulation.set_sand(locomotive, false);
             lease.transition(Owner::Suspended, None);
         }
     }
