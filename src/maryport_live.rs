@@ -10,6 +10,11 @@ use crate::{
         HandoverStep, Outcome, Owner, PointProofConfig, PointProofStatus, RosterEntry, Session,
         SidingDetectorOccupancy, SignalConfig, with_session,
     },
+    maryport_schedule::{
+        GOODS_SIDING, HEADSHUNT, MOVEMENTS, Movement, MovementKind, OperatingTimetable,
+        OperatingTimetableSnapshot, PASSENGER, PASSENGER_DOWN, PASSENGER_UP, SHUNTER,
+        SIDING_TO_HEADSHUNT, TO_HEADSHUNT, TO_SIDING,
+    },
     passing_loop::RouteRequest,
     shunting::{
         BlockEnd, BrakingApproach, Direction, MotionProfile, ShuntingLocomotive, ShuntingResult,
@@ -18,15 +23,6 @@ use crate::{
     withrottle::ThrottleSession,
 };
 
-const SHUNTER: &str = "shunter";
-const PASSENGER: &str = "passenger";
-const TO_HEADSHUNT: &str = "shunt-to-headshunt";
-const TO_SIDING: &str = "shunt-to-siding";
-const SIDING_TO_HEADSHUNT: &str = "siding-to-headshunt";
-const HEADSHUNT: &str = "headshunt";
-const GOODS_SIDING: &str = "goods-siding";
-const PASSENGER_UP: &str = "passenger-via-up";
-const PASSENGER_DOWN: &str = "passenger-via-down";
 const LIFT_OUT: &str = "up-ne-liftout";
 const LIFT_OUT_RESOURCE: &str = "block:up-ne-liftout";
 const XO2_UP: &str = "xo2-up";
@@ -181,6 +177,67 @@ pub struct LiveSnapshot {
     pub train_separation_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separation_recovery_drill: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operating_session: Option<OperatingTimetableSnapshot>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OperatingSessionReport {
+    pub inputs: Vec<OperatingSessionInput>,
+    pub handover: HandoverReport,
+    pub operating_session: OperatingTimetableSnapshot,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OperatingSessionInput {
+    Start,
+    Tick,
+    Control { event: HandoverEvent },
+}
+
+pub fn replay_operating_session(
+    recorded: &OperatingSessionReport,
+) -> Result<OperatingSessionReport, String> {
+    with_maryport_live_pilot(1, None, Some(MaryportPilot::OperatingSession), |live| {
+        for input in &recorded.inputs {
+            match input {
+                OperatingSessionInput::Start => {
+                    live.start(false)?;
+                }
+                OperatingSessionInput::Tick if live.status == LiveStatus::Running => {
+                    live.tick_session();
+                }
+                OperatingSessionInput::Control { event }
+                    if live.status == LiveStatus::Running && is_control_event(event) =>
+                {
+                    live.record_control(event.clone());
+                }
+                _ => return Err("Invalid operating-session replay input.".to_owned()),
+            }
+        }
+        let report = live
+            .operating_session_report()
+            .expect("operating session has a timetable");
+        if &report != recorded {
+            return Err("Replay diverges from the recorded operating session.".to_owned());
+        }
+        Ok(report)
+    })
+}
+
+fn is_control_event(event: &HandoverEvent) -> bool {
+    matches!(
+        event,
+        HandoverEvent::Acquire { .. }
+            | HandoverEvent::Release { .. }
+            | HandoverEvent::ManualSpeed { .. }
+            | HandoverEvent::ManualDirection { .. }
+            | HandoverEvent::Disconnect { .. }
+            | HandoverEvent::EmergencyStop {}
+            | HandoverEvent::ResetEmergencyStop { .. }
+    )
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -200,6 +257,7 @@ pub enum MaryportPilot {
     WagonPickup,
     TrainSeparation,
     SeparationRecovery,
+    OperatingSession,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -242,6 +300,8 @@ pub struct MaryportLive<'track, 'run> {
     wagon_pickup_drill: bool,
     train_separation_drill: bool,
     separation_recovery_drill: bool,
+    operating_timetable: Option<OperatingTimetable>,
+    operating_inputs: Vec<OperatingSessionInput>,
     last_cab_contact: Option<Instant>,
     approach_drill_armed: bool,
 }
@@ -281,6 +341,12 @@ pub fn with_maryport_live_pilot<T>(
     pilot: Option<MaryportPilot>,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    let operating_session = pilot == Some(MaryportPilot::OperatingSession);
+    if operating_session && rates.is_some() {
+        return Err(
+            "The Maryport operating timetable uses the built-in motion settings.".to_owned(),
+        );
+    }
     let signal: Option<SignalConfig> = if matches!(
         pilot,
         Some(MaryportPilot::Signal | MaryportPilot::PointProof)
@@ -313,7 +379,7 @@ pub fn with_maryport_live_pilot<T>(
     let wagon_pickup_drill = train_separation_drill || pilot == Some(MaryportPilot::WagonPickup);
     let wagon_set_out =
         wagon_pickup_drill || false_clear_drill || pilot == Some(MaryportPilot::WagonSetOut);
-    if wagon_set_out {
+    if wagon_set_out || operating_session {
         let mut blocks = fixture
             .shunting
             .routes
@@ -364,7 +430,7 @@ pub fn with_maryport_live_pilot<T>(
         point_proof: (pilot == Some(MaryportPilot::PointProof)).then(|| PointProofConfig {
             point: XO2_UP.to_owned(),
         }),
-        wagon: wagon_set_out.then(|| WagonConfig {
+        wagon: (wagon_set_out || operating_session).then(|| WagonConfig {
             id: "wagon".to_owned(),
             locomotive: SHUNTER.to_owned(),
             length_mm: 80,
@@ -391,6 +457,8 @@ pub fn with_maryport_live_pilot<T>(
             wagon_pickup_drill,
             train_separation_drill,
             separation_recovery_drill,
+            operating_timetable: operating_session.then(OperatingTimetable::default),
+            operating_inputs: Vec::new(),
             last_cab_contact: None,
             approach_drill_armed: false,
         })
@@ -429,6 +497,10 @@ impl MaryportLive<'_, '_> {
             wagon_pickup_drill: self.wagon_pickup_drill,
             train_separation_drill: self.train_separation_drill,
             separation_recovery_drill: self.separation_recovery_drill,
+            operating_session: self
+                .operating_timetable
+                .as_ref()
+                .map(|timetable| timetable.snapshot(self.state().railway.tick)),
         }
     }
 
@@ -441,6 +513,15 @@ impl MaryportLive<'_, '_> {
             initial: self.initial.clone(),
             steps: self.steps.clone(),
         }
+    }
+
+    pub fn operating_session_report(&self) -> Option<OperatingSessionReport> {
+        let timetable = self.operating_timetable.as_ref()?;
+        Some(OperatingSessionReport {
+            inputs: self.operating_inputs.clone(),
+            handover: self.report(),
+            operating_session: timetable.snapshot(self.state().railway.tick),
+        })
     }
 
     pub fn checkpoint_revision(&self) -> Option<(u64, usize)> {
@@ -544,6 +625,9 @@ impl MaryportLive<'_, '_> {
 
         match request {
             CabRequest::Start { .. } => return self.start(false),
+            CabRequest::StartDrill { .. } if self.operating_timetable.is_some() => {
+                return Ok(Outcome::NoAuthority);
+            }
             CabRequest::StartDrill { .. } => return self.start(true),
             CabRequest::Reset { .. } if self.status == LiveStatus::Complete => {
                 return Ok(Outcome::Applied);
@@ -557,6 +641,19 @@ impl MaryportLive<'_, '_> {
             _ => {}
         }
         self.expire_cab(now);
+        if self.operating_timetable.is_some()
+            && !matches!(
+                request,
+                CabRequest::Acquire { .. }
+                    | CabRequest::Speed { .. }
+                    | CabRequest::Release { .. }
+                    | CabRequest::Heartbeat { .. }
+                    | CabRequest::EmergencyStop { .. }
+                    | CabRequest::ResetEmergencyStop { .. }
+            )
+        {
+            return Ok(Outcome::NoAuthority);
+        }
         match request {
             CabRequest::RestoreSidingFeedback { .. } => return Ok(self.restore_siding_feedback()),
             CabRequest::TestStaleSidingFeedback { .. } => {
@@ -632,7 +729,7 @@ impl MaryportLive<'_, '_> {
         };
         if let Some((event, activity)) = protective_action {
             let outcome = self
-                .record(event)
+                .record_control(event)
                 .outcome
                 .expect("protective action has an outcome");
             if outcome == Outcome::Applied {
@@ -696,7 +793,7 @@ impl MaryportLive<'_, '_> {
             _ => unreachable!("session and protective commands handled before cab commands"),
         };
         let outcome = self
-            .record(event)
+            .record_control(event)
             .outcome
             .expect("cab action has an outcome");
         if outcome == success {
@@ -711,8 +808,19 @@ impl MaryportLive<'_, '_> {
             return;
         }
         self.expire_cab(now);
+        self.tick_session();
+    }
+
+    fn tick_session(&mut self) {
         let recovering = self.state().recovery_required;
         let emergency_stop = self.state().emergency_stop;
+        let operating_session = self.operating_timetable.is_some();
+        if operating_session {
+            if emergency_stop == Some(EmergencyStopState::StandstillVerified) {
+                return;
+            }
+            self.operating_inputs.push(OperatingSessionInput::Tick);
+        }
         if !recovering && emergency_stop.is_none() {
             self.resume_automation();
         }
@@ -734,6 +842,7 @@ impl MaryportLive<'_, '_> {
         if emergency_stop == Some(EmergencyStopState::Stopping)
             || signal_needs_sample
             || verify_siding_standstill
+            || (operating_session && !recovering && emergency_stop.is_none())
             || state.railway.locomotives.iter().any(|train| {
                 train.speed_mm_per_tick != 0
                     || state.leases[&train.id].requested_speed_mm_per_tick != 0
@@ -750,13 +859,24 @@ impl MaryportLive<'_, '_> {
             self.activity = "Both trains at standstill. Emergency stop awaits cab reset.";
         }
         if !recovering && emergency_stop.is_none() {
-            self.advance_operations();
+            if operating_session {
+                self.advance_operating_timetable();
+            } else {
+                self.advance_operations();
+            }
         }
     }
 
     fn start(&mut self, approach_drill_armed: bool) -> Result<Outcome, String> {
         if self.status != LiveStatus::Ready {
             return Err("The Maryport session has already started.".to_owned());
+        }
+        if self.operating_timetable.is_some() {
+            self.operating_inputs.push(OperatingSessionInput::Start);
+            self.status = LiveStatus::Running;
+            self.activity = "Running the Maryport passenger and goods timetable.";
+            self.advance_operating_timetable();
+            return Ok(Outcome::Applied);
         }
         let step = self.record(HandoverEvent::ReserveRoutes {
             requests: vec![
@@ -785,7 +905,7 @@ impl MaryportLive<'_, '_> {
         self.last_cab_contact = None;
         let lease = &self.state().leases[SHUNTER];
         if let Some(client) = lease.client.clone() {
-            self.record(HandoverEvent::Disconnect { client });
+            self.record_control(HandoverEvent::Disconnect { client });
             self.activity = "Cab connection expired. Shunter stop requested.";
         }
     }
@@ -820,7 +940,8 @@ impl MaryportLive<'_, '_> {
             });
             if lease.owner == Owner::Automation
                 && lease.requested_speed_mm_per_tick == 0
-                && (!self.wagon_pickup_drill || lease.speed_limit_mm_per_tick != Some(0))
+                && (!(self.wagon_pickup_drill || self.operating_timetable.is_some())
+                    || lease.speed_limit_mm_per_tick != Some(0))
                 && self.train(id).active_route.is_some()
                 && !detector_blocks_movement
                 && !signal_blocks_movement
@@ -873,6 +994,122 @@ impl MaryportLive<'_, '_> {
             debug_assert_eq!(loss.outcome, Some(Outcome::Applied));
             self.activity = activity;
         }
+    }
+
+    fn advance_operating_timetable(&mut self) {
+        let tick = self.state().railway.tick;
+        for (index, movement) in MOVEMENTS.iter().enumerate() {
+            let owner = self.state().leases[movement.locomotive].owner;
+            let timetable = self
+                .operating_timetable
+                .as_mut()
+                .expect("configured timetable");
+            if timetable.running(index) {
+                if self.operating_arrival(movement, owner) {
+                    self.operating_timetable
+                        .as_mut()
+                        .expect("configured timetable")
+                        .complete_move(index, tick);
+                }
+            } else if timetable.ready(index, tick, owner) {
+                let result = self.dispatch_operating_move(movement);
+                let timetable = self
+                    .operating_timetable
+                    .as_mut()
+                    .expect("configured timetable");
+                match result {
+                    Ok(result) => timetable.dispatched(index, tick, result),
+                    Err(reason) => timetable.wait(index, reason),
+                }
+            }
+        }
+        if self
+            .operating_timetable
+            .as_ref()
+            .is_some_and(OperatingTimetable::complete)
+            && self
+                .state()
+                .leases
+                .values()
+                .all(|lease| lease.owner == Owner::Automation)
+        {
+            self.status = LiveStatus::Complete;
+            self.activity =
+                "Passenger timetable complete. Shunter and wagon clear in the headshunt.";
+        }
+    }
+
+    fn operating_arrival(&mut self, movement: &Movement, owner: Owner) -> bool {
+        if movement.kind == MovementKind::Pickup {
+            return owner == Owner::Automation
+                && self.at_pickup_contact()
+                && self
+                    .record(HandoverEvent::CoupleWagon {
+                        locomotive: SHUNTER.to_owned(),
+                    })
+                    .outcome
+                    == Some(Outcome::Applied);
+        }
+        self.arrived(movement.locomotive, movement.destination)
+            && match movement.kind {
+                MovementKind::SetOutWithdrawal => self.wagon_parked_in_siding(),
+                MovementKind::PickupWithdrawal => {
+                    self.state().railway.occupancy[GOODS_SIDING].is_none()
+                }
+                _ => true,
+            }
+    }
+
+    fn dispatch_operating_move(
+        &mut self,
+        movement: &Movement,
+    ) -> Result<ShuntingResult, &'static str> {
+        let route = movement.route;
+        let result = match movement.kind {
+            MovementKind::Running => {
+                self.record(HandoverEvent::ReserveRoutes {
+                    requests: vec![request(movement.locomotive, route)],
+                })
+                .route_decisions[0]
+                    .result
+            }
+            MovementKind::Propel => self.request_set_out_route(route, BlockEnd::A),
+            MovementKind::SetOutWithdrawal => {
+                if !self.wagon_parked_in_siding()
+                    && self
+                        .record(HandoverEvent::UncoupleWagon {
+                            locomotive: SHUNTER.to_owned(),
+                        })
+                        .outcome
+                        != Some(Outcome::Applied)
+                {
+                    return Err("Waiting for verified wagon set-out");
+                }
+                self.request_set_out_route(route, BlockEnd::B)
+            }
+            MovementKind::Pickup => {
+                if !self.wagon_parked_in_siding() {
+                    return Err("Waiting for the parked wagon");
+                }
+                let ordinary = self.request_set_out_route(route, BlockEnd::A);
+                if ordinary != ShuntingResult::BlockOccupied {
+                    return Ok(ordinary);
+                }
+                self.record(HandoverEvent::ReserveWagonPickup {
+                    request: request(SHUNTER, route),
+                })
+                .route_decisions[0]
+                    .result
+            }
+            MovementKind::PickupWithdrawal => {
+                self.record(HandoverEvent::WithdrawWagonPickup {
+                    request: request(SHUNTER, route),
+                })
+                .route_decisions[0]
+                    .result
+            }
+        };
+        Ok(result)
     }
 
     fn advance_operations(&mut self) {
@@ -1024,13 +1261,7 @@ impl MaryportLive<'_, '_> {
     }
 
     fn request_wagon_pickup(&mut self) {
-        let wagon_parked_in_siding = self
-            .state()
-            .railway
-            .wagon
-            .as_ref()
-            .is_some_and(|wagon| wagon.block.as_deref() == Some(GOODS_SIDING));
-        if !wagon_parked_in_siding {
+        if !self.wagon_parked_in_siding() {
             return;
         }
         if self.train_separation_drill
@@ -1290,6 +1521,14 @@ impl MaryportLive<'_, '_> {
         train.block == destination && train.active_route.is_none() && train.speed_mm_per_tick == 0
     }
 
+    fn wagon_parked_in_siding(&self) -> bool {
+        self.state()
+            .railway
+            .wagon
+            .as_ref()
+            .is_some_and(|wagon| wagon.block.as_deref() == Some(GOODS_SIDING))
+    }
+
     fn train(&self, id: &str) -> &crate::shunting::ShuntingObservation {
         self.state()
             .railway
@@ -1308,6 +1547,16 @@ impl MaryportLive<'_, '_> {
         self.events.push(event);
         self.steps.last().expect("recorded step")
     }
+
+    fn record_control(&mut self, event: HandoverEvent) -> &HandoverStep {
+        if self.operating_timetable.is_some() {
+            debug_assert!(is_control_event(&event));
+            self.operating_inputs.push(OperatingSessionInput::Control {
+                event: event.clone(),
+            });
+        }
+        self.record(event)
+    }
 }
 
 impl ThrottleSession for MaryportLive<'_, '_> {
@@ -1316,8 +1565,10 @@ impl ThrottleSession for MaryportLive<'_, '_> {
     }
 
     fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep {
-        if self.status == LiveStatus::Running {
-            return self.record(event).clone();
+        if self.status == LiveStatus::Running
+            && (self.operating_timetable.is_none() || is_control_event(&event))
+        {
+            return self.record_control(event).clone();
         }
         let outcome = if matches!(event, HandoverEvent::Disconnect { .. }) {
             Outcome::Disconnected

@@ -226,16 +226,22 @@ impl Server {
                         json!({"error": "Recording is available when the session completes."}),
                     );
                 } else {
-                    let mut bytes = serde_json::to_vec_pretty(&live.report())
-                        .expect("serializable Maryport report");
+                    let (report, disposition) = if let Some(report) =
+                        live.operating_session_report()
+                    {
+                        (
+                            serde_json::to_vec_pretty(&report),
+                            "Content-Disposition: attachment; filename=\"maryport-operating-session.json\"\r\n",
+                        )
+                    } else {
+                        (
+                            serde_json::to_vec_pretty(&live.report()),
+                            "Content-Disposition: attachment; filename=\"maryport-live-report.json\"\r\n",
+                        )
+                    };
+                    let mut bytes = report.expect("serializable Maryport report");
                     bytes.push(b'\n');
-                    send(
-                        &mut stream,
-                        "200 OK",
-                        JSON,
-                        "Content-Disposition: attachment; filename=\"maryport-live-report.json\"\r\n",
-                        &bytes,
-                    );
+                    send(&mut stream, "200 OK", JSON, disposition, &bytes);
                 }
             }
             (true, "/api/cab") => {

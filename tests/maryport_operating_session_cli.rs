@@ -1,0 +1,677 @@
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use model_railway_control::{
+    handover::{HandoverEvent, HandoverReport, HandoverState, Outcome, Owner},
+    maryport_live::{
+        CabRequest, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport,
+        with_maryport_live_pilot,
+    },
+    maryport_schedule::{OperatingMovementSnapshot, OperatingTimetableSnapshot},
+    shunting::{ShuntingObservation, ShuntingResult, ShuntingScenario},
+    timetable::MovementStatus,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
+const CAB: &str = "operating-session-desk";
+const SHUNTER: &str = "shunter";
+const PASSENGER: &str = "passenger";
+const SIDING: &str = "goods-siding";
+const HEADSHUNT: &str = "headshunt";
+const PLATFORM: &str = "down-platform";
+const TO_SIDING: &str = "shunt-to-siding";
+const PASSENGER_UP: &str = "passenger-via-up";
+const PASSENGER_DOWN: &str = "passenger-via-down";
+
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Server {
+    _process: Process,
+    address: SocketAddr,
+}
+
+#[derive(Debug, Deserialize)]
+struct Snapshot {
+    run_id: u64,
+    revision: usize,
+    status: String,
+    state: HandoverState,
+    operating_session: OperatingTimetableSnapshot,
+}
+
+#[derive(Deserialize)]
+struct CabReply {
+    outcome: Outcome,
+    snapshot: Snapshot,
+}
+
+fn movement<'a>(
+    timetable: &'a OperatingTimetableSnapshot,
+    id: &str,
+) -> &'a OperatingMovementSnapshot {
+    timetable
+        .movements
+        .iter()
+        .find(|movement| movement.id == id)
+        .unwrap_or_else(|| panic!("missing timetable movement {id}"))
+}
+
+impl Server {
+    fn start() -> Self {
+        let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
+        let mut process = Process(
+            Command::new(BINARY)
+                .arg("serve-maryport")
+                .arg(display)
+                .args(["127.0.0.1:0", "120", "--operating-session"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("start live Maryport operating session"),
+        );
+        let stdout = process.0.stdout.take().expect("read startup address");
+        let (ready, notice) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            let mut line = String::new();
+            let result = stdout.read_line(&mut line).map(|_| line);
+            let _ = ready.send(result);
+            let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+        });
+        let line = notice
+            .recv_timeout(Duration::from_secs(5))
+            .expect("Maryport announces its address")
+            .expect("read Maryport address");
+        let address = line
+            .trim()
+            .strip_prefix("Live Maryport at http://")
+            .unwrap_or_else(|| panic!("unexpected startup message: {line:?}"))
+            .parse()
+            .expect("parse loopback address");
+        Self {
+            _process: process,
+            address,
+        }
+    }
+
+    fn request(&self, path: &str, command: Option<Value>) -> Vec<u8> {
+        let timeout = Duration::from_secs(3);
+        let mut stream =
+            TcpStream::connect_timeout(&self.address, timeout).expect("connect to Maryport");
+        stream
+            .set_read_timeout(Some(timeout))
+            .expect("read timeout");
+        stream
+            .set_write_timeout(Some(timeout))
+            .expect("write timeout");
+        if let Some(command) = command {
+            let body = command.to_string();
+            write!(
+                stream,
+                "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}",
+                host = self.address,
+                length = body.len(),
+            )
+            .expect("send cab command");
+        } else {
+            write!(
+                stream,
+                "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
+                self.address
+            )
+            .expect("send HTTP request");
+        }
+        let mut response = Vec::new();
+        stream
+            .read_to_end(&mut response)
+            .unwrap_or_else(|error| panic!("read Maryport {path}: {error}"));
+        assert!(
+            response.starts_with(b"HTTP/1.1 200 "),
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+        let boundary = response
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .expect("HTTP header boundary");
+        response.split_off(boundary + 4)
+    }
+
+    fn state(&self) -> Snapshot {
+        serde_json::from_slice(&self.request("/api/state", None)).expect("decode TV snapshot")
+    }
+
+    fn command(&self, request: Value) -> CabReply {
+        serde_json::from_slice(&self.request("/api/cab", Some(request))).expect("decode cab reply")
+    }
+
+    fn wait_for(&self, accept: impl Fn(&Snapshot) -> bool) -> Snapshot {
+        let deadline = Instant::now() + Duration::from_secs(25);
+        loop {
+            let snapshot = self.state();
+            if accept(&snapshot) {
+                return snapshot;
+            }
+            assert!(
+                snapshot.status != "complete" && Instant::now() < deadline,
+                "expected observation did not occur at revision {}, timetable {:?}",
+                snapshot.revision,
+                snapshot.operating_session
+            );
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
+}
+
+fn train<'a>(state: &'a HandoverState, id: &str) -> &'a ShuntingObservation {
+    state
+        .railway
+        .locomotives
+        .iter()
+        .find(|train| train.id == id)
+        .expect("Maryport train exists")
+}
+
+fn resources<'a>(state: &'a HandoverState, id: &str) -> BTreeSet<&'a str> {
+    state
+        .railway
+        .locks
+        .iter()
+        .filter(|(_, lock)| lock.locomotive == id)
+        .map(|(resource, _)| resource.as_str())
+        .collect()
+}
+
+fn moving_on_independent_routes(state: &HandoverState) -> bool {
+    let shunter = train(state, SHUNTER);
+    let passenger = train(state, PASSENGER);
+    shunter.active_route.as_deref() == Some(TO_SIDING)
+        && passenger.active_route.as_deref() == Some(PASSENGER_UP)
+        && shunter.speed_mm_per_tick > 0
+        && passenger.speed_mm_per_tick > 0
+}
+
+fn replay(recorded: &[u8]) -> Output {
+    let mut process = Command::new(BINARY)
+        .args(["replay", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start Maryport replay");
+    process
+        .stdin
+        .take()
+        .expect("open replay input")
+        .write_all(recorded)
+        .expect("send recording");
+    process.wait_with_output().expect("collect replay output")
+}
+
+fn event_index(report: &HandoverReport, matches: impl Fn(&HandoverEvent) -> bool) -> usize {
+    report
+        .scenario
+        .events
+        .iter()
+        .position(matches)
+        .expect("operating event in recording")
+}
+
+fn assert_moving_handover(report: &HandoverReport) -> usize {
+    let acquire = event_index(report, |event| {
+        matches!(event, HandoverEvent::Acquire { locomotive, client }
+        if locomotive == SHUNTER && client == CAB)
+    });
+    let release = event_index(report, |event| {
+        matches!(event, HandoverEvent::Release { locomotive, client, .. }
+        if locomotive == SHUNTER && client == CAB)
+    });
+    assert!(acquire < release);
+
+    for (index, outcome) in [(acquire, Outcome::Acquired), (release, Outcome::Released)] {
+        let before = &report.steps[index - 1].state;
+        let handover = &report.steps[index];
+        assert_eq!(handover.outcome, Some(outcome));
+        assert!(train(before, SHUNTER).speed_mm_per_tick > 0);
+        assert_eq!(handover.state.railway, before.railway);
+        assert!(handover.commands.is_empty());
+        assert!(handover.acknowledgements.is_empty());
+    }
+
+    for step in &report.steps[acquire..release] {
+        assert_eq!(step.state.leases[SHUNTER].owner, Owner::Manual);
+        let locks = resources(&step.state, SHUNTER);
+        assert_eq!(
+            locks,
+            BTreeSet::from(["block:goods-siding", "block:headshunt", "point:xo3-yard"])
+        );
+        let passenger_locks = resources(&step.state, PASSENGER);
+        assert!(!passenger_locks.is_empty());
+        assert!(passenger_locks.is_disjoint(&locks));
+    }
+    assert_eq!(
+        report.steps[release].state.leases[SHUNTER].owner,
+        Owner::Automation
+    );
+    let passenger_before = train(&report.steps[acquire].state, PASSENGER);
+    let passenger_after = train(&report.steps[release - 1].state, PASSENGER);
+    assert_ne!(
+        (&passenger_before.block, passenger_before.position_mm),
+        (&passenger_after.block, passenger_after.position_mm),
+        "passenger position advances while the cab has the shunter"
+    );
+    assert!(report.steps[acquire..release].iter().any(|step| {
+        train(&step.state, SHUNTER).speed_mm_per_tick == 120
+            && train(&step.state, PASSENGER).speed_mm_per_tick > 0
+    }));
+    acquire
+}
+
+fn assert_r12_operations(report: &HandoverReport) {
+    let plan: ShuntingScenario =
+        serde_json::from_str(include_str!("fixtures/b11.json")).expect("read accepted R12 plan");
+    let layout = &report.scenario.handover;
+    assert_eq!(layout.blocks, plan.shunting.blocks);
+    assert_eq!(layout.points, plan.shunting.points);
+    assert_eq!(layout.joins, plan.shunting.joins);
+    for route in &plan.shunting.routes {
+        assert!(layout.routes.contains(route), "missing route {}", route.id);
+    }
+
+    let conflict = report.steps.iter().position(|step| {
+        step.route_decisions.iter().any(|decision| {
+            decision.locomotive == PASSENGER && decision.result == ShuntingResult::RouteConflict
+        })
+    });
+    let first_grant = report.steps.iter().position(|step| {
+        step.route_decisions.iter().any(|decision| {
+            decision.locomotive == PASSENGER && decision.result == ShuntingResult::Granted
+        })
+    });
+    assert!(
+        conflict.expect("simultaneous passenger request conflicts")
+            < first_grant.expect("passenger departs after the conflict")
+    );
+    let granted_routes: Vec<_> = report
+        .steps
+        .iter()
+        .flat_map(|step| &step.route_decisions)
+        .filter(|decision| {
+            decision.locomotive == PASSENGER && decision.result == ShuntingResult::Granted
+        })
+        .filter_map(|decision| decision.route.as_deref())
+        .collect();
+    assert_eq!(
+        granted_routes,
+        [PASSENGER_UP, PASSENGER_DOWN, PASSENGER_UP, PASSENGER_DOWN]
+    );
+    for block in ["up-ne-liftout", "down-ne-liftout", "xo1-lead", "xo2-lead"] {
+        assert!(
+            report
+                .steps
+                .iter()
+                .any(|step| { step.state.railway.occupancy[block].as_deref() == Some(PASSENGER) }),
+            "passenger never occupies {block}"
+        );
+    }
+
+    let set_out = event_index(report, |event| {
+        matches!(event, HandoverEvent::UncoupleWagon { .. })
+    });
+    let pickup = event_index(report, |event| {
+        matches!(event, HandoverEvent::ReserveWagonPickup { .. })
+    });
+    let couple = event_index(report, |event| {
+        matches!(event, HandoverEvent::CoupleWagon { .. })
+    });
+    let withdraw = event_index(report, |event| {
+        matches!(event, HandoverEvent::WithdrawWagonPickup { .. })
+    });
+    assert!(set_out < pickup && pickup < couple && couple < withdraw);
+
+    let delivered = train(&report.steps[set_out - 1].state, SHUNTER);
+    assert_eq!(delivered.block, SIDING);
+    assert_eq!(delivered.speed_mm_per_tick, 0);
+    assert_eq!(report.steps[set_out].outcome, Some(Outcome::Applied));
+    assert!(
+        report.steps[set_out..pickup].iter().any(|step| {
+            let shunter = train(&step.state, SHUNTER);
+            shunter.block == HEADSHUNT
+                && shunter.active_route.is_none()
+                && step.state.railway.occupancy[SIDING].as_deref() == Some("wagon")
+        }),
+        "wagon must keep the siding occupied after the shunter clears"
+    );
+    let parked = report.steps[set_out].state.railway.wagon.as_ref().unwrap();
+    assert!(parked.attached_to.is_none());
+    assert!(
+        report.steps[set_out..couple]
+            .iter()
+            .all(|step| step.state.railway.wagon.as_ref() == Some(parked))
+    );
+
+    let contact = train(&report.steps[couple - 1].state, SHUNTER);
+    assert_eq!(contact.block, SIDING);
+    assert_eq!(contact.position_mm, 80);
+    assert_eq!(contact.speed_mm_per_tick, 0);
+    assert_eq!(report.steps[couple].outcome, Some(Outcome::Applied));
+
+    let withdrawal = &report.steps[withdraw..];
+    let cleared = withdrawal
+        .iter()
+        .position(|step| step.state.railway.occupancy[SIDING].is_none())
+        .expect("collecting the wagon clears the siding");
+    assert!(
+        withdrawal[..cleared].iter().any(|step| {
+            let shunter = train(&step.state, SHUNTER);
+            shunter.block == HEADSHUNT && shunter.position_mm <= 260
+        }),
+        "the wagon tail must still foul the siding after the shunter head clears"
+    );
+    for step in &withdrawal[..cleared] {
+        assert!(resources(&step.state, SHUNTER).contains("block:goods-siding"));
+        assert!(resources(&step.state, SHUNTER).contains("point:xo3-yard"));
+        assert_eq!(
+            step.state.railway.occupancy[SIDING].as_deref(),
+            Some(SHUNTER)
+        );
+    }
+    assert!(train(&withdrawal[cleared].state, SHUNTER).position_mm > 260);
+
+    let finish = &report.steps.last().expect("completed session").state;
+    assert!(finish.railway.locks.is_empty());
+    let shunter = train(finish, SHUNTER);
+    assert_eq!(shunter.block, HEADSHUNT);
+    assert_eq!(shunter.speed_mm_per_tick, 0);
+    let passenger = train(finish, PASSENGER);
+    assert_eq!(passenger.block, PLATFORM);
+    assert_eq!(passenger.speed_mm_per_tick, 0);
+    assert_eq!(finish.railway.occupancy[SIDING], None);
+    assert_eq!(
+        finish
+            .railway
+            .wagon
+            .as_ref()
+            .unwrap()
+            .attached_to
+            .as_deref(),
+        Some(SHUNTER)
+    );
+}
+
+fn assert_timetable_finished(timetable: &OperatingTimetableSnapshot) {
+    assert_eq!(timetable.movements.len(), 9);
+    for row in &timetable.movements {
+        assert_eq!(
+            row.status,
+            MovementStatus::Completed,
+            "{} did not complete",
+            row.id
+        );
+        assert!(row.due_tick < row.due_arrival_tick);
+        let departed = row.departed_tick.expect("actual departure tick");
+        let arrived = row.arrived_tick.expect("actual arrival tick");
+        assert!(row.due_tick <= departed && departed < arrived && arrived <= timetable.tick);
+    }
+    let passenger_up = movement(timetable, "passenger-up");
+    assert_eq!(passenger_up.due_tick, 0);
+    assert_eq!(passenger_up.wait_reason.as_deref(), Some("Route conflict"));
+    assert!(passenger_up.departed_tick.unwrap() > passenger_up.due_tick);
+    let initial_goods = movement(timetable, "goods-headshunt");
+    assert_eq!(initial_goods.due_tick, 0);
+    let passenger_down = movement(timetable, "passenger-down");
+    let onward = movement(timetable, "passenger-onward-up");
+    assert!(onward.departed_tick.unwrap() >= passenger_down.arrived_tick.unwrap() + 3);
+    let onward_return = movement(timetable, "passenger-onward-down");
+    assert!(onward_return.departed_tick.unwrap() >= onward.arrived_tick.unwrap());
+    let goods_withdraw = movement(timetable, "goods-withdraw");
+    let goods_pickup = movement(timetable, "goods-pickup");
+    assert!(goods_pickup.departed_tick.unwrap() >= goods_withdraw.arrived_tick.unwrap() + 5);
+    let goods_return = movement(timetable, "goods-return");
+    assert!(goods_return.departed_tick.unwrap() >= goods_pickup.arrived_tick.unwrap());
+}
+
+fn next_observation(
+    live: &mut MaryportLive<'_, '_>,
+    clock: &mut Instant,
+    accept: impl Fn(&LiveSnapshot) -> bool,
+) -> LiveSnapshot {
+    for _ in 0..250 {
+        *clock += Duration::from_millis(100);
+        live.tick(*clock);
+        let snapshot = live.snapshot();
+        if accept(&snapshot) {
+            return snapshot;
+        }
+        assert_ne!(snapshot.status, LiveStatus::Complete);
+    }
+    panic!("Maryport did not reach the expected observation within 250 ticks");
+}
+
+fn run_with_fixed_ticks() -> OperatingSessionReport {
+    let mut clock = Instant::now();
+    let run_id = 48;
+    with_maryport_live_pilot(
+        run_id,
+        None,
+        Some(MaryportPilot::OperatingSession),
+        |live| {
+            let client = CAB.to_owned();
+            assert_eq!(
+                live.command(
+                    CabRequest::Start {
+                        run_id,
+                        client: client.clone()
+                    },
+                    clock
+                )?,
+                Outcome::Applied
+            );
+            let running = next_observation(live, &mut clock, |snapshot| {
+                moving_on_independent_routes(&snapshot.state)
+            });
+            assert_eq!(
+                live.command(
+                    CabRequest::Acquire {
+                        run_id,
+                        client: client.clone()
+                    },
+                    clock
+                )?,
+                Outcome::Acquired
+            );
+            let acquired = live.snapshot();
+            assert_eq!(acquired.state.railway, running.state.railway);
+            let epoch = acquired.state.leases[SHUNTER].epoch;
+            assert_eq!(
+                live.command(
+                    CabRequest::Speed {
+                        run_id,
+                        client: client.clone(),
+                        epoch,
+                        speed_step: 63
+                    },
+                    clock
+                )?,
+                Outcome::Applied
+            );
+            next_observation(live, &mut clock, |snapshot| {
+                train(&snapshot.state, SHUNTER).speed_mm_per_tick == 120
+                    && train(&snapshot.state, PASSENGER) != train(&acquired.state, PASSENGER)
+            });
+            assert_eq!(
+                live.command(
+                    CabRequest::Release {
+                        run_id,
+                        client,
+                        epoch
+                    },
+                    clock
+                )?,
+                Outcome::Released
+            );
+            let finish = next_observation(live, &mut clock, |snapshot| {
+                snapshot.status == LiveStatus::Complete
+            });
+            let report = live
+                .operating_session_report()
+                .expect("record completed timetable");
+            assert_eq!(report.handover.steps.last().unwrap().state, finish.state);
+            assert_eq!(
+                Some(&report.operating_session),
+                finish.operating_session.as_ref()
+            );
+            Ok(report)
+        },
+    )
+    .expect("run deterministic Maryport timetable")
+}
+
+#[test]
+fn explicit_clock_repeats_the_full_operating_session() {
+    let first = run_with_fixed_ticks();
+    assert_moving_handover(&first.handover);
+    assert_r12_operations(&first.handover);
+    assert_timetable_finished(&first.operating_session);
+    let platform_arrival = movement(&first.operating_session, "passenger-down")
+        .arrived_tick
+        .unwrap();
+    let onward_departure = movement(&first.operating_session, "passenger-onward-up")
+        .departed_tick
+        .unwrap();
+    for step in &first.handover.steps {
+        if (platform_arrival..onward_departure).contains(&step.state.railway.tick) {
+            let passenger = train(&step.state, PASSENGER);
+            assert_eq!(passenger.block, PLATFORM);
+            assert_eq!(passenger.speed_mm_per_tick, 0);
+        }
+    }
+    assert_eq!(run_with_fixed_ticks(), first);
+}
+
+#[test]
+fn live_timetable_refuses_unsupported_checkpoints() {
+    let result = Command::new(BINARY)
+        .args([
+            "serve-maryport",
+            "tools/tv-display/monitor.html",
+            "127.0.0.1:0",
+            "100",
+            "--operating-session",
+            "--checkpoint",
+            "target/maryport-operating-session-checkpoint.json",
+        ])
+        .output()
+        .expect("check unsupported live timetable launch");
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("does not support checkpoints"));
+}
+
+#[test]
+fn live_tv_and_browser_cab_share_the_timetable_and_replay() {
+    let server = Server::start();
+    let ready = server.state();
+    assert_eq!(ready.status, "ready");
+    assert!(
+        ready
+            .operating_session
+            .movements
+            .iter()
+            .all(|row| row.status == MovementStatus::Scheduled)
+    );
+    let run_id = ready.run_id;
+    let started = server.command(json!({"action": "start", "client": CAB, "run_id": run_id}));
+    assert_eq!(started.outcome, Outcome::Applied);
+    let waiting = server.wait_for(|snapshot| {
+        movement(&snapshot.operating_session, "passenger-up").status == MovementStatus::Waiting
+    });
+    let passenger_waiting = movement(&waiting.operating_session, "passenger-up");
+    assert_eq!(
+        passenger_waiting.wait_reason.as_deref(),
+        Some("Route conflict")
+    );
+    assert_eq!(passenger_waiting.departed_tick, None);
+    assert_eq!(train(&waiting.state, PASSENGER).block, PLATFORM);
+    assert_eq!(train(&waiting.state, PASSENGER).speed_mm_per_tick, 0);
+
+    server.wait_for(|snapshot| moving_on_independent_routes(&snapshot.state));
+    let acquire = server.command(json!({"action": "acquire", "client": CAB, "run_id": run_id}));
+    assert_eq!(acquire.outcome, Outcome::Acquired);
+    let lease = &acquire.snapshot.state.leases[SHUNTER];
+    assert_eq!(lease.owner, Owner::Manual);
+    assert_eq!(lease.client.as_deref(), Some(CAB));
+    let epoch = lease.epoch;
+    assert_eq!(server.state().state.leases[SHUNTER].client, None);
+
+    let speed = server.command(json!({
+        "action": "speed", "client": CAB, "run_id": run_id, "epoch": epoch, "speed_step": 63
+    }));
+    assert_eq!(speed.outcome, Outcome::Applied);
+    server.wait_for(|snapshot| {
+        snapshot.state.leases[SHUNTER].owner == Owner::Manual
+            && train(&snapshot.state, SHUNTER).speed_mm_per_tick == 120
+            && train(&snapshot.state, PASSENGER) != train(&acquire.snapshot.state, PASSENGER)
+    });
+    let release = server.command(json!({
+        "action": "release", "client": CAB, "run_id": run_id, "epoch": epoch
+    }));
+    assert_eq!(release.outcome, Outcome::Released);
+    let finish = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert_timetable_finished(&finish.operating_session);
+
+    let recording = server.request("/api/replay", None);
+    let mut document: Value = serde_json::from_slice(&recording).expect("read recording");
+    let report: OperatingSessionReport =
+        serde_json::from_slice(&recording).expect("read operating session recording");
+    assert_eq!(report.handover.steps.last().unwrap().state, finish.state);
+    assert_eq!(report.operating_session, finish.operating_session);
+    let acquired_event = assert_moving_handover(&report.handover);
+    for _ in 0..2 {
+        let replayed = replay(&recording);
+        assert!(
+            replayed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&replayed.stderr)
+        );
+        assert_eq!(replayed.stdout, recording);
+    }
+
+    let mut forged_schedule = document.clone();
+    let rows = forged_schedule["operating_session"]["movements"]
+        .as_array_mut()
+        .unwrap();
+    let passenger = rows
+        .iter_mut()
+        .find(|row| row["id"] == "passenger-up")
+        .unwrap();
+    passenger["departed_tick"] = json!(0);
+    let missing_lock = document["handover"]["steps"][acquired_event]["state"]["railway"]["locks"]
+        .as_object_mut()
+        .unwrap()
+        .remove("point:xo3-yard");
+    assert!(missing_lock.is_some());
+    for forged in [forged_schedule, document] {
+        let refused = replay(&serde_json::to_vec(&forged).unwrap());
+        assert!(
+            !refused.status.success(),
+            "forged timetable or route proof was accepted"
+        );
+        assert!(refused.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("diverges"));
+    }
+}

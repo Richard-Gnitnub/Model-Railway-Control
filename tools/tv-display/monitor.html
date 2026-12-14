@@ -52,6 +52,8 @@
   #surface[data-mode="tv"] { grid-template-rows: auto minmax(400px, 1fr); }
   #surface[data-alerts] { grid-template-rows: auto auto minmax(400px, 1fr) auto; }
   #surface[data-mode="tv"][data-alerts] { grid-template-rows: auto auto minmax(400px, 1fr); }
+  #surface[data-mode="cab"][data-operating-session] { grid-template-rows: auto auto minmax(400px, 1fr); }
+  #surface[data-mode="cab"][data-operating-session][data-alerts] { grid-template-rows: auto auto auto minmax(400px, 1fr); }
   .live-alerts { display: grid; gap: 8px; }
   .live-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px clamp(13px, 1.5vw, 25px); color: #fff1f1; background: #402026; border: 1px solid #d26d76; border-left: 6px solid #ff828b; border-radius: 8px; }
   .live-alert strong { display: block; font-size: clamp(1.15rem, 2vw, 1.85rem); }
@@ -65,6 +67,7 @@
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 24%); gap: clamp(10px, 1.2vw, 24px); min-height: 0; }
   .diagram, .side, .transport { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
   .diagram { overflow: hidden; display: grid; grid-template-rows: auto minmax(260px, 1fr) auto; }
+  #surface[data-operating-session] .diagram { grid-template-rows: auto minmax(260px, 1fr) auto auto; }
   .diagram-head { padding: clamp(13px, 1.4vw, 26px); display: flex; justify-content: space-between; align-items: start; gap: 20px; }
   .diagram-head h2 { margin: 0; font-size: clamp(1.45rem, 2.55vw, 2.9rem); letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
   .diagram-head p { margin: 8px 0 0; color: var(--muted); font-size: clamp(.86rem, 1.2vw, 1.16rem); line-height: 1.35; }
@@ -75,6 +78,21 @@
   canvas { width: 100%; height: 100%; position: absolute; inset: 0; display: block; }
   .map-footer { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; min-height: 52px; padding: 12px clamp(13px, 1.4vw, 26px); }
   .map-footer span { display: inline-flex; align-items: center; gap: 9px; font-size: clamp(.8rem, 1.08vw, 1.06rem); font-weight: 650; white-space: nowrap; color: var(--muted); }
+  .session-timetable { border-top: 1px solid var(--line); padding: 12px clamp(13px, 1.4vw, 26px) 16px; }
+  .timetable-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; }
+  .timetable-heading h3 { margin: 0; font-size: clamp(1rem, 1.4vw, 1.35rem); }
+  #session-progress { color: var(--accent); font: 680 clamp(.75rem, 1vw, .92rem)/1.25 var(--mono); }
+  .session-timetable[data-stale] #session-progress { color: var(--amber); }
+  .session-timetable table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  .session-timetable th, .session-timetable td { padding: 6px 9px; text-align: start; border-bottom: 1px solid #263e49; vertical-align: top; }
+  .session-timetable th { font-weight: 700; }
+  .session-timetable thead { color: var(--muted); font-size: clamp(.73rem, .94vw, .91rem); }
+  .session-timetable tbody { font-size: clamp(.78rem, 1.06vw, 1.04rem); }
+  .session-timetable tbody tr:last-child > * { border-bottom: 0; }
+  .session-timetable td[data-time] { font: 650 clamp(.76rem, .97vw, .94rem)/1.35 var(--mono); white-space: nowrap; }
+  .timetable-actual, .session-timetable tr[data-state="running"] td:last-child { color: var(--accent); }
+  .session-timetable tr[data-state="waiting"] td:last-child { color: var(--amber); }
+  .timetable-wait { display: block; margin-top: 2px; color: var(--muted); font-size: .9em; }
   .key { display: inline-block; width: 25px; height: 4px; background: var(--clear); border-radius: 2px; }
   .key.occupied { background: var(--accent); box-shadow: 0 0 10px #74e3c755; }
   .key.unknown { background: repeating-linear-gradient(90deg, var(--unknown) 0 4px, transparent 4px 7px); }
@@ -208,6 +226,7 @@
     #surface[data-mode="cab"] .toolbar { flex-wrap: wrap; }
     .cab-panel { grid-template-columns: minmax(0, 1fr); }
     .cab-group + .cab-group { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
+    .session-timetable th, .session-timetable td { padding-inline: 4px; }
   }
 </style>
 </head>
@@ -253,6 +272,17 @@
         <span id="wagon-key" hidden><i class="key wagon" aria-hidden="true"></i>Wagon</span>
         <span id="source"></span>
       </div>
+      <section id="session-timetable" class="session-timetable" aria-labelledby="timetable-title" hidden>
+        <div class="timetable-heading"><h3 id="timetable-title">Timetable</h3><output id="session-progress" aria-live="off"></output></div>
+        <table>
+          <caption class="sr-only">Planned and actual movement times in simulation ticks</caption>
+          <thead><tr>
+            <th scope="col">Movement</th><th scope="col">Depart<br>Plan / actual</th>
+            <th scope="col">Finish<br>Plan / actual</th><th scope="col">Status</th>
+          </tr></thead>
+          <tbody id="session-movements"></tbody>
+        </table>
+      </section>
     </section>
     <aside class="side" id="train-panel" aria-labelledby="train-title">
       <section id="signal-status" class="signal-status" role="status" aria-atomic="true" hidden>
@@ -369,6 +399,7 @@
     "point-proof", "point-proof-name", "point-proof-status", "point-proof-commanded", "point-proof-observed",
     "siding-feedback", "siding-feedback-name", "siding-feedback-status", "siding-feedback-reading-label", "siding-feedback-reported", "siding-feedback-known",
     "wagon-key", "wagon-status", "wagon-headline", "wagon-detail",
+    "session-timetable", "session-progress", "session-movements",
     "detector-status", "detector-headline", "detector-detail", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
   ].map((id) => [id, byId(id)]));
@@ -536,10 +567,13 @@
     const wagon = railway.wagon && { ...railway.wagon };
     const pickup = railway.wagon_pickup;
     const separation = railway.train_separation;
-    const pickupDrill = snapshot.wagon_pickup_drill === true;
+    const operatingSession = snapshot.operating_session;
+    const pickupDrill = snapshot.wagon_pickup_drill === true || Boolean(operatingSession);
     const sidingClear = railway.occupancy["goods-siding"] === null;
-    const pickupComplete = pickupDrill && (!snapshot.train_separation_drill || snapshot.separation_recovery_drill)
-      && snapshot.status === "complete" && sidingClear;
+    const pickupComplete = sidingClear && (operatingSession?.movements.some((movement) =>
+      movement.id === "goods-return" && movement.status === "completed")
+      ?? (pickupDrill && (!snapshot.train_separation_drill || snapshot.separation_recovery_drill)
+        && snapshot.status === "complete"));
     let pickupPhase = pickupComplete ? "complete" : null;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
@@ -563,6 +597,7 @@
         pickupPhase = moving ? "withdrawing" : "withdrawal-held";
       }
       const displaySpeeds = approachingWagon || withdrawingWagon || separation?.locomotive === id
+        || (operatingSession && lease.owner === "manual")
         || (snapshot.braking_pilot === true && id === "passenger");
       const trainHead = coupled && wagon.leading ? offsetBehind(head, wagon.length_mm, tracks) : head;
       const footprintUnknown = observation.block === unknownBlock || occupied.includes(unknownBlock);
@@ -600,7 +635,7 @@
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
       detector, recoveryRequired, emergencyStop, signal, pointProof, sidingRecovery, sidingRestartReady,
       sidingDetector: snapshot.train_separation_drill ? null : sidingDetector,
-      wagon, pickupPhase, separation, separationRecovery,
+      wagon, pickupPhase, separation, separationRecovery, operatingSession,
     };
   }
 
@@ -894,14 +929,18 @@
       const state = frame.trains[train.id];
       const magnitude = Number.isFinite(state?.speed) ? Math.abs(state.speed) : null;
       const showSpeeds = Number.isFinite(state?.requestedSpeed) && magnitude !== null;
+      if (showSpeeds || frame.operatingSession) item.dataset.train = train.id;
       speed.textContent = magnitude === null ? "" : magnitude === 0 ? "Stopped" : magnitude + " mm/tick";
-      const waiting = magnitude === 0 && !state.activeRoute && scenario.timetable?.find(
-        (movement) => movement.locomotive === train.id && frame.movements[movement.id]?.status === "waiting",
-      );
+      const waitingMovement = frame.operatingSession?.movements.find((movement) =>
+        movement.locomotive === train.id && movement.status === "waiting");
+      const waitingReplay = magnitude === 0 && !state.activeRoute && scenario.timetable?.find(
+        (movement) => movement.locomotive === train.id && frame.movements[movement.id]?.status === "waiting");
+      const waiting = magnitude === 0 && !state.activeRoute && (waitingMovement || waitingReplay);
       if (waiting) {
         item.dataset.waiting = "";
         speed.textContent = "Waiting";
-        speed.title = frame.movements[waiting.id].last_result?.replaceAll("_", " ") ?? "";
+        speed.title = waitingMovement ? waitingMovement.wait_reason ?? ""
+          : frame.movements[waiting.id].last_result?.replaceAll("_", " ") ?? "";
       }
       const location = document.createElement("span");
       location.className = "train-location";
@@ -912,7 +951,6 @@
       main.append(title);
       if (showSpeeds) {
         const braking = magnitude > state.requestedSpeed;
-        item.dataset.train = train.id;
         item.toggleAttribute("data-braking", braking);
         speed.textContent = braking ? "Braking"
           : magnitude === 0 && state.requestedSpeed === 0 ? "Stopped" : "";
@@ -951,6 +989,48 @@
     elements.trains.replaceChildren(...entries);
   }
 
+  function renderOperatingTimetable(session, status) {
+    elements["session-timetable"].hidden = !session;
+    if (!session) return;
+    const { movements } = session;
+    const completed = movements.filter((movement) => movement.status === "completed").length;
+    elements["session-progress"].value = status === "ready" ? "Ready to start"
+      : `${completed} / ${movements.length} complete`;
+    const rows = movements.map((movement) => {
+      const row = document.createElement("tr");
+      row.dataset.movement = movement.id;
+      row.dataset.state = movement.status;
+      const title = document.createElement("th");
+      title.scope = "row";
+      title.textContent = movement.label;
+      row.append(title);
+      for (const [planned, actual] of [[movement.due_tick, movement.departed_tick],
+        [movement.due_arrival_tick, movement.arrived_tick]]) {
+        const cell = document.createElement("td");
+        cell.dataset.time = "";
+        const observed = document.createElement("span");
+        observed.className = "timetable-actual";
+        observed.textContent = actual ?? "—";
+        cell.append(String(planned ?? "—"), " / ", observed);
+        row.append(cell);
+      }
+      const progress = document.createElement("td");
+      progress.textContent = {
+        scheduled: "Scheduled", waiting: "Waiting", running: "Running", completed: "Complete",
+      }[movement.status] ?? "Unavailable";
+      if (movement.wait_reason) {
+        const wait = document.createElement("span");
+        wait.className = "timetable-wait";
+        wait.textContent = movement.status === "waiting" ? movement.wait_reason
+          : `Last wait · ${movement.wait_reason}`;
+        progress.append(wait);
+      }
+      row.append(progress);
+      return row;
+    });
+    elements["session-movements"].replaceChildren(...rows);
+  }
+
   function renderLocks(scenario, frame) {
     const locks = new Map();
     for (const [entries, catalogue] of [[frame.blocks, scenario.blocks], [frame.points ?? {}, scenario.points ?? []]]) {
@@ -980,7 +1060,8 @@
     const scenario = currentScenario();
     const frame = currentFrame();
     elements["scenario-title"].textContent = scenario.title;
-    elements["scenario-description"].textContent = scenario.description ?? "";
+    elements["scenario-description"].textContent = frame.operatingSession
+      ? "Live timetable with passenger services and goods shunting." : scenario.description ?? "";
     elements["train-panel"].dataset.dense = String(scenario.trains.length > 4);
     const services = Object.values(frame.movements ?? {});
     elements.arrivals.hidden = services.length === 0;
@@ -1021,6 +1102,7 @@
     renderSidingFeedback(scenario, frame);
     renderWagonStatus(scenario, frame);
     renderDetectorStatus(scenario, frame);
+    renderOperatingTimetable(frame.operatingSession, liveSnapshot?.status);
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
     paint();
@@ -1236,6 +1318,7 @@
 
   function connectLive() {
     const modeStatus = byId("mode-status");
+    const cabPanel = byId("cab-panel");
     const start = byId("live-start");
     const startDrill = byId("live-start-drill");
     const restore = byId("live-restore-feedback");
@@ -1267,7 +1350,7 @@
     elements.surface.dataset.mode = isCab ? "cab" : "tv";
     byId("scenario-picker").hidden = true;
     byId("replay-controls").hidden = true;
-    byId("cab-panel").hidden = !isCab;
+    cabPanel.hidden = !isCab;
     byId("live-views").hidden = false;
     byId(isCab ? "cab-link" : "tv-link").setAttribute("aria-current", "page");
     document.title = isCab ? "Maryport R12 · Browser cab" : "Maryport R12 · Live TV";
@@ -1300,6 +1383,7 @@
       const own = ownsCab();
       const available = Boolean(client && online && !pending);
       const status = liveSnapshot?.status;
+      const operatingSession = Boolean(liveSnapshot?.operating_session);
       const running = status === "running";
       const recoveryRequired = Boolean(liveSnapshot?.state.recovery_required);
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
@@ -1337,9 +1421,10 @@
       const pointTrain = pointOwner && liveSnapshot.state.railway.locomotives.find((item) => item.id === pointOwner);
       const pointStopped = !pointOwner || (pointTrain?.speed_mm_per_tick === 0
         && liveSnapshot.state.leases[pointOwner]?.requested_speed_mm_per_tick === 0);
-      start.hidden = wagonDrill || completed || Boolean(detector) || recoveryRequired || Boolean(pointHeld);
+      start.hidden = operatingSession ? status !== "ready" || recoveryRequired
+        : wagonDrill || completed || Boolean(detector) || recoveryRequired || Boolean(pointHeld);
       start.disabled = !available || status !== "ready" || recoveryRequired;
-      startDrill.hidden = status !== "ready" || recoveryRequired;
+      startDrill.hidden = operatingSession || status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
       restore.hidden = acknowledge.hidden = !detector;
       restore.disabled = !available || detector?.status !== "unknown";
@@ -1374,7 +1459,8 @@
         : stopLatched ? "Emergency stop active"
         : recoveryRequired ? "Recovery required"
         : liveFrame?.sidingRestartReady ? sidingRestartInstruction
-        : ({ ready: "Ready to start", running: "Simulation running", complete: "Session complete" }[status] ?? "Session unavailable");
+        : ({ ready: "Ready to start", running: operatingSession ? "Timetable running" : "Simulation running",
+          complete: "Session complete" }[status] ?? "Session unavailable");
       byId("live-owner").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
@@ -1392,6 +1478,8 @@
     function applySnapshot(snapshot) {
       const wasOnline = online;
       const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
+      const operatingSession = Boolean(snapshot.operating_session);
+      const operatingModeChanged = operatingSession !== Boolean(liveSnapshot?.operating_session);
       const emergencyChanged = liveSnapshot?.state.emergency_stop !== snapshot.state.emergency_stop;
       const signalDrill = Boolean(snapshot.state.signal);
       const pointDrill = Boolean(snapshot.state.point_proof);
@@ -1402,6 +1490,7 @@
       const falseClearDrill = Boolean(snapshot.false_clear_drill);
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const changed = runChanged
+        || operatingModeChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
@@ -1415,6 +1504,15 @@
       if (emergencyChanged && snapshot.state.emergency_stop) {
         queued = null;
         if (isCab) setThrottle(0);
+      }
+      if (operatingModeChanged) {
+        elements.surface.toggleAttribute("data-operating-session", operatingSession);
+        if (isCab) {
+          if (operatingSession) elements.diagram.closest(".grid").before(cabPanel);
+          else byId("replay-controls").after(cabPanel);
+          start.textContent = operatingSession ? "Start operating session" : "Start session";
+          byId("live-recording").download = operatingSession ? "maryport-operating-session.json" : "maryport-live-report.json";
+        }
       }
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
       if (Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
@@ -1436,6 +1534,7 @@
       online = true;
       modeStatus.textContent = "Live simulation";
       modeStatus.removeAttribute("data-offline");
+      elements["session-timetable"].removeAttribute("data-stale");
       if (!wasOnline && feedback.hasAttribute("data-error")) message("");
       if (ownsCab() && (runChanged || snapshot.state.leases.shunter.epoch !== previousEpoch)) {
         const requested = snapshot.state.leases.shunter.requested_speed_mm_per_tick;
@@ -1461,6 +1560,10 @@
           sidingRestartReady: false,
         };
         render();
+      }
+      if (liveFrame?.operatingSession) {
+        elements["session-timetable"].setAttribute("data-stale", "");
+        elements["session-progress"].value = "Showing last received times";
       }
       if (isCab) message("Live connection lost. Retrying.", true);
       updateControls();
@@ -1508,7 +1611,9 @@
         const confirmation = {
           acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
           applied: {
-            speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
+            speed: "Throttle command accepted.",
+            start: liveSnapshot.operating_session ? "Operating session started." : "Session started.",
+            reset: "New session ready.",
             start_drill: liveSnapshot.separation_recovery_drill ? "Separation recovery drill started."
               : liveSnapshot.train_separation_drill ? "Train-separation drill started."
               : liveSnapshot.siding_restart_drill ? "Occupied-siding restart drill started."

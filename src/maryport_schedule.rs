@@ -1,0 +1,279 @@
+//! Timetable for the live Maryport demonstration. Route decisions still come from the handover session.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{handover::Owner, shunting::ShuntingResult, timetable::MovementStatus};
+
+pub(super) const SHUNTER: &str = "shunter";
+pub(super) const PASSENGER: &str = "passenger";
+pub(super) const TO_HEADSHUNT: &str = "shunt-to-headshunt";
+pub(super) const TO_SIDING: &str = "shunt-to-siding";
+pub(super) const SIDING_TO_HEADSHUNT: &str = "siding-to-headshunt";
+pub(super) const HEADSHUNT: &str = "headshunt";
+pub(super) const GOODS_SIDING: &str = "goods-siding";
+pub(super) const PASSENGER_UP: &str = "passenger-via-up";
+pub(super) const PASSENGER_DOWN: &str = "passenger-via-down";
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OperatingTimetableSnapshot {
+    pub tick: u64,
+    pub movements: Vec<OperatingMovementSnapshot>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OperatingMovementSnapshot {
+    pub id: String,
+    pub label: String,
+    pub locomotive: String,
+    pub route: String,
+    pub due_tick: u64,
+    pub due_arrival_tick: u64,
+    pub departed_tick: Option<u64>,
+    pub arrived_tick: Option<u64>,
+    pub status: MovementStatus,
+    pub wait_reason: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MovementKind {
+    Running,
+    Propel,
+    SetOutWithdrawal,
+    Pickup,
+    PickupWithdrawal,
+}
+
+pub(super) struct Movement {
+    id: &'static str,
+    label: &'static str,
+    pub locomotive: &'static str,
+    pub route: &'static str,
+    pub destination: &'static str,
+    due_tick: u64,
+    due_arrival_tick: u64,
+    dwell_ticks: u64,
+    pub kind: MovementKind,
+}
+
+pub(super) const MOVEMENTS: [Movement; 9] = [
+    Movement {
+        id: "goods-headshunt",
+        label: "Goods to headshunt",
+        locomotive: SHUNTER,
+        route: TO_HEADSHUNT,
+        destination: HEADSHUNT,
+        due_tick: 0,
+        due_arrival_tick: 4,
+        dwell_ticks: 0,
+        kind: MovementKind::Running,
+    },
+    Movement {
+        id: "passenger-up",
+        label: "Passenger via Up main",
+        locomotive: PASSENGER,
+        route: PASSENGER_UP,
+        destination: "down-west",
+        due_tick: 0,
+        due_arrival_tick: 16,
+        dwell_ticks: 0,
+        kind: MovementKind::Running,
+    },
+    Movement {
+        id: "goods-set-out",
+        label: "Propel wagon into goods siding",
+        locomotive: SHUNTER,
+        route: TO_SIDING,
+        destination: GOODS_SIDING,
+        due_tick: 4,
+        due_arrival_tick: 19,
+        dwell_ticks: 0,
+        kind: MovementKind::Propel,
+    },
+    Movement {
+        id: "passenger-down",
+        label: "Passenger to platform via Down main",
+        locomotive: PASSENGER,
+        route: PASSENGER_DOWN,
+        destination: "down-platform",
+        due_tick: 16,
+        due_arrival_tick: 32,
+        dwell_ticks: 0,
+        kind: MovementKind::Running,
+    },
+    Movement {
+        id: "goods-withdraw",
+        label: "Leave wagon and clear siding",
+        locomotive: SHUNTER,
+        route: SIDING_TO_HEADSHUNT,
+        destination: HEADSHUNT,
+        due_tick: 20,
+        due_arrival_tick: 34,
+        dwell_ticks: 1,
+        kind: MovementKind::SetOutWithdrawal,
+    },
+    Movement {
+        id: "passenger-onward-up",
+        label: "Passenger onward via Up main",
+        locomotive: PASSENGER,
+        route: PASSENGER_UP,
+        destination: "down-west",
+        due_tick: 39,
+        due_arrival_tick: 55,
+        dwell_ticks: 3,
+        kind: MovementKind::Running,
+    },
+    Movement {
+        id: "goods-pickup",
+        label: "Collect wagon at crawl speed",
+        locomotive: SHUNTER,
+        route: TO_SIDING,
+        destination: GOODS_SIDING,
+        due_tick: 42,
+        due_arrival_tick: 97,
+        dwell_ticks: 5,
+        kind: MovementKind::Pickup,
+    },
+    Movement {
+        id: "passenger-onward-down",
+        label: "Passenger completes circuit",
+        locomotive: PASSENGER,
+        route: PASSENGER_DOWN,
+        destination: "down-platform",
+        due_tick: 55,
+        due_arrival_tick: 71,
+        dwell_ticks: 0,
+        kind: MovementKind::Running,
+    },
+    Movement {
+        id: "goods-return",
+        label: "Draw wagon clear to headshunt",
+        locomotive: SHUNTER,
+        route: SIDING_TO_HEADSHUNT,
+        destination: HEADSHUNT,
+        due_tick: 97,
+        due_arrival_tick: 112,
+        dwell_ticks: 0,
+        kind: MovementKind::PickupWithdrawal,
+    },
+];
+
+#[derive(Default)]
+pub(super) struct OperatingTimetable {
+    progress: [MovementProgress; MOVEMENTS.len()],
+}
+
+#[derive(Default)]
+struct MovementProgress {
+    status: MovementStatus,
+    departed_tick: Option<u64>,
+    arrived_tick: Option<u64>,
+    wait_reason: Option<&'static str>,
+}
+
+impl OperatingTimetable {
+    pub(super) fn snapshot(&self, tick: u64) -> OperatingTimetableSnapshot {
+        let movements = MOVEMENTS
+            .iter()
+            .zip(&self.progress)
+            .map(|(movement, progress)| OperatingMovementSnapshot {
+                id: movement.id.to_owned(),
+                label: movement.label.to_owned(),
+                locomotive: movement.locomotive.to_owned(),
+                route: movement.route.to_owned(),
+                due_tick: movement.due_tick,
+                due_arrival_tick: movement.due_arrival_tick,
+                departed_tick: progress.departed_tick,
+                arrived_tick: progress.arrived_tick,
+                status: progress.status,
+                wait_reason: progress.wait_reason.map(str::to_owned),
+            })
+            .collect();
+        OperatingTimetableSnapshot { tick, movements }
+    }
+
+    pub(super) fn running(&self, index: usize) -> bool {
+        self.progress[index].status == MovementStatus::Running
+    }
+
+    pub(super) fn complete_move(&mut self, index: usize, tick: u64) {
+        let progress = &mut self.progress[index];
+        progress.arrived_tick = Some(tick);
+        progress.status = MovementStatus::Completed;
+    }
+
+    pub(super) fn ready(&mut self, index: usize, tick: u64, owner: Owner) -> bool {
+        let movement = &MOVEMENTS[index];
+        if tick < movement.due_tick
+            || !matches!(
+                self.progress[index].status,
+                MovementStatus::Scheduled | MovementStatus::Waiting
+            )
+        {
+            return false;
+        }
+        let previous = MOVEMENTS[..index]
+            .iter()
+            .rposition(|earlier| earlier.locomotive == movement.locomotive);
+        let wait = if let Some(previous) = previous {
+            match self.progress[previous].arrived_tick {
+                None => Some("Previous movement still running"),
+                Some(arrival) if tick - arrival < movement.dwell_ticks => Some("Scheduled dwell"),
+                Some(_) => None,
+            }
+        } else {
+            None
+        };
+        let reason = wait.or(match owner {
+            Owner::Automation => None,
+            Owner::Manual => Some("Train has a manual cab"),
+            Owner::Suspended => Some("Cab disconnected. Recover the train before proceeding"),
+        });
+        if let Some(reason) = reason {
+            self.wait(index, reason);
+        }
+        reason.is_none()
+    }
+
+    pub(super) fn dispatched(&mut self, index: usize, tick: u64, result: ShuntingResult) {
+        if result == ShuntingResult::Granted {
+            let progress = &mut self.progress[index];
+            progress.departed_tick = Some(tick);
+            progress.status = MovementStatus::Running;
+        } else {
+            self.wait(index, wait_reason(result));
+        }
+    }
+
+    pub(super) fn wait(&mut self, index: usize, reason: &'static str) {
+        let progress = &mut self.progress[index];
+        progress.status = MovementStatus::Waiting;
+        progress.wait_reason = Some(reason);
+    }
+
+    pub(super) fn complete(&self) -> bool {
+        self.progress
+            .iter()
+            .all(|progress| progress.status == MovementStatus::Completed)
+    }
+}
+
+fn wait_reason(result: ShuntingResult) -> &'static str {
+    match result {
+        ShuntingResult::RouteConflict => "Route conflict",
+        ShuntingResult::BlockOccupied => "Block occupied",
+        ShuntingResult::LocomotiveBusy => "Train still moving under another authority",
+        ShuntingResult::DetectorHeld => "Detector feedback required",
+        ShuntingResult::RecoveryRequired => "Recovery required",
+        ShuntingResult::EmergencyStopActive => "Emergency stop active",
+        ShuntingResult::SignalHeld => "Signal at danger",
+        ShuntingResult::PointProofHeld => "Points unproved",
+        ShuntingResult::WrongOrigin => "Train not at booked origin",
+        ShuntingResult::WrongDirection => "Train not facing the route",
+        ShuntingResult::DestinationTooShort => "Train will not fit the destination",
+        ShuntingResult::UnknownLocomotive => "Unknown train",
+        ShuntingResult::UnknownRoute => "Unknown route",
+        ShuntingResult::Granted | ShuntingResult::Reversed => "Awaiting route grant",
+    }
+}
