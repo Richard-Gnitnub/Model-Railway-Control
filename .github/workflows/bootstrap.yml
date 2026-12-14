@@ -17,6 +17,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install radio exporter test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r tools/tv-display/sound/requirements.txt
+          printf '%s\n' "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Verify repository and B00 simulation
         run: ./scripts/verify.sh
 

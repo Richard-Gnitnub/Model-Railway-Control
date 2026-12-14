@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from elevenlabs_api import read_api_key, render_mp3, voice_id, write_clip
+from elevenlabs_api import MP3_FORMAT, REQUEST_OPTIONS, open_client, read_mp3, voice_id, write_clip
 from radio_lines import RADIO_LINES
 
 
@@ -31,17 +31,19 @@ def main():
     if not jobs:
         return
 
-    key = read_api_key(parser)
     try:
         args.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for cue, voice, output in jobs:
-            audio = render_mp3(
-                key,
-                f"/v1/text-to-speech/{voice}",
-                {"text": RADIO_LINES[cue], "model_id": "eleven_multilingual_v2"},
-            )
-            write_clip(output, audio)
-            print(f"Wrote {output}")
+        with open_client(parser, permission="Text to Speech access and credits") as client:
+            for cue, voice, output in jobs:
+                chunks = client.text_to_speech.convert(
+                    voice_id=voice,
+                    text=RADIO_LINES[cue],
+                    model_id="eleven_multilingual_v2",
+                    output_format=MP3_FORMAT,
+                    request_options=REQUEST_OPTIONS,
+                )
+                write_clip(output, read_mp3(chunks))
+                print(f"Wrote {output}")
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

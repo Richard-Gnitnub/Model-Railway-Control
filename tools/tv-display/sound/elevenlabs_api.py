@@ -1,10 +1,11 @@
 """Shared API and local MP3 export helpers for the Maryport radio tools."""
 
 import argparse
+from contextlib import contextmanager
 from getpass import GetPassWarning, getpass
-from http.client import HTTPSConnection, HTTPException
-import json
+from json import JSONDecodeError
 import os
+from pathlib import Path
 import re
 import sys
 from tempfile import NamedTemporaryFile
@@ -13,6 +14,9 @@ import warnings
 from radio_audio import MAX_RADIO_CLIP_BYTES, starts_with_mp3_frame
 
 MP3_FORMAT = "mp3_44100_128"
+REQUEST_OPTIONS = {"max_retries": 0}
+ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+INSTALL_HELP = "Install tools/tv-display/sound/requirements.txt in the Python environment for the radio tools."
 
 
 def voice_id(value):
@@ -23,6 +27,10 @@ def voice_id(value):
 
 def read_api_key(parser):
     key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    if not key and ENV_FILE.is_file():
+        from dotenv import dotenv_values
+
+        key = (dotenv_values(ENV_FILE, interpolate=False).get("ELEVENLABS_API_KEY") or "").strip()
     if not key and sys.stdin.isatty():
         try:
             with warnings.catch_warnings():
@@ -31,59 +39,51 @@ def read_api_key(parser):
         except (EOFError, GetPassWarning):
             parser.error("the terminal could not accept the key privately")
     if not key:
-        parser.error("set ELEVENLABS_API_KEY or run from a terminal to enter the key privately")
+        parser.error("run ElevenLabs onboarding, set ELEVENLABS_API_KEY or enter the key at a terminal")
     if not re.fullmatch(r"[\x21-\x7e]+", key):
         parser.error("the API key must be a single line of printable characters")
     return key
 
 
-def request(key, path, *, payload=None):
-    headers = {"xi-api-key": key, "Accept": "application/json"}
-    if payload is not None:
-        headers.update({"Content-Type": "application/json", "Accept": "audio/mpeg"})
-        path = f"{path}?output_format={MP3_FORMAT}"
-    connection = HTTPSConnection("api.elevenlabs.io", timeout=30)
+@contextmanager
+def open_client(parser, *, permission):
     try:
-        connection.request(
-            "POST" if payload is not None else "GET",
-            path,
-            body=json.dumps(payload).encode() if payload is not None else None,
-            headers=headers,
-        )
-        response = connection.getresponse()
-        if response.status != 200:
-            permission = "Voices read access" if payload is None else "Text to Speech access and credits"
+        from elevenlabs import ElevenLabs
+        from elevenlabs.core.api_error import ApiError
+        from httpx import Client, HTTPError
+        from pydantic import ValidationError
+
+        key = read_api_key(parser)
+    except ModuleNotFoundError:
+        parser.error(INSTALL_HELP)
+
+    with Client(timeout=30, follow_redirects=False) as transport:
+        try:
+            yield ElevenLabs(api_key=key, timeout=30, httpx_client=transport)
+        except ApiError as error:
             hint = {
                 401: f" Check the API key and its {permission}.",
+                402: " Check your plan and whether it supports the selected voices.",
                 403: f" Check the key's {permission}.",
                 404: " Check that the voice is available in your ElevenLabs workspace.",
                 429: " Check the account limits before retrying.",
-            }.get(response.status, "")
-            raise ValueError(f"ElevenLabs returned HTTP {response.status}.{hint}")
-        data = response.read(MAX_RADIO_CLIP_BYTES + 1)
-        if len(data) > MAX_RADIO_CLIP_BYTES:
+            }.get(error.status_code, "")
+            raise ValueError(f"ElevenLabs returned HTTP {error.status_code}.{hint}") from None
+        except HTTPError as error:
+            raise ValueError(f"ElevenLabs request failed ({type(error).__name__}).") from None
+        except (JSONDecodeError, ValidationError):
+            raise ValueError("ElevenLabs returned malformed data.") from None
+
+
+def read_mp3(chunks):
+    audio = bytearray()
+    for chunk in chunks:
+        if len(audio) + len(chunk) > MAX_RADIO_CLIP_BYTES:
             raise ValueError("ElevenLabs response exceeds the TV bundle's 4 MiB limit.")
-        return data
-    except (OSError, HTTPException) as error:
-        raise ValueError(f"ElevenLabs request failed ({type(error).__name__}).") from None
-    finally:
-        connection.close()
-
-
-def render_mp3(key, path, payload):
-    audio = request(key, path, payload=payload)
+        audio.extend(chunk)
     if not starts_with_mp3_frame(audio):
         raise ValueError("ElevenLabs did not return MP3 audio.")
     return audio
-
-
-def check_voice(key, voice):
-    try:
-        data = json.loads(request(key, f"/v1/voices/{voice}"))
-    except (json.JSONDecodeError, UnicodeError):
-        raise ValueError("ElevenLabs did not return voice details.") from None
-    if not isinstance(data, dict) or data.get("voice_id") != voice:
-        raise ValueError("ElevenLabs did not return the requested voice ID.")
 
 
 def write_clip(output, audio):

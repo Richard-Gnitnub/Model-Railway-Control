@@ -285,13 +285,25 @@ Use `--radio-voices /path/to/exports` when building the TV bundle to install you
 
 Add the optional [phone operator station](#run-the-tv-and-phone-operator-station) to drive from a paired phone during the same session.
 
+### Connect ElevenLabs for radio recordings
+
+From the repository root, run the ElevenLabs onboarding command and approve the request in your browser. It saves the key in the repository's ignored `.env`. Install the Python SDK in a local virtual environment for the two exporters. [ElevenLabs quickstart](https://elevenlabs.io/docs/eleven-api/quickstart)
+
+```sh
+npx -y @elevenlabs/cli@latest onboard init
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tools/tv-display/sound/requirements.txt
+```
+
+The exporters read `ELEVENLABS_API_KEY` from the environment first, then the repository's `.env`. They can also prompt privately in a terminal. For a manually created key use **Text to Speech** to render and **Voices read** to verify voice IDs. [API authentication](https://elevenlabs.io/docs/api-reference/authentication)
+
 ### Generate ElevenLabs crew voices
 
-Choose the driver and ground crew voices in ElevenLabs **My Voices** and copy their voice IDs. Use an API key restricted to **Text to Speech**. Replace the two voice ID placeholders below. The generator prompts privately for the key when run in a terminal, or reads `ELEVENLABS_API_KEY` from the local environment. It requests only the missing clips in the chosen directory. [Find voice IDs](https://elevenlabs.io/docs/help-center/technical/how-do-i-find-the-voice-id-of-my-voices-via-the-website-and-api) · [API authentication](https://elevenlabs.io/docs/api-reference/authentication)
+Choose the driver and ground crew voices in ElevenLabs **My Voices** and copy their voice IDs. Replace the two voice ID placeholders below. The generator requests only the missing clips in the chosen directory. [Find voice IDs](https://elevenlabs.io/docs/help-center/technical/how-do-i-find-the-voice-id-of-my-voices-via-the-website-and-api)
 
 ```sh
 voice_dir="$HOME/.local/share/maryport/radio-voices"
-python3 tools/tv-display/sound/generate-elevenlabs-cues.py "$voice_dir" \
+.venv/bin/python tools/tv-display/sound/generate-elevenlabs-cues.py "$voice_dir" \
   --driver-voice DRIVER_VOICE_ID --ground-crew-voice CREW_VOICE_ID
 python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures \
   --html target/tv-display/index.html --radio-voices "$voice_dir"
@@ -301,7 +313,7 @@ Restart the simulator with the rebuilt bundle. The API generates the radio clips
 
 ### Prerecord a multi-speaker radio conversation
 
-Choose a distinct voice for each role in ElevenLabs **My Voices**. Create a restricted key with **Text to Speech** to render and **Voices read** to check the voice IDs. The exporter accepts the key through a hidden terminal prompt or `ELEVENLABS_API_KEY`. Keep scripts, rendered MP3s and credentials local. [Create an API key](https://elevenlabs.io/app/developers/api-keys) · [Find voice IDs](https://elevenlabs.io/docs/help-center/technical/how-do-i-find-the-voice-id-of-my-voices-via-the-website-and-api)
+Choose a distinct voice for each role in ElevenLabs **My Voices**. Keep scripts, rendered MP3s and credentials local. [Connect ElevenLabs](#connect-elevenlabs-for-radio-recordings) · [Find voice IDs](https://elevenlabs.io/docs/help-center/technical/how-do-i-find-the-voice-id-of-my-voices-via-the-website-and-api)
 
 Save the exchange as a JSON object with a `turns` array in speaking order. Each turn has a `speaker` and `text`. Use 2–10 voices and up to 2,000 characters of dialogue.
 
@@ -315,7 +327,7 @@ Save the exchange as a JSON object with a `turns` array in speaking order. Each 
 ```
 
 ```sh
-python3 tools/tv-display/sound/generate-elevenlabs-dialogue.py /path/to/dialogue.json \
+.venv/bin/python tools/tv-display/sound/generate-elevenlabs-dialogue.py /path/to/dialogue.json \
   /path/to/preview/signal_at_danger.mp3 --voice driver=DRIVER_VOICE_ID \
   --voice signalman=SIGNALMAN_VOICE_ID --check-voices
 ```

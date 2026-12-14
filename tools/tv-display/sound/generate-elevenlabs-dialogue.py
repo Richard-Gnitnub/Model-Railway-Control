@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from elevenlabs_api import check_voice, read_api_key, render_mp3, voice_id, write_clip
+from elevenlabs_api import MP3_FORMAT, REQUEST_OPTIONS, open_client, read_mp3, voice_id, write_clip
 
 
 MAX_DIALOGUE_CHARACTERS = 2_000
@@ -70,18 +70,26 @@ def main():
             return
         if not args.check_voices and (args.output.exists() or args.output.is_symlink()):
             parser.error("the MP3 output already exists")
-        key = read_api_key(parser)
         if args.check_voices:
-            for voice in voices.values():
-                check_voice(key, voice)
+            with open_client(parser, permission="Voices read access") as client:
+                for voice in voices.values():
+                    result = client.voices.get(voice_id=voice, request_options=REQUEST_OPTIONS)
+                    if result.voice_id != voice:
+                        raise ValueError("ElevenLabs did not return the requested voice ID.")
             print(f"ElevenLabs authenticated and returned {len(voices)} matching voice IDs.")
             return
         args.output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        audio = render_mp3(
-            key,
-            "/v1/text-to-dialogue",
-            {"inputs": inputs, "model_id": "eleven_v3", "language_code": "en"},
-        )
+        with open_client(parser, permission="Text to Speech access and credits") as client:
+            from elevenlabs import DialogueInput
+
+            chunks = client.text_to_dialogue.convert(
+                inputs=[DialogueInput(**turn) for turn in inputs],
+                model_id="eleven_v3",
+                language_code="en",
+                output_format=MP3_FORMAT,
+                request_options=REQUEST_OPTIONS,
+            )
+            audio = read_mp3(chunks)
         write_clip(args.output, audio)
         print(f"Wrote {args.output}")
     except (OSError, ValueError) as error:
