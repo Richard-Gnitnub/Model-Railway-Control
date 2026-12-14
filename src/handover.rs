@@ -74,6 +74,9 @@ pub enum HandoverEvent {
     WithdrawWagonPickup {
         request: RouteRequest,
     },
+    TrainSeparated {
+        locomotive: String,
+    },
     SidingDetectorSample {
         block: String,
         reported: SidingDetectorOccupancy,
@@ -548,6 +551,7 @@ impl Session<'_> {
                         requested_speed_mm_per_tick: observed.requested_speed_mm_per_tick,
                         speed_limit_mm_per_tick: if observed.profiled_motion
                             || observed.restricted_pickup
+                            || observed.train_separated
                         {
                             observed.speed_limit_mm_per_tick
                         } else {
@@ -664,6 +668,9 @@ impl Session<'_> {
                     &mut effects,
                 ));
                 None
+            }
+            HandoverEvent::TrainSeparated { locomotive } => {
+                Some(self.separate_train(locomotive, &mut effects))
             }
             HandoverEvent::SidingDetectorSample {
                 block,
@@ -1048,6 +1055,11 @@ impl Session<'_> {
             ShuntingResult::EmergencyStopActive
         } else if self.recovery_required() {
             ShuntingResult::RecoveryRequired
+        } else if self
+            .simulation
+            .route_conflicts_with_separation(&request.route)
+        {
+            ShuntingResult::RouteConflict
         } else if self.held_by_operator(&request.locomotive) {
             ShuntingResult::LocomotiveBusy
         } else if self.detector_holds_route(&request.route) {
@@ -1182,6 +1194,24 @@ impl Session<'_> {
         }
     }
 
+    fn separate_train(&mut self, locomotive: &str, effects: &mut Effects) -> Outcome {
+        let Some(observed) = self.simulation.control_observation(locomotive) else {
+            return Outcome::UnknownLocomotive;
+        };
+        if observed.train_separated || !observed.position_reconciled || !observed.route_locked {
+            return Outcome::Unreconciled;
+        }
+        let Some(stop) = self.simulation.separate_wagon(locomotive) else {
+            return Outcome::Unreconciled;
+        };
+        let lease = self.leases.get_mut(locomotive).expect("known locomotive");
+        if lease.owner == Owner::Manual {
+            lease.transition(Owner::Automation, None);
+        }
+        effects.record(stop);
+        Outcome::Applied
+    }
+
     fn acquire(&mut self, locomotive: &str, client: &str) -> Outcome {
         let recovery_required = self.recovery_required();
         let Some(lease) = self.leases.get_mut(locomotive) else {
@@ -1203,6 +1233,9 @@ impl Session<'_> {
             .simulation
             .control_observation(locomotive)
             .expect("each lease has a locomotive");
+        if observed.train_separated {
+            return Outcome::NoAuthority;
+        }
         if lease.owner == Owner::Suspended {
             if !observed.position_reconciled
                 || observed.observation.speed_mm_per_tick != 0
@@ -1567,6 +1600,9 @@ impl Session<'_> {
                 .simulation
                 .control_observation(locomotive)
                 .expect("known locomotive");
+            if observed.train_separated {
+                return Outcome::NoAuthority;
+            }
             match observed.speed_limit_mm_per_tick {
                 Some(limit) if observed.route_locked => {
                     if speed_mm_per_tick > limit {
@@ -1589,7 +1625,9 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shunting::{BrakingApproach, MotionProfile, ShuntingRoute, ShuntingScenario};
+    use crate::shunting::{
+        BlockEnd, BrakingApproach, MotionProfile, ShuntingRoute, ShuntingScenario,
+    };
 
     fn maryport_scenario() -> HandoverScenario {
         let fixture: ShuntingScenario =
@@ -1896,6 +1934,139 @@ mod tests {
                 ]
             ));
             assert_eq!(withdrawn.commands, withdrawn.acknowledgements);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn separation_revokes_only_the_affected_lease_and_holds_conflicting_routes() {
+        let mut scenario = wagon_scenario(80);
+        let shunter = &mut scenario.locomotives[0];
+        shunter.start_block = "goods-siding".to_owned();
+        shunter.start_facing = BlockEnd::B;
+        shunter.cruise_speed_mm_per_tick = 120;
+        let locomotive = "shunter".to_owned();
+        let client = "shunting-cab".to_owned();
+        let separate = HandoverEvent::TrainSeparated {
+            locomotive: locomotive.clone(),
+        };
+        let tick = HandoverEvent::Tick {};
+        with_session(&scenario, |session| {
+            let stopped = session.apply(&separate);
+            assert_eq!(stopped.outcome, Some(Outcome::Unreconciled));
+            assert!(stopped.commands.is_empty());
+            assert_eq!(
+                session
+                    .apply(&HandoverEvent::TrainSeparated {
+                        locomotive: "missing".to_owned(),
+                    })
+                    .outcome,
+                Some(Outcome::UnknownLocomotive)
+            );
+
+            let departures = session.apply(&HandoverEvent::ReserveRoutes {
+                requests: [
+                    ("shunter", "siding-to-headshunt"),
+                    ("passenger", "passenger-via-up"),
+                ]
+                .map(|(locomotive, route)| RouteRequest {
+                    locomotive: locomotive.to_owned(),
+                    route: route.to_owned(),
+                })
+                .into(),
+            });
+            assert!(
+                departures
+                    .route_decisions
+                    .iter()
+                    .all(|decision| decision.result == ShuntingResult::Granted)
+            );
+            let acquire = HandoverEvent::Acquire {
+                locomotive: locomotive.clone(),
+                client: client.clone(),
+            };
+            assert_eq!(session.apply(&acquire).outcome, Some(Outcome::Acquired));
+            assert_eq!(
+                session
+                    .apply(&HandoverEvent::Acquire {
+                        locomotive: "passenger".to_owned(),
+                        client: "passenger-cab".to_owned(),
+                    })
+                    .outcome,
+                Some(Outcome::Acquired)
+            );
+            let moving = session.apply(&tick).state;
+            let epoch = moving.leases[&locomotive].epoch;
+            assert_eq!(moving.railway.locomotives[0].block, "headshunt");
+
+            let separated = session.apply(&separate);
+            assert_eq!(separated.outcome, Some(Outcome::Applied));
+            assert_eq!(
+                separated.commands,
+                [ShuntingCommand::SetSpeed {
+                    locomotive: locomotive.clone(),
+                    speed_mm_per_tick: 0,
+                }]
+            );
+            assert_eq!(separated.acknowledgements, separated.commands);
+            assert_eq!(separated.state.railway.locks, moving.railway.locks);
+            assert_eq!(
+                separated.state.railway.occupancy["goods-siding"].as_deref(),
+                Some("wagon")
+            );
+            assert_eq!(
+                separated.state.leases["passenger"],
+                moving.leases["passenger"]
+            );
+            let lease = &separated.state.leases[&locomotive];
+            assert_eq!(lease.owner, Owner::Automation);
+            assert!(lease.epoch > epoch);
+            assert_eq!(lease.requested_speed_mm_per_tick, 0);
+            assert_eq!(lease.speed_limit_mm_per_tick, Some(0));
+
+            let denied = session.apply(&shunt("shunt-to-siding"));
+            assert_eq!(
+                denied.route_decisions[0].result,
+                ShuntingResult::RouteConflict
+            );
+            assert_eq!(denied.state, separated.state);
+            assert!(denied.commands.is_empty());
+            for (event, outcome) in [
+                (separate.clone(), Outcome::Unreconciled),
+                (acquire, Outcome::NoAuthority),
+                (
+                    HandoverEvent::ManualSpeed {
+                        locomotive: locomotive.clone(),
+                        client,
+                        epoch,
+                        speed_step: 1,
+                    },
+                    Outcome::StaleLease,
+                ),
+                (
+                    HandoverEvent::AutoSpeed {
+                        locomotive,
+                        epoch: lease.epoch,
+                        speed_mm_per_tick: 1,
+                    },
+                    Outcome::NoAuthority,
+                ),
+            ] {
+                let denied = session.apply(&event);
+                assert_eq!(denied.outcome, Some(outcome));
+                assert_eq!(denied.state, separated.state);
+                assert!(denied.commands.is_empty());
+            }
+
+            let held = session.apply(&tick).state;
+            assert_eq!(held.railway.locks, moving.railway.locks);
+            assert_eq!(held.railway.locomotives[0].speed_mm_per_tick, 0);
+            assert_ne!(held.railway.locomotives[1], moving.railway.locomotives[1]);
+            assert_eq!(
+                held.railway.locomotives[1].speed_mm_per_tick,
+                moving.railway.locomotives[1].speed_mm_per_tick
+            );
             Ok(())
         })
         .unwrap();

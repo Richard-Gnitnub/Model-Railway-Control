@@ -289,6 +289,178 @@ fn replay(recording: &[u8]) -> Output {
 }
 
 #[test]
+fn maryport_train_separation_retains_the_route_and_rejects_stale_clear() {
+    const SIDING: &str = "goods-siding";
+    const ENTRY: &str = "shunt-to-siding";
+    const WITHDRAWAL: &str = "siding-to-headshunt";
+
+    let mut command = server_command(None);
+    command.arg("--train-separation-drill");
+    let server = Server::start(command);
+    let run = server.state().run_id;
+    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
+    server.wait_for(|snapshot| snapshot.state.railway.wagon_pickup.is_some());
+    let separated = server.wait_for(|snapshot| snapshot.state.railway.train_separation.is_some());
+    assert_eq!(
+        separated.state.railway.occupancy[SIDING].as_deref(),
+        Some("wagon")
+    );
+    let finished = server.wait_for(|snapshot| snapshot.status == "complete");
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let event_index = |predicate: fn(&HandoverEvent) -> bool| {
+        report
+            .scenario
+            .events
+            .iter()
+            .position(predicate)
+            .expect("separation event recorded")
+    };
+    let separated_at = event_index(|event| matches!(event, HandoverEvent::TrainSeparated { .. }));
+    let stale_at = event_index(|event| {
+        matches!(
+            event,
+            HandoverEvent::SidingDetectorSample {
+                reported: SidingDetectorOccupancy::Clear,
+                sample_id: 1,
+                ..
+            }
+        )
+    });
+    assert!(separated_at < stale_at);
+    let before = &report.steps[separated_at - 1].state;
+    let at_failure = shunter(before);
+    assert_eq!(at_failure.block, "headshunt");
+    assert_eq!(at_failure.position_mm, 36);
+    assert_eq!(at_failure.active_route.as_deref(), Some(WITHDRAWAL));
+    assert!(at_failure.speed_mm_per_tick > 0);
+    assert_eq!(
+        before
+            .railway
+            .wagon
+            .as_ref()
+            .unwrap()
+            .attached_to
+            .as_deref(),
+        Some(SHUNTER)
+    );
+    assert_eq!(before.railway.occupancy[SIDING].as_deref(), Some(SHUNTER));
+    let previous_feedback = before
+        .siding_detector
+        .as_ref()
+        .expect("prior siding observation");
+    assert_eq!(previous_feedback.sample_id, 1);
+    assert_eq!(
+        previous_feedback.reported,
+        SidingDetectorOccupancy::Occupied
+    );
+
+    let failure = &report.steps[separated_at];
+    assert_eq!(failure.outcome, Some(Outcome::Applied));
+    assert_eq!(
+        failure.commands,
+        [ShuntingCommand::SetSpeed {
+            locomotive: SHUNTER.to_owned(),
+            speed_mm_per_tick: 0,
+        }]
+    );
+    assert_eq!(failure.acknowledgements, failure.commands);
+    let wagon = failure
+        .state
+        .railway
+        .wagon
+        .as_ref()
+        .expect("separated wagon");
+    assert_eq!(wagon.attached_to, None);
+    assert_eq!(wagon.block.as_deref(), Some(SIDING));
+    assert_eq!((wagon.start_mm, wagon.end_mm), (Some(2880), Some(2960)));
+    let held = failure
+        .state
+        .railway
+        .train_separation
+        .as_ref()
+        .expect("separation hold");
+    assert_eq!(
+        (
+            held.locomotive.as_str(),
+            held.block.as_str(),
+            held.route.as_str()
+        ),
+        (SHUNTER, SIDING, WITHDRAWAL)
+    );
+    let shunter_locks = |state: &HandoverState| {
+        state
+            .railway
+            .locks
+            .iter()
+            .filter(|(_, lock)| lock.locomotive == SHUNTER)
+            .map(|(key, lock)| (key.clone(), lock.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let locked = shunter_locks(before);
+    assert!(locked.contains_key("block:goods-siding"));
+    assert!(locked.contains_key("point:xo3-yard"));
+    assert!(locked.contains_key("block:headshunt"));
+    for step in &report.steps[separated_at..] {
+        assert_eq!(shunter_locks(&step.state), locked);
+        assert_eq!(step.state.railway.wagon.as_ref(), Some(wagon));
+        assert_eq!(
+            step.state.railway.occupancy[SIDING].as_deref(),
+            Some("wagon")
+        );
+        assert_eq!(step.state.railway.train_separation.as_ref(), Some(held));
+        assert_eq!(
+            shunter(&step.state).active_route.as_deref(),
+            Some(WITHDRAWAL)
+        );
+        assert_eq!(shunter(&step.state).position_mm, at_failure.position_mm);
+        assert_eq!(step.state.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+    }
+
+    let stale = &report.steps[stale_at];
+    assert_eq!(stale.outcome, Some(Outcome::Unreconciled));
+    assert!(stale.commands.is_empty());
+    assert_eq!(
+        stale.state.siding_detector.as_ref(),
+        Some(previous_feedback)
+    );
+    assert_eq!(shunter(&stale.state).speed_mm_per_tick, 0);
+    assert!(report.steps[stale_at + 1..].iter().any(|step| {
+        step.route_decisions.iter().any(|decision| {
+            decision.route.as_deref() == Some(ENTRY)
+                && decision.result == ShuntingResult::RouteConflict
+        })
+    }));
+    assert_eq!(passenger(&stale.state).speed_mm_per_tick, 0);
+    assert!(report.steps[stale_at + 1..].iter().any(|step| {
+        passenger(&step.state).speed_mm_per_tick > 0
+            && passenger_locks(&step.state)
+                .keys()
+                .all(|resource| !locked.contains_key(*resource))
+    }));
+    assert_eq!(passenger(&finished.state).block, "down-platform");
+    assert_eq!(passenger(&finished.state).speed_mm_per_tick, 0);
+    assert_eq!(finished.state.railway.locks, locked);
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+    report.steps[stale_at]
+        .state
+        .railway
+        .locks
+        .remove("block:goods-siding");
+    let forged = replay(&serde_json::to_vec(&report).expect("encode premature release"));
+    assert!(!forged.status.success());
+    assert!(String::from_utf8_lossy(&forged.stderr).contains("replay mismatch"));
+}
+
+#[test]
 fn maryport_wagon_pickup_holds_authority_from_crawl_through_tail_clearance() {
     const SIDING: &str = "goods-siding";
     const ENTRY: &str = "shunt-to-siding";

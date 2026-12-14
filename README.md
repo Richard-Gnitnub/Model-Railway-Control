@@ -29,6 +29,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport false-clear drill | Passing | The siding detector reports clear against a parked wagon. TV shows the disagreement and the controller refuses siding entry while the passenger finishes. | [Drill and TV](#run-the-false-clear-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport occupied-siding restart drill | Passing | The parked wagon and passenger route locks survive a simulator restart. Recovery requires verified standstill, fresh occupied feedback and cab acknowledgement. | [Drill and TV](#run-the-occupied-siding-restart-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -284,6 +285,22 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 4. Download the recording and run `replay <recording.json>` to verify the route refusal, contact, coupling and tail clearance.
 
 Stock Engine Driver uses standard WiThrottle on port `12099`. For Android over USB, forward it with `adb reverse tcp:12099 tcp:12099`.
+
+## Run the train-separation drill
+
+Build the live bundle as above, then start the separation drill.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8805 500 127.0.0.1:12100 --train-separation-drill
+```
+
+1. Open the [browser cab](http://127.0.0.1:8805/cab) and [TV](http://127.0.0.1:8805/tv). Choose **Start train-separation drill**. The shunter sets out the wagon, picks it up, and starts withdrawing it.
+2. The coupling fails as the shunter's front enters the headshunt. The simulator holds the detached wagon at its last position in the siding and stops the shunter. TV shows **Train separated**, the occupied siding and the retained route locks.
+3. A stale **Clear** report and a conflicting siding request are refused. The passenger runs independently and can finish while the separated vehicles stay protected.
+4. Download the recording. Run `replay <recording.json>` to verify the separation, stop, refusals and passenger arrival.
+
+Stock Engine Driver uses standard WiThrottle on port `12100`. For Android over USB, forward it with `adb reverse tcp:12100 tcp:12100`.
 
 ## Benchmark timetable scalability
 
