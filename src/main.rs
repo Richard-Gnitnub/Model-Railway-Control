@@ -49,7 +49,7 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--operating-session | --signal-pilot | --point-proof-pilot | --wagon-setout |
+      [--operating-session | --signalled-timetable | --signal-pilot | --point-proof-pilot | --wagon-setout |
        --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill |
        --separation-recovery-drill]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
@@ -314,6 +314,9 @@ fn run() -> Result<(), String> {
                     flag if flag == "--operating-session" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::OperatingSession);
                     }
+                    flag if flag == "--signalled-timetable" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::SignalledTimetable);
+                    }
                     flag if flag == "--signal-pilot" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::Signal);
                     }
@@ -344,8 +347,12 @@ fn run() -> Result<(), String> {
             if pilot == Some(MaryportPilot::SidingRestart) && checkpoint.is_none() {
                 return Err("--siding-restart-drill requires --checkpoint <file>".to_owned());
             }
-            if pilot == Some(MaryportPilot::OperatingSession) && checkpoint.is_some() {
-                return Err("--operating-session does not support checkpoints".to_owned());
+            if matches!(
+                pilot,
+                Some(MaryportPilot::OperatingSession | MaryportPilot::SignalledTimetable)
+            ) && checkpoint.is_some()
+            {
+                return Err("The operating timetable does not support checkpoints".to_owned());
             }
             let address: SocketAddr = address
                 .to_str()

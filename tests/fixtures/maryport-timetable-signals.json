@@ -1,0 +1,65 @@
+[
+  {
+    "id": "workington-shunt",
+    "route": "shunt-to-headshunt",
+    "locomotive": "shunter",
+    "approach_block": "up-west",
+    "protected_block": "up-xo1-xo3",
+    "approach_speed_mm_per_tick": 180,
+    "braking_mm_per_tick_squared": 80
+  },
+  {
+    "id": "goods-entry",
+    "route": "shunt-to-siding",
+    "locomotive": "shunter",
+    "approach_block": "headshunt",
+    "protected_block": "goods-siding",
+    "approach_speed_mm_per_tick": 140,
+    "braking_mm_per_tick_squared": 80
+  },
+  {
+    "id": "goods-exit",
+    "route": "siding-to-headshunt",
+    "locomotive": "shunter",
+    "approach_block": "goods-siding",
+    "protected_block": "headshunt",
+    "approach_speed_mm_per_tick": 160,
+    "braking_mm_per_tick_squared": 80
+  },
+  {
+    "id": "platform-up",
+    "route": "passenger-via-up",
+    "locomotive": "passenger",
+    "approach_block": "down-platform",
+    "protected_block": "down-platform-south",
+    "approach_speed_mm_per_tick": 360,
+    "braking_mm_per_tick_squared": 120
+  },
+  {
+    "id": "up-lift-out",
+    "route": "passenger-via-up",
+    "locomotive": "passenger",
+    "approach_block": "up-east",
+    "protected_block": "up-ne-liftout",
+    "approach_speed_mm_per_tick": 300,
+    "braking_mm_per_tick_squared": 120
+  },
+  {
+    "id": "down-circuit",
+    "route": "passenger-via-down",
+    "locomotive": "passenger",
+    "approach_block": "down-west",
+    "protected_block": "down-t1-xo1",
+    "approach_speed_mm_per_tick": 360,
+    "braking_mm_per_tick_squared": 120
+  },
+  {
+    "id": "down-lift-out",
+    "route": "passenger-via-down",
+    "locomotive": "passenger",
+    "approach_block": "down-east",
+    "protected_block": "down-ne-liftout",
+    "approach_speed_mm_per_tick": 300,
+    "braking_mm_per_tick_squared": 120
+  }
+]

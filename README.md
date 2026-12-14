@@ -34,20 +34,21 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport separation recovery | Passing | Fresh occupied feedback, verified standstill and confirmed contact allow recoupling. Cab acknowledgement allows withdrawal under the same locks. | [Recovery and TV](#run-the-separation-recovery-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Live Maryport operating session | Passing | Passenger services and wagon set-out and pickup share one timetable. The passenger advances during a moving shunter takeover, with route authority retained on handback. | [Live timetable and TV](#run-the-live-maryport-timetable) · [Schedule](src/maryport_schedule.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
+| Maryport timetable signals | Passing | Signals protect each booked route entrance and both lift-outs. A virtual proof loss stops the passenger short under lock while the shunter continues. | [Signalled timetable](#run-the-signalled-maryport-timetable) · [Signal configuration](tests/fixtures/maryport-timetable-signals.json) · [Replay tests](tests/maryport_timetable_signals_cli.rs) |
 
 ## Roadmap to the Afton Canyon demonstrations
 
 The goal is to run the two Afton Canyon demonstrations on Maryport. First, watch a complete passenger and goods session run itself with working signals, sound and lighting. Then take over one moving train from a phone, drive it under signal and speed supervision, and hand it back while the rest of the railway keeps running where routes permit. [Autonomous railway](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=75s) · [Sound and environment](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=170s) · [Layout operation](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=257s) · [Phone handover](https://www.youtube.com/watch?v=47D3Tf7XDhg&t=131s).
 
-The [live Maryport timetable](#run-the-live-maryport-timetable) brings the R12 track plan, browser cab and goods drills into one continuous session. Working signals across that session are next. The tables give each outcome a pass condition and a link into the repository.
+The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings the R12 track plan, browser cab, goods drills and movement protection into one continuous session. The next outcome is to verify moving takeover on a phone running stock Engine Driver. The tables give each outcome a pass condition and a link into the repository.
 
 ### Virtual Maryport
 
 | Order | Outcome | What earns a pass | Starting point |
 | --- | --- | --- | --- |
 | 1 | Live Maryport operating session (passing) | Start one timetable on the full R12 plan with at least two virtual trains. The passenger stops at the platform and continues its circuit. The goods job sets out and later collects its wagon. Take over and return the moving shunter in the existing browser cab. On TV, see why a conflicting train waits, see the passenger advance on its own route, and see both jobs finish. Replay reproduces the session and handover. | [Live timetable and TV](#run-the-live-maryport-timetable) · [Schedule](src/maryport_schedule.rs) · [Live controller](src/maryport_live.rs) |
-| 2 | **Working signals and movement protection (next)** | Equip every approach used by the demo with a configured signal and stop limit. TV shows the aspects, proved points and approach limits. An overspeed or a signal at danger triggers braking short under lock. Signals return to danger after passage, and route resources release only after proved clearance. | [Up lift-out signal](#run-the-up-lift-out-signal-drill) · [Point proof](#run-the-xo2-up-point-proof-drill) · [Braking pilot](#run-the-braking-pilot) |
-| 3 | Moving takeover on stock Engine Driver | On an Android phone, connect the unmodified app and take one moving train. Both ownership changes preserve speed, direction and route locks until the next valid driving command. See the other train depart while the lease is held. Return the train from its observed position and speed, then watch it complete its next scheduled leg. Test a second cab contesting the lease and a dropped phone connection with locks retained. | [WiThrottle gateway](src/withrottle.rs) · [Live handover tests](tests/maryport_live_cli.rs) · [WiThrottle drill tests](tests/drill_withrottle_cli.rs) |
+| 2 | Working signals and movement protection (passing) | Signals protect each booked route entrance and both lift-outs. TV shows aspects, point proof and approach limits. An excessive cab demand is refused, and a signal at danger triggers braking short under lock. Signals return to danger after passage, and route locks release after verified train-tail clearance. | [Signalled timetable](#run-the-signalled-maryport-timetable) · [Configuration](tests/fixtures/maryport-timetable-signals.json) · [Replay tests](tests/maryport_timetable_signals_cli.rs) |
+| 3 | **Moving takeover on stock Engine Driver (next)** | On an Android phone, connect the unmodified app and take one moving train. Both ownership changes preserve speed, direction and route locks until the next valid driving command. See the other train depart while the lease is held. Return the train from its observed position and speed, then watch it complete its next scheduled leg. Test a second cab contesting the lease and a dropped phone connection with locks retained. | [WiThrottle gateway](src/withrottle.rs) · [Live handover tests](tests/maryport_live_cli.rs) · [WiThrottle drill tests](tests/drill_withrottle_cli.rs) |
 | 4 | Driving physics for load, grade and adhesion | Drive light and heavy consists over the same grade. Recorded acceleration and stopping distance differ with mass. A low-adhesion run shows wheel slip. Reduce power and apply sand to recover grip where the locomotive supports it. The braking model enforces the stop limit in both automatic and manual control. | [Motion model](src/shunting.rs) · [Braking profile](tests/fixtures/maryport-braking-profile.json) |
 | 5 | Locomotive cab with realistic controls | Drive from an original British Rail browser cab, starting with a Class 37. Show power, reverser, train and locomotive brakes, speed, and the current limit. Use the horn and acknowledge period AWS warnings where fitted. Use a separate compatible virtual freight consist to exercise the reference video's distributed power and independent, automatic and dynamic braking. Each control has an observable effect, and the protection system can intervene. | [Browser cab and TV](tools/tv-display/monitor.html) · [Live controller](src/maryport_live.rs) |
 | 6 | Fullscreen TV and phone operator station | From the normal TV viewing position, read train IDs, current and next services, occupancy, point and signal state, route authority, cab owner and hold reasons. Scan a QR code to open the browser cab on the local network and select an authorised train. The fullscreen read-only TV follows the same live session. A dropped connection is visible, and the display resynchronises on reconnect. | [TV display](#watch-the-simulation-on-a-tv) · [Live web server](src/maryport_http.rs) |
@@ -174,6 +175,21 @@ Use **Download replay** after both jobs finish. The recording includes timetable
 ```sh
 target/release/model-railway-control replay maryport-operating-session.json
 ```
+
+## Run the signalled Maryport timetable
+
+Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start the signalled operating session.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8814 550 --signalled-timetable
+```
+
+Open the [cab](http://127.0.0.1:8814/cab) and [TV](http://127.0.0.1:8814/tv). Start the normal timetable or choose the signal protection drill. The [seven signals](tests/fixtures/maryport-timetable-signals.json) cover all five booked route entrances and the two lift-out spans. The TV shows the signal aspects, commanded and observed points, and speed limits. Green requires the matching route locks, aligned points and fresh clear feedback. A booked wagon pickup has a separate crawl indication while the siding signal stays red and the known wagon occupies the block.
+
+In the drill, watch the Up lift-out signal return to red as the passenger approaches. The passenger brakes to a stop before the lift-out and keeps its route locks. The goods job can still use its separate route. From the cab, restore feedback after verified standstill, then acknowledge the signal proof. The passenger resumes under its original authority. After it passes, the signal returns to red.
+
+The browser cab uses the active route's speed limit. An excessive demand is refused and appears on TV. Once the timetable finishes, download the recording and run `target/release/model-railway-control replay maryport-operating-session.json` to verify the signal decisions, movement and locks.
 
 ## Run the detector-loss drill
 
