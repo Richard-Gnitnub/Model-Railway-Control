@@ -15,7 +15,7 @@ use model_railway_control::{
         HandoverState, Outcome, Owner, PointProofStatus, SignalAspect,
     },
     passing_loop::{PointPosition, RouteLock},
-    shunting::{ShuntingCommand, ShuntingObservation},
+    shunting::{ShuntingCommand, ShuntingObservation, ShuntingResult},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -274,6 +274,159 @@ fn replay(recording: &[u8]) -> Output {
         .write_all(recording)
         .expect("submit recording");
     child.wait_with_output().expect("collect replay output")
+}
+
+#[test]
+fn maryport_wagon_set_out_blocks_another_entry_after_the_shunter_clears() {
+    const SHUNTER: &str = "shunter";
+    const SIDING: &str = "goods-siding";
+    const ENTRY: &str = "shunt-to-siding";
+    const WITHDRAWAL: &str = "siding-to-headshunt";
+    const SIDING_LOCK: &str = "block:goods-siding";
+    const YARD_POINT_LOCK: &str = "point:xo3-yard";
+
+    fn shunter(state: &HandoverState) -> &ShuntingObservation {
+        state
+            .railway
+            .locomotives
+            .iter()
+            .find(|train| train.id == SHUNTER)
+            .expect("shunter")
+    }
+
+    let mut command = server_command(None);
+    command.arg("--wagon-setout");
+    let server = Server::start(command);
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    let roster = cab.read_until(|line| line.starts_with("RL2"), "two roster entries");
+    assert!(roster.contains(PASSENGER) && roster.contains(SHUNTER));
+    assert!(!roster.contains("wagon"));
+
+    let ready = server.state();
+    let coupled = ready.state.railway.wagon.as_ref().expect("coupled wagon");
+    assert_eq!(coupled.attached_to.as_deref(), Some(SHUNTER));
+    assert_eq!(coupled.length_mm, 80);
+    assert!(!coupled.leading);
+    assert_eq!(
+        server.command(ready.run_id, "start_drill"),
+        Outcome::Applied
+    );
+    let complete = server.wait_for(|snapshot| snapshot.status == "complete");
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let uncoupled_at = report
+        .scenario
+        .events
+        .iter()
+        .position(|event| matches!(event, HandoverEvent::UncoupleWagon { locomotive } if locomotive == SHUNTER))
+        .expect("record uncoupling");
+    assert!(report.steps[..uncoupled_at].iter().any(|step| {
+        let train = shunter(&step.state);
+        train.active_route.as_deref() == Some(ENTRY)
+            && train.speed_mm_per_tick > 0
+            && step.state.railway.wagon.as_ref().unwrap().leading
+    }));
+    let before_uncoupling = &report.steps[uncoupled_at - 1].state;
+    let stopped = shunter(before_uncoupling);
+    assert_eq!(stopped.block, SIDING);
+    assert_eq!(stopped.speed_mm_per_tick, 0);
+    assert_eq!(stopped.active_route, None);
+    assert_eq!(
+        before_uncoupling.leases[SHUNTER].requested_speed_mm_per_tick,
+        0
+    );
+    let uncoupled = &report.steps[uncoupled_at];
+    assert_eq!(uncoupled.outcome, Some(Outcome::Applied));
+    let wagon = uncoupled
+        .state
+        .railway
+        .wagon
+        .as_ref()
+        .expect("detached wagon");
+    assert_eq!(wagon.id, "wagon");
+    assert_eq!(wagon.attached_to, None);
+    assert_eq!(wagon.block.as_deref(), Some(SIDING));
+    assert_eq!((wagon.start_mm, wagon.end_mm), (Some(0), Some(80)));
+    assert_eq!(Some(stopped.position_mm), wagon.start_mm);
+    assert_eq!(Some(shunter(&uncoupled.state).position_mm), wagon.end_mm);
+
+    let blocked_at = report
+        .steps
+        .iter()
+        .enumerate()
+        .skip(uncoupled_at + 1)
+        .find_map(|(index, step)| {
+            step.route_decisions
+                .iter()
+                .any(|decision| {
+                    decision.locomotive == SHUNTER
+                        && decision.route.as_deref() == Some(ENTRY)
+                        && decision.result == ShuntingResult::BlockOccupied
+                })
+                .then_some(index)
+        })
+        .expect("record a following entry refused for siding occupancy");
+    assert!(
+        report.steps[uncoupled_at + 1..blocked_at]
+            .iter()
+            .any(|step| {
+                let train = shunter(&step.state);
+                let locks = &step.state.railway.locks;
+                train.active_route.as_deref() == Some(WITHDRAWAL)
+                    && train.speed_mm_per_tick > 0
+                    && [SIDING_LOCK, YARD_POINT_LOCK].iter().all(|resource| {
+                        locks
+                            .get(*resource)
+                            .is_some_and(|lock| lock.locomotive == SHUNTER)
+                    })
+            })
+    );
+    let blocked = &report.steps[blocked_at].state;
+    let withdrawn = shunter(blocked);
+    assert_eq!(withdrawn.block, "headshunt");
+    assert_eq!(withdrawn.speed_mm_per_tick, 0);
+    assert_eq!(withdrawn.active_route, None);
+    assert!(!blocked.railway.locks.contains_key(SIDING_LOCK));
+    assert!(!blocked.railway.locks.contains_key(YARD_POINT_LOCK));
+    assert!(report.steps[uncoupled_at..].iter().all(|step| {
+        step.state.railway.occupancy[SIDING].as_deref() == Some("wagon")
+            && step.state.railway.wagon.as_ref() == Some(wagon)
+    }));
+
+    for route in ["passenger-via-up", "passenger-via-down"] {
+        assert!(report.steps.iter().any(|step| {
+            let train = passenger(&step.state);
+            train.active_route.as_deref() == Some(route) && train.speed_mm_per_tick > 0
+        }));
+    }
+    assert_eq!(passenger(&complete.state).block, "down-platform");
+    assert_eq!(passenger(&complete.state).speed_mm_per_tick, 0);
+    assert!(complete.state.railway.locks.is_empty());
+    assert_eq!(
+        complete.state.railway.occupancy[SIDING].as_deref(),
+        Some("wagon")
+    );
+    assert_eq!(complete.state.railway.wagon.as_ref(), Some(wagon));
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+
+    *report.steps[blocked_at]
+        .state
+        .railway
+        .occupancy
+        .get_mut(SIDING)
+        .unwrap() = None;
+    let forged = replay(&serde_json::to_vec(&report).expect("encode false-clear recording"));
+    assert!(!forged.status.success());
+    assert!(String::from_utf8_lossy(&forged.stderr).contains("replay mismatch"));
 }
 
 #[test]

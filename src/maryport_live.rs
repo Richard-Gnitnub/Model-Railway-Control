@@ -13,7 +13,7 @@ use crate::{
     passing_loop::RouteRequest,
     shunting::{
         BlockEnd, BrakingApproach, Direction, MotionProfile, ShuntingLocomotive, ShuntingResult,
-        ShuntingScenario,
+        ShuntingRoute, ShuntingScenario, WagonConfig,
     },
     withrottle::ThrottleSession,
 };
@@ -22,6 +22,9 @@ const SHUNTER: &str = "shunter";
 const PASSENGER: &str = "passenger";
 const TO_HEADSHUNT: &str = "shunt-to-headshunt";
 const TO_SIDING: &str = "shunt-to-siding";
+const SIDING_TO_HEADSHUNT: &str = "siding-to-headshunt";
+const HEADSHUNT: &str = "headshunt";
+const GOODS_SIDING: &str = "goods-siding";
 const PASSENGER_UP: &str = "passenger-via-up";
 const PASSENGER_DOWN: &str = "passenger-via-down";
 const LIFT_OUT: &str = "up-ne-liftout";
@@ -146,6 +149,7 @@ pub struct BrakingRates {
 pub enum MaryportPilot {
     Signal,
     PointProof,
+    WagonSetOut,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -153,6 +157,13 @@ enum PassengerLeg {
     Waiting,
     ViaUp,
     ViaDown,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WagonSetOut {
+    Delivering,
+    Withdrawing,
+    OccupancyProved,
 }
 
 pub struct MaryportLive<'track, 'run> {
@@ -166,6 +177,7 @@ pub struct MaryportLive<'track, 'run> {
     activity: &'static str,
     passenger_leg: PassengerLeg,
     shunter_to_siding: bool,
+    wagon_set_out: Option<WagonSetOut>,
     last_cab_contact: Option<Instant>,
     approach_drill_armed: bool,
 }
@@ -205,7 +217,10 @@ pub fn with_maryport_live_pilot<T>(
     pilot: Option<MaryportPilot>,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let signal: Option<SignalConfig> = if pilot.is_some() {
+    let signal: Option<SignalConfig> = if matches!(
+        pilot,
+        Some(MaryportPilot::Signal | MaryportPilot::PointProof)
+    ) {
         if rates.is_none() {
             rates = Some(
                 serde_json::from_str(include_str!(
@@ -226,6 +241,22 @@ pub fn with_maryport_live_pilot<T>(
     let mut fixture: ShuntingScenario =
         serde_json::from_str(include_str!("../tests/fixtures/b11.json"))
             .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
+    let wagon_set_out = pilot == Some(MaryportPilot::WagonSetOut);
+    if wagon_set_out {
+        let mut blocks = fixture
+            .shunting
+            .routes
+            .iter()
+            .find(|route| route.id == TO_SIDING)
+            .ok_or("Maryport is missing the goods siding route")?
+            .blocks
+            .clone();
+        blocks.reverse();
+        fixture.shunting.routes.push(ShuntingRoute {
+            id: SIDING_TO_HEADSHUNT.to_owned(),
+            blocks,
+        });
+    }
     if let Some(rates) = rates {
         let passenger = fixture
             .locomotives
@@ -262,6 +293,12 @@ pub fn with_maryport_live_pilot<T>(
         point_proof: (pilot == Some(MaryportPilot::PointProof)).then(|| PointProofConfig {
             point: XO2_UP.to_owned(),
         }),
+        wagon: wagon_set_out.then(|| WagonConfig {
+            id: "wagon".to_owned(),
+            locomotive: SHUNTER.to_owned(),
+            length_mm: 80,
+            set_out_block: GOODS_SIDING.to_owned(),
+        }),
     };
     with_session(&scenario, |session| {
         let initial = session.state();
@@ -276,6 +313,7 @@ pub fn with_maryport_live_pilot<T>(
             activity: "Ready to start the Maryport session.",
             passenger_leg: PassengerLeg::Waiting,
             shunter_to_siding: false,
+            wagon_set_out: wagon_set_out.then_some(WagonSetOut::Delivering),
             last_cab_contact: None,
             approach_drill_armed: false,
         })
@@ -587,7 +625,7 @@ impl MaryportLive<'_, '_> {
             return Err("The Maryport opening routes were not reconciled.".to_owned());
         }
         self.status = LiveStatus::Running;
-        self.approach_drill_armed = approach_drill_armed;
+        self.approach_drill_armed = approach_drill_armed && self.wagon_set_out.is_none();
         self.activity = "Shunter headed for the headshunt. Passenger waiting for XO1.";
         Ok(Outcome::Applied)
     }
@@ -686,7 +724,7 @@ impl MaryportLive<'_, '_> {
     }
 
     fn advance_operations(&mut self) {
-        let cleared_headshunt = !self.shunter_to_siding && self.arrived(SHUNTER, "headshunt");
+        let cleared_headshunt = !self.shunter_to_siding && self.arrived(SHUNTER, HEADSHUNT);
         let mut requests = Vec::new();
         if cleared_headshunt && self.state().leases[SHUNTER].owner == Owner::Automation {
             if self.train(SHUNTER).direction == Direction::Forward {
@@ -736,9 +774,14 @@ impl MaryportLive<'_, '_> {
             };
         }
 
+        self.advance_wagon_set_out();
+        let finished_shunting = match self.wagon_set_out {
+            Some(stage) => stage == WagonSetOut::OccupancyProved,
+            None => self.arrived(SHUNTER, GOODS_SIDING),
+        };
         if self.shunter_to_siding
             && self.passenger_leg == PassengerLeg::ViaDown
-            && self.arrived(SHUNTER, "goods-siding")
+            && finished_shunting
             && self.arrived(PASSENGER, "down-platform")
             && self
                 .state()
@@ -747,8 +790,57 @@ impl MaryportLive<'_, '_> {
                 .all(|lease| lease.owner == Owner::Automation)
         {
             self.status = LiveStatus::Complete;
-            self.activity = "Shunter in the goods siding. Passenger back at the platform.";
+            self.activity = if self.wagon_set_out.is_some() {
+                "Wagon in the goods siding. Shunter clear. Passenger back at the platform."
+            } else {
+                "Shunter in the goods siding. Passenger back at the platform."
+            };
         }
+    }
+
+    fn advance_wagon_set_out(&mut self) {
+        if self.wagon_set_out.is_none() || self.state().leases[SHUNTER].owner != Owner::Automation {
+            return;
+        }
+        match self.wagon_set_out {
+            Some(WagonSetOut::Delivering) if self.arrived(SHUNTER, GOODS_SIDING) => {
+                let step = self.record(HandoverEvent::UncoupleWagon {
+                    locomotive: SHUNTER.to_owned(),
+                });
+                if step.outcome == Some(Outcome::Applied) {
+                    self.wagon_set_out = Some(WagonSetOut::Withdrawing);
+                    self.activity = "Wagon uncoupled at standstill. Goods siding occupied.";
+                }
+            }
+            Some(WagonSetOut::Withdrawing) if self.arrived(SHUNTER, GOODS_SIDING) => {
+                let withdrawal = self.request_set_out_route(SIDING_TO_HEADSHUNT, BlockEnd::B);
+                if withdrawal == ShuntingResult::Granted {
+                    self.activity = "Shunter withdrawing. Wagon remains in the goods siding.";
+                }
+            }
+            Some(WagonSetOut::Withdrawing) if self.arrived(SHUNTER, HEADSHUNT) => {
+                let following = self.request_set_out_route(TO_SIDING, BlockEnd::A);
+                if following == ShuntingResult::BlockOccupied {
+                    self.wagon_set_out = Some(WagonSetOut::OccupancyProved);
+                    self.activity =
+                        "Shunter clear. Goods siding entry refused because of the detached wagon.";
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn request_set_out_route(&mut self, route: &str, facing: BlockEnd) -> ShuntingResult {
+        if self.train(SHUNTER).facing != facing {
+            self.record(HandoverEvent::Reverse {
+                locomotive: SHUNTER.to_owned(),
+            });
+        }
+        self.record(HandoverEvent::ReserveRoutes {
+            requests: vec![request(SHUNTER, route)],
+        })
+        .route_decisions[0]
+            .result
     }
 
     fn arrived(&self, id: &str, destination: &str) -> bool {

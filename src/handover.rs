@@ -8,7 +8,8 @@ use crate::{
     passing_loop::{PointPosition, RouteRequest},
     shunting::{
         Direction, ShuntingCommand, ShuntingDecision, ShuntingEvent, ShuntingLocomotive,
-        ShuntingResult, ShuntingState, ShuntingTrack, Simulation, with_simulation,
+        ShuntingResult, ShuntingState, ShuntingTrack, Simulation, WagonConfig,
+        with_wagon_simulation,
     },
     validate_schema_version, verify_replay,
 };
@@ -25,6 +26,8 @@ pub struct HandoverScenario {
     pub signal: Option<SignalConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_proof: Option<PointProofConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wagon: Option<WagonConfig>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -57,6 +60,9 @@ pub enum HandoverEvent {
         requests: Vec<RouteRequest>,
     },
     Reverse {
+        locomotive: String,
+    },
+    UncoupleWagon {
         locomotive: String,
     },
     Tick {},
@@ -308,73 +314,79 @@ pub fn with_session<T>(
 ) -> Result<T, String> {
     validate_schema_version(scenario.schema_version)?;
     validate_roster(scenario)?;
-    with_simulation(&scenario.handover, &scenario.locomotives, |simulation| {
-        if let Some(config) = &scenario.signal {
-            if config.id.trim().is_empty() {
-                return Err("a signal needs a nonblank identifier".to_owned());
+    let wagon = scenario.wagon.as_ref();
+    with_wagon_simulation(
+        &scenario.handover,
+        &scenario.locomotives,
+        wagon,
+        |simulation| {
+            if let Some(config) = &scenario.signal {
+                if config.id.trim().is_empty() {
+                    return Err("a signal needs a nonblank identifier".to_owned());
+                }
+                if simulation.control_observation(&config.locomotive).is_none() {
+                    return Err(format!(
+                        "signal {} refers to an unknown locomotive",
+                        config.id
+                    ));
+                }
+                if !simulation.route_uses_signal(
+                    &config.route,
+                    &config.approach_block,
+                    &config.protected_block,
+                ) {
+                    return Err(format!(
+                        "signal {} must protect adjacent blocks on its configured route",
+                        config.id
+                    ));
+                }
             }
-            if simulation.control_observation(&config.locomotive).is_none() {
-                return Err(format!(
-                    "signal {} refers to an unknown locomotive",
-                    config.id
-                ));
-            }
-            if !simulation.route_uses_signal(
-                &config.route,
-                &config.approach_block,
-                &config.protected_block,
-            ) {
-                return Err(format!(
-                    "signal {} must protect adjacent blocks on its configured route",
-                    config.id
-                ));
-            }
-        }
-        let point_proof = scenario
-            .point_proof
-            .as_ref()
-            .map(|config| {
-                let position = simulation.point_position(&config.point).ok_or_else(|| {
-                    format!("point proof refers to unknown point {}", config.point)
-                })?;
-                Ok::<_, String>(PointProof {
-                    point: config.point.clone(),
-                    sample: Some(PointSample {
-                        position,
-                        tick: simulation.tick(),
-                    }),
-                    status: PointProofStatus::Proved,
+            let point_proof = scenario
+                .point_proof
+                .as_ref()
+                .map(|config| {
+                    let position = simulation.point_position(&config.point).ok_or_else(|| {
+                        format!("point proof refers to unknown point {}", config.point)
+                    })?;
+                    Ok::<_, String>(PointProof {
+                        point: config.point.clone(),
+                        sample: Some(PointSample {
+                            position,
+                            tick: simulation.tick(),
+                        }),
+                        status: PointProofStatus::Proved,
+                    })
                 })
+                .transpose()?;
+            let leases = scenario
+                .locomotives
+                .iter()
+                .map(|loco| {
+                    (
+                        loco.id.clone(),
+                        Authority {
+                            owner: Owner::Automation,
+                            client: None,
+                            epoch: 0,
+                        },
+                    )
+                })
+                .collect();
+            run(&mut Session {
+                simulation,
+                leases,
+                sequence: 0,
+                detector_hold: None,
+                recovery_required: false,
+                emergency_stop: None,
+                signal: scenario.signal.clone().map(|config| Signal {
+                    config,
+                    clear_sample_tick: None,
+                }),
+                point_proof,
             })
-            .transpose()?;
-        let leases = scenario
-            .locomotives
-            .iter()
-            .map(|loco| {
-                (
-                    loco.id.clone(),
-                    Authority {
-                        owner: Owner::Automation,
-                        client: None,
-                        epoch: 0,
-                    },
-                )
-            })
-            .collect();
-        run(&mut Session {
-            simulation,
-            leases,
-            sequence: 0,
-            detector_hold: None,
-            recovery_required: false,
-            emergency_stop: None,
-            signal: scenario.signal.clone().map(|config| Signal {
-                config,
-                clear_sample_tick: None,
-            }),
-            point_proof,
-        })
-    })?
+        },
+    )?
 }
 
 fn validate_roster(scenario: &HandoverScenario) -> Result<(), String> {
@@ -570,6 +582,7 @@ impl Session<'_> {
                 }
                 None
             }
+            HandoverEvent::UncoupleWagon { locomotive } => Some(self.uncouple_wagon(locomotive)),
             HandoverEvent::Tick {} => {
                 self.protect_movements(&mut effects);
                 self.advance_tick();
@@ -969,6 +982,39 @@ impl Session<'_> {
         }
     }
 
+    fn uncouple_wagon(&mut self, locomotive: &str) -> Outcome {
+        let Some(lease) = self.leases.get(locomotive) else {
+            return Outcome::UnknownLocomotive;
+        };
+        if self.emergency_stop.is_some() {
+            return Outcome::EmergencyStopActive;
+        }
+        if self.recovery_required || lease.owner != Owner::Automation {
+            return Outcome::NoAuthority;
+        }
+        let observed = self
+            .simulation
+            .control_observation(locomotive)
+            .expect("each lease has a locomotive");
+        if !observed.position_reconciled
+            || observed.observation.active_route.is_some()
+            || observed.requested_speed_mm_per_tick != 0
+            || observed.observation.speed_mm_per_tick != 0
+            || self
+                .detector_hold
+                .as_ref()
+                .is_some_and(|hold| hold.block == observed.observation.block)
+        {
+            return Outcome::Unreconciled;
+        }
+
+        if self.simulation.uncouple_wagon(locomotive) {
+            Outcome::Applied
+        } else {
+            Outcome::NoAuthority
+        }
+    }
+
     fn acquire(&mut self, locomotive: &str, client: &str) -> Outcome {
         let Some(lease) = self.leases.get_mut(locomotive) else {
             return Outcome::UnknownLocomotive;
@@ -1311,14 +1357,10 @@ mod tests {
     use super::*;
     use crate::shunting::{BrakingApproach, MotionProfile, ShuntingScenario};
 
-    fn maryport_signal_scenario() -> HandoverScenario {
+    fn maryport_scenario() -> HandoverScenario {
         let fixture: ShuntingScenario =
             serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
-        let signal: SignalConfig = serde_json::from_str(include_str!(
-            "../tests/fixtures/maryport-up-liftout-signal.json"
-        ))
-        .unwrap();
-        let mut scenario = HandoverScenario {
+        HandoverScenario {
             schema_version: fixture.schema_version,
             handover: fixture.shunting,
             locomotives: fixture.locomotives,
@@ -1329,9 +1371,19 @@ mod tests {
                 })
                 .into(),
             events: Vec::new(),
-            signal: Some(signal.clone()),
+            signal: None,
             point_proof: None,
-        };
+            wagon: None,
+        }
+    }
+
+    fn maryport_signal_scenario() -> HandoverScenario {
+        let signal: SignalConfig = serde_json::from_str(include_str!(
+            "../tests/fixtures/maryport-up-liftout-signal.json"
+        ))
+        .unwrap();
+        let mut scenario = maryport_scenario();
+        scenario.signal = Some(signal.clone());
         scenario.locomotives[1].motion_profile = Some(MotionProfile {
             acceleration_mm_per_tick_squared: 100,
             braking_mm_per_tick_squared: 120,
@@ -1342,6 +1394,115 @@ mod tests {
             },
         });
         scenario
+    }
+
+    fn wagon_scenario(length_mm: u32) -> HandoverScenario {
+        let mut scenario = maryport_scenario();
+        scenario.wagon = Some(WagonConfig {
+            id: "wagon".to_owned(),
+            locomotive: "shunter".to_owned(),
+            length_mm,
+            set_out_block: "goods-siding".to_owned(),
+        });
+        scenario
+    }
+
+    fn shunt(route: &str) -> HandoverEvent {
+        HandoverEvent::ReserveRoutes {
+            requests: vec![RouteRequest {
+                locomotive: "shunter".to_owned(),
+                route: route.to_owned(),
+            }],
+        }
+    }
+
+    #[test]
+    fn wagon_extends_the_occupied_footprint_and_must_fit_the_berth() {
+        // The headshunt is 280 mm long. A 180 mm shunter and 100 mm wagon have no
+        // tail clearance when the head touches the buffer.
+        with_session(&wagon_scenario(100), |session| {
+            let denied = session.apply(&shunt("shunt-to-headshunt"));
+            assert_eq!(
+                denied.route_decisions[0].result,
+                ShuntingResult::DestinationTooShort
+            );
+            assert!(denied.state.railway.locks.is_empty());
+            assert!(denied.commands.is_empty());
+            Ok(())
+        })
+        .unwrap();
+
+        with_session(&wagon_scenario(80), |session| {
+            let granted = session.apply(&shunt("shunt-to-headshunt"));
+            assert_eq!(granted.route_decisions[0].result, ShuntingResult::Granted);
+            let tick = HandoverEvent::Tick {};
+            let crossing = session.apply(&tick).state.railway;
+            assert_eq!(crossing.locomotives[0].block, "xo3-lead");
+            assert_eq!(crossing.occupancy["up-west"].as_deref(), Some("shunter"));
+            let clear = session.apply(&tick).state.railway;
+            assert_eq!(clear.occupancy["up-west"], None);
+            assert!(clear.locks.contains_key("block:up-west"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn wagon_cannot_be_uncoupled_while_moving_or_without_verified_siding_arrival() {
+        let scenario = wagon_scenario(80);
+        let uncouple = HandoverEvent::UncoupleWagon {
+            locomotive: "shunter".to_owned(),
+        };
+        let tick = HandoverEvent::Tick {};
+        with_session(&scenario, |session| {
+            let early = session.apply(&uncouple);
+            assert_eq!(early.outcome, Some(Outcome::NoAuthority));
+            session.apply(&shunt("shunt-to-headshunt"));
+            for _ in 0..16 {
+                session.apply(&tick);
+            }
+            let reversed = session.apply(&HandoverEvent::Reverse {
+                locomotive: "shunter".to_owned(),
+            });
+            assert_eq!(reversed.route_decisions[0].result, ShuntingResult::Reversed);
+            let siding = session.apply(&shunt("shunt-to-siding"));
+            assert_eq!(siding.route_decisions[0].result, ShuntingResult::Granted);
+            let moving = session.apply(&tick).state;
+            assert!(moving.railway.locomotives[0].speed_mm_per_tick > 0);
+            let denied = session.apply(&uncouple);
+            assert_eq!(denied.outcome, Some(Outcome::Unreconciled));
+            assert_eq!(denied.state, moving);
+
+            let speed = |speed_mm_per_tick| HandoverEvent::AutoSpeed {
+                locomotive: "shunter".to_owned(),
+                epoch: 0,
+                speed_mm_per_tick,
+            };
+            session.apply(&speed(0));
+            let stopped_on_route = session.apply(&tick).state;
+            assert_eq!(stopped_on_route.railway.locomotives[0].speed_mm_per_tick, 0);
+            let denied = session.apply(&uncouple);
+            assert_eq!(denied.outcome, Some(Outcome::Unreconciled));
+            assert_eq!(denied.state, stopped_on_route);
+
+            session.apply(&speed(240));
+            for _ in 0..16 {
+                session.apply(&tick);
+            }
+            let lost = session.apply(&HandoverEvent::DetectorLost {
+                block: "goods-siding".to_owned(),
+            });
+            let shunter = &lost.state.railway.locomotives[0];
+            assert_eq!(shunter.block, "goods-siding");
+            assert_eq!(shunter.speed_mm_per_tick, 0);
+            assert_eq!(shunter.active_route, None);
+            assert_eq!(lost.outcome, Some(Outcome::Applied));
+            let denied = session.apply(&uncouple);
+            assert_eq!(denied.outcome, Some(Outcome::Unreconciled));
+            assert_eq!(denied.state, lost.state);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
