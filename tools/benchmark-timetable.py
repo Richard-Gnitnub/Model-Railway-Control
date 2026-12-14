@@ -17,6 +17,7 @@ from time import perf_counter_ns
 
 
 TRAIN_COUNTS = (16, 32, 64)
+QUALIFICATION_TRAIN_COUNTS = (2, 4, 8, *TRAIN_COUNTS)
 
 
 def sha256(data):
@@ -216,6 +217,8 @@ def main():
     parser.add_argument("binary", type=Path, help="Path to the Rust release executable")
     parser.add_argument("--warmups", type=int, default=5)
     parser.add_argument("--runs", type=int, default=25)
+    parser.add_argument("--trains", type=int, nargs="+", choices=QUALIFICATION_TRAIN_COUNTS,
+                        default=TRAIN_COUNTS, help="Fleet sizes to measure (default: 16, 32, 64)")
     parser.add_argument("--output", type=Path, help="Write metrics and raw samples as JSON")
     args = parser.parse_args()
     if args.warmups < 0 or args.runs < 1:
@@ -234,7 +237,8 @@ def main():
 
     machine = environment(binary)
     with tempfile.TemporaryDirectory(prefix="mrc-b10-") as path:
-        cases = [benchmark_case(binary, gnu_time, count, args.warmups, args.runs, Path(path)) for count in TRAIN_COUNTS]
+        cases = [benchmark_case(binary, gnu_time, count, args.warmups, args.runs, Path(path))
+                 for count in args.trains]
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         benchmark = {

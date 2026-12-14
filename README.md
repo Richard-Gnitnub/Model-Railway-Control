@@ -18,7 +18,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | B07 | Passing | Validated natural-language requests pass through the simulator's route lock and reversal checks. | [Scenario](tests/fixtures/b07.json) · [Tests](tests/b07_cli.rs) |
 | B08 | Parked | Offline bench software verified. Physical qualification awaits construction of the layout. | [Adapter](#b08-dcc-ex-adapter) · [Pico 2 monitor](firmware/bd4n-pico2/README.md) |
 | B09 | Passing | Eight virtual trains complete a timetable on a connected railway. | [Scenario](tests/fixtures/b09.json) · [Tests](tests/b09_cli.rs) · [TV display](#watch-the-simulation-on-a-tv) |
-| B10 | Benchmarked | Fleets of 16, 32 and 64 virtual trains complete and replay their timetables. | [Workloads](src/benchmark_workload.rs) · [Tests](tests/b10_cli.rs) · [Benchmark](#benchmark-timetable-scalability) |
+| B10 | Benchmarked | Fleets of 2, 4, 8, 16, 32 and 64 virtual trains complete and replay their timetables. | [Workloads](src/benchmark_workload.rs) · [Tests](tests/b10_cli.rs) · [Benchmark](#benchmark-timetable-scalability) |
 | B11 | Passing | Passenger and goods movements share the full Maryport R12 track plan. | [Scenario](tests/fixtures/b11.json) · [Tests](tests/b11_cli.rs) · [Track mapping](#run-the-maryport-r12-scenario) · [TV display](#watch-the-simulation-on-a-tv) |
 | P11 | Passing | Drive one virtual Maryport shunter from a browser cab while the TV shows live traffic and route authority. | [Live session](#operate-live-maryport) · [Controller](src/maryport_live.rs) · [Tests](tests/maryport_live_cli.rs) |
 | Maryport detector-loss drill | Passing | A passenger train stops short of the Up lift-out and keeps its route locked until fresh feedback and cab acknowledgement. | [Drill](#run-the-detector-loss-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
@@ -43,12 +43,13 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport live text and voice commands | Passing | The cab accepts typed requests and reviewed voice transcripts. Both use B07 validation and the current timetable and signal authority. Replay verifies the interpreted intent and result. | [Dispatch by text or voice](#dispatch-maryport-by-text-or-voice) · [Live validation](src/maryport_live/live_language.rs) · [Replay tests](tests/maryport_live_language_cli.rs) |
 | Maryport whole-session recovery | Passing | A virtual fault or interrupted session stops under the retained route locks. Restart restores the trains, wagon and timetable. The cab needs fresh proof and acknowledgement to resume. | [Recover a session](#recover-a-live-maryport-session) · [Checkpoint store](src/maryport_checkpoint.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
 | Maryport installed virtual rehearsal | Passing | Both Afton Canyon operating sequences run from a clean virtual install. The autonomous service completes with layout effects. The phone takes and returns a moving train under the same route locks while the other service runs. | [Rehearsal procedures](#rehearse-the-reference-sequences) · [GUI regression checks](#verify-browser-guis) |
+| Maryport virtual release qualification | Passing | The 10,000-case conflict corpus and eight simulated hours show zero conflicting grants. The 2–64-train benchmarks complete and replay. Upgrade and rollback recover the occupied siding and retained route authority. | [Qualification procedure](#qualify-the-virtual-release) · [Conflict and endurance checks](tests/maryport_qualification.rs) · [Timetable benchmarks](#benchmark-timetable-scalability) |
 
 ## Roadmap to the Afton Canyon demonstrations
 
 The goal is to run the two Afton Canyon demonstrations on Maryport. First, watch a complete passenger and goods session run itself with working signals, sound and lighting. Then take over one moving train from a phone, drive it under signal and speed supervision, and hand it back while the rest of the railway keeps running where routes permit. [Autonomous railway](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=75s) · [Sound and environment](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=170s) · [Layout operation](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=257s) · [Phone handover](https://www.youtube.com/watch?v=47D3Tf7XDhg&t=131s).
 
-The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings the R12 track plan, goods drills and movement protection into one continuous session. The [Engine Driver rehearsal](#rehearse-moving-takeover-with-engine-driver) covers moving handover from the stock Android app. The [browser locomotive cab](#drive-the-maryport-locomotive-cab) adds driving controls to the [load, grade and adhesion model](#run-the-maryport-driving-physics-comparison). The [TV and phone operator station](#run-the-tv-and-phone-operator-station) shows the timetable to observers and paired cabs. [Layout effects](#run-maryport-with-layout-effects) add a clock, weather and event-driven audio. [Live text and voice commands](#dispatch-maryport-by-text-or-voice) let a dispatcher request a booked move. [Whole-session recovery](#recover-a-live-maryport-session) restores the timetable and retains authority after a restart. The [installed rehearsal](#rehearse-the-reference-sequences) covers both reference sequences. Virtual release qualification is next.
+The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings the R12 track plan, goods drills and movement protection into one continuous session. The [Engine Driver rehearsal](#rehearse-moving-takeover-with-engine-driver) covers moving handover from the stock Android app. The [browser locomotive cab](#drive-the-maryport-locomotive-cab) adds driving controls to the [load, grade and adhesion model](#run-the-maryport-driving-physics-comparison). The [TV and phone operator station](#run-the-tv-and-phone-operator-station) shows the timetable to observers and paired cabs. [Layout effects](#run-maryport-with-layout-effects) add a clock, weather and event-driven audio. [Live text and voice commands](#dispatch-maryport-by-text-or-voice) let a dispatcher request a booked move. [Whole-session recovery](#recover-a-live-maryport-session) restores the timetable and retains authority after a restart. The [installed rehearsal](#rehearse-the-reference-sequences) covers both reference sequences. [Virtual release qualification](#qualify-the-virtual-release) covers generated conflicts, endurance, scalability and compatibility.
 
 ### Virtual Maryport
 
@@ -64,7 +65,7 @@ The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings
 | 8 | Live text and voice operation (passing) | Submit a named booked movement as text or a reviewed speech transcript. See the interpreted intent and interlocking decision. Refuse ambiguous or stale requests, and let the opening passenger service depart automatically if no request succeeds. | [Dispatch by text or voice](#dispatch-maryport-by-text-or-voice) · [Live intent replay](tests/maryport_live_language_cli.rs) |
 | 9 | Whole-session fault and restart recovery (passing) | Rehearse detector and point faults, cab and command-station loss, and an interrupted freight job. Restore train positions, detached stock, timetable state and route locks. Require fresh evidence and acknowledgement before movement resumes. Replay rejects reordered or duplicate proof. | [Live recovery](#recover-a-live-maryport-session) · [Checkpoints](src/maryport_checkpoint.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
 | 10 | Installed virtual rehearsal (passing) | Run the autonomous timetable and moving phone handover on a clean install. Retain TV and phone captures and replay reports for that build. Exercise the operator interfaces in browser regression checks. | [Rehearsal procedures](#rehearse-the-reference-sequences) · [GUI regression checks](#verify-browser-guis) |
-| 11 | **Virtual release qualification (next)** | Run 10,000 generated conflict scenarios and an eight-hour simulated endurance run with zero conflicting grants. Record event and command latency, CPU and memory for 2, 4, 8, 16, 32 and 64 trains on suitable layouts. Exercise upgrade and rollback. | [Repository verification](#verify) · [Timetable benchmark](#benchmark-timetable-scalability) |
+| 11 | Virtual release qualification (passing) | Run 10,000 generated conflict scenarios and eight simulated hours under an independent lock audit. Measure event and command latency, CPU and memory at six fleet sizes. Restore an active checkpoint in both directions between compatible packages. | [Qualification procedure](#qualify-the-virtual-release) · [Timetable benchmark](#benchmark-timetable-scalability) |
 
 ### Physical Maryport after B08 approval
 
@@ -527,10 +528,13 @@ Stock Engine Driver uses standard WiThrottle on port `12101`. For Android over U
 
 ## Benchmark timetable scalability
 
-B10 scales the four station profiles used in B09 into larger connected rings. Two trains at each station request its shared throat at tick 1. One train from each pair later takes the link to the next station. The runs use 21 fixed tick events, train lengths of 290–420 mm and cruise speeds of 300–450 mm per tick. All inputs and timetable priorities are fixed.
+B10 scales four station profiles into connected rings. Two trains at each station request its shared throat at tick 1. One train from each pair later takes the link to the next station, or returns to its own station on the two-train ring. The runs use 21 fixed tick events, train lengths of 290–420 mm and cruise speeds of 300–450 mm per tick. All inputs and timetable priorities are fixed.
 
 | Trains | Stations | Blocks | Points | Scheduled movements |
 | ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 | 6 | 4 | 3 |
+| 4 | 2 | 12 | 8 | 6 |
+| 8 | 4 | 24 | 16 | 12 |
 | 16 | 8 | 48 | 32 | 24 |
 | 32 | 16 | 96 | 64 | 48 |
 | 64 | 32 | 192 | 128 | 96 |
@@ -546,6 +550,8 @@ python3 tools/benchmark-timetable.py target/release/model-railway-control \
 The harness verifies the report and replay bytes on each run. Whole-process wall and CPU measurements include startup and JSON work. GNU time samples peak memory in separate runs. Rust samples measure each tick through its state snapshot and each successful route request through its virtual speed-command acknowledgement, including interlocking work. Timetable delays are reported in simulated ticks. At each fleet size, the defaults are five warmups and 25 samples per timing path, plus 25 peak memory samples each for simulation and replay.
 
 Use `benchmark-scenario 64` to emit an ordinary timetable scenario for `simulate` and `replay`. Use `benchmark-timetable <scenario.json>` to obtain the same report with timing samples in a separate envelope.
+
+Pass `--trains 2 4 8 16 32 64` to the benchmark harness to measure the full virtual qualification series.
 
 ## Issue natural-language commands
 
@@ -618,6 +624,19 @@ Use a dedicated command station for the isolated test district. The configured o
 
 From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests, release build and TV replay generation. This uses Python 3 to build the local HTML from verified Rust reports. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00–B07, B09–B11 and the offline B08 loopback checks for broken detector leads and loss of independent track-power proof.
 
+### Qualify the virtual release
+
+Run the opt-in qualification from the committed checkout. The generated corpus varies train profiles, request order and contention. The endurance workload runs two continuously dispatched virtual trains on the R12 track through 28,800 one-second simulation ticks, including holds and recovery. An independent check reconstructs expected block and point locks from the track plan. The ordinary test suite challenges that check with a forged grant and a missing point lock.
+
+```sh
+cargo test --release --locked --test maryport_qualification -- --include-ignored --nocapture --test-threads=1
+cargo build --release --locked
+python3 tools/benchmark-timetable.py target/release/model-railway-control \
+  --trains 2 4 8 16 32 64 --output target/virtual-benchmark.json
+```
+
+For the compatibility check, stage the two executable and HTML packages in separate directories. Start an isolated signalled session using `--session-recovery --checkpoint <file>`. Stop while the wagon is parked and a moving train holds a route. Start the next package with the same simulator options and checkpoint. Compare wagon occupancy, train positions, timetable progress and locks. Verify standstill, read fresh feedback and acknowledge from the cab before moving. Repeat in reverse using a checkpoint written by the newer package. Finish the timetable and compare both packages’ replay output with the downloaded report. [Qualification harness](tests/maryport_qualification.rs) · [Session recovery](#recover-a-live-maryport-session)
+
 ### Verify browser GUIs
 
 Build the binary and standalone display with `./scripts/verify.sh`. With Node.js 20 or newer, install the locked test dependencies and their Chromium build.
@@ -628,7 +647,7 @@ npm --prefix tools/gui-checks exec -- playwright install chromium
 npm --prefix tools/gui-checks test
 ```
 
-The checks cover offline replay, fullscreen TV, narrow display geometry, connection loss and emergency-stop status. They also cover pairing, moving phone handover, both locomotive desks, the reviewed speech transcript and session recovery. The paired tests use a private IPv4 interface on the host. To test an installed binary and TV bundle, set `MARYPORT_GUI_BINARY` and `MARYPORT_GUI_DISPLAY` to their paths. GitHub Actions runs the browser checks separately from the Rust checks. [TV checks](tools/gui-checks/tv.spec.mjs) · [Cab checks](tools/gui-checks/cab.spec.mjs)
+The checks cover offline replay, fullscreen TV, narrow display geometry, connection loss and emergency-stop status. They verify that the Signals and Route locks sections stay in place through a proof loss and that longer proof details remain accessible by keyboard. They also cover pairing, moving phone handover, both locomotive desks, the reviewed speech transcript and session recovery. The paired tests use a private IPv4 interface on the host. To test an installed binary and TV bundle, set `MARYPORT_GUI_BINARY` and `MARYPORT_GUI_DISPLAY` to their paths. GitHub Actions runs the browser checks separately from the Rust checks. [TV checks](tools/gui-checks/tv.spec.mjs) · [Cab checks](tools/gui-checks/cab.spec.mjs)
 
 ## Rehearse the reference sequences
 
