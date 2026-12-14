@@ -28,6 +28,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport wagon set-out | Passing | The shunter leaves a wagon in the goods siding and withdraws. The wagon keeps the siding occupied while the passenger completes its run. | [Set-out and TV](#run-the-wagon-set-out) · [Occupancy](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport false-clear drill | Passing | The siding detector reports clear against a parked wagon. TV shows the disagreement and the controller refuses siding entry while the passenger finishes. | [Drill and TV](#run-the-false-clear-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport occupied-siding restart drill | Passing | The parked wagon and passenger route locks survive a simulator restart. Recovery requires verified standstill, fresh occupied feedback and cab acknowledgement. | [Drill and TV](#run-the-occupied-siding-restart-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -267,6 +268,22 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 4. Download the recording. Run `replay <recording.json>` to verify the retained locks, stale sample refusal, recovery and the siding request still blocked by the wagon.
 
 Stock Engine Driver uses standard WiThrottle on port `12098`. For Android over USB, forward it with `adb reverse tcp:12098 tcp:12098`.
+
+## Run the wagon pickup
+
+Build the live bundle as above, then start the wagon pickup pilot.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8802 500 127.0.0.1:12099 --wagon-pickup
+```
+
+1. Open the [browser cab](http://127.0.0.1:8802/cab) and [TV](http://127.0.0.1:8802/tv). Choose **Start wagon pickup**. The shunter sets out the wagon and clears the goods siding. Ordinary entry is then refused because the wagon is still there.
+2. The controller grants the shunter restricted pickup authority. TV shows the crawl limit of 60 simulated mm/tick, verified standstill at the wagon, and coupling under lock.
+3. Watch the shunter draw the coupled wagon into the headshunt. The siding stays occupied until the wagon's tail clears. The passenger completes its own run.
+4. Download the recording and run `replay <recording.json>` to verify the route refusal, contact, coupling and tail clearance.
+
+Stock Engine Driver uses standard WiThrottle on port `12099`. For Android over USB, forward it with `adb reverse tcp:12099 tcp:12099`.
 
 ## Benchmark timetable scalability
 
