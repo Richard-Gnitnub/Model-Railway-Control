@@ -126,13 +126,14 @@ pub fn serve(
                     if let Some(gateway) = &mut gateway {
                         gateway.reset_clients();
                     }
+                    server.persist(live)?;
                     responder.send_json(
                         "200 OK",
                         json!({"snapshot": view(live, None), "outcome": "applied"}),
                     );
                 } else {
                     if let Some(saved) = saved.take() {
-                        live.restore_checkpoint(saved.recording).map_err(|error| {
+                        saved.restore(live).map_err(|error| {
                             format!("cannot restore Maryport checkpoint: {error}")
                         })?;
                         server.persist(live)?;

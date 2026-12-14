@@ -41,12 +41,13 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport TV and phone operator station | Passing | The fullscreen TV shows live services, route locks, signal proof and cab ownership. A phone scans a pairing QR, selects a train and takes over under its existing route. Independent cab timeouts preserve authority on disconnect. | [Run the operator station](#run-the-tv-and-phone-operator-station) · [Live web server](src/maryport_http.rs) · [Replay tests](tests/maryport_operator_station_cli.rs) |
 | Maryport layout sound, lighting and weather | Passing | The live layout follows a day and night clock, with clear, rain and fog scenes. Movement sounds and crew calls follow verified operating events. Display effects can be muted or switched off while the timetable runs. | [Run layout effects](#run-maryport-with-layout-effects) · [Cue projection](src/maryport_live/layout_effects.rs) · [Replay tests](tests/maryport_layout_effects_cli.rs) |
 | Maryport live text and voice commands | Passing | The cab accepts typed requests and reviewed voice transcripts. Both use B07 validation and the current timetable and signal authority. Replay verifies the interpreted intent and result. | [Dispatch by text or voice](#dispatch-maryport-by-text-or-voice) · [Live validation](src/maryport_live/live_language.rs) · [Replay tests](tests/maryport_live_language_cli.rs) |
+| Maryport whole-session recovery | Passing | A virtual fault or interrupted session stops under the retained route locks. Restart restores the trains, wagon and timetable. The cab needs fresh proof and acknowledgement to resume. | [Recover a session](#recover-a-live-maryport-session) · [Checkpoint store](src/maryport_checkpoint.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
 
 ## Roadmap to the Afton Canyon demonstrations
 
 The goal is to run the two Afton Canyon demonstrations on Maryport. First, watch a complete passenger and goods session run itself with working signals, sound and lighting. Then take over one moving train from a phone, drive it under signal and speed supervision, and hand it back while the rest of the railway keeps running where routes permit. [Autonomous railway](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=75s) · [Sound and environment](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=170s) · [Layout operation](https://www.youtube.com/watch?v=bvgdUng6Tgg&t=257s) · [Phone handover](https://www.youtube.com/watch?v=47D3Tf7XDhg&t=131s).
 
-The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings the R12 track plan, goods drills and movement protection into one continuous session. The [Engine Driver rehearsal](#rehearse-moving-takeover-with-engine-driver) covers moving handover from the stock Android app. The [browser locomotive cab](#drive-the-maryport-locomotive-cab) adds driving controls to the [load, grade and adhesion model](#run-the-maryport-driving-physics-comparison). The [TV and phone operator station](#run-the-tv-and-phone-operator-station) shows the timetable to observers and paired cabs. [Layout effects](#run-maryport-with-layout-effects) add a clock, weather and event-driven audio. [Live text and voice commands](#dispatch-maryport-by-text-or-voice) let a dispatcher request a booked move. Whole-session recovery is next.
+The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings the R12 track plan, goods drills and movement protection into one continuous session. The [Engine Driver rehearsal](#rehearse-moving-takeover-with-engine-driver) covers moving handover from the stock Android app. The [browser locomotive cab](#drive-the-maryport-locomotive-cab) adds driving controls to the [load, grade and adhesion model](#run-the-maryport-driving-physics-comparison). The [TV and phone operator station](#run-the-tv-and-phone-operator-station) shows the timetable to observers and paired cabs. [Layout effects](#run-maryport-with-layout-effects) add a clock, weather and event-driven audio. [Live text and voice commands](#dispatch-maryport-by-text-or-voice) let a dispatcher request a booked move. [Whole-session recovery](#recover-a-live-maryport-session) restores the timetable and retains authority after a restart. An installed virtual rehearsal is next.
 
 ### Virtual Maryport
 
@@ -60,8 +61,8 @@ The [signalled Maryport timetable](#run-the-signalled-maryport-timetable) brings
 | 6 | Fullscreen TV and phone operator station (passing) | A shared TV shows current and next services, occupancy, point and signal state, route authority, cab owner and holds. A paired phone can select and take over an authorised train. A disconnected TV marks its state stale and resynchronises. A disconnected cab stops only its own train under the existing locks. | [TV and phone operator station](#run-the-tv-and-phone-operator-station) · [Live web server](src/maryport_http.rs) · [Replay tests](tests/maryport_operator_station_cli.rs) |
 | 7 | Layout sound, lighting and weather (passing) | Hear train movement sounds, follow the day and night clock and select a weather scene. The driver reports an unexpected stop at danger after verified standstill. The crew requests a brake test after verified coupling. | [Run layout effects](#run-maryport-with-layout-effects) · [Cue projection](src/maryport_live/layout_effects.rs) · [Replay tests](tests/maryport_layout_effects_cli.rs) |
 | 8 | Live text and voice operation (passing) | Submit a named booked movement as text or a reviewed speech transcript. See the interpreted intent and interlocking decision. Refuse ambiguous or stale requests, and let the opening passenger service depart automatically if no request succeeds. | [Dispatch by text or voice](#dispatch-maryport-by-text-or-voice) · [Live intent replay](tests/maryport_live_language_cli.rs) |
-| 9 | **Whole-session fault and restart recovery (next)** | Rehearse detector and point faults, cab and command-station loss, and an interrupted freight job in the live timetable. Refuse overlength trains and show why any deadlocked service is held. Restore train positions, detached stock, timetable state and route holds after a restart. Stay stopped until fresh evidence and acknowledgement permit movement. Replay proves that stale or reordered feedback and duplicate commands cannot grant conflicting authority. | [Checkpoints](src/maryport_checkpoint.rs) · [Separation recovery](#run-the-separation-recovery-drill) · [Emergency stop](#run-the-emergency-stop-drill) |
-| 10 | Installed virtual rehearsal and release evidence | On a clean install, run both reference sequences on the TV and phone. Repeat the handover with Engine Driver, the browser cab and validated natural-language requests. Review screen readability and the driving sequence against the clips. Keep the video, event recording and replay tied to the build. Run 10,000 generated conflict scenarios and an eight-hour simulated endurance run with zero conflicting grants. Record event and command latency, CPU and memory for 2, 4, 8, 16, 32 and 64 trains on suitable layouts. Exercise upgrade and rollback. | [Repository verification](#verify) · [Timetable benchmark](#benchmark-timetable-scalability) |
+| 9 | Whole-session fault and restart recovery (passing) | Rehearse detector and point faults, cab and command-station loss, and an interrupted freight job. Restore train positions, detached stock, timetable state and route locks. Require fresh evidence and acknowledgement before movement resumes. Replay rejects reordered or duplicate proof. | [Live recovery](#recover-a-live-maryport-session) · [Checkpoints](src/maryport_checkpoint.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
+| 10 | **Installed virtual rehearsal and release evidence (next)** | On a clean install, run both reference sequences on the TV and phone. Repeat the handover with Engine Driver, the browser cab and validated natural-language requests. Review screen readability and the driving sequence against the clips. Keep the video, event recording and replay tied to the build. Run 10,000 generated conflict scenarios and an eight-hour simulated endurance run with zero conflicting grants. Record event and command latency, CPU and memory for 2, 4, 8, 16, 32 and 64 trains on suitable layouts. Exercise upgrade and rollback. | [Repository verification](#verify) · [Timetable benchmark](#benchmark-timetable-scalability) |
 
 ### Physical Maryport after B08 approval
 
@@ -281,6 +282,20 @@ Use `--radio-voices /path/to/exports` when building the TV bundle to install you
 
 Add the optional [phone operator station](#run-the-tv-and-phone-operator-station) to drive from a paired phone during the same session.
 
+### Generate ElevenLabs crew voices
+
+Choose the driver and ground crew voices in ElevenLabs **My Voices** and copy their voice IDs. Use an API key restricted to **Text to Speech**. Replace the two voice ID placeholders below. The generator prompts privately for the key when run in a terminal, or reads `ELEVENLABS_API_KEY` from the local environment. It requests only the missing clips in the chosen directory. [Find voice IDs](https://elevenlabs.io/docs/help-center/technical/how-do-i-find-the-voice-id-of-my-voices-via-the-website-and-api) · [API authentication](https://elevenlabs.io/docs/api-reference/authentication)
+
+```sh
+voice_dir="$HOME/.local/share/maryport/radio-voices"
+python3 tools/tv-display/sound/generate-elevenlabs-cues.py "$voice_dir" \
+  --driver-voice DRIVER_VOICE_ID --ground-crew-voice CREW_VOICE_ID
+python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures \
+  --html target/tv-display/index.html --radio-voices "$voice_dir"
+```
+
+Restart the simulator with the rebuilt bundle. The API generates the radio clips once. Playback uses the local clips even when offline. Cab microphone recognition is a separate browser feature.
+
 ## Dispatch Maryport by text or voice
 
 Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start a signalled session with live language enabled.
@@ -295,6 +310,21 @@ Open the [cab](http://127.0.0.1:8870/cab) and [TV](http://127.0.0.1:8870/tv). St
 On localhost or HTTPS, choose **Speak command** in a browser that supports speech recognition. Where offered, **Install offline speech** downloads the browser’s British English pack. Without a local pack the browser may use its online speech service. Review or edit the transcript, then choose **Send command**. The paired phone cab also accepts typed requests over private HTTP. [Browser speech recognition](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition)
 
 The cab shows the recognised train and route alongside the result. Both inputs use the B07 parser and the current timetable, lease and interlocking checks. The interpreter accepts a single named movement, such as **Send passenger via Up main** or **Move passenger via Down main**. Maryport records submitted text, source, context and outcome in replay. Microphone audio stays outside the controller.
+
+## Recover a live Maryport session
+
+Build the [TV bundle](#watch-the-simulation-on-a-tv), then start the signalled simulator with a private checkpoint path.
+
+```sh
+mkdir -p target/maryport-recovery
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8876 800 --session-recovery --layout-effects \
+  --checkpoint target/maryport-recovery/session.json
+```
+
+Start from the [cab](http://127.0.0.1:8876/cab) and follow the [TV](http://127.0.0.1:8876/tv). In the cab you can inject a detector, point or virtual command-station fault. To rehearse a process failure, stop the simulator while the wagon is parked or a train is moving, then run the same command. The checkpoint restores the timetable, train positions, wagon occupancy and route locks. The TV shows **Recovery required** while movement is held.
+
+Request fresh virtual feedback from the cab. Acknowledge recovery once the cab shows standstill and valid station, detector and point proof. The timetable resumes from its retained progress. Download the finished replay to verify the hold, proof, acknowledgement and remaining movements. Keep the checkpoint with the same simulator options when restarting.
 
 ## Run the detector-loss drill
 

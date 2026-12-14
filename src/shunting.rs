@@ -1047,6 +1047,21 @@ impl<'a> Simulation<'a> {
         self.advance_movements(false, &[]);
     }
 
+    /// Restored virtual stock restarts at its checkpoint coordinates, with
+    /// the retained route positions and a de-energised simulated station.
+    pub(crate) fn settle_restarted_trains(&mut self) {
+        for train in &mut self.trains {
+            debug_assert!(
+                train
+                    .movement
+                    .as_ref()
+                    .is_none_or(|movement| { movement.station.drive_speed_mm_per_tick == 0 })
+            );
+            train.speed_mm_per_tick = 0;
+            train.idle_traction();
+        }
+    }
+
     pub(crate) fn advance_tick_protecting_entrances(
         &mut self,
         barriers: &[Option<(&str, u64)>],

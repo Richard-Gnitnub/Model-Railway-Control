@@ -471,8 +471,12 @@
     .session-timetable th, .session-timetable td { padding-inline: 4px; }
   }
   /* TV track geometry follows the screen, independently of live status text. */
-  #surface[data-mode="tv"] { overflow-anchor: none; }
+  :root:has(#surface[data-mode="tv"]) { scrollbar-gutter: stable; }
+  #surface[data-mode="tv"] { grid-template-columns: minmax(0, 1fr); overflow-anchor: none; }
   #surface[data-mode="tv"] .diagram { display: block; align-self: start; }
+  #surface[data-mode="tv"] .diagram-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
+  #surface[data-mode="tv"] #tick { min-inline-size: 4ch; text-align: end; }
+  #surface[data-mode="tv"] .layout-environment { grid-column: 1 / -1; }
   #surface[data-mode="tv"] #layout-map { height: clamp(285px, 33.5dvh, 380px); }
   .tv-rail-details { display: grid; gap: 4px; border-top: 1px solid var(--line); padding: 7px clamp(13px, 1.4vw, 26px); }
   .tv-rail-details :is(.traction, .cab-tv) { margin: 0; }
@@ -482,11 +486,24 @@
   #surface[data-mode="tv"] .side .live-alert strong { font-size: clamp(.95rem, 1.2vw, 1.3rem); }
   #surface[data-mode="tv"] .side .live-alert p { font-size: .86rem; }
   #surface[data-mode="tv"] #layout-sound { min-width: 9rem; }
-  @media (max-width: 560px) {
-    #surface[data-mode="tv"] .toolbar { flex-wrap: wrap; }
-    #surface[data-mode="tv"] .layout-strip { display: grid; grid-template-columns: max-content max-content; }
+  @media (max-width: 1199px) {
+    #surface[data-mode="tv"] .layout-strip { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); }
     #surface[data-mode="tv"] .layout-status { grid-column: 1 / -1; }
+  }
+  @media (max-width: 800px) {
+    #surface[data-mode="tv"] .top { flex-wrap: wrap; }
+    #surface[data-mode="tv"] .masthead { flex-basis: 100%; }
+    #surface[data-mode="tv"] .toolbar { flex-wrap: wrap; }
+  }
+  @media (max-width: 560px) {
+    #surface[data-mode="tv"] .layout-status { min-block-size: 2.6em; }
     #surface[data-mode="tv"] #layout-sound { min-width: 0; }
+  }
+  @media (max-width: 320px) {
+    #surface[data-mode="tv"] .masthead { flex-wrap: wrap; }
+    #surface[data-mode="tv"] .masthead .status { flex-basis: 100%; margin-left: 0; }
+    #surface[data-mode="tv"] .layout-status { min-block-size: 3.9em; }
+    #surface[data-mode="tv"] .layout-strip button { min-block-size: 46px; }
   }
 </style>
 </head>
@@ -511,6 +528,9 @@
     </section>
     <section id="separation-status" class="live-alert" role="alert" aria-atomic="true" hidden>
       <div><strong id="separation-headline"></strong><p id="separation-detail"></p></div>
+    </section>
+    <section id="session-recovery-alert" class="live-alert" role="alert" aria-atomic="true" hidden>
+      <div><strong>Recovery required</strong><p id="session-recovery-detail"></p></div>
     </section>
   </div>
   <div class="grid">
@@ -678,6 +698,22 @@
         <button type="button" class="cab-primary" id="live-acknowledge-separation-recovery" hidden disabled>Acknowledge separation recovery</button>
         <button type="button" id="live-reset" hidden disabled>New session</button>
         <a id="live-recording" href="/api/replay" download="maryport-live-report.json" hidden>Download replay</a>
+      </div>
+    </div>
+    <div id="session-recovery-controls" class="cab-group" hidden>
+      <h2>Recovery drill</h2>
+      <div id="session-fault-options" class="cab-buttons">
+        <label for="session-fault">Simulated fault</label>
+        <select id="session-fault" disabled>
+          <option value="detector">Detector feedback lost</option>
+          <option value="point">Point feedback lost</option>
+          <option value="command_station">Command station disconnected</option>
+        </select>
+        <button id="live-inject-session-fault" type="button" disabled>Inject fault</button>
+      </div>
+      <div id="session-recovery-actions" class="cab-buttons" hidden>
+        <button id="live-sample-session-recovery" type="button" disabled>Read fresh feedback</button>
+        <button id="live-acknowledge-session-recovery" type="button" disabled>Acknowledge recovery</button>
       </div>
     </div>
     <div class="cab-group">
@@ -865,6 +901,15 @@
   const blockNames = (ids, scenario) => ids.map((id) => displayLabel(id, scenario.blocks));
   const trackColor = (index) => trainColors[index % trainColors.length];
   const sidingRestartInstruction = "Checkpoint ready. Restart the simulator now.";
+  const recoveryReason = {
+    detector: "Detector feedback lost.", point: "Point feedback lost.",
+    command_station: "Command station disconnected.", cab_disconnected: "Cab disconnected.",
+    restart: "Timetable restored from checkpoint.",
+  };
+  const missingRecoveryProof = (hold) => [
+    [hold.standstill_verified, "Verified standstill"], [hold.station_ready, "Command-station link"],
+    [hold.detectors_ready, "Fresh detector feedback"], [hold.points_ready, "Fresh point feedback"],
+  ].filter(([ready]) => !ready).map(([, detail]) => detail);
 
   function pathLocation(path, ratio) {
     if (path.length === 1) return { position: path[0], angle: 0 };
@@ -1047,6 +1092,7 @@
       detector, recoveryRequired, emergencyStop, signal, routeSignals, pointProof, sidingRecovery, sidingRestartReady,
       sidingDetector: snapshot.train_separation_drill ? null : sidingDetector,
       wagon, pickupPhase, separation, separationRecovery, operatingSession,
+      sessionRecovery: snapshot.session_recovery?.hold,
       engineDriverDemo: snapshot.engine_driver_demo === true,
       drivingPhysics: snapshot.driving_physics,
       physicsTrain: cabLocomotive(snapshot),
@@ -1785,11 +1831,12 @@
       return (block.label ?? block.id) + ": " + occupancy +
         (lockOwner ? ", locked by " + displayLabel(lockOwner, scenario.trains) : "");
     }).join(". ");
-    const hasAlerts = Boolean(frame.emergencyStop || frame.separation);
+    const hasAlerts = Boolean(frame.emergencyStop || frame.separation || frame.sessionRecovery);
     elements["live-alerts"].hidden = !hasAlerts;
     elements.surface.toggleAttribute("data-alerts", hasAlerts);
     renderEmergencyStatus(frame);
     renderTrainSeparation(scenario, frame);
+    renderSessionRecovery(frame.sessionRecovery);
     renderSignal(scenario, frame.signal);
     renderRouteSignals(scenario, frame);
     renderPointProof(scenario, frame.pointProof);
@@ -1819,6 +1866,18 @@
     elements["emergency-detail"].textContent = status === "standstill_verified"
       ? "Standstill verified. Route locks held. Reset from the browser cab."
       : status ? "Stopping both trains. Route locks held." : "";
+  }
+
+  function renderSessionRecovery(hold) {
+    byId("session-recovery-alert").hidden = !hold;
+    if (!hold) return;
+    const missing = missingRecoveryProof(hold);
+    const reason = recoveryReason[hold.reason] ?? "Timetable paused.";
+    const next = missing.length ? `Awaiting ${missing.map((item) => item.toLowerCase()).join(", ")}.`
+      : "Feedback proved. Awaiting cab acknowledgement.";
+    const detail = `${reason} Route locks retained. ${next}`;
+    const target = byId("session-recovery-detail");
+    if (target.textContent !== detail) target.textContent = detail;
   }
 
   function renderTrainSeparation(scenario, frame) {
@@ -2104,6 +2163,10 @@
     const languageMic = byId("language-microphone");
     const languageOffline = byId("language-offline");
     const languageSubmit = byId("language-submit");
+    const sessionFault = byId("session-fault");
+    const injectSessionFault = byId("live-inject-session-fault");
+    const sampleSessionRecovery = byId("live-sample-session-recovery");
+    const acknowledgeSessionRecovery = byId("live-acknowledge-session-recovery");
     const voiceStatus = byId("language-voice-status");
     const SpeechRecognizer = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
     const offlineVoiceOptions = { langs: ["en-GB"], processLocally: true };
@@ -2156,6 +2219,7 @@
     if (isTv) {
       elements["train-panel"].prepend(elements["live-alerts"]);
       byId("tv-rail-details").append(document.querySelector(".layout-callout"), byId("traction"), byId("cab-tv"));
+      elements["scenario-title"].closest(".diagram-head").append(byId("layout-environment"));
     }
     byId("scenario-picker").hidden = true;
     byId("replay-controls").hidden = true;
@@ -2185,7 +2249,8 @@
         voiceFeedback = "";
       }
       languageText.disabled = !canDraft || Boolean(recognition);
-      languageSubmit.disabled = !canDraft || !running || Boolean(recognition) || !languageText.value.trim();
+      languageSubmit.disabled = !canDraft || !running || Boolean(recognition || liveSnapshot.session_recovery?.hold)
+        || !languageText.value.trim();
       languageMic.disabled = !canDraft || !voiceAvailable || voiceAvailability == null || voiceInstalling;
       languageMic.setAttribute("aria-pressed", String(Boolean(recognition)));
       const micLabel = recognition ? "Stop listening" : "Speak command";
@@ -2594,9 +2659,22 @@
       const operatingSession = Boolean(liveSnapshot?.operating_session);
       const signalledTimetable = liveSnapshot?.signalled_timetable === true;
       const running = status === "running";
-      const recoveryRequired = Boolean(liveSnapshot?.state.recovery_required);
+      const sessionRecovery = liveSnapshot?.session_recovery;
+      const sessionHold = sessionRecovery?.hold;
+      const legacyRecovery = Boolean(liveSnapshot?.state.recovery_required);
+      const recoveryRequired = legacyRecovery || Boolean(sessionHold);
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
       const stopLatched = Boolean(emergencyStatus);
+      byId("session-recovery-controls").hidden = !sessionRecovery || (!running && !sessionHold);
+      byId("session-fault-options").hidden = Boolean(sessionHold);
+      byId("session-recovery-actions").hidden = !sessionHold;
+      sessionFault.disabled = injectSessionFault.disabled = !available || !running || recoveryRequired || stopLatched;
+      const missingSessionProof = sessionHold ? missingRecoveryProof(sessionHold) : [];
+      const trainsStopped = sessionHold && liveSnapshot.state.railway.locomotives.every((item) =>
+        item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0);
+      sampleSessionRecovery.disabled = !available || !trainsStopped || !missingSessionProof.length
+        || liveSnapshot.state.railway.tick <= sessionHold.started_tick;
+      acknowledgeSessionRecovery.disabled = !available || !sessionHold || Boolean(missingSessionProof.length) || stopLatched;
       const separated = liveSnapshot?.state.railway.train_separation?.locomotive === selectedCab(liveSnapshot);
       const observed = train?.speed_mm_per_tick;
       const requested = lease?.requested_speed_mm_per_tick;
@@ -2611,7 +2689,7 @@
       const heldTrain = heldBy && liveSnapshot.state.railway.locomotives.find((item) => item.id === heldBy);
       const holdStopped = !heldBy || (heldTrain?.speed_mm_per_tick === 0
         && liveSnapshot.state.leases[heldBy]?.requested_speed_mm_per_tick === 0);
-      const stopped = recoveryRequired ? liveSnapshot.state.railway.locomotives.every((item) =>
+      const stopped = legacyRecovery ? liveSnapshot.state.railway.locomotives.every((item) =>
         item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0
       ) : holdStopped;
       const proof = liveSnapshot?.state.point_proof;
@@ -2725,6 +2803,8 @@
       const engineDriverDemo = snapshot.engine_driver_demo === true;
       const engineDriverModeChanged = engineDriverDemo !== (liveSnapshot?.engine_driver_demo === true);
       const emergencyChanged = liveSnapshot?.state.emergency_stop !== snapshot.state.emergency_stop;
+      const sessionRecoveryChanged = JSON.stringify(liveSnapshot?.session_recovery?.hold)
+        !== JSON.stringify(snapshot.session_recovery?.hold);
       const signalDrill = Boolean(snapshot.state.signal);
       const pointDrill = Boolean(snapshot.state.point_proof);
       const wagonDrill = Boolean(snapshot.state.railway.wagon);
@@ -2749,7 +2829,7 @@
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
-        || emergencyChanged
+        || emergencyChanged || sessionRecoveryChanged
         || liveSnapshot?.activity !== snapshot.activity;
       const previousEpoch = ownsCab() ? cabLease().epoch : null;
       if (runChanged || cabChanged) {
@@ -2767,7 +2847,7 @@
         voiceFeedback = "";
         byId("language-result").hidden = true;
       }
-      if (emergencyChanged && snapshot.state.emergency_stop) {
+      if ((emergencyChanged && snapshot.state.emergency_stop) || (sessionRecoveryChanged && snapshot.session_recovery?.hold)) {
         queued = null;
         if (isCab) setThrottle(0);
       }
@@ -3109,6 +3189,14 @@
       });
       startDrill.addEventListener("click", () => command("start_drill"));
       startAwsDrill.addEventListener("click", () => command("start_aws_drill"));
+      injectSessionFault.addEventListener("click", () => command("inject_session_fault", { fault: sessionFault.value }));
+      sampleSessionRecovery.addEventListener("click", () => {
+        const hold = liveSnapshot.session_recovery.hold;
+        void command("sample_session_recovery", { hold_id: hold.id, sample_id: hold.feedback_floor + 1 });
+      });
+      acknowledgeSessionRecovery.addEventListener("click", () => command("acknowledge_session_recovery", {
+        hold_id: liveSnapshot.session_recovery.hold.id,
+      }));
       restore.addEventListener("click", () => command("restore_feedback"));
       acknowledge.addEventListener("click", () => command("acknowledge_detector"));
       restorePoint.addEventListener("click", () => command("restore_point_feedback"));

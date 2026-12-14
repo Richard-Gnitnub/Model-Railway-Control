@@ -1,4 +1,4 @@
-//! Durable checkpoints for the active, virtual Maryport detector hold.
+//! Durable checkpoints for virtual Maryport holds and operating sessions.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -7,19 +7,44 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use model_railway_control::{handover::HandoverReport, maryport_live::MaryportLive};
+use model_railway_control::{
+    handover::HandoverReport,
+    maryport_live::{MaryportLive, OperatingSessionReport},
+};
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
-const VERSION: u32 = 1;
+const DETECTOR_VERSION: u32 = 1;
+const SESSION_VERSION: u32 = 2;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedCheckpoint {
     version: u32,
     pub run_id: u64,
-    pub recording: HandoverReport,
+    recording: Recording,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Recording {
+    Detector(Box<HandoverReport>),
+    Session(Box<OperatingSessionReport>),
+}
+
+impl SavedCheckpoint {
+    pub fn restore(self, live: &mut MaryportLive<'_, '_>) -> Result<(), String> {
+        match (self.version, self.recording) {
+            (DETECTOR_VERSION, Recording::Detector(recording)) => {
+                live.restore_checkpoint(*recording)
+            }
+            (SESSION_VERSION, Recording::Session(recording)) => {
+                live.restore_operating_checkpoint(&recording)
+            }
+            _ => Err("unsupported Maryport checkpoint format".to_owned()),
+        }
+    }
 }
 
 pub struct CheckpointStore {
@@ -68,7 +93,7 @@ impl CheckpointStore {
                 Err(error) => return Err(error),
             };
             let saved: SavedCheckpoint = serde_json::from_reader(BufReader::new(file))?;
-            if saved.version != VERSION {
+            if !matches!(saved.version, DETECTOR_VERSION | SESSION_VERSION) {
                 return Err(io::Error::other("unsupported checkpoint version"));
             }
             Ok(Some(saved))
@@ -82,15 +107,27 @@ impl CheckpointStore {
     }
 
     pub fn sync(&mut self, live: &MaryportLive<'_, '_>) -> Result<(), String> {
-        let checkpoint = live.checkpoint_revision();
+        let operating = live.operating_checkpoint_revision();
+        let checkpoint = operating.or_else(|| live.checkpoint_revision());
         if checkpoint == self.saved {
             return Ok(());
         }
         let result = if let Some((run_id, _)) = checkpoint {
+            let (version, recording) = if operating.is_some() {
+                let report = live
+                    .operating_session_report()
+                    .ok_or("missing operating session checkpoint")?;
+                (SESSION_VERSION, Recording::Session(Box::new(report)))
+            } else {
+                (
+                    DETECTOR_VERSION,
+                    Recording::Detector(Box::new(live.report())),
+                )
+            };
             self.save(&SavedCheckpoint {
-                version: VERSION,
+                version,
                 run_id,
-                recording: live.report(),
+                recording,
             })
         } else {
             fs::remove_file(&self.path).and_then(|()| self.directory.sync_all())
