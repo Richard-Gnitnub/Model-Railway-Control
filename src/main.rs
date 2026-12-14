@@ -45,7 +45,7 @@ const USAGE: &str = "\
 Usage:
   model-railway-control simulate <scenario.json>
   model-railway-control replay <report.json>
-  model-railway-control benchmark-scenario <16|32|64>
+  model-railway-control benchmark-scenario <2|4|8|16|32|64>
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
@@ -271,7 +271,7 @@ fn run() -> Result<(), String> {
             let train_count = train_count
                 .to_str()
                 .and_then(|count| count.parse().ok())
-                .ok_or_else(|| "expected a train count of 16, 32, or 64".to_owned())?;
+                .ok_or_else(|| "expected a train count of 2, 4, 8, 16, 32 or 64".to_owned())?;
             write_report(&benchmark_workload::scenario(train_count)?)
         }
         [command, source] if command == "benchmark-timetable" => {

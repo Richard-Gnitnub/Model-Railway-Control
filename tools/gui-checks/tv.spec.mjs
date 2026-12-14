@@ -20,6 +20,21 @@ async function trackGeometry(page) {
   });
 }
 
+async function sidebarGeometry(page) {
+  return page.locator('#train-panel').evaluate(side => {
+    const bounds = element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    return {
+      side: bounds(side),
+      signals: bounds(side.querySelector('#route-signal-title')),
+      cards: Array.from(side.querySelectorAll('[data-signal]'), bounds),
+      locks: bounds(side.querySelector('#authority-title')),
+    };
+  });
+}
+
 test('standalone replay changes scenarios and plays without network requests', async ({ page }) => {
   const noErrors = expectNoBrowserErrors(page);
   const requests = [];
@@ -125,6 +140,87 @@ test('live TV keeps track geometry through tick growth and connection loss', asy
     await expect(exitFullscreen).toBeVisible();
     await exitFullscreen.click();
     await expect(page.getByRole('button', { name: 'Fullscreen', exact: true })).toBeVisible();
+    noErrors();
+  } finally {
+    await live.close();
+  }
+});
+
+test('live TV keeps the right column fixed through signal proof loss and emergency alerts', async ({ page, context }) => {
+  const live = await launchMaryport({
+    args: ['--locomotive-cab', 'class-37'],
+    operator: true,
+    tickMs: 250,
+  });
+  try {
+    const noErrors = expectNoBrowserErrors(page);
+    const routeSignal = state => state.state.route_signals.find(signal => signal.id === 'up-lift-out');
+    const ready = await live.state();
+    const cab = await context.newPage();
+    await cab.goto(`${live.origin}/cab`);
+    await cab.getByRole('button', { name: 'Start signal protection drill' }).click();
+    let running, held, stopped;
+    await expect.poll(async () => {
+      running = await live.state();
+      return routeSignal(running).aspect;
+    }).toBe('green');
+    await expect.poll(async () => {
+      held = await live.state();
+      return routeSignal(held).proof;
+    }, { timeout: 15000 }).toBe('feedback_lost');
+    await cab.getByRole('button', { name: 'Emergency stop', exact: true }).click();
+    await expect.poll(async () => {
+      stopped = await live.state();
+      return stopped.state.emergency_stop;
+    }).toBe('standstill_verified');
+
+    // Replay actual controller snapshots at each TV size, exercising the real
+    // renderer without clock or browser timing affecting the layout comparison.
+    let frame = ready;
+    await page.route('**/api/state', route => route.fulfill({ json: frame }));
+    await page.goto(`${live.origin}/tv`);
+    const tick = page.locator('#tick');
+    const signal = page.locator('[data-signal="up-lift-out"]');
+    const proof = signal.locator('small');
+    const alert = page.getByRole('alert').filter({ hasText: 'Emergency stop active' });
+    for (const [width, height] of [[918, 720], [1280, 720], [1920, 1080]]) {
+      await test.step(`${width}×${height}`, async () => {
+        await page.setViewportSize({ width, height });
+        frame = ready;
+        await expect(tick).toHaveText(String(ready.state.railway.tick));
+        await expect(signal).toHaveAttribute('data-aspect', 'red');
+        const geometry = await sidebarGeometry(page);
+
+        frame = running;
+        await expect(signal).toHaveAttribute('data-aspect', 'green');
+        expect(await sidebarGeometry(page)).toEqual(geometry);
+
+        frame = held;
+        await expect(signal).toHaveAttribute('data-hold', '');
+        await expect(proof).toContainText('Proof lost');
+        await expect(page.locator('#locks')).toContainText('Up lift-out');
+        expect(await sidebarGeometry(page)).toEqual(geometry);
+
+        frame = stopped;
+        await expect(alert).toContainText('Standstill verified. Route locks held.');
+        expect(await sidebarGeometry(page)).toEqual(geometry);
+        if (width === 1280) expect(geometry.locks.y + geometry.locks.height).toBeLessThan(height);
+      });
+    }
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const side = page.getByRole('complementary', { name: 'Railway status' });
+    await side.focus();
+    await side.press('End');
+    await expect.poll(() => side.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    await side.press('Home');
+    await expect.poll(() => side.evaluate(element => element.scrollTop)).toBe(0);
+    await proof.focus();
+    await proof.press('End');
+    await expect.poll(() => proof.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    frame = held;
+    await expect(alert).toBeHidden();
+    await expect(proof).toBeFocused();
     noErrors();
   } finally {
     await live.close();

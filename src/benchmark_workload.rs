@@ -54,15 +54,15 @@ const fn train_profile(length_mm: u32, cruise_mm_per_tick: u32) -> TrainProfile 
     }
 }
 
-/// Generate a connected station ring with 16, 32 or 64 trains.
+/// Generate a connected station ring for the 2–64 train benchmark series.
 ///
 /// Each station has two local movements due at tick 1 that share both throats.
 /// The first train then joins the ring towards the next station's second arrival
 /// block. Four station profiles vary lengths, speeds and onward departure ticks.
 /// The timetable row order and 21 tick events are fixed without random inputs.
 pub fn scenario(train_count: usize) -> Result<TimetableScenario, String> {
-    if !matches!(train_count, 16 | 32 | 64) {
-        return Err("B10 workload requires 16, 32 or 64 trains".to_owned());
+    if !matches!(train_count, 2 | 4 | 8 | 16 | 32 | 64) {
+        return Err("Timetable workload requires 2, 4, 8, 16, 32 or 64 trains".to_owned());
     }
 
     let station_count = train_count / TRAINS_PER_STATION;

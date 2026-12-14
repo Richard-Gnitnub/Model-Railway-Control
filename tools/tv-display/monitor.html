@@ -413,7 +413,6 @@
       gap: 2px 12px;
     }
     #surface[data-mode="tv"][data-signalled-timetable] .route-signal { padding-block: 4px; }
-    #surface[data-mode="tv"][data-signalled-timetable] .route-signal[data-hold] { grid-column: 1 / -1; }
     #surface[data-mode="tv"][data-signalled-timetable] .route-signal small { margin-top: 2px; line-height: 1.2; }
     #surface[data-mode="tv"][data-signalled-timetable] .authority li { padding-block: 5px; }
     #surface[data-mode="tv"][data-signalled-timetable] .session-timetable { padding-bottom: 8px; }
@@ -430,7 +429,7 @@
   }
   @media (min-width: 1200px) {
     #surface[data-mode="tv"][data-operator-tv][data-signalled-timetable] .diagram {
-      align-self: stretch; grid-template-rows: auto minmax(325px, 1fr) auto auto;
+      align-self: start; grid-template-rows: auto minmax(325px, 1fr) auto auto;
     }
     #surface[data-operator-tv] .side { min-width: 0; }
     #surface[data-operator-tv] .route-signal-head strong { font-size: clamp(.96rem, 1.08vw, 1.19rem); }
@@ -472,7 +471,7 @@
   }
   /* TV track geometry follows the screen, independently of live status text. */
   :root:has(#surface[data-mode="tv"]) { scrollbar-gutter: stable; }
-  #surface[data-mode="tv"] { grid-template-columns: minmax(0, 1fr); overflow-anchor: none; }
+  #surface[data-mode="tv"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(400px, 1fr); overflow-anchor: none; }
   #surface[data-mode="tv"] .diagram { display: block; align-self: start; }
   #surface[data-mode="tv"] .diagram-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
   #surface[data-mode="tv"] #tick { min-inline-size: 4ch; text-align: end; }
@@ -485,6 +484,18 @@
   #surface[data-mode="tv"] .operator-service dl { margin-block: 7px; }
   #surface[data-mode="tv"] .side .live-alert strong { font-size: clamp(.95rem, 1.2vw, 1.3rem); }
   #surface[data-mode="tv"] .side .live-alert p { font-size: .86rem; }
+  .tv-status { display: grid; align-content: start; gap: 7px; block-size: 4.5rem; overflow-y: auto; scrollbar-gutter: stable; }
+  #surface[data-mode="tv"] .tv-status #activity { margin: 0; padding: 0; border: 0; color: var(--white); }
+  #surface[data-mode="tv"] .side > * { flex-shrink: 0; }
+  #surface[data-mode="tv"] .route-signal { border-inline-start: 3px solid transparent; padding-inline: 5px; }
+  #surface[data-mode="tv"] .route-signal:is([data-hold], [data-restricted]) { border-inline-start-color: currentColor; }
+  #surface[data-mode="tv"] .route-signal-head { display: grid; justify-content: stretch; }
+  #surface[data-mode="tv"] .route-signal-head .signal-aspect { gap: 4px; white-space: nowrap; font-size: clamp(.68rem, .85vw, .95rem); }
+  #surface[data-mode="tv"] .route-signal small { block-size: 2lh; overflow-y: auto; scrollbar-gutter: stable; }
+  @media (min-width: 901px) {
+    #surface[data-mode="tv"] { block-size: 100dvh; grid-template-rows: auto minmax(0, 1fr); }
+    #surface[data-mode="tv"] .side { min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; }
+  }
   #surface[data-mode="tv"] #layout-sound { min-width: 9rem; }
   @media (max-width: 1199px) {
     #surface[data-mode="tv"] .layout-strip { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); }
@@ -1914,29 +1925,45 @@
     if (elements["signal-aspect"].textContent !== aspect) elements["signal-aspect"].textContent = aspect;
   }
 
+  function routeSignalRow(id) {
+    const row = document.createElement("li");
+    row.className = "route-signal";
+    row.dataset.signal = id;
+    const heading = document.createElement("div");
+    heading.className = "route-signal-head";
+    const aspect = document.createElement("span");
+    aspect.className = "signal-aspect";
+    heading.append(document.createElement("strong"), aspect);
+    const detail = document.createElement("small");
+    if (isTv) detail.tabIndex = 0;
+    row.append(heading, detail);
+    return row;
+  }
+
   function renderRouteSignals(scenario, frame) {
     const signals = frame.routeSignals ?? [];
     elements["route-signal-panel"].hidden = signals.length === 0;
     if (!signals.length) return;
-    const rows = signals.map((signal) => {
-      const row = document.createElement("li");
-      row.className = "route-signal";
-      row.dataset.signal = signal.id;
+    const list = elements["route-signals"];
+    const current = [...list.children];
+    if (current.length !== signals.length || signals.some((signal, index) => current[index].dataset.signal !== signal.id)) {
+      list.replaceChildren(...signals.map((signal) => routeSignalRow(signal.id)));
+    }
+    signals.forEach((signal, index) => {
+      // Keep each proof panel in place so a TV operator can scroll it while the timetable runs.
+      const row = list.children[index];
       row.dataset.aspect = signal.aspect;
       row.toggleAttribute("data-hold", signal.holds_movement);
       row.toggleAttribute("data-restricted", signal.restricted);
-      const heading = document.createElement("div");
-      heading.className = "route-signal-head";
-      const name = document.createElement("strong");
+      const [heading, detail] = row.children;
+      const [name, aspect] = heading.children;
       const approach = displayLabel(signal.approach_block, scenario.blocks);
       const protectedBlock = displayLabel(signal.protected_block, scenario.blocks);
-      name.textContent = approach + " to " + protectedBlock;
-      const aspect = document.createElement("span");
-      aspect.className = "signal-aspect";
-      aspect.textContent = signal.restricted ? "Red · Call-on"
+      const label = approach + " to " + protectedBlock;
+      if (name.textContent !== label) name.textContent = label;
+      const signalAspect = signal.restricted ? "Red · Call-on"
         : ({ red: "Red · Stop", green: "Green · Proceed" }[signal.aspect] ?? "Unavailable");
-      heading.append(name, aspect);
-      row.append(heading);
+      if (aspect.textContent !== signalAspect) aspect.textContent = signalAspect;
 
       const approachSpeed = signal.approach_speed_mm_per_tick;
       const limit = signal.effective_speed_limit_mm_per_tick;
@@ -1957,13 +1984,10 @@
         ? pointStatus(disagreeing[0]) + (disagreeing.length > 1 ? ` · ${disagreeing.length - 1} more unproved` : "")
         : points.length > 0 && (signal.aspect === "green" || signal.restricted)
         ? `${points.length} point${points.length === 1 ? "" : "s"} proved` : "";
-      const detail = document.createElement("small");
-      detail.textContent = [intervention, proof, profile, pointSummary].filter(Boolean).join(" · ");
-      if (disagreeing.length > 1) detail.title = disagreeing.map(pointStatus).join(" · ");
-      row.append(detail);
-      return row;
+      const summary = [intervention, proof, profile, pointSummary].filter(Boolean).join(" · ");
+      if (detail.textContent !== summary) detail.textContent = summary;
+      detail.title = disagreeing.length > 1 ? disagreeing.map(pointStatus).join(" · ") : "";
     });
-    elements["route-signals"].replaceChildren(...rows);
   }
 
   function renderPointProof(scenario, proof) {
@@ -2217,7 +2241,18 @@
 
     elements.surface.dataset.mode = isCab ? "cab" : "tv";
     if (isTv) {
-      elements["train-panel"].prepend(elements["live-alerts"]);
+      const status = document.createElement("div");
+      status.className = "tv-status";
+      status.tabIndex = 0;
+      status.setAttribute("role", "region");
+      status.setAttribute("aria-label", "Railway activity and alerts");
+      status.append(elements["live-alerts"], elements["signal-status"], byId("point-proof"), elements.activity);
+      const side = elements["train-panel"];
+      side.prepend(status);
+      side.tabIndex = 0;
+      side.removeAttribute("aria-labelledby");
+      side.setAttribute("aria-label", "Railway status");
+      elements["route-signal-panel"].after(elements.locks.parentElement);
       byId("tv-rail-details").append(document.querySelector(".layout-callout"), byId("traction"), byId("cab-tv"));
       elements["scenario-title"].closest(".diagram-head").append(byId("layout-environment"));
     }

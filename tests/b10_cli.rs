@@ -8,7 +8,7 @@ use model_railway_control::{
     timetable::{MovementStatus, TimetableReport},
 };
 
-const TRAIN_COUNTS: [usize; 3] = [16, 32, 64];
+const TRAIN_COUNTS: [usize; 6] = [2, 4, 8, 16, 32, 64];
 
 fn binary() -> Command {
     Command::new(env!("CARGO_BIN_EXE_model-railway-control"))
@@ -247,10 +247,12 @@ fn b10_workloads_complete_with_exclusive_routes_at_every_scale() {
                 first.state.movements[&local_b].status,
                 MovementStatus::Waiting
             );
-            for (id, (departure, arrival)) in [local_a, local_b, onward]
-                .into_iter()
-                .zip(EXPECTED[station % 4])
-            {
+            let mut expected = EXPECTED[station % 4];
+            if station_count == 2 && station == 1 {
+                // The second station returns to station 1, which clears at tick 12.
+                expected[2] = (12, 17);
+            }
+            for (id, (departure, arrival)) in [local_a, local_b, onward].into_iter().zip(expected) {
                 let movement = &complete.movements[&id];
                 assert_eq!(movement.status, MovementStatus::Completed, "{id}");
                 assert_eq!(movement.departed_tick, Some(departure), "{id}");
@@ -349,7 +351,7 @@ fn b10_replay_rejects_a_forged_point_release() {
 
 #[test]
 fn b10_rejects_unsupported_workload_sizes() {
-    for count in ["0", "8", "17", "128", "two"] {
+    for count in ["0", "1", "3", "17", "128", "two"] {
         let output = binary()
             .args(["benchmark-scenario", count])
             .output()
