@@ -213,6 +213,78 @@
   .cab-throttle { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 7px 12px; }
   .cab-throttle output { color: var(--accent); font: 700 .83rem/1.25 var(--mono); }
   .cab-throttle input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
+  #surface[data-locomotive-cab] .cab-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .driver-desk {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(230px, .85fr) minmax(0, 1.65fr);
+    gap: 1px;
+    overflow: hidden;
+    border: 1px solid #717858;
+    border-radius: 12px;
+    background: #526044;
+    color: #f6efd9;
+    color-scheme: dark;
+  }
+  .desk-instruments, .desk-handles { display: grid; gap: 14px; align-content: start; min-width: 0; padding: clamp(12px, 1.6vw, 25px); }
+  .desk-instruments { background: linear-gradient(145deg, #272f24, #151c1a); }
+  .desk-handles { background: linear-gradient(145deg, #353e2e, #222a20); }
+  .desk-title { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 7px 10px; }
+  .desk-title h2 { margin: 0; font-size: clamp(1.14rem, 1.75vw, 1.72rem); line-height: 1.1; letter-spacing: -.025em; }
+  .desk-title button, .desk-actions button, .desk-reverser select {
+    min-height: 44px; padding: 7px 11px; border-color: #777f69; background: #282f25; color: #f6efd9; font-weight: 700;
+  }
+  .desk-title button:hover:enabled, .desk-actions button:hover:enabled { background: #3f493a; border-color: #c2c4ac; }
+  #desk-audio[aria-pressed="true"] { border-color: #ecd288; color: #f8dd91; }
+  .desk-readings {
+    display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1px;
+    margin: 0; border: 1px solid #536151; border-radius: 8px; overflow: hidden; background: #46523c;
+  }
+  .desk-readings div { min-width: 0; padding: 9px 11px; background: #111916; }
+  .desk-readings dt { color: #d2d6bb; font-weight: 680; font-size: .79rem; }
+  .desk-readings dd { margin: 2px 0 0; color: #efe7b6; font: 760 clamp(1.65rem, 3vw, 2.6rem)/1 var(--mono); }
+  .desk-readings small { color: #b7c5b5; font: 500 .74rem/1.2 var(--mono); white-space: nowrap; }
+  .desk-aws {
+    display: flex; align-items: center; gap: 11px; min-height: 49px; padding: 6px 10px;
+    border: 1px solid #6e775e; border-radius: 8px; background: #1a211a;
+  }
+  .desk-aws span { font-size: .87rem; font-weight: 740; }
+  .desk-aws::before {
+    content: ""; flex: 0 0 30px; width: 30px; height: 30px;
+    border: 3px solid #292d23; box-shadow: 0 0 0 1px #a2a991; border-radius: 50%; background: #0b1010;
+  }
+  .desk-aws[data-aws="acknowledged"]::before {
+    background: repeating-conic-gradient(#e9bd56 0deg 45deg, #0b1010 45deg 90deg);
+  }
+  .desk-aws[data-aws="warning"] { border-color: #d19a41; color: #ffe1a2; }
+  .desk-aws[data-aws="brake_demand"] { border-color: #ff8c93; color: #ffc5c8; }
+  .desk-aws[data-aws="unavailable"] { color: #c8cbb8; }
+  .desk-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .desk-actions .desk-apply { background: #ecd288; border-color: #ffe2a0; color: #222718; }
+  .desk-actions .desk-apply:hover:enabled { background: #ffe5a3; color: #222718; }
+  .desk-actions .desk-service { background: #542529; border-color: #ad6c6b; color: #ffe8df; }
+  .desk-actions .desk-service:hover:enabled { background: #743238; }
+  .desk-state { margin: 0; color: #d7d6c4; font-size: .82rem; }
+  .desk-reverser { display: grid; grid-template-columns: auto minmax(0, 200px); align-items: center; gap: 6px 10px; font-weight: 760; }
+  .desk-reverser select { width: 100%; padding-inline: 8px; }
+  .desk-demand { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .desk-demand label {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 7px; align-items: center;
+    min-width: 0; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid #6e775e; background: #1c241d; font-weight: 730; font-size: .83rem;
+  }
+  .desk-demand output { color: #f1d888; font: 740 .8rem/1.2 var(--mono); }
+  .desk-demand input { grid-column: 1 / -1; width: 100%; min-width: 0; height: 33px; margin: 1px 0 0; accent-color: #ecd288; }
+  .desk-demand [data-brake] input { accent-color: #e29083; }
+  .desk-demand [data-brake] output { color: #ffc3b9; }
+  .cab-tv { margin-top: 9px; }
+  .cab-tv-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+  .cab-tv h3 { margin: 0; font-size: clamp(.91rem, 1.2vw, 1.12rem); }
+  .cab-tv .desk-aws { min-height: auto; padding: 2px 7px 2px 4px; border-radius: 4px; gap: 6px; }
+  .cab-tv .desk-aws::before { flex-basis: 13px; width: 13px; height: 13px; border-width: 1px; }
+  .cab-tv dl { display: flex; flex-wrap: wrap; gap: 4px 15px; margin: 5px 0 0; }
+  .cab-tv dt { color: var(--muted); font-size: clamp(.72rem, .9vw, .85rem); }
+  .cab-tv dd { margin: 1px 0 0; font: 650 clamp(.76rem, .95vw, .96rem)/1.2 var(--mono); }
   #live-feedback { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .86rem; }
   #live-feedback[data-error] { color: var(--amber); }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -263,6 +335,8 @@
     #source { margin-left: 0; }
     .cab-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     #live-throttle { grid-column: 1 / -1; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
+    .driver-desk { grid-template-columns: minmax(0, 1fr); }
+    .desk-instruments, .desk-handles { gap: 10px; }
   }
   @media (max-width: 560px) {
     #surface { padding: 9px; }
@@ -278,7 +352,11 @@
     .toolbar label span { display: none; }
     #surface[data-mode="cab"] .toolbar { flex-wrap: wrap; }
     .cab-panel { grid-template-columns: minmax(0, 1fr); }
+    #surface[data-locomotive-cab] .cab-panel { grid-template-columns: minmax(0, 1fr); }
     .cab-group + .cab-group { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
+    #surface[data-locomotive-cab] #live-session:not(:has(.cab-buttons > :not([hidden]))) { display: none; }
+    #surface[data-locomotive-cab] #live-session:not(:has(.cab-buttons > :not([hidden]))) + .cab-group { padding: 0; border: 0; }
+    .desk-demand { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .session-timetable th, .session-timetable td { padding-inline: 4px; }
   }
 </style>
@@ -323,6 +401,21 @@
               <div><dt>Acceleration</dt><dd id="traction-acceleration"></dd></div>
               <div><dt>Tractive effort (request / rail)</dt><dd id="traction-effort"></dd></div>
               <div id="traction-stop" hidden><dt>Last braking distance</dt><dd id="traction-distance"></dd></div>
+            </dl>
+          </section>
+          <section id="cab-tv" class="cab-tv" aria-labelledby="cab-tv-title" hidden>
+            <div class="cab-tv-head">
+              <h3 id="cab-tv-title"></h3>
+              <div id="cab-tv-aws" class="desk-aws" role="status"><span></span></div>
+              <strong id="cab-tv-horn" class="traction-flag" hidden></strong>
+            </div>
+            <dl id="cab-tv-readings">
+              <div><dt>Speed / limit</dt><dd id="cab-tv-speed"></dd></div>
+              <div><dt>Reverser</dt><dd id="cab-tv-reverser"></dd></div>
+              <div><dt>Power</dt><dd id="cab-tv-power"></dd></div>
+              <div><dt>Train / loco brake</dt><dd id="cab-tv-brakes"></dd></div>
+              <div id="cab-tv-force-group" hidden><dt>Rail effort / brake</dt><dd id="cab-tv-force"></dd></div>
+              <div id="cab-tv-remote-group" hidden><dt>Remote power / dynamic brake</dt><dd id="cab-tv-remote"></dd></div>
             </dl>
           </section>
         </div>
@@ -416,12 +509,13 @@
     </div>
   </section>
   <section id="cab-panel" class="cab-panel" aria-label="Browser cab" hidden>
-    <div class="cab-group">
+    <div id="live-session" class="cab-group">
       <h2>Session</h2>
       <p id="live-run-status">Connecting to Maryport</p>
       <div class="cab-buttons">
         <button type="button" class="cab-primary" id="live-start" disabled>Start session</button>
         <button type="button" id="live-start-drill" disabled>Start detector-loss drill</button>
+        <button type="button" id="live-start-aws-drill" hidden disabled>Start AWS drill</button>
         <button type="button" class="cab-primary" id="live-restore-feedback" hidden disabled>Restore feedback</button>
         <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
         <button type="button" class="cab-primary" id="live-restore-point-feedback" hidden disabled>Restore point feedback</button>
@@ -459,6 +553,43 @@
         <button type="button" id="live-sand" aria-pressed="false" hidden disabled>Sand</button>
       </div>
     </form>
+    <form id="locomotive-desk" class="driver-desk" aria-labelledby="desk-title" hidden>
+      <div class="desk-instruments">
+        <div class="desk-title">
+          <h2 id="desk-title"></h2>
+          <button type="button" id="desk-audio" aria-pressed="false">Cab sound</button>
+        </div>
+        <dl class="desk-readings">
+          <div><dt>Observed speed</dt><dd><output id="desk-speed">–</output> <small>mm/tick</small></dd></div>
+          <div><dt>Speed limit</dt><dd><output id="desk-limit">–</output> <small>mm/tick</small></dd></div>
+        </dl>
+        <div id="desk-aws" class="desk-aws" role="status"><span></span></div>
+        <div class="desk-actions">
+          <button type="button" id="desk-horn" disabled>Horn</button>
+          <button type="button" id="desk-aws-acknowledge" disabled>Acknowledge AWS</button>
+        </div>
+        <p class="desk-state" id="desk-force" hidden></p>
+      </div>
+      <div class="desk-handles">
+        <label class="desk-reverser" for="desk-reverser">Reverser
+          <select id="desk-reverser" disabled>
+            <option value="neutral">Neutral</option><option value="forward">Forward</option><option value="reverse">Reverse</option>
+          </select>
+        </label>
+        <div class="desk-demand" id="desk-demand">
+          <label>Power <output for="desk-power">0%</output><input id="desk-power" name="power" type="range" min="0" max="100" value="0" disabled></label>
+          <label data-brake>Train brake <output for="desk-train-brake">0%</output><input id="desk-train-brake" name="train_brake" type="range" min="0" max="100" value="0" disabled></label>
+          <label data-brake>Loco brake <output for="desk-loco-brake">0%</output><input id="desk-loco-brake" name="locomotive_brake" type="range" min="0" max="100" value="0" disabled></label>
+          <label data-freight hidden>Remote power <output for="desk-remote-power">0%</output><input id="desk-remote-power" name="remote_power" type="range" min="0" max="100" value="0" disabled></label>
+          <label data-freight data-brake hidden>Dynamic brake <output for="desk-dynamic-brake">0%</output><input id="desk-dynamic-brake" name="dynamic_brake" type="range" min="0" max="100" value="0" disabled></label>
+        </div>
+        <div class="desk-actions">
+          <button type="submit" class="desk-apply" id="desk-apply" disabled>Apply controls</button>
+          <button type="button" class="desk-service" id="desk-service-stop" disabled>Full service brake</button>
+        </div>
+        <p class="desk-state" id="desk-state"></p>
+      </div>
+    </form>
     <p id="live-feedback" role="status" aria-live="polite" hidden></p>
   </section>
 </main>
@@ -484,7 +615,7 @@
   const isCab = location.pathname === "/cab";
   const isTv = location.pathname === "/tv";
   const isLive = isCab || isTv;
-  let scenarios, maryport, liveMetadata;
+  let scenarios, maryport, maryportFreight, liveMetadata;
   try {
     const bundle = JSON.parse(byId("simulation-data").textContent);
     scenarios = bundle.scenarios;
@@ -502,6 +633,10 @@
         description: "Live simulation of the Workington shunt and passenger circuit.",
         blocks: layout.blocks.map((block) => block.id === "up-ne-liftout"
           ? { ...block, label: "Up lift-out", labelAt: [735, 151] } : block),
+      };
+      maryportFreight = {
+        ...maryport,
+        trains: maryport.trains.map((train) => train.id === "passenger" ? { ...train, label: "Freight" } : train),
       };
     }
   } catch {
@@ -530,7 +665,9 @@
     elements.scenario.append(option);
   }
 
-  const currentScenario = () => isLive ? maryport : scenarios[scenarioIndex];
+  const isFreightCab = (cab) => cab?.kind === "distributed_freight";
+  const liveScenario = (snapshot) => isFreightCab(snapshot?.locomotive_cab) ? maryportFreight : maryport;
+  const currentScenario = () => isLive ? liveScenario(liveSnapshot) : scenarios[scenarioIndex];
   const currentFrame = () => liveFrame ?? currentScenario().frames[frameIndex];
   const cabLocomotive = (snapshot) => snapshot?.cab_locomotive ?? "shunter";
   const owner = (lock) => typeof lock === "string" ? lock : lock?.locomotive;
@@ -655,11 +792,12 @@
         && snapshot.status === "complete"));
     let pickupPhase = pickupComplete ? "complete" : null;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
-    const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
+    const scenario = liveScenario(snapshot);
+    const tracks = new Map(scenario.blocks.map((block) => [block.id, block]));
     const trains = {};
     for (const observation of railway.locomotives) {
       const id = observation.id;
-      const train = maryport.trains.find((entry) => entry.id === id);
+      const train = scenario.trains.find((entry) => entry.id === id);
       const lease = leases[id];
       const occupied = Object.keys(railway.occupancy).filter((block) => railway.occupancy[block] === id);
       const head = liveHeadPosition(observation, tracks);
@@ -722,6 +860,7 @@
       drivingPhysics: snapshot.driving_physics,
       physicsTrain: cabLocomotive(snapshot),
       physicsStop: snapshot.physics_stop,
+      locomotiveCab: snapshot.locomotive_cab,
     };
   }
 
@@ -1170,13 +1309,61 @@
   };
   const tractionNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
   const signedAcceleration = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
+  const locomotiveLabel = (cab) => isFreightCab(cab) ? "Distributed freight" : "BR Class 37";
+  const reverserLabels = { forward: "Forward", neutral: "Neutral", reverse: "Reverse" };
+  const cabEffort = (force) => (force.lead_tractive_effort_n + force.remote_tractive_effort_n) / 1000;
+  const cabBrakeEffort = (force) => (force.train_brake_force_n + force.locomotive_brake_force_n + force.dynamic_brake_force_n) / 1000;
+
+  function showAws(element, cab, online) {
+    const aws = online ? cab.aws : "unavailable";
+    const label = {
+      clear: "AWS clear",
+      warning: "AWS warning",
+      acknowledged: "AWS acknowledged",
+      brake_demand: "AWS brake applied",
+      unavailable: "AWS unavailable",
+    }[aws];
+    const text = aws === "warning" && cab.aws_ticks_remaining != null
+      ? label + " · " + cab.aws_ticks_remaining + " ticks left" : label;
+    element.hidden = isFreightCab(cab);
+    element.dataset.aws = aws;
+    if (element.firstElementChild.textContent !== text) element.firstElementChild.textContent = text;
+  }
+
+  function renderTvDesk(frame) {
+    const panel = byId("cab-tv");
+    const cab = frame.locomotiveCab;
+    panel.hidden = !cab || !isTv;
+    if (panel.hidden) return;
+    const train = frame.trains[frame.physicsTrain];
+    const available = Boolean(train && !frame.tractionUnavailable);
+    const horn = byId("cab-tv-horn");
+    byId("cab-tv-title").textContent = locomotiveLabel(cab) + (available ? "" : " · Cab feedback unavailable");
+    showAws(byId("cab-tv-aws"), cab, available);
+    horn.hidden = !available || !cab.horn_count;
+    horn.textContent = "Horn ×" + cab.horn_count;
+    byId("cab-tv-readings").hidden = !available;
+    if (!available) return;
+    byId("cab-tv-speed").textContent = train.speed + " / " + (train.speedLimit ?? "–") + " mm/tick";
+    byId("cab-tv-reverser").textContent = reverserLabels[cab.reverser];
+    byId("cab-tv-power").textContent = cab.drive.power + "%";
+    byId("cab-tv-brakes").textContent = cab.drive.train_brake + "% / " + cab.drive.locomotive_brake + "%";
+    byId("cab-tv-remote-group").hidden = !isFreightCab(cab);
+    byId("cab-tv-remote").textContent = cab.drive.remote_power + "% / " + cab.drive.dynamic_brake + "%";
+    const force = train.traction?.cab_force;
+    byId("cab-tv-force-group").hidden = !force;
+    if (force) {
+      byId("cab-tv-force").textContent = tractionNumber.format(cabEffort(force)) + " / "
+        + tractionNumber.format(cabBrakeEffort(force)) + " kN" + (force.protection_braking ? " · Protection" : "");
+    }
+  }
 
   function renderTraction(scenario, frame) {
     const panel = byId("traction");
     const profile = profileLabels[frame.drivingPhysics];
-    panel.hidden = !profile;
+    panel.hidden = !profile || Boolean(frame.locomotiveCab && isTv);
     elements.surface.toggleAttribute("data-driving-physics", Boolean(profile));
-    if (!profile) return;
+    if (panel.hidden) return;
     const traction = frame.trains[frame.physicsTrain]?.traction;
     byId("traction-title").textContent = displayLabel(frame.physicsTrain, scenario.trains) + " · " + profile;
     const visible = Boolean(traction && !frame.tractionUnavailable);
@@ -1207,6 +1394,7 @@
     elements["scenario-title"].textContent = scenario.title;
     elements["scenario-description"].textContent = frame.engineDriverDemo
       ? "Take over the moving shunter in Engine Driver before the passenger departs."
+      : frame.locomotiveCab ? "Live locomotive control on the signalled Maryport timetable."
       : frame.drivingPhysics ? "Live traction and braking on the signalled Maryport timetable."
       : frame.operatingSession
       ? "Live timetable with passenger services and goods shunting." : scenario.description ?? "";
@@ -1253,6 +1441,7 @@
     renderWagonStatus(scenario, frame);
     renderDetectorStatus(scenario, frame);
     renderOperatingTimetable(frame.operatingSession, liveSnapshot?.status);
+    renderTvDesk(frame);
     renderTraction(scenario, frame);
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
@@ -1524,6 +1713,7 @@
     const cabPanel = byId("cab-panel");
     const start = byId("live-start");
     const startDrill = byId("live-start-drill");
+    const startAwsDrill = byId("live-start-aws-drill");
     const restore = byId("live-restore-feedback");
     const acknowledge = byId("live-acknowledge-detector");
     const restorePoint = byId("live-restore-point-feedback");
@@ -1546,12 +1736,22 @@
     const throttle = byId("live-speed");
     const step = byId("live-step");
     const feedback = byId("live-feedback");
+    const desk = byId("locomotive-desk");
+    const deskReverser = byId("desk-reverser");
+    const deskDemand = [...byId("desk-demand").querySelectorAll("input")];
+    const deskApply = byId("desk-apply");
+    const deskServiceStop = byId("desk-service-stop");
+    const deskHorn = byId("desk-horn");
+    const deskAwsAck = byId("desk-aws-acknowledge");
+    const deskAudio = byId("desk-audio");
     const client = isCab ? globalThis.crypto?.randomUUID?.() : null;
     let online = false;
     let pending = null;
     let queued = null;
     let read = null;
     let lastHeartbeat = 0;
+    let soundContext;
+    let awsSound;
 
     elements.surface.dataset.mode = isCab ? "cab" : "tv";
     byId("scenario-picker").hidden = true;
@@ -1570,7 +1770,8 @@
 
     const cabTrain = () => liveSnapshot?.state.railway.locomotives.find((train) => train.id === cabLocomotive(liveSnapshot));
     const cabLease = () => liveSnapshot?.state.leases[cabLocomotive(liveSnapshot)];
-    const cabName = () => displayLabel(cabLocomotive(liveSnapshot), maryport.trains);
+    const cabName = () => displayLabel(cabLocomotive(liveSnapshot), currentScenario().trains);
+    const draftDrive = () => Object.fromEntries(deskDemand.map((input) => [input.name, input.valueAsNumber]));
 
     function ownsCab() {
       const lease = cabLease();
@@ -1582,10 +1783,91 @@
       step.value = throttle.value + " / 126";
     }
 
+    function setDeskDemand(demand) {
+      for (const input of deskDemand) {
+        input.value = demand[input.name];
+        input.previousElementSibling.value = input.value + "%";
+      }
+    }
+
+    function playDeskSound(notes) {
+      if (soundContext?.state !== "running" || deskAudio.getAttribute("aria-pressed") !== "true") return;
+      const start = soundContext.currentTime;
+      for (const [frequency, offset, duration, gain] of notes) {
+        const source = soundContext.createOscillator();
+        const volume = soundContext.createGain();
+        source.type = "triangle";
+        source.frequency.value = frequency;
+        volume.gain.setValueAtTime(0, start + offset);
+        volume.gain.linearRampToValueAtTime(gain, start + offset + .035);
+        volume.gain.exponentialRampToValueAtTime(.001, start + offset + duration);
+        source.connect(volume).connect(soundContext.destination);
+        source.start(start + offset);
+        source.stop(start + offset + duration);
+      }
+    }
+
+    function syncAwsSound() {
+      const aws = liveSnapshot?.locomotive_cab?.aws;
+      const sounding = online && ownsCab() && deskAudio.getAttribute("aria-pressed") === "true"
+        && soundContext?.state === "running" && ["warning", "brake_demand"].includes(aws);
+      if (!sounding && awsSound) {
+        awsSound.stop();
+        awsSound = null;
+      } else if (sounding && !awsSound) {
+        awsSound = soundContext.createOscillator();
+        awsSound.type = "triangle";
+        awsSound.frequency.value = 595;
+        const volume = soundContext.createGain();
+        volume.gain.value = .10;
+        awsSound.connect(volume).connect(soundContext.destination);
+        awsSound.start();
+      }
+    }
+
+    function updateDesk(cab, train, interactive) {
+      const freight = isFreightCab(cab);
+      const powerOff = cab.drive.power === 0 && cab.drive.remote_power === 0;
+      const atRest = train?.speed_mm_per_tick === 0;
+      const stoppedWithPowerOff = atRest && powerOff;
+      const unsent = deskDemand.some((input) => input.valueAsNumber !== cab.drive[input.name]);
+      const limit = cabLease()?.speed_limit_mm_per_tick;
+      byId("desk-title").textContent = locomotiveLabel(cab);
+      byId("desk-speed").value = online ? train?.speed_mm_per_tick ?? "–" : "–";
+      byId("desk-limit").value = online ? limit ?? "–" : "–";
+      showAws(byId("desk-aws"), cab, online);
+      const force = online && train?.traction?.cab_force;
+      const deskForce = byId("desk-force");
+      deskForce.hidden = !force;
+      if (force) deskForce.textContent = "Rail effort " + tractionNumber.format(cabEffort(force))
+        + " kN · braking " + tractionNumber.format(cabBrakeEffort(force))
+        + " kN" + (force.protection_braking ? " · Protection" : "");
+      if (pending?.action !== "cab_reverser") deskReverser.value = cab.reverser;
+      deskReverser.disabled = !interactive || !stoppedWithPowerOff;
+      for (const input of deskDemand) {
+        const freightOnly = input.parentElement.hasAttribute("data-freight");
+        input.parentElement.hidden = freightOnly && !freight;
+        input.disabled = !interactive || input.parentElement.hidden;
+      }
+      deskApply.disabled = !interactive || !unsent;
+      deskServiceStop.disabled = !interactive;
+      deskHorn.disabled = !interactive;
+      deskAwsAck.hidden = freight;
+      deskAwsAck.disabled = !interactive || freight
+        || (cab.aws !== "warning" && !(cab.aws === "brake_demand" && stoppedWithPowerOff));
+      const deskState = byId("desk-state");
+      deskState.textContent = !online ? "Cab feedback unavailable"
+        : ownsCab() && unsent ? "Handle changes awaiting Apply controls."
+        : ownsCab() && train?.active_route ? "Booked direction · " + (reverserLabels[train.direction] ?? "–")
+        : "";
+      deskState.hidden = !deskState.textContent;
+    }
+
     function updateControls() {
       if (!isCab) return;
       const train = cabTrain();
       const lease = cabLease();
+      const locomotiveCab = liveSnapshot?.locomotive_cab;
       const trainName = cabName();
       const own = ownsCab();
       const available = Boolean(client && online && !pending);
@@ -1641,6 +1923,8 @@
       start.disabled = !available || status !== "ready" || recoveryRequired;
       startDrill.hidden = (operatingSession && !signalledTimetable) || status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
+      startAwsDrill.hidden = !locomotiveCab || isFreightCab(locomotiveCab) || start.hidden;
+      startAwsDrill.disabled = start.disabled || startAwsDrill.hidden;
       restore.hidden = acknowledge.hidden = !detector;
       restore.disabled = !available || detector?.status !== "unknown";
       acknowledge.disabled = !available || detector?.status !== "awaiting_acknowledgement" || !stopped;
@@ -1671,14 +1955,20 @@
       byId("live-cab-title").textContent = trainName + " control";
       acquire.disabled = !available || !mayAcquire;
       acquire.textContent = separated ? trainName + " held" : recoverable ? "Recover cab" : "Take over";
-      release.disabled = !available || !own || !reconciled || recoveryRequired || stopLatched || separated;
+      const cabMayRelease = locomotiveCab
+        ? (reconciled || Boolean(train?.traction?.cab_force))
+          && !["warning", "brake_demand"].includes(locomotiveCab.aws) : reconciled;
+      release.disabled = !available || !own || !cabMayRelease || recoveryRequired || stopLatched || separated;
       throttle.disabled = !available || !own || !train?.active_route || recoveryRequired || stopLatched || separated;
+      byId("live-throttle").hidden = Boolean(locomotiveCab);
       byId("live-apply-speed").disabled = throttle.disabled;
       stop.disabled = throttle.disabled;
       stop.textContent = "Stop " + trainName.toLowerCase();
       sand.hidden = !train?.traction?.sanding_supported;
       sand.disabled = throttle.disabled || sand.hidden;
       sand.setAttribute("aria-pressed", String(Boolean(online && train?.traction?.sanding)));
+      desk.hidden = !locomotiveCab;
+      if (locomotiveCab) updateDesk(locomotiveCab, train, !throttle.disabled);
       byId("live-run-status").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Emergency stop active"
         : recoveryRequired ? "Recovery required"
@@ -1689,7 +1979,7 @@
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
         : separated ? trainName + " held after train separation"
-        : own ? (reconciled ? "Manual control held here" : "Waiting for speed confirmation")
+        : own ? (locomotiveCab || reconciled ? "Manual control held here" : "Waiting for speed confirmation")
         : lease?.owner === "manual" ? "Cab held by another client"
         : recoverable ? "Stopped after cab disconnect"
         : mayAcquire ? "Moving under automation"
@@ -1709,6 +1999,9 @@
       const operatingModeChanged = operatingSession !== Boolean(liveSnapshot?.operating_session);
       const signalledTimetable = snapshot.signalled_timetable === true;
       const signallingModeChanged = signalledTimetable !== (liveSnapshot?.signalled_timetable === true);
+      const locomotiveCab = snapshot.locomotive_cab;
+      const priorCab = liveSnapshot?.locomotive_cab;
+      const locomotiveModeChanged = locomotiveCab?.kind !== priorCab?.kind;
       const engineDriverDemo = snapshot.engine_driver_demo === true;
       const engineDriverModeChanged = engineDriverDemo !== (liveSnapshot?.engine_driver_demo === true);
       const emergencyChanged = liveSnapshot?.state.emergency_stop !== snapshot.state.emergency_stop;
@@ -1722,6 +2015,7 @@
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const changed = runChanged
         || cabChanged
+        || locomotiveModeChanged
         || liveSnapshot?.driving_physics !== snapshot.driving_physics
         || operatingModeChanged
         || signallingModeChanged
@@ -1748,8 +2042,12 @@
           byId("live-recording").download = operatingSession ? "maryport-operating-session.json" : "maryport-live-report.json";
         }
       }
-      if (isCab && (operatingModeChanged || signallingModeChanged || engineDriverModeChanged)) {
-        start.textContent = engineDriverDemo ? "Start Engine Driver timetable"
+      if (locomotiveModeChanged) {
+        elements.surface.toggleAttribute("data-locomotive-cab", Boolean(locomotiveCab));
+      }
+      if (isCab && (operatingModeChanged || signallingModeChanged || engineDriverModeChanged || locomotiveModeChanged)) {
+        start.textContent = locomotiveCab ? (isFreightCab(locomotiveCab) ? "Start freight timetable" : "Start Class 37 timetable")
+          : engineDriverDemo ? "Start Engine Driver timetable"
           : signalledTimetable ? "Start signalled timetable"
           : operatingSession ? "Start operating session" : "Start session";
       }
@@ -1783,18 +2081,33 @@
         setThrottle(Math.min(126, Math.ceil(requested * 126 / speedScale)));
         lastHeartbeat = performance.now();
       }
+      if (isCab && locomotiveCab) {
+        const driveChanged = deskDemand.some((input) => locomotiveCab.drive[input.name] !== priorCab?.drive[input.name]);
+        if (!wasOnline || runChanged || locomotiveModeChanged || driveChanged
+          || (ownsCab() ? cabLease().epoch : null) !== previousEpoch) {
+          setDeskDemand(locomotiveCab.drive);
+        }
+        if (wasOnline && !runChanged) {
+          if (locomotiveCab.horn_count > priorCab?.horn_count) {
+            playDeskSound([[312, 0, .45, .16], [401, 0, .45, .09]]);
+          }
+        }
+      }
+      if (isCab) syncAwsSound();
       if (changed || !wasOnline) render();
       updateControls();
     }
 
     function lostConnection() {
       online = false;
+      if (isCab) syncAwsSound();
       modeStatus.textContent = "Connection lost";
       modeStatus.setAttribute("data-offline", "");
       if ((liveFrame?.signal && liveFrame.signal.aspect !== "unavailable")
         || liveFrame?.routeSignals?.some((signal) => signal.aspect !== "unavailable")
         || (liveFrame?.pointProof && liveFrame.pointProof.status !== "unavailable")
-        || liveFrame?.sidingDetector?.reported || (liveFrame?.drivingPhysics && !liveFrame.tractionUnavailable)) {
+        || liveFrame?.sidingDetector?.reported
+        || ((liveFrame?.drivingPhysics || liveFrame?.locomotiveCab) && !liveFrame.tractionUnavailable)) {
         liveFrame = {
           ...liveFrame,
           signal: liveFrame.signal && { ...liveFrame.signal, aspect: "unavailable" },
@@ -1861,6 +2174,10 @@
           applied: {
             speed: "Throttle command accepted.",
             sand: parameters.enabled ? "Sand applied." : "Sanding stopped.",
+            cab_drive: "Driving controls applied.",
+            cab_reverser: "Reverser selected.",
+            cab_horn: "Horn sounded.",
+            cab_aws_acknowledge: "AWS acknowledged.",
             start: liveSnapshot.operating_session ? "Operating session started." : "Session started.",
             reset: "New session ready.",
             start_drill: liveSnapshot.signalled_timetable ? "Signal protection drill started."
@@ -1873,6 +2190,7 @@
               : liveSnapshot.state.point_proof ? "Point-proof drill started."
               : liveSnapshot.state.signal ? "Signal drill started."
               : liveSnapshot.braking_pilot ? "Braking pilot started." : "Detector-loss drill started.",
+            start_aws_drill: "AWS drill started.",
             restore_feedback: "Fresh detector feedback received.",
             acknowledge_detector: "Recovery acknowledged.",
             restore_point_feedback: "Fresh point feedback received.",
@@ -1906,9 +2224,12 @@
             recouple_separated_wagon: "Recoupling requires verified coupler contact.",
             acknowledge_separation_recovery: "Acknowledgement requires a verified stop and completed recoupling.",
             reset_emergency_stop: "Wait for verified standstill before resetting the emergency stop.",
+            cab_reverser: "Stop with power off before changing the reverser.",
+            cab_aws_acknowledge: "After an AWS brake application, stop and switch off power before acknowledging.",
           }[action] ?? "Wait for the observed and requested speeds to agree.",
-          invalid_speed: liveSnapshot.signalled_timetable && action === "speed"
-            ? "Demand refused. Stay within the protected approach limit." : "Choose a throttle step from 0 to 126.",
+          invalid_speed: action === "cab_drive" ? "Driving demand refused. Check the reverser and brakes."
+            : liveSnapshot.signalled_timetable && action === "speed"
+              ? "Demand refused. Stay within the protected approach limit." : "Choose a throttle step from 0 to 126.",
         }[result.outcome];
         message(confirmation ?? explanation ?? "Cab request rejected.", !confirmation);
       } catch {
@@ -1962,6 +2283,7 @@
       };
       start.addEventListener("click", () => command("start"));
       startDrill.addEventListener("click", () => command("start_drill"));
+      startAwsDrill.addEventListener("click", () => command("start_aws_drill"));
       restore.addEventListener("click", () => command("restore_feedback"));
       acknowledge.addEventListener("click", () => command("acknowledge_detector"));
       restorePoint.addEventListener("click", () => command("restore_point_feedback"));
@@ -1992,6 +2314,43 @@
       });
       sand.addEventListener("click", () => {
         if (!sand.disabled) withEpoch("sand", { enabled: !cabTrain()?.traction?.sanding });
+      });
+      for (const input of deskDemand) {
+        input.addEventListener("input", () => {
+          input.previousElementSibling.value = input.value + "%";
+          updateControls();
+        });
+      }
+      desk.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!deskApply.disabled) withEpoch("cab_drive", { drive: draftDrive() });
+      });
+      deskReverser.addEventListener("change", () => {
+        if (!deskReverser.disabled) withEpoch("cab_reverser", { reverser: deskReverser.value });
+      });
+      deskServiceStop.addEventListener("click", () => {
+        const drive = { power: 0, train_brake: 100, locomotive_brake: 0, remote_power: 0, dynamic_brake: 0 };
+        setDeskDemand(drive);
+        withEpoch("cab_drive", { drive });
+      });
+      deskHorn.addEventListener("click", () => withEpoch("cab_horn"));
+      deskAwsAck.addEventListener("click", () => withEpoch("cab_aws_acknowledge"));
+      deskAudio.hidden = !globalThis.AudioContext;
+      deskAudio.addEventListener("click", async () => {
+        const enabled = deskAudio.getAttribute("aria-pressed") === "true";
+        if (enabled) {
+          deskAudio.setAttribute("aria-pressed", "false");
+          syncAwsSound();
+          return;
+        }
+        try {
+          soundContext ??= new AudioContext();
+          await soundContext.resume();
+          deskAudio.setAttribute("aria-pressed", String(soundContext.state === "running"));
+          syncAwsSound();
+        } catch {
+          message("Cab sound unavailable in this browser.", true);
+        }
       });
     } else if (isCab) {
       message("Open the browser cab using its local loopback address.", true);

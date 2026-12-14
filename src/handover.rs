@@ -4,7 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+mod cab_controls;
 mod route_signals;
+
+use cab_controls::CabControls;
+pub use cab_controls::{CabAws, CabControlsObservation, CabReverser};
 use route_signals::RouteSignal;
 pub use route_signals::{
     RouteSignalConfig, RouteSignalObservation, RouteSignalPointObservation, RouteSignalProof,
@@ -13,8 +17,8 @@ pub use route_signals::{
 use crate::{
     passing_loop::{PointPosition, RouteRequest},
     shunting::{
-        Direction, ShuntingCommand, ShuntingDecision, ShuntingEvent, ShuntingLocomotive,
-        ShuntingResult, ShuntingState, ShuntingTrack, Simulation, WagonConfig,
+        CabDriveDemand, Direction, ShuntingCommand, ShuntingDecision, ShuntingEvent,
+        ShuntingLocomotive, ShuntingResult, ShuntingState, ShuntingTrack, Simulation, WagonConfig,
         with_wagon_simulation,
     },
     validate_schema_version, verify_replay,
@@ -117,6 +121,31 @@ pub enum HandoverEvent {
         client: String,
         epoch: u64,
         enabled: bool,
+    },
+    CabDrive {
+        locomotive: String,
+        client: String,
+        epoch: u64,
+        drive: CabDriveDemand,
+    },
+    CabReverser {
+        locomotive: String,
+        client: String,
+        epoch: u64,
+        reverser: CabReverser,
+    },
+    CabHorn {
+        locomotive: String,
+        client: String,
+        epoch: u64,
+    },
+    CabAwsWarning {
+        locomotive: String,
+    },
+    CabAwsAcknowledge {
+        locomotive: String,
+        client: String,
+        epoch: u64,
     },
     ManualDirection {
         locomotive: String,
@@ -276,6 +305,8 @@ pub struct HandoverState {
     pub siding_recovery: Option<SidingRecoveryObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub separation_recovery: Option<SeparationRecoveryObservation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cab_controls: BTreeMap<String, CabControlsObservation>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -469,6 +500,7 @@ pub fn with_session<T>(
                 simulation,
                 leases,
                 sequence: 0,
+                cab_controls: BTreeMap::new(),
                 detector_hold: None,
                 detector_recovery_required: false,
                 emergency_stop: None,
@@ -555,6 +587,7 @@ pub struct Session<'a> {
     simulation: Simulation<'a>,
     leases: BTreeMap<String, Authority>,
     sequence: usize,
+    cab_controls: BTreeMap<String, CabControls>,
     detector_hold: Option<DetectorHold>,
     detector_recovery_required: bool,
     emergency_stop: Option<(usize, EmergencyStopState)>,
@@ -620,7 +653,9 @@ impl Session<'_> {
                         client: authority.client.clone(),
                         epoch: authority.epoch,
                         requested_speed_mm_per_tick: observed.requested_speed_mm_per_tick,
-                        speed_limit_mm_per_tick: if self.route_signal_holds(locomotive) {
+                        speed_limit_mm_per_tick: if self.route_signal_holds(locomotive)
+                            || self.aws_brake_demand(locomotive)
+                        {
                             Some(0)
                         } else if let Some(limit) = self.simulation.signal_speed_limit(locomotive) {
                             Some(limit)
@@ -638,6 +673,11 @@ impl Session<'_> {
             .collect();
         HandoverState {
             railway: self.simulation.state(),
+            cab_controls: self
+                .cab_controls
+                .iter()
+                .map(|(id, cab)| (id.clone(), cab.observe(self.simulation.tick())))
+                .collect(),
             leases,
             detector_hold: self.detector_hold.clone(),
             recovery_required: self.recovery_required(),
@@ -774,6 +814,7 @@ impl Session<'_> {
             HandoverEvent::Tick {} => {
                 self.protect_movements(&mut effects);
                 self.advance_tick();
+                self.advance_aws(&mut effects);
                 None
             }
             HandoverEvent::Acquire { locomotive, client } => Some(self.acquire(locomotive, client)),
@@ -781,7 +822,7 @@ impl Session<'_> {
                 locomotive,
                 client,
                 epoch,
-            } => Some(self.release(locomotive, client, *epoch)),
+            } => Some(self.release(locomotive, client, *epoch, &mut effects)),
             HandoverEvent::ManualSpeed {
                 locomotive,
                 client,
@@ -794,6 +835,29 @@ impl Session<'_> {
                 epoch,
                 enabled,
             } => Some(self.manual_sand(locomotive, client, *epoch, *enabled)),
+            HandoverEvent::CabDrive {
+                locomotive,
+                client,
+                epoch,
+                drive,
+            } => Some(self.cab_drive(locomotive, client, *epoch, *drive, &mut effects)),
+            HandoverEvent::CabReverser {
+                locomotive,
+                client,
+                epoch,
+                reverser,
+            } => Some(self.cab_reverser(locomotive, client, *epoch, *reverser)),
+            HandoverEvent::CabHorn {
+                locomotive,
+                client,
+                epoch,
+            } => Some(self.cab_horn(locomotive, client, *epoch)),
+            HandoverEvent::CabAwsWarning { locomotive } => Some(self.warn_aws(locomotive)),
+            HandoverEvent::CabAwsAcknowledge {
+                locomotive,
+                client,
+                epoch,
+            } => Some(self.acknowledge_aws(locomotive, client, *epoch)),
             HandoverEvent::ManualDirection {
                 locomotive,
                 client,
@@ -1131,6 +1195,10 @@ impl Session<'_> {
     fn stop_all_movements(&mut self, effects: &mut Effects) {
         for locomotive in self.leases.keys() {
             self.simulation.set_sand(locomotive, false);
+            if let Some(cab) = self.cab_controls.get_mut(locomotive) {
+                cab.reset_drive();
+            }
+            self.simulation.set_cab_drive(locomotive, None);
             let observed = self
                 .simulation
                 .control_observation(locomotive)
@@ -1485,8 +1553,14 @@ impl Session<'_> {
         Outcome::Acquired
     }
 
-    fn release(&mut self, locomotive: &str, client: &str, epoch: u64) -> Outcome {
-        let Some(lease) = self.leases.get_mut(locomotive) else {
+    fn release(
+        &mut self,
+        locomotive: &str,
+        client: &str,
+        epoch: u64,
+        effects: &mut Effects,
+    ) -> Outcome {
+        let Some(lease) = self.leases.get(locomotive) else {
             return Outcome::UnknownLocomotive;
         };
         if !lease.owns(Some(client), epoch) {
@@ -1496,14 +1570,34 @@ impl Session<'_> {
             .simulation
             .control_observation(locomotive)
             .expect("each lease has a locomotive");
+        let cab_drive_engaged = self.simulation.cab_drive_engaged(locomotive);
         if !observed.position_reconciled
-            || observed.requested_speed_mm_per_tick != observed.observation.speed_mm_per_tick
+            || (!cab_drive_engaged
+                && observed.requested_speed_mm_per_tick != observed.observation.speed_mm_per_tick)
             || (observed.observation.active_route.is_some() && !observed.route_locked)
+            || self
+                .cab_controls
+                .get(locomotive)
+                .is_some_and(CabControls::aws_pending)
         {
             return Outcome::Unreconciled;
         }
-        lease.transition(Owner::Automation, None);
+        if cab_drive_engaged {
+            let outcome =
+                self.apply_speed(locomotive, observed.observation.speed_mm_per_tick, effects);
+            if outcome != Outcome::Applied {
+                return outcome;
+            }
+        }
+        self.leases
+            .get_mut(locomotive)
+            .expect("known locomotive")
+            .transition(Owner::Automation, None);
         self.simulation.set_sand(locomotive, false);
+        self.simulation.set_cab_drive(locomotive, None);
+        if let Some(cab) = self.cab_controls.get_mut(locomotive) {
+            cab.reset_drive();
+        }
         Outcome::Released
     }
 
@@ -1517,6 +1611,9 @@ impl Session<'_> {
     ) -> Outcome {
         if let Err(outcome) = self.check_lease(locomotive, Some(client), epoch) {
             return outcome;
+        }
+        if self.simulation.cab_drive_engaged(locomotive) && speed_step != 0 {
+            return Outcome::NoAuthority;
         }
         if speed_step > 126 {
             return Outcome::InvalidSpeed;
@@ -1601,6 +1698,10 @@ impl Session<'_> {
                 effects.record(pair);
             }
             self.simulation.set_sand(locomotive, false);
+            self.simulation.set_cab_drive(locomotive, None);
+            if let Some(cab) = self.cab_controls.get_mut(locomotive) {
+                cab.reset_drive();
+            }
             lease.transition(Owner::Suspended, None);
         }
     }
@@ -1873,6 +1974,7 @@ impl Session<'_> {
                 })
                 || self.signal_holds_movement(locomotive)
                 || self.route_signal_holds(locomotive)
+                || self.aws_brake_demand(locomotive)
             {
                 return Outcome::NoAuthority;
             }

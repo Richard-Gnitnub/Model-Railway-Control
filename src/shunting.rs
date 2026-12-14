@@ -15,7 +15,10 @@ mod traction;
 
 use topology::{Layout, PlannedRoute};
 use traction::MovementSample;
-pub use traction::{TrackGrade, TractionObservation, TractionProfile};
+pub use traction::{
+    CabDriveDemand, CabForceObservation, DistributedPowerProfile, TrackGrade, TractionObservation,
+    TractionProfile,
+};
 
 const WAGON_PICKUP_SPEED_MM_PER_TICK: u32 = 60;
 
@@ -387,6 +390,7 @@ struct ActiveMovement<'a> {
     pickup: Option<WagonPickup>,
     train_separated: bool,
     signal_braking: Option<u32>,
+    cab_drive: Option<CabDriveDemand>,
 }
 
 struct WagonPickup {
@@ -459,23 +463,27 @@ impl ActiveMovement<'_> {
         let remaining_mm = protected_limit
             .map_or(endpoint, |limit| limit.min(endpoint))
             .saturating_sub(progress);
-        let speed = profile.advance(
-            MovementSample {
-                block: &segment.block.id,
-                facing: segment.facing,
-                observed_speed,
-                requested_speed: if self.train_separated {
-                    observation.sanding = false;
-                    0
-                } else {
-                    self.station.drive_speed_mm_per_tick
-                },
-                cruise_speed,
-                maximum_speed: self.effective_speed_limit(),
-                remaining_mm,
+        if self.train_separated {
+            observation.sanding = false;
+            self.cab_drive = None;
+        }
+        let sample = MovementSample {
+            block: &segment.block.id,
+            facing: segment.facing,
+            observed_speed,
+            requested_speed: if self.train_separated {
+                0
+            } else {
+                self.station.drive_speed_mm_per_tick
             },
-            observation,
-        );
+            cruise_speed,
+            maximum_speed: self.effective_speed_limit(),
+            remaining_mm,
+        };
+        let speed = match self.cab_drive {
+            Some(demand) => profile.advance_cab(sample, observation, demand),
+            None => profile.advance(sample, observation),
+        };
         self.station.position_mm += u64::from(speed);
         self.station.tick += 1;
         if self.pickup.is_some() && self.station.position_mm == endpoint {
@@ -646,6 +654,7 @@ impl<'a> Train<'a> {
             pickup,
             train_separated: false,
             signal_braking: None,
+            cab_drive: None,
         };
         let speed = if start_stopped {
             0
@@ -700,6 +709,7 @@ impl<'a> Train<'a> {
             self.movement = None;
             if let Some(observation) = &mut self.traction {
                 observation.sanding = false;
+                observation.cab_force = None;
             }
             Some(route)
         } else {
@@ -1320,6 +1330,59 @@ impl<'a> Simulation<'a> {
             return false;
         }
         observation.sanding = enabled;
+        true
+    }
+
+    pub(crate) fn cab_profiled(&self, locomotive: &str) -> bool {
+        self.train_index(locomotive)
+            .is_ok_and(|index| self.trains[index].traction.is_some())
+    }
+
+    pub(crate) fn cab_drive_engaged(&self, locomotive: &str) -> bool {
+        self.train_index(locomotive).is_ok_and(|index| {
+            self.trains[index]
+                .movement
+                .as_ref()
+                .is_some_and(|movement| movement.cab_drive.is_some())
+        })
+    }
+
+    pub(crate) fn cab_accepts_drive(&self, locomotive: &str, demand: CabDriveDemand) -> bool {
+        self.train_index(locomotive).is_ok_and(|index| {
+            let train = &self.trains[index];
+            train
+                .movement
+                .as_ref()
+                .is_some_and(|movement| !movement.train_separated)
+                && train
+                    .config
+                    .traction_profile
+                    .as_ref()
+                    .is_some_and(|profile| demand.is_valid_for(profile.distributed_power.is_some()))
+        })
+    }
+
+    pub(crate) fn set_cab_drive(
+        &mut self,
+        locomotive: &str,
+        demand: Option<CabDriveDemand>,
+    ) -> bool {
+        let Ok(index) = self.train_index(locomotive) else {
+            return false;
+        };
+        if demand.is_some_and(|demand| !self.cab_accepts_drive(locomotive, demand)) {
+            return false;
+        }
+        let train = &mut self.trains[index];
+        let Some(observation) = &mut train.traction else {
+            return false;
+        };
+        if let Some(movement) = &mut train.movement {
+            movement.cab_drive = demand;
+        }
+        if demand.is_none() {
+            observation.cab_force = None;
+        }
         true
     }
 
@@ -2132,6 +2195,7 @@ mod tests {
             }),
             train_separated: false,
             signal_braking: None,
+            cab_drive: None,
         };
         let mut speed = 0;
         for _ in 0..20 {
