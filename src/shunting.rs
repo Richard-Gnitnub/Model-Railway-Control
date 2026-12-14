@@ -860,6 +860,13 @@ impl<'a> Simulation<'a> {
             .then(|| self.occupant(block).is_none())
     }
 
+    pub(crate) fn parked_wagon_is_alone(&self, block: &str) -> Option<bool> {
+        self.wagon
+            .as_ref()
+            .filter(|wagon| wagon.parks_in(block))
+            .map(|_| !self.trains.iter().any(|train| train.occupies(block)))
+    }
+
     pub(crate) fn tick(&self) -> u64 {
         self.tick
     }

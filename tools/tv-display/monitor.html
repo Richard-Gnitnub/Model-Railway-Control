@@ -92,17 +92,17 @@
   .signal-status[data-aspect="red"] .signal-aspect { color: var(--signal-red); }
   .signal-status[data-aspect="green"] .signal-aspect { color: var(--signal-green); }
   .signal-status:is([data-aspect="red"], [data-aspect="green"]) .signal-aspect::before { background: currentColor; }
-  .point-proof { display: grid; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: #12232c; }
-  .point-proof[data-status="disagreement"] { border-color: #a45b63; background: #302027; }
-  .point-proof[data-status="awaiting_acknowledgement"] { border-color: #8f754d; }
-  .point-proof-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-  .point-proof-heading strong { font-size: clamp(.87rem, 1.1vw, 1.1rem); }
-  .point-proof-heading span { color: var(--muted); font-size: clamp(.76rem, .94vw, .95rem); }
-  .point-proof[data-status="disagreement"] #point-proof-status { color: var(--signal-red); }
-  .point-proof[data-status="awaiting_acknowledgement"] #point-proof-status { color: var(--amber); }
-  .point-proof dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
-  .point-proof dt { color: var(--muted); font-size: clamp(.73rem, .93vw, .9rem); }
-  .point-proof dd { margin: 2px 0 0; color: var(--white); font: 680 clamp(.76rem, 1vw, 1.08rem)/1.25 var(--mono); }
+  .feedback-comparison { display: grid; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: #12232c; }
+  .feedback-comparison[data-status="disagreement"] { border-color: #a45b63; background: #302027; }
+  .feedback-comparison[data-status="awaiting_acknowledgement"] { border-color: #8f754d; }
+  .feedback-comparison-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+  .feedback-comparison-heading strong { font-size: clamp(.87rem, 1.1vw, 1.1rem); }
+  .feedback-comparison-heading span { color: var(--muted); font-size: clamp(.76rem, .94vw, .95rem); }
+  .feedback-comparison[data-status="disagreement"] .feedback-comparison-heading span { color: var(--signal-red); }
+  .feedback-comparison[data-status="awaiting_acknowledgement"] .feedback-comparison-heading span { color: var(--amber); }
+  .feedback-comparison dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
+  .feedback-comparison dt { color: var(--muted); font-size: clamp(.73rem, .93vw, .9rem); }
+  .feedback-comparison dd { margin: 2px 0 0; color: var(--white); font: 680 clamp(.76rem, 1vw, 1.08rem)/1.25 var(--mono); }
   .wagon-status { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 9px 12px; border: 1px solid #5d5178; border-radius: 7px; background: #202135; }
   .wagon-status strong { color: var(--wagon); font-size: clamp(.87rem, 1.1vw, 1.1rem); }
   .wagon-status span { color: var(--muted); font-size: clamp(.76rem, .94vw, .95rem); }
@@ -252,11 +252,18 @@
       <section id="signal-status" class="signal-status" role="status" aria-atomic="true" hidden>
         <strong id="signal-name"></strong><span id="signal-aspect" class="signal-aspect"></span>
       </section>
-      <section id="point-proof" class="point-proof" role="status" aria-atomic="true" hidden>
-        <div class="point-proof-heading"><strong id="point-proof-name"></strong><span id="point-proof-status"></span></div>
+      <section id="point-proof" class="feedback-comparison" role="status" aria-atomic="true" hidden>
+        <div class="feedback-comparison-heading"><strong id="point-proof-name"></strong><span id="point-proof-status"></span></div>
         <dl>
           <div><dt>Commanded</dt><dd id="point-proof-commanded"></dd></div>
           <div><dt>Observed</dt><dd id="point-proof-observed"></dd></div>
+        </dl>
+      </section>
+      <section id="siding-feedback" class="feedback-comparison" role="status" aria-atomic="true" hidden>
+        <div class="feedback-comparison-heading"><strong id="siding-feedback-name"></strong><span id="siding-feedback-status"></span></div>
+        <dl>
+          <div><dt>Reported</dt><dd id="siding-feedback-reported"></dd></div>
+          <div><dt>Known occupancy</dt><dd id="siding-feedback-known"></dd></div>
         </dl>
       </section>
       <section id="wagon-status" class="wagon-status" role="status" aria-atomic="true" hidden>
@@ -308,6 +315,7 @@
         <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
         <button type="button" class="cab-primary" id="live-restore-point-feedback" hidden disabled>Restore point feedback</button>
         <button type="button" id="live-acknowledge-point-proof" hidden disabled>Acknowledge point recovery</button>
+        <button type="button" class="cab-primary" id="live-restore-siding-feedback" hidden disabled>Restore siding feedback</button>
         <button type="button" id="live-reset" hidden disabled>New session</button>
         <a id="live-recording" href="/api/replay" download="maryport-live-report.json" hidden>Download replay</a>
       </div>
@@ -348,6 +356,7 @@
     "emergency-status", "emergency-headline", "emergency-detail",
     "signal-status", "signal-name", "signal-aspect",
     "point-proof", "point-proof-name", "point-proof-status", "point-proof-commanded", "point-proof-observed",
+    "siding-feedback", "siding-feedback-name", "siding-feedback-status", "siding-feedback-reported", "siding-feedback-known",
     "wagon-key", "wagon-status", "wagon-headline", "wagon-detail",
     "detector-status", "detector-headline", "detector-detail", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
@@ -507,7 +516,10 @@
   }
 
   function liveFrameFrom(snapshot) {
-    const { railway, leases, detector_hold: detector, recovery_required: recoveryRequired, emergency_stop: emergencyStop, signal, point_proof: pointProof } = snapshot.state;
+    const {
+      railway, leases, detector_hold: detector, recovery_required: recoveryRequired,
+      emergency_stop: emergencyStop, signal, point_proof: pointProof, siding_detector: sidingDetector,
+    } = snapshot.state;
     const wagon = railway.wagon && { ...railway.wagon };
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
@@ -551,7 +563,10 @@
     const points = Object.fromEntries(maryport.points.map(({ id }) => [
       id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
     ]));
-    return { tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, detector, recoveryRequired, emergencyStop, signal, pointProof, wagon };
+    return {
+      tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
+      detector, recoveryRequired, emergencyStop, signal, pointProof, sidingDetector, wagon,
+    };
   }
 
   function strokePath(path, color, width, dash = []) {
@@ -964,6 +979,7 @@
     renderEmergencyStatus(frame);
     renderSignal(scenario, frame.signal);
     renderPointProof(scenario, frame.pointProof);
+    renderSidingFeedback(scenario, frame);
     renderWagonStatus(scenario, frame);
     renderDetectorStatus(scenario, frame);
     renderTrainList(scenario, frame);
@@ -1016,6 +1032,28 @@
     }
   }
 
+  function blockOccupancy(state) {
+    return !state || state.unknown ? "Unknown" : state.occupants.length ? "Occupied" : "Clear";
+  }
+
+  function renderSidingFeedback(scenario, frame) {
+    const { sidingDetector } = frame;
+    const panel = elements["siding-feedback"];
+    panel.hidden = !sidingDetector;
+    if (!sidingDetector) return;
+    const { block, reported, disagreement } = sidingDetector;
+    const reading = { clear: "Clear", occupied: "Occupied" }[reported];
+    panel.dataset.status = !reading ? "unavailable" : disagreement ? "disagreement" : "matching";
+    for (const [id, value] of Object.entries({
+      "siding-feedback-name": displayLabel(block, scenario.blocks) + " detector",
+      "siding-feedback-status": !reading ? "Feedback unavailable" : disagreement ? "Detector disagreement" : "Feedback agrees",
+      "siding-feedback-reported": reading ?? "Unavailable",
+      "siding-feedback-known": blockOccupancy(frame.blocks[block]),
+    })) {
+      if (elements[id].textContent !== value) elements[id].textContent = value;
+    }
+  }
+
   function renderWagonStatus(scenario, frame) {
     const { wagon } = frame;
     const panel = elements["wagon-status"];
@@ -1023,10 +1061,8 @@
     if (!wagon) return;
     const attached = Boolean(wagon.attached_to);
     const headline = attached ? "Wagon coupled" : "Wagon left in siding";
-    const state = frame.blocks[wagon.block];
-    const occupancy = state?.unknown ? "Unknown" : state?.occupants.length ? "Occupied" : "Clear";
     const detail = attached ? displayLabel(wagon.attached_to, scenario.trains)
-      : displayLabel(wagon.block, scenario.blocks) + " · " + occupancy;
+      : displayLabel(wagon.block, scenario.blocks) + " · " + blockOccupancy(frame.blocks[wagon.block]);
     if (elements["wagon-headline"].textContent !== headline) elements["wagon-headline"].textContent = headline;
     if (elements["wagon-detail"].textContent !== detail) elements["wagon-detail"].textContent = detail;
   }
@@ -1122,6 +1158,7 @@
     const acknowledge = byId("live-acknowledge-detector");
     const restorePoint = byId("live-restore-point-feedback");
     const acknowledgePoint = byId("live-acknowledge-point-proof");
+    const restoreSiding = byId("live-restore-siding-feedback");
     const reset = byId("live-reset");
     const emergencyStop = byId("live-emergency-stop");
     const resetEmergencyStop = byId("live-reset-emergency-stop");
@@ -1194,7 +1231,8 @@
         item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0
       ) : holdStopped;
       const proof = liveSnapshot?.state.point_proof;
-      const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon);
+      const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon || liveSnapshot?.false_clear_drill);
+      const sidingFeedbackReady = liveSnapshot?.siding_feedback_ready && liveSnapshot.state.siding_detector?.disagreement;
       const pointHeld = proof && proof.status !== "proved";
       const pointOwner = proof && (owner(liveSnapshot.state.railway.locks[`point:${proof.point}`])
         ?? liveSnapshot.state.signal?.locomotive);
@@ -1212,6 +1250,8 @@
       restorePoint.disabled = !available || proof?.status !== "disagreement";
       acknowledgePoint.hidden = !pointHeld;
       acknowledgePoint.disabled = !available || proof?.status !== "awaiting_acknowledgement" || !pointStopped;
+      restoreSiding.hidden = !sidingFeedbackReady;
+      restoreSiding.disabled = !available || !sidingFeedbackReady;
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       emergencyStop.hidden = !running || stopLatched;
@@ -1249,6 +1289,7 @@
       const signalDrill = Boolean(snapshot.state.signal);
       const pointDrill = Boolean(snapshot.state.point_proof);
       const wagonDrill = Boolean(snapshot.state.railway.wagon);
+      const falseClearDrill = Boolean(snapshot.false_clear_drill);
       const changed = runChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
@@ -1267,8 +1308,10 @@
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
       if (Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
         || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
+        || Boolean(liveSnapshot?.false_clear_drill) !== falseClearDrill
         || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
-        startDrill.textContent = wagonDrill ? "Start wagon set-out" : pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
+        startDrill.textContent = falseClearDrill ? "Start false-clear drill" : wagonDrill ? "Start wagon set-out"
+          : pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
           : snapshot.braking_pilot ? "Start braking pilot" : "Start detector-loss drill";
       }
       liveSnapshot = snapshot;
@@ -1290,11 +1333,13 @@
       modeStatus.textContent = "Connection lost";
       modeStatus.setAttribute("data-offline", "");
       if ((liveFrame?.signal && liveFrame.signal.aspect !== "unavailable")
-        || (liveFrame?.pointProof && liveFrame.pointProof.status !== "unavailable")) {
+        || (liveFrame?.pointProof && liveFrame.pointProof.status !== "unavailable")
+        || liveFrame?.sidingDetector?.reported) {
         liveFrame = {
           ...liveFrame,
           signal: liveFrame.signal && { ...liveFrame.signal, aspect: "unavailable" },
           pointProof: liveFrame.pointProof && { ...liveFrame.pointProof, status: "unavailable" },
+          sidingDetector: liveFrame.sidingDetector && { ...liveFrame.sidingDetector, reported: null },
         };
         render();
       }
@@ -1345,13 +1390,16 @@
           acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
           applied: {
             speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
-            start_drill: liveSnapshot.state.point_proof ? "Point-proof drill started."
+            start_drill: liveSnapshot.false_clear_drill ? "False-clear drill started."
+              : liveSnapshot.state.railway.wagon ? "Wagon set-out started."
+              : liveSnapshot.state.point_proof ? "Point-proof drill started."
               : liveSnapshot.state.signal ? "Signal drill started."
               : liveSnapshot.braking_pilot ? "Braking pilot started." : "Detector-loss drill started.",
             restore_feedback: "Fresh detector feedback received.",
             acknowledge_detector: "Recovery acknowledged.",
             restore_point_feedback: "Fresh point feedback received.",
             acknowledge_point_proof: "Point recovery acknowledged.",
+            restore_siding_feedback: "Fresh occupied siding feedback received.",
             emergency_stop: "Emergency stop latched.",
             reset_emergency_stop: "Emergency stop reset.",
           }[action],
@@ -1365,6 +1413,7 @@
             acknowledge_detector: "Recovery requires fresh feedback and a confirmed stop.",
             restore_point_feedback: "Fresh feedback did not confirm the commanded point position.",
             acknowledge_point_proof: "Point recovery requires matching feedback and a confirmed stop.",
+            restore_siding_feedback: "Siding recovery requires fresh occupied feedback.",
             reset_emergency_stop: "Wait for verified standstill before resetting the emergency stop.",
           }[action] ?? "Wait for the observed and requested speeds to agree.",
           invalid_speed: "Choose a throttle step from 0 to 126.",
@@ -1425,6 +1474,7 @@
       acknowledge.addEventListener("click", () => command("acknowledge_detector"));
       restorePoint.addEventListener("click", () => command("restore_point_feedback"));
       acknowledgePoint.addEventListener("click", () => command("acknowledge_point_proof"));
+      restoreSiding.addEventListener("click", () => command("restore_siding_feedback"));
       reset.addEventListener("click", () => command("reset"));
       emergencyStop.addEventListener("click", () => command("emergency_stop"));
       resetEmergencyStop.addEventListener("click", () => command("reset_emergency_stop", {

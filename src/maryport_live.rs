@@ -8,7 +8,7 @@ use crate::{
     handover::{
         EmergencyStopState, HandoverEvent, HandoverReport, HandoverScenario, HandoverState,
         HandoverStep, Outcome, Owner, PointProofConfig, PointProofStatus, RosterEntry, Session,
-        SignalConfig, with_session,
+        SidingDetectorOccupancy, SignalConfig, with_session,
     },
     passing_loop::RouteRequest,
     shunting::{
@@ -45,6 +45,10 @@ pub enum CabRequest {
         client: String,
     },
     RestoreFeedback {
+        run_id: u64,
+        client: String,
+    },
+    RestoreSidingFeedback {
         run_id: u64,
         client: String,
     },
@@ -101,6 +105,7 @@ impl CabRequest {
             Self::Start { run_id, client }
             | Self::StartDrill { run_id, client }
             | Self::RestoreFeedback { run_id, client }
+            | Self::RestoreSidingFeedback { run_id, client }
             | Self::AcknowledgeDetector { run_id, client }
             | Self::RestorePointFeedback { run_id, client }
             | Self::AcknowledgePointProof { run_id, client }
@@ -136,6 +141,10 @@ pub struct LiveSnapshot {
     pub activity: &'static str,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub braking_pilot: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub false_clear_drill: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub siding_feedback_ready: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -150,6 +159,7 @@ pub enum MaryportPilot {
     Signal,
     PointProof,
     WagonSetOut,
+    FalseClear,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -163,6 +173,8 @@ enum PassengerLeg {
 enum WagonSetOut {
     Delivering,
     Withdrawing,
+    AwaitingSidingFeedback,
+    CheckingOccupiedSiding,
     OccupancyProved,
 }
 
@@ -178,6 +190,7 @@ pub struct MaryportLive<'track, 'run> {
     passenger_leg: PassengerLeg,
     shunter_to_siding: bool,
     wagon_set_out: Option<WagonSetOut>,
+    false_clear_drill: bool,
     last_cab_contact: Option<Instant>,
     approach_drill_armed: bool,
 }
@@ -241,7 +254,8 @@ pub fn with_maryport_live_pilot<T>(
     let mut fixture: ShuntingScenario =
         serde_json::from_str(include_str!("../tests/fixtures/b11.json"))
             .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
-    let wagon_set_out = pilot == Some(MaryportPilot::WagonSetOut);
+    let false_clear_drill = pilot == Some(MaryportPilot::FalseClear);
+    let wagon_set_out = false_clear_drill || pilot == Some(MaryportPilot::WagonSetOut);
     if wagon_set_out {
         let mut blocks = fixture
             .shunting
@@ -314,6 +328,7 @@ pub fn with_maryport_live_pilot<T>(
             passenger_leg: PassengerLeg::Waiting,
             shunter_to_siding: false,
             wagon_set_out: wagon_set_out.then_some(WagonSetOut::Delivering),
+            false_clear_drill,
             last_cab_contact: None,
             approach_drill_armed: false,
         })
@@ -341,6 +356,8 @@ impl MaryportLive<'_, '_> {
                 .locomotives
                 .iter()
                 .any(|train| train.motion_profile.is_some()),
+            false_clear_drill: self.false_clear_drill,
+            siding_feedback_ready: self.siding_feedback_ready(),
         }
     }
 
@@ -442,6 +459,9 @@ impl MaryportLive<'_, '_> {
             _ => {}
         }
         self.expire_cab(now);
+        if matches!(request, CabRequest::RestoreSidingFeedback { .. }) {
+            return Ok(self.restore_siding_feedback());
+        }
 
         let protective_action = match request {
             CabRequest::RestoreFeedback { .. } => Some((
@@ -790,7 +810,9 @@ impl MaryportLive<'_, '_> {
                 .all(|lease| lease.owner == Owner::Automation)
         {
             self.status = LiveStatus::Complete;
-            self.activity = if self.wagon_set_out.is_some() {
+            self.activity = if self.false_clear_drill {
+                "Siding feedback agrees. Wagon still occupies the siding. Passenger back at the platform."
+            } else if self.wagon_set_out.is_some() {
                 "Wagon in the goods siding. Shunter clear. Passenger back at the platform."
             } else {
                 "Shunter in the goods siding. Passenger back at the platform."
@@ -819,15 +841,70 @@ impl MaryportLive<'_, '_> {
                 }
             }
             Some(WagonSetOut::Withdrawing) if self.arrived(SHUNTER, HEADSHUNT) => {
-                let following = self.request_set_out_route(TO_SIDING, BlockEnd::A);
-                if following == ShuntingResult::BlockOccupied {
-                    self.wagon_set_out = Some(WagonSetOut::OccupancyProved);
-                    self.activity =
-                        "Shunter clear. Goods siding entry refused because of the detached wagon.";
+                if self.false_clear_drill {
+                    self.prove_false_clear();
+                } else {
+                    self.prove_siding_occupancy();
                 }
             }
+            Some(WagonSetOut::CheckingOccupiedSiding) => self.prove_siding_occupancy(),
             _ => {}
         }
+    }
+
+    fn prove_false_clear(&mut self) {
+        if self.state().siding_detector.is_none()
+            && self.sample_siding(SidingDetectorOccupancy::Clear, 1) != Outcome::Applied
+        {
+            return;
+        }
+        if self.request_set_out_route(TO_SIDING, BlockEnd::A) == ShuntingResult::DetectorHeld {
+            self.wagon_set_out = Some(WagonSetOut::AwaitingSidingFeedback);
+            self.activity =
+                "Goods siding detector disagrees with the parked wagon. Siding entry refused.";
+        }
+    }
+
+    fn prove_siding_occupancy(&mut self) {
+        if self.request_set_out_route(TO_SIDING, BlockEnd::A) == ShuntingResult::BlockOccupied {
+            self.wagon_set_out = Some(WagonSetOut::OccupancyProved);
+            self.activity =
+                "Shunter clear. Goods siding entry refused because of the detached wagon.";
+        }
+    }
+
+    fn siding_feedback_ready(&self) -> bool {
+        self.status == LiveStatus::Running
+            && self.wagon_set_out == Some(WagonSetOut::AwaitingSidingFeedback)
+            && self.passenger_leg == PassengerLeg::ViaDown
+            && self.arrived(PASSENGER, "down-platform")
+            && self.state().emergency_stop.is_none()
+            && self.state().leases[SHUNTER].owner == Owner::Automation
+    }
+
+    fn restore_siding_feedback(&mut self) -> Outcome {
+        if !self.false_clear_drill {
+            return Outcome::NoAuthority;
+        }
+        if !self.siding_feedback_ready() {
+            return Outcome::Unreconciled;
+        }
+        let outcome = self.sample_siding(SidingDetectorOccupancy::Occupied, 2);
+        if outcome == Outcome::Applied {
+            self.wagon_set_out = Some(WagonSetOut::CheckingOccupiedSiding);
+            self.advance_operations();
+        }
+        outcome
+    }
+
+    fn sample_siding(&mut self, reported: SidingDetectorOccupancy, sample_id: u64) -> Outcome {
+        self.record(HandoverEvent::SidingDetectorSample {
+            block: GOODS_SIDING.to_owned(),
+            reported,
+            sample_id,
+        })
+        .outcome
+        .expect("siding detector sample has an outcome")
     }
 
     fn request_set_out_route(&mut self, route: &str, facing: BlockEnd) -> ShuntingResult {
