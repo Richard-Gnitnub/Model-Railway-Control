@@ -553,6 +553,40 @@ fn the_class_37_desk_cannot_power_through_the_up_lift_out_at_red() {
 fn distributed_freight_applies_remote_effort_and_uses_three_separate_brakes() {
     let report = run(CabKind::DistributedFreight, |trial| {
         trial.start("start");
+        trial.until(|snapshot| train(&snapshot.state).speed_mm_per_tick > 0);
+        let departure_lease = trial.acquire();
+        trial.set_drive(
+            departure_lease,
+            CabDriveDemand {
+                power: 68,
+                remote_power: 70,
+                ..CabDriveDemand::default()
+            },
+        );
+        trial.advance();
+        trial.set_drive(
+            departure_lease,
+            CabDriveDemand {
+                dynamic_brake: 52,
+                ..CabDriveDemand::default()
+            },
+        );
+        let slow = trial.advance();
+        let speed = train(&slow.state).speed_mm_per_tick;
+        let limit = slow.state.leases[TRAIN].speed_limit_mm_per_tick.unwrap();
+        assert!(speed > 0 && speed < limit);
+        trial.release(departure_lease);
+        assert_eq!(
+            trial.live.snapshot().state.leases[TRAIN].requested_speed_mm_per_tick,
+            speed
+        );
+        let restored = trial.advance();
+        assert_eq!(
+            restored.state.leases[TRAIN].requested_speed_mm_per_tick,
+            limit
+        );
+        assert_eq!(locks(&restored.state), locks(&slow.state));
+
         trial.enter_grade();
         let epoch = trial.acquire();
         assert_eq!(

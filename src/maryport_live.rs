@@ -1341,8 +1341,13 @@ impl MaryportLive<'_, '_> {
                         .get(&format!("point:{}", point.point))
                         .is_some_and(|lock| lock.locomotive == id)
             });
+            let cab_handback_needs_timetable_demand = id == PASSENGER
+                && self.locomotive_cab.is_some()
+                && lease
+                    .speed_limit_mm_per_tick
+                    .is_some_and(|limit| lease.requested_speed_mm_per_tick < limit);
             if lease.owner == Owner::Automation
-                && lease.requested_speed_mm_per_tick == 0
+                && (lease.requested_speed_mm_per_tick == 0 || cab_handback_needs_timetable_demand)
                 && (!(self.wagon_pickup_drill || self.operating_timetable.is_some())
                     || lease.speed_limit_mm_per_tick != Some(0))
                 && self.train(id).active_route.is_some()
