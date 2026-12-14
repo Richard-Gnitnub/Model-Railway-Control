@@ -175,8 +175,14 @@ struct MovementProgress {
 }
 
 impl OperatingTimetable {
-    pub(super) fn new(engine_driver_demo: bool) -> Self {
+    pub(super) fn new(engine_driver_demo: bool, distributed_freight: bool) -> Self {
         let mut movements = MOVEMENTS;
+        if distributed_freight {
+            movements[1].label = "Freight via Up main";
+            movements[3].label = "Freight booked stop via Down main";
+            movements[5].label = "Freight onward via Up main";
+            movements[7].label = "Freight completes circuit";
+        }
         if engine_driver_demo {
             // Give the phone cab time to acquire the moving shunter before the passenger leaves.
             for movement in &mut movements {

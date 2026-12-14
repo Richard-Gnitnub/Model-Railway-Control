@@ -7,6 +7,49 @@ use super::{BlockEnd, Layout, braking_speed_limit};
 // One simulation tick is one second for the force calculation. The live clock
 // may play those ticks at a different wall-clock rate.
 const GRAVITY_MM_PER_TICK_SQUARED: u64 = 9_810;
+const ROLLING_RESISTANCE_MM_PER_TICK_SQUARED: i64 = 5;
+const FULL_DYNAMIC_BRAKE_SPEED_MM_PER_TICK: u32 = 60;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CabDriveDemand {
+    pub power: u8,
+    pub train_brake: u8,
+    pub locomotive_brake: u8,
+    pub remote_power: u8,
+    pub dynamic_brake: u8,
+}
+
+impl CabDriveDemand {
+    pub fn has_power(&self) -> bool {
+        self.power != 0 || self.remote_power != 0
+    }
+
+    pub fn is_valid_for(&self, distributed_power: bool) -> bool {
+        [
+            self.power,
+            self.train_brake,
+            self.locomotive_brake,
+            self.remote_power,
+            self.dynamic_brake,
+        ]
+        .into_iter()
+        .all(|demand| demand <= 100)
+            && (distributed_power || (self.remote_power == 0 && self.dynamic_brake == 0))
+    }
+
+    fn braking(&self) -> bool {
+        self.train_brake != 0 || self.locomotive_brake != 0 || self.dynamic_brake != 0
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DistributedPowerProfile {
+    pub remote_locomotive_mass_kg: u32,
+    pub remote_tractive_effort_n: u32,
+    pub dynamic_brake_force_n: u32,
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +64,8 @@ pub struct TractionProfile {
     pub sanded_adhesion_permille: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grades: Vec<TrackGrade>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distributed_power: Option<DistributedPowerProfile>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -45,6 +90,19 @@ pub struct TractionObservation {
     pub wheel_slip: bool,
     pub sanding_supported: bool,
     pub sanding: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cab_force: Option<CabForceObservation>,
+}
+
+#[derive(Clone, Default, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CabForceObservation {
+    pub lead_tractive_effort_n: u64,
+    pub remote_tractive_effort_n: u64,
+    pub train_brake_force_n: u64,
+    pub locomotive_brake_force_n: u64,
+    pub dynamic_brake_force_n: u64,
+    pub protection_braking: bool,
 }
 
 impl TractionObservation {
@@ -63,6 +121,7 @@ impl TractionObservation {
         self.applied_tractive_effort_n = 0;
         self.wheel_slip = false;
         self.sanding = false;
+        self.cab_force = None;
     }
 }
 
@@ -83,6 +142,21 @@ impl TractionProfile {
         }
         if self.tractive_effort_n == 0 || self.service_brake_force_n == 0 {
             return Err("tractive effort and service brake force must both be positive");
+        }
+        if let Some(remote) = &self.distributed_power {
+            let powered_mass =
+                u64::from(self.locomotive_mass_kg) + u64::from(remote.remote_locomotive_mass_kg);
+            if remote.remote_locomotive_mass_kg == 0
+                || remote.remote_tractive_effort_n == 0
+                || remote.dynamic_brake_force_n == 0
+                || powered_mass > u64::from(self.consist_mass_kg)
+                || self
+                    .tractive_effort_n
+                    .checked_add(remote.remote_tractive_effort_n)
+                    .is_none()
+            {
+                return Err("invalid distributed power mass, tractive effort or dynamic brake");
+            }
         }
         if !(1..=1_000).contains(&self.adhesion_permille)
             || self
@@ -121,6 +195,7 @@ impl TractionProfile {
             wheel_slip: false,
             sanding_supported: self.sanded_adhesion_permille.is_some(),
             sanding: false,
+            cab_force: None,
         }
     }
 
@@ -158,6 +233,20 @@ impl TractionProfile {
             - grade_acceleration(i32::try_from(steepest).expect("validated grade"))
     }
 
+    fn adhesion(&self, observation: &TractionObservation) -> u32 {
+        if observation.sanding {
+            self.sanded_adhesion_permille
+                .unwrap_or(self.adhesion_permille)
+        } else {
+            self.adhesion_permille
+        }
+    }
+
+    fn route_ceiling(&self, sample: &MovementSample<'_>) -> u32 {
+        let brake_floor = u32::try_from(self.guaranteed_braking()).expect("validated braking");
+        braking_speed_limit(sample.remaining_mm, sample.maximum_speed, brake_floor)
+    }
+
     pub(super) fn advance(
         &self,
         sample: MovementSample<'_>,
@@ -165,14 +254,8 @@ impl TractionProfile {
     ) -> u32 {
         let grade = self.signed_grade(sample.block, sample.facing);
         let gravity = grade_acceleration(grade);
-        let adhesion = if observation.sanding {
-            self.sanded_adhesion_permille
-                .unwrap_or(self.adhesion_permille)
-        } else {
-            self.adhesion_permille
-        };
-        let brake_floor = u32::try_from(self.guaranteed_braking()).expect("validated braking");
-        let ceiling = braking_speed_limit(sample.remaining_mm, sample.maximum_speed, brake_floor);
+        let adhesion = self.adhesion(observation);
+        let ceiling = self.route_ceiling(&sample);
         let target = sample.requested_speed.min(ceiling);
         let mut requested_force = 0;
         let mut applied_force = 0;
@@ -216,8 +299,115 @@ impl TractionProfile {
         observation.requested_tractive_effort_n = requested_force;
         observation.applied_tractive_effort_n = applied_force;
         observation.wheel_slip = requested_force > applied_force;
+        observation.cab_force = None;
         speed
     }
+
+    pub(super) fn advance_cab(
+        &self,
+        sample: MovementSample<'_>,
+        observation: &mut TractionObservation,
+        demand: CabDriveDemand,
+    ) -> u32 {
+        let grade = self.signed_grade(sample.block, sample.facing);
+        let adhesion = self.adhesion(observation);
+        let ceiling = self.route_ceiling(&sample);
+        let target = sample.requested_speed.min(ceiling);
+        let protected = target == 0 || sample.observed_speed > target;
+        let mut force = CabForceObservation::default();
+        let mut requested_effort = 0;
+        if protected || demand.braking() {
+            force = self.cab_braking(demand, adhesion, sample.observed_speed, protected);
+        } else {
+            let lead = percentage(self.tractive_effort_n, demand.power);
+            force.lead_tractive_effort_n =
+                lead.min(adhesion_force(self.locomotive_mass_kg, adhesion));
+            requested_effort = lead;
+            if let Some(remote) = &self.distributed_power {
+                let commanded = percentage(remote.remote_tractive_effort_n, demand.remote_power);
+                force.remote_tractive_effort_n =
+                    commanded.min(adhesion_force(remote.remote_locomotive_mass_kg, adhesion));
+                requested_effort += commanded;
+            }
+        }
+        let applied_effort = force.lead_tractive_effort_n + force.remote_tractive_effort_n;
+        let brake_force = force.train_brake_force_n
+            + force.locomotive_brake_force_n
+            + force.dynamic_brake_force_n;
+        let speed = i64::from(sample.observed_speed)
+            + force_acceleration(applied_effort, self.consist_mass_kg)
+            - force_acceleration(brake_force, self.consist_mass_kg)
+            - grade_acceleration(grade)
+            - if sample.observed_speed > 0 {
+                ROLLING_RESISTANCE_MM_PER_TICK_SQUARED
+            } else {
+                0
+            };
+        // Keep the hard movement boundary even when proof is lost late.
+        let bounded_speed = if sample.observed_speed == 0 && applied_effort == 0 {
+            0
+        } else if protected {
+            speed.clamp(0, i64::from(ceiling))
+        } else {
+            speed.clamp(0, i64::from(target))
+        };
+        observation.sample_grade(sample.block, grade);
+        observation.acceleration_mm_per_tick_squared =
+            bounded_speed - i64::from(sample.observed_speed);
+        observation.requested_tractive_effort_n =
+            u32::try_from(requested_effort).expect("validated combined tractive effort");
+        observation.applied_tractive_effort_n =
+            u32::try_from(applied_effort).expect("bounded by requested tractive effort");
+        observation.wheel_slip = requested_effort > applied_effort;
+        observation.cab_force = Some(force);
+        bounded_speed as u32
+    }
+
+    fn cab_braking(
+        &self,
+        demand: CabDriveDemand,
+        adhesion: u32,
+        observed_speed: u32,
+        protected: bool,
+    ) -> CabForceObservation {
+        let train_setting = if protected { 100 } else { demand.train_brake };
+        let train = percentage(self.service_brake_force_n, train_setting)
+            .min(adhesion_force(self.consist_mass_kg, adhesion));
+        let train_share =
+            |mass: u32| (train * u64::from(mass)).div_ceil(u64::from(self.consist_mass_kg));
+        let available = |mass| adhesion_force(mass, adhesion).saturating_sub(train_share(mass));
+        // The independent brake acts on the lead locomotive. Account for the
+        // share of its grip already used by the distributed train brake.
+        let locomotive = percentage(self.service_brake_force_n / 2, demand.locomotive_brake)
+            .min(available(self.locomotive_mass_kg));
+        let dynamic = self.distributed_power.as_ref().map_or(0, |remote| {
+            let powered_grip =
+                available(self.locomotive_mass_kg) + available(remote.remote_locomotive_mass_kg);
+            let fade = u64::from(observed_speed.min(FULL_DYNAMIC_BRAKE_SPEED_MM_PER_TICK));
+            (percentage(remote.dynamic_brake_force_n, demand.dynamic_brake) * fade
+                / u64::from(FULL_DYNAMIC_BRAKE_SPEED_MM_PER_TICK))
+            .min(powered_grip.saturating_sub(locomotive))
+        });
+        CabForceObservation {
+            train_brake_force_n: train,
+            locomotive_brake_force_n: locomotive,
+            dynamic_brake_force_n: dynamic,
+            protection_braking: protected,
+            ..CabForceObservation::default()
+        }
+    }
+}
+
+fn percentage(force: u32, demand: u8) -> u64 {
+    u64::from(force) * u64::from(demand) / 100
+}
+
+fn adhesion_force(mass: u32, adhesion: u32) -> u64 {
+    u64::from(mass) * GRAVITY_MM_PER_TICK_SQUARED * u64::from(adhesion) / 1_000_000
+}
+
+fn force_acceleration(force: u64, mass: u32) -> i64 {
+    i64::try_from(force * 1_000 / u64::from(mass)).expect("bounded by configured effort")
 }
 
 fn grade_acceleration(grade_permille: i32) -> i64 {
@@ -243,6 +433,7 @@ mod tests {
                 uphill_towards: BlockEnd::A,
                 gradient_permille: 8,
             }],
+            distributed_power: None,
         }
     }
 
@@ -363,5 +554,159 @@ mod tests {
             profile.validate(&layout),
             Err("unsanded service brake must stop the consist on its steepest descent")
         );
+    }
+
+    fn freight_profile() -> TractionProfile {
+        let mut profile = profile(240_000, 110);
+        profile.distributed_power = Some(DistributedPowerProfile {
+            remote_locomotive_mass_kg: 65_000,
+            remote_tractive_effort_n: 40_000,
+            dynamic_brake_force_n: 25_000,
+        });
+        profile
+    }
+
+    #[test]
+    fn freight_helper_adds_tractive_effort_on_the_same_grade() {
+        let profile = freight_profile();
+        let sample = || MovementSample {
+            block: "test-grade",
+            facing: BlockEnd::A,
+            observed_speed: 0,
+            requested_speed: 300,
+            cruise_speed: 600,
+            maximum_speed: 300,
+            remaining_mm: 2_000,
+        };
+        let mut observation = profile.observation("test-grade", BlockEnd::A);
+        let mut demand = CabDriveDemand {
+            power: 100,
+            ..CabDriveDemand::default()
+        };
+        let solo = profile.advance_cab(sample(), &mut observation, demand);
+        let force = observation.cab_force.as_ref().unwrap();
+        assert_eq!(force.lead_tractive_effort_n, 52_000);
+        assert_eq!(force.remote_tractive_effort_n, 0);
+        demand.remote_power = 50;
+        let assisted = profile.advance_cab(sample(), &mut observation, demand);
+        let force = observation.cab_force.as_ref().unwrap();
+        assert_eq!(force.lead_tractive_effort_n, 52_000);
+        assert_eq!(force.remote_tractive_effort_n, 20_000);
+        assert_eq!(observation.applied_tractive_effort_n, 72_000);
+        assert_eq!(solo, 138);
+        assert_eq!(assisted, 222);
+    }
+
+    #[test]
+    fn freight_brakes_have_distinct_effects_and_each_cuts_power() {
+        let profile = freight_profile();
+        let sample = || MovementSample {
+            block: "level",
+            facing: BlockEnd::B,
+            observed_speed: 220,
+            requested_speed: 300,
+            cruise_speed: 600,
+            maximum_speed: 300,
+            remaining_mm: 2_000,
+        };
+        let mut observation = profile.observation("level", BlockEnd::B);
+        for (train_brake, locomotive_brake, dynamic_brake, expected_forces, expected_speed) in [
+            (100, 0, 0, (30_000, 0, 0), 90),
+            (0, 100, 0, (0, 15_000, 0), 153),
+            (0, 0, 100, (0, 0, 25_000), 111),
+        ] {
+            let demand = CabDriveDemand {
+                power: 100,
+                remote_power: 100,
+                train_brake,
+                locomotive_brake,
+                dynamic_brake,
+            };
+            assert_eq!(
+                profile.advance_cab(sample(), &mut observation, demand),
+                expected_speed
+            );
+            let force = observation.cab_force.as_ref().unwrap();
+            assert_eq!(
+                (
+                    force.train_brake_force_n,
+                    force.locomotive_brake_force_n,
+                    force.dynamic_brake_force_n
+                ),
+                expected_forces
+            );
+            assert_eq!(observation.applied_tractive_effort_n, 0);
+            assert_eq!(observation.requested_tractive_effort_n, 0);
+        }
+    }
+
+    #[test]
+    fn coasting_changes_speed_but_a_stopped_cab_does_not_roll_downhill() {
+        let profile = freight_profile();
+        let sample = |observed_speed| MovementSample {
+            block: "test-grade",
+            facing: BlockEnd::B,
+            observed_speed,
+            requested_speed: 300,
+            cruise_speed: 600,
+            maximum_speed: 300,
+            remaining_mm: 2_000,
+        };
+        let demand = CabDriveDemand::default();
+        let mut observation = profile.observation("test-grade", BlockEnd::B);
+        assert_eq!(profile.advance_cab(sample(0), &mut observation, demand), 0);
+        assert_eq!(
+            profile.advance_cab(sample(200), &mut observation, demand),
+            273
+        );
+        assert_eq!(observation.applied_tractive_effort_n, 0);
+    }
+
+    #[test]
+    fn red_boundary_cuts_both_power_units_and_applies_train_brake() {
+        let profile = freight_profile();
+        let mut observation = profile.observation("test-grade", BlockEnd::B);
+        let demand = CabDriveDemand {
+            power: 100,
+            remote_power: 100,
+            ..CabDriveDemand::default()
+        };
+        for (remaining_mm, expected_speed) in [(2_000, 248), (7, 7)] {
+            let speed = profile.advance_cab(
+                MovementSample {
+                    block: "test-grade",
+                    facing: BlockEnd::B,
+                    observed_speed: 300,
+                    requested_speed: 0,
+                    cruise_speed: 600,
+                    maximum_speed: 300,
+                    remaining_mm,
+                },
+                &mut observation,
+                demand,
+            );
+            let force = observation.cab_force.as_ref().unwrap();
+            assert_eq!(speed, expected_speed);
+            assert!(force.protection_braking);
+            assert_eq!(force.train_brake_force_n, 30_000);
+            assert_eq!(observation.applied_tractive_effort_n, 0);
+        }
+    }
+
+    #[test]
+    fn unsupported_brake_or_power_controls_and_percentages_are_rejected() {
+        let mut demand = CabDriveDemand {
+            remote_power: 50,
+            ..CabDriveDemand::default()
+        };
+        assert!(demand.has_power());
+        assert!(demand.is_valid_for(true));
+        assert!(!demand.is_valid_for(false));
+        demand.remote_power = 0;
+        demand.dynamic_brake = 101;
+        assert!(!demand.has_power());
+        assert!(!demand.is_valid_for(true));
+        demand.dynamic_brake = 50;
+        assert!(!demand.is_valid_for(false));
     }
 }

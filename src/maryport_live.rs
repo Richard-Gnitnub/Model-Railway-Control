@@ -4,6 +4,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+mod locomotive_cab;
+pub use crate::handover::{CabAws, CabReverser};
+pub use locomotive_cab::{CabKind, LocomotiveCabSnapshot};
+
 use crate::{
     handover::{
         EmergencyStopState, HandoverEvent, HandoverReport, HandoverScenario, HandoverState,
@@ -17,8 +21,9 @@ use crate::{
     },
     passing_loop::RouteRequest,
     shunting::{
-        BlockEnd, BrakingApproach, Direction, MotionProfile, ShuntingCommand, ShuntingLocomotive,
-        ShuntingResult, ShuntingRoute, ShuntingScenario, TractionProfile, WagonConfig,
+        BlockEnd, BrakingApproach, CabDriveDemand, Direction, MotionProfile, ShuntingCommand,
+        ShuntingLocomotive, ShuntingResult, ShuntingRoute, ShuntingScenario, TractionProfile,
+        WagonConfig,
     },
     withrottle::ThrottleSession,
 };
@@ -113,6 +118,32 @@ pub enum CabRequest {
         epoch: u64,
         speed_step: u8,
     },
+    StartAwsDrill {
+        run_id: u64,
+        client: String,
+    },
+    CabDrive {
+        run_id: u64,
+        client: String,
+        epoch: u64,
+        drive: CabDriveDemand,
+    },
+    CabReverser {
+        run_id: u64,
+        client: String,
+        epoch: u64,
+        reverser: CabReverser,
+    },
+    CabHorn {
+        run_id: u64,
+        client: String,
+        epoch: u64,
+    },
+    CabAwsAcknowledge {
+        run_id: u64,
+        client: String,
+        epoch: u64,
+    },
     Sand {
         run_id: u64,
         client: String,
@@ -154,6 +185,11 @@ impl CabRequest {
             | Self::Acquire { run_id, client }
             | Self::Speed { run_id, client, .. }
             | Self::Sand { run_id, client, .. }
+            | Self::StartAwsDrill { run_id, client }
+            | Self::CabDrive { run_id, client, .. }
+            | Self::CabReverser { run_id, client, .. }
+            | Self::CabHorn { run_id, client, .. }
+            | Self::CabAwsAcknowledge { run_id, client, .. }
             | Self::Release { run_id, client, .. }
             | Self::Heartbeat { run_id, client, .. } => (*run_id, client),
         }
@@ -206,6 +242,8 @@ pub struct LiveSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cab_locomotive: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub locomotive_cab: Option<LocomotiveCabSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub physics_stop: Option<PhysicsStopObservation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operating_session: Option<OperatingTimetableSnapshot>,
@@ -222,6 +260,8 @@ pub struct OperatingSessionReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driving_physics: Option<PhysicsPreset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locomotive_cab: Option<CabKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics_stop: Option<PhysicsStopObservation>,
 }
 
@@ -230,6 +270,7 @@ pub struct OperatingSessionReport {
 pub enum OperatingSessionInput {
     Start,
     StartSignalDrill,
+    StartAwsDrill,
     RestoreSignalProof,
     AcknowledgeSignalProof,
     Tick,
@@ -239,7 +280,9 @@ pub enum OperatingSessionInput {
 pub fn replay_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<OperatingSessionReport, String> {
-    let pilot = if let Some(preset) = recorded.driving_physics {
+    let pilot = if let Some(kind) = recorded.locomotive_cab {
+        MaryportPilot::LocomotiveCab(kind)
+    } else if let Some(preset) = recorded.driving_physics {
         MaryportPilot::DrivingPhysics(preset)
     } else if recorded.engine_driver_demo {
         MaryportPilot::EngineDriverDemo
@@ -257,6 +300,11 @@ pub fn replay_operating_session(
                 OperatingSessionInput::StartSignalDrill if live.is_signalled_timetable() => {
                     live.start(true)?;
                 }
+                OperatingSessionInput::StartAwsDrill
+                    if live.locomotive_cab == Some(CabKind::Class37) =>
+                {
+                    live.start_aws_drill()?;
+                }
                 OperatingSessionInput::RestoreSignalProof if live.is_signalled_timetable() => {
                     live.timetable_proof_action(false);
                 }
@@ -267,7 +315,7 @@ pub fn replay_operating_session(
                     live.tick_session();
                 }
                 OperatingSessionInput::Control { event }
-                    if live.status == LiveStatus::Running && is_control_event(event) =>
+                    if live.status == LiveStatus::Running && live.accepts_control_event(event) =>
                 {
                     live.record_control(event.clone());
                 }
@@ -367,6 +415,7 @@ pub enum MaryportPilot {
     SignalledTimetable,
     EngineDriverDemo,
     DrivingPhysics(PhysicsPreset),
+    LocomotiveCab(CabKind),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -411,6 +460,8 @@ pub struct MaryportLive<'track, 'run> {
     separation_recovery_drill: bool,
     engine_driver_demo: bool,
     driving_physics: Option<PhysicsPreset>,
+    locomotive_cab: Option<CabKind>,
+    aws_drill_armed: bool,
     physics_stop: Option<PhysicsStop>,
     operating_timetable: Option<OperatingTimetable>,
     operating_inputs: Vec<OperatingSessionInput>,
@@ -458,7 +509,12 @@ pub fn with_maryport_live_pilot<T>(
         Some(MaryportPilot::DrivingPhysics(preset)) => Some(preset),
         _ => None,
     };
+    let locomotive_cab = match pilot {
+        Some(MaryportPilot::LocomotiveCab(kind)) => Some(kind),
+        _ => None,
+    };
     let signalled_timetable = engine_driver_demo
+        || locomotive_cab.is_some()
         || driving_physics.is_some()
         || pilot == Some(MaryportPilot::SignalledTimetable);
     let operating_session = signalled_timetable || pilot == Some(MaryportPilot::OperatingSession);
@@ -538,13 +594,18 @@ pub fn with_maryport_live_pilot<T>(
             },
         });
     }
-    if let Some(preset) = driving_physics {
+    let traction = if let Some(kind) = locomotive_cab {
+        Some(kind.profile()?)
+    } else {
+        driving_physics.map(PhysicsPreset::profile).transpose()?
+    };
+    if let Some(profile) = traction {
         let passenger = fixture
             .locomotives
             .iter_mut()
             .find(|train| train.id == PASSENGER)
             .ok_or("Maryport's driving physics needs a passenger locomotive")?;
-        passenger.traction_profile = Some(preset.profile()?);
+        passenger.traction_profile = Some(profile);
     }
     let scenario = HandoverScenario {
         schema_version: fixture.schema_version,
@@ -596,9 +657,15 @@ pub fn with_maryport_live_pilot<T>(
             separation_recovery_drill,
             engine_driver_demo,
             driving_physics,
+            locomotive_cab,
+            aws_drill_armed: false,
             physics_stop: None,
-            operating_timetable: operating_session
-                .then(|| OperatingTimetable::new(engine_driver_demo)),
+            operating_timetable: operating_session.then(|| {
+                OperatingTimetable::new(
+                    engine_driver_demo,
+                    locomotive_cab == Some(CabKind::DistributedFreight),
+                )
+            }),
             operating_inputs: Vec::new(),
             last_cab_contact: None,
             approach_drill_armed: false,
@@ -658,7 +725,9 @@ impl MaryportLive<'_, '_> {
             engine_driver_demo: self.engine_driver_demo,
             withrottle_cabs,
             driving_physics: self.driving_physics,
-            cab_locomotive: self.driving_physics.map(|_| PASSENGER),
+            cab_locomotive: (self.driving_physics.is_some() || self.locomotive_cab.is_some())
+                .then_some(PASSENGER),
+            locomotive_cab: self.locomotive_cab_snapshot(),
             physics_stop: self.physics_stop.as_ref().map(|stop| stop.observation),
             operating_session: self
                 .operating_timetable
@@ -686,6 +755,7 @@ impl MaryportLive<'_, '_> {
             operating_session: timetable.snapshot(self.state().railway.tick),
             engine_driver_demo: self.engine_driver_demo,
             driving_physics: self.driving_physics,
+            locomotive_cab: self.locomotive_cab,
             physics_stop: self.physics_stop.as_ref().map(|stop| stop.observation),
         })
     }
@@ -791,6 +861,7 @@ impl MaryportLive<'_, '_> {
 
         match request {
             CabRequest::Start { .. } => return self.start(false),
+            CabRequest::StartAwsDrill { .. } => return self.start_aws_drill(),
             CabRequest::StartDrill { .. } if self.is_signalled_timetable() => {
                 return self.start(true);
             }
@@ -830,7 +901,27 @@ impl MaryportLive<'_, '_> {
         if matches!(request, CabRequest::Sand { .. }) && self.driving_physics.is_none() {
             return Ok(Outcome::NoAuthority);
         }
+        let locomotive_cab_command = matches!(
+            request,
+            CabRequest::CabDrive { .. }
+                | CabRequest::CabReverser { .. }
+                | CabRequest::CabHorn { .. }
+                | CabRequest::CabAwsAcknowledge { .. }
+        );
+        if (locomotive_cab_command && self.locomotive_cab.is_none())
+            || (self.locomotive_cab.is_some()
+                && matches!(
+                    request,
+                    CabRequest::Speed {
+                        speed_step: 1..,
+                        ..
+                    }
+                ))
+        {
+            return Ok(Outcome::NoAuthority);
+        }
         if self.operating_timetable.is_some()
+            && !locomotive_cab_command
             && !matches!(
                 request,
                 CabRequest::Acquire { .. }
@@ -943,7 +1034,9 @@ impl MaryportLive<'_, '_> {
                         client,
                     },
                     Outcome::Acquired,
-                    if locomotive == PASSENGER {
+                    if self.locomotive_cab.is_some() {
+                        "Locomotive desk has the train under its existing route authority."
+                    } else if locomotive == PASSENGER {
                         "Browser cab has the passenger train under its existing route authority."
                     } else {
                         "Browser cab has the shunter. Its route authority is unchanged."
@@ -963,11 +1056,61 @@ impl MaryportLive<'_, '_> {
                     speed_step,
                 },
                 Outcome::Applied,
-                if locomotive == PASSENGER {
+                if self.locomotive_cab.is_some() {
+                    "Locomotive desk requested a stop."
+                } else if locomotive == PASSENGER {
                     "Passenger speed request accepted."
                 } else {
                     "Shunter speed request accepted."
                 },
+            ),
+            CabRequest::CabDrive {
+                client,
+                epoch,
+                drive,
+                ..
+            } => (
+                HandoverEvent::CabDrive {
+                    locomotive: locomotive.to_owned(),
+                    client,
+                    epoch,
+                    drive,
+                },
+                Outcome::Applied,
+                "Cab controls applied.",
+            ),
+            CabRequest::CabReverser {
+                client,
+                epoch,
+                reverser,
+                ..
+            } => (
+                HandoverEvent::CabReverser {
+                    locomotive: locomotive.to_owned(),
+                    client,
+                    epoch,
+                    reverser,
+                },
+                Outcome::Applied,
+                "Cab reverser selected.",
+            ),
+            CabRequest::CabHorn { client, epoch, .. } => (
+                HandoverEvent::CabHorn {
+                    locomotive: locomotive.to_owned(),
+                    client,
+                    epoch,
+                },
+                Outcome::Applied,
+                "Cab horn sounded.",
+            ),
+            CabRequest::CabAwsAcknowledge { client, epoch, .. } => (
+                HandoverEvent::CabAwsAcknowledge {
+                    locomotive: locomotive.to_owned(),
+                    client,
+                    epoch,
+                },
+                Outcome::Applied,
+                "AWS acknowledged. Observe the movement authority.",
             ),
             CabRequest::Sand {
                 client,
@@ -995,7 +1138,9 @@ impl MaryportLive<'_, '_> {
                     epoch,
                 },
                 Outcome::Released,
-                if locomotive == PASSENGER {
+                if self.locomotive_cab.is_some() {
+                    "Train returned to automation under its existing route authority."
+                } else if locomotive == PASSENGER {
                     "Passenger returned to automation with its existing route authority."
                 } else {
                     "Shunter returned to automation with its existing route authority."
@@ -1051,6 +1196,7 @@ impl MaryportLive<'_, '_> {
             self.resume_automation();
         }
         let state = self.state();
+        let previous_aws = state.cab_controls.get(PASSENGER).map(|cab| cab.aws);
         let point_needs_sample = state
             .point_proof
             .as_ref()
@@ -1078,6 +1224,9 @@ impl MaryportLive<'_, '_> {
         }
         if !recovering {
             self.trigger_approach_drill();
+            if emergency_stop.is_none() {
+                self.observe_aws_drill(previous_aws);
+            }
         }
         if emergency_stop == Some(EmergencyStopState::Stopping)
             && self.state().emergency_stop == Some(EmergencyStopState::StandstillVerified)
@@ -1099,15 +1248,11 @@ impl MaryportLive<'_, '_> {
         }
         if self.operating_timetable.is_some() {
             let signalled_drill = self.is_signalled_timetable() && approach_drill_armed;
-            self.operating_inputs.push(if signalled_drill {
+            self.start_operating(if signalled_drill {
                 OperatingSessionInput::StartSignalDrill
             } else {
                 OperatingSessionInput::Start
             });
-            self.approach_drill_armed = signalled_drill;
-            self.status = LiveStatus::Running;
-            self.activity = "Running the Maryport passenger and goods timetable.";
-            self.advance_operating_timetable();
             return Ok(Outcome::Applied);
         }
         let step = self.record(HandoverEvent::ReserveRoutes {
@@ -1138,7 +1283,9 @@ impl MaryportLive<'_, '_> {
         let lease = &self.state().leases[self.cab_locomotive()];
         if let Some(client) = lease.client.clone() {
             self.record_control(HandoverEvent::Disconnect { client });
-            self.activity = if self.driving_physics.is_some() {
+            self.activity = if self.locomotive_cab.is_some() {
+                "Cab connection expired. Train stop requested."
+            } else if self.driving_physics.is_some() {
                 "Cab connection expired. Passenger stop requested."
             } else {
                 "Cab connection expired. Shunter stop requested."
@@ -1146,8 +1293,20 @@ impl MaryportLive<'_, '_> {
         }
     }
 
+    fn start_operating(&mut self, input: OperatingSessionInput) {
+        self.approach_drill_armed = input == OperatingSessionInput::StartSignalDrill;
+        self.operating_inputs.push(input);
+        self.status = LiveStatus::Running;
+        self.activity = if self.locomotive_cab == Some(CabKind::DistributedFreight) {
+            "Running the Maryport freight and goods timetable."
+        } else {
+            "Running the Maryport passenger and goods timetable."
+        };
+        self.advance_operating_timetable();
+    }
+
     fn cab_locomotive(&self) -> &'static str {
-        if self.driving_physics.is_some() {
+        if self.driving_physics.is_some() || self.locomotive_cab.is_some() {
             PASSENGER
         } else {
             SHUNTER
@@ -1182,8 +1341,13 @@ impl MaryportLive<'_, '_> {
                         .get(&format!("point:{}", point.point))
                         .is_some_and(|lock| lock.locomotive == id)
             });
+            let cab_handback_needs_timetable_demand = id == PASSENGER
+                && self.locomotive_cab.is_some()
+                && lease
+                    .speed_limit_mm_per_tick
+                    .is_some_and(|limit| lease.requested_speed_mm_per_tick < limit);
             if lease.owner == Owner::Automation
-                && lease.requested_speed_mm_per_tick == 0
+                && (lease.requested_speed_mm_per_tick == 0 || cab_handback_needs_timetable_demand)
                 && (!(self.wagon_pickup_drill || self.operating_timetable.is_some())
                     || lease.speed_limit_mm_per_tick != Some(0))
                 && self.train(id).active_route.is_some()
@@ -1224,7 +1388,11 @@ impl MaryportLive<'_, '_> {
                     HandoverEvent::RouteSignalFeedbackLost {
                         signal: TIMETABLE_DRILL_SIGNAL.to_owned(),
                     },
-                    "Up lift-out signal at danger. Passenger braking under the retained route.",
+                    if self.locomotive_cab.is_some() {
+                        "Up lift-out signal at danger. Train braking under the retained route."
+                    } else {
+                        "Up lift-out signal at danger. Passenger braking under the retained route."
+                    },
                 )
             } else if self.scenario.point_proof.is_some() {
                 (
@@ -1261,7 +1429,11 @@ impl MaryportLive<'_, '_> {
                 HandoverEvent::AcknowledgeRouteSignal {
                     signal: TIMETABLE_DRILL_SIGNAL.to_owned(),
                 },
-                "Up lift-out proof acknowledged. Passenger may resume under the retained route.",
+                if self.locomotive_cab.is_some() {
+                    "Up lift-out proof acknowledged. Train may resume under the retained route."
+                } else {
+                    "Up lift-out proof acknowledged. Passenger may resume under the retained route."
+                },
             )
         } else {
             (
@@ -1326,8 +1498,11 @@ impl MaryportLive<'_, '_> {
                 .all(|lease| lease.owner == Owner::Automation)
         {
             self.status = LiveStatus::Complete;
-            self.activity =
-                "Passenger timetable complete. Shunter and wagon clear in the headshunt.";
+            self.activity = if self.locomotive_cab == Some(CabKind::DistributedFreight) {
+                "Freight timetable complete. Shunter and wagon clear in the headshunt."
+            } else {
+                "Passenger timetable complete. Shunter and wagon clear in the headshunt."
+            };
         }
     }
 
@@ -1906,9 +2081,32 @@ impl MaryportLive<'_, '_> {
         }
     }
 
+    fn accepts_control_event(&self, event: &HandoverEvent) -> bool {
+        if self.locomotive_cab.is_none() {
+            return is_control_event(event);
+        }
+        match event {
+            HandoverEvent::Acquire { locomotive, client }
+                if locomotive == PASSENGER && client.starts_with("withrottle-") =>
+            {
+                false
+            }
+            HandoverEvent::ManualSpeed {
+                locomotive,
+                speed_step: 1..,
+                ..
+            } if locomotive == PASSENGER => false,
+            HandoverEvent::CabDrive { locomotive, .. }
+            | HandoverEvent::CabReverser { locomotive, .. }
+            | HandoverEvent::CabHorn { locomotive, .. }
+            | HandoverEvent::CabAwsAcknowledge { locomotive, .. } => locomotive == PASSENGER,
+            _ => is_control_event(event),
+        }
+    }
+
     fn record_control(&mut self, event: HandoverEvent) -> &HandoverStep {
         if self.operating_timetable.is_some() {
-            debug_assert!(is_control_event(&event));
+            debug_assert!(self.accepts_control_event(&event));
             self.operating_inputs.push(OperatingSessionInput::Control {
                 event: event.clone(),
             });
@@ -1924,7 +2122,7 @@ impl ThrottleSession for MaryportLive<'_, '_> {
 
     fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep {
         if self.status == LiveStatus::Running
-            && (self.operating_timetable.is_none() || is_control_event(&event))
+            && (self.operating_timetable.is_none() || self.accepts_control_event(&event))
         {
             return self.record_control(event).clone();
         }

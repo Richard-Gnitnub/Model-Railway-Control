@@ -50,7 +50,7 @@ Usage:
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
       [--operating-session | --signalled-timetable | --engine-driver-demo |
-       --driving-physics <light|heavy|low-adhesion> |
+       --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
        --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill |
        --separation-recovery-drill]
@@ -291,7 +291,7 @@ fn run() -> Result<(), String> {
             live_cli::run(JsonInput::read(source)?.parse()?)
         }
         [command, display, address, tick_ms, options @ ..] if command == "serve-maryport" => {
-            use model_railway_control::maryport_live::{MaryportPilot, PhysicsPreset};
+            use model_railway_control::maryport_live::{CabKind, MaryportPilot, PhysicsPreset};
 
             let (withrottle, flags) = match options {
                 [port, flags @ ..] if !port.as_encoded_bytes().starts_with(b"--") => {
@@ -336,6 +336,19 @@ fn run() -> Result<(), String> {
                         };
                         pilot = Some(MaryportPilot::DrivingPhysics(preset));
                     }
+                    flag if flag == "--locomotive-cab" && pilot.is_none() => {
+                        let kind = match flags.next().and_then(|name| name.to_str()) {
+                            Some("class-37") => CabKind::Class37,
+                            Some("distributed-freight") => CabKind::DistributedFreight,
+                            _ => {
+                                return Err(
+                                    "--locomotive-cab expects class-37 or distributed-freight"
+                                        .to_owned(),
+                                );
+                            }
+                        };
+                        pilot = Some(MaryportPilot::LocomotiveCab(kind));
+                    }
                     flag if flag == "--signal-pilot" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::Signal);
                     }
@@ -373,6 +386,7 @@ fn run() -> Result<(), String> {
                         | MaryportPilot::SignalledTimetable
                         | MaryportPilot::EngineDriverDemo
                         | MaryportPilot::DrivingPhysics(_)
+                        | MaryportPilot::LocomotiveCab(_)
                 )
             ) && checkpoint.is_some()
             {
