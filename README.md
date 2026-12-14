@@ -26,6 +26,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport Up lift-out signal | Passing | The TV signal clears for a proved route, returns to red on detector loss, and protects the lift-out until recovery. | [Signal drill](#run-the-up-lift-out-signal-drill) · [Signal configuration](tests/fixtures/maryport-up-liftout-signal.json) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport XO2 Up point-proof drill | Passing | Commanded and observed point positions appear on TV. Disagreement holds the signal at red and stops the passenger under lock. | [Point-proof drill](#run-the-xo2-up-point-proof-drill) · [Interlocking](src/handover.rs) · [WiThrottle and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon set-out | Passing | The shunter leaves a wagon in the goods siding and withdraws. The wagon keeps the siding occupied while the passenger completes its run. | [Set-out and TV](#run-the-wagon-set-out) · [Occupancy](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport false-clear drill | Passing | The siding detector reports clear against a parked wagon. TV shows the disagreement and the controller refuses siding entry while the passenger finishes. | [Drill and TV](#run-the-false-clear-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 
 ## System architecture
 
@@ -232,6 +233,22 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 3. Download the completed recording and run `replay <recording.json>`. It records the shunter clearing the siding and releasing the withdrawal route, the following request being refused with `BlockOccupied`, and the passenger completing its run at the down platform.
 
 Stock Engine Driver uses standard WiThrottle on port `12096`. For Android over USB, forward it with `adb reverse tcp:12096 tcp:12096`.
+
+## Run the false-clear drill
+
+Build the live bundle as above, then start the false-clear drill.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8789 650 127.0.0.1:12097 --false-clear-drill
+```
+
+1. Open the [browser cab](http://127.0.0.1:8789/cab) and [TV](http://127.0.0.1:8789/tv). Choose **Start false-clear drill**.
+2. After the shunter sets out the wagon and clears the siding, the virtual detector reports **Clear**. TV shows the disagreement with the occupied siding. The controller refuses the following siding route. The passenger continues to the down platform.
+3. Choose **Restore siding feedback** when the passenger finishes. A fresh **Occupied** sample clears the disagreement. The parked wagon still occupies the siding, so the next entry request is also refused.
+4. Download the recording. Run `replay <recording.json>` to verify both refusals, the fresh feedback and the passenger's arrival.
+
+Stock Engine Driver uses standard WiThrottle on port `12097`. For Android over USB, forward it with `adb reverse tcp:12097 tcp:12097`.
 
 ## Benchmark timetable scalability
 

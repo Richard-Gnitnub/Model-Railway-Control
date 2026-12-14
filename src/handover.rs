@@ -65,6 +65,11 @@ pub enum HandoverEvent {
     UncoupleWagon {
         locomotive: String,
     },
+    SidingDetectorSample {
+        block: String,
+        reported: SidingDetectorOccupancy,
+        sample_id: u64,
+    },
     Tick {},
     Acquire {
         locomotive: String,
@@ -217,6 +222,24 @@ pub struct HandoverState {
     pub signal: Option<SignalObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_proof: Option<PointProofObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siding_detector: Option<SidingDetectorObservation>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SidingDetectorObservation {
+    pub block: String,
+    pub reported: SidingDetectorOccupancy,
+    pub sample_id: u64,
+    pub disagreement: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidingDetectorOccupancy {
+    Clear,
+    Occupied,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -384,6 +407,7 @@ pub fn with_session<T>(
                     clear_sample_tick: None,
                 }),
                 point_proof,
+                siding_detector: None,
             })
         },
     )?
@@ -454,6 +478,7 @@ pub struct Session<'a> {
     emergency_stop: Option<(usize, EmergencyStopState)>,
     signal: Option<Signal>,
     point_proof: Option<PointProof>,
+    siding_detector: Option<SidingDetectorObservation>,
 }
 
 struct Signal {
@@ -538,6 +563,7 @@ impl Session<'_> {
                     status: proof.status,
                     holds_movement: !self.point_proof_is_proven(proof),
                 }),
+            siding_detector: self.siding_detector.clone(),
         }
     }
 
@@ -583,6 +609,11 @@ impl Session<'_> {
                 None
             }
             HandoverEvent::UncoupleWagon { locomotive } => Some(self.uncouple_wagon(locomotive)),
+            HandoverEvent::SidingDetectorSample {
+                block,
+                reported,
+                sample_id,
+            } => Some(self.sample_siding_detector(block, *reported, *sample_id)),
             HandoverEvent::Tick {} => {
                 self.protect_movements(&mut effects);
                 self.advance_tick();
@@ -934,6 +965,11 @@ impl Session<'_> {
         } else if self.detector_hold.as_ref().is_some_and(|hold| {
             self.simulation
                 .route_uses_block(&request.route, &hold.block)
+        }) || self.siding_detector.as_ref().is_some_and(|detector| {
+            detector.disagreement
+                && self
+                    .simulation
+                    .route_uses_block(&request.route, &detector.block)
         }) {
             ShuntingResult::DetectorHeld
         } else if self.point_proof.as_ref().is_some_and(|proof| {
@@ -1172,6 +1208,40 @@ impl Session<'_> {
             return outcome;
         }
         self.apply_speed(locomotive, speed_mm_per_tick, effects)
+    }
+
+    fn sample_siding_detector(
+        &mut self,
+        block: &str,
+        reported: SidingDetectorOccupancy,
+        sample_id: u64,
+    ) -> Outcome {
+        if sample_id == 0
+            || self
+                .siding_detector
+                .as_ref()
+                .is_some_and(|sample| sample_id <= sample.sample_id)
+        {
+            return Outcome::Unreconciled;
+        }
+        match self.simulation.parked_wagon_is_alone(block) {
+            None => return Outcome::NoAuthority,
+            Some(false) => return Outcome::Unreconciled,
+            Some(true) => {}
+        }
+        if self.simulation.block_lock_owner(block).is_some() {
+            return Outcome::Unreconciled;
+        }
+
+        // The tracked wagon remains authoritative for route occupancy. A fresh detector
+        // sample can flag disagreement or confirm its presence without moving the wagon.
+        self.siding_detector = Some(SidingDetectorObservation {
+            block: block.to_owned(),
+            reported,
+            sample_id,
+            disagreement: reported == SidingDetectorOccupancy::Clear,
+        });
+        Outcome::Applied
     }
 
     fn lose_detector(&mut self, block: &str, effects: &mut Effects) -> Outcome {
@@ -1500,6 +1570,111 @@ mod tests {
             let denied = session.apply(&uncouple);
             assert_eq!(denied.outcome, Some(Outcome::Unreconciled));
             assert_eq!(denied.state, lost.state);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn siding_detector_requires_wagon_only_occupancy_no_lock_and_fresh_samples() {
+        use crate::shunting::ShuntingRoute;
+
+        let mut scenario = wagon_scenario(80);
+        // This speed exposes separate samples for head clearance, tail clearance, and release.
+        scenario.locomotives[0].cruise_speed_mm_per_tick = 120;
+        scenario.handover.routes.push(ShuntingRoute {
+            id: "siding-to-headshunt".to_owned(),
+            blocks: vec!["goods-siding".to_owned(), "headshunt".to_owned()],
+        });
+        let being_reversed = HandoverEvent::Reverse {
+            locomotive: "shunter".to_owned(),
+        };
+        let tick = HandoverEvent::Tick {};
+        let sample = |block: &str, reported, sample_id| HandoverEvent::SidingDetectorSample {
+            block: block.to_owned(),
+            reported,
+            sample_id,
+        };
+        let siding = "goods-siding";
+        let clear = sample(siding, SidingDetectorOccupancy::Clear, 2);
+        with_session(&scenario, |session| {
+            assert_eq!(session.apply(&clear).outcome, Some(Outcome::NoAuthority));
+            session.apply(&shunt("shunt-to-headshunt"));
+            for _ in 0..32 {
+                session.apply(&tick);
+            }
+            session.apply(&being_reversed);
+            session.apply(&shunt("shunt-to-siding"));
+            for _ in 0..32 {
+                session.apply(&tick);
+            }
+            let uncoupled = session.apply(&HandoverEvent::UncoupleWagon {
+                locomotive: "shunter".to_owned(),
+            });
+            assert_eq!(uncoupled.outcome, Some(Outcome::Applied));
+            let early = session.apply(&clear);
+            assert_eq!(early.outcome, Some(Outcome::Unreconciled));
+            assert_eq!(early.state, uncoupled.state);
+
+            session.apply(&being_reversed);
+            let withdrawal = session.apply(&shunt("siding-to-headshunt"));
+            assert_eq!(
+                withdrawal.route_decisions[0].result,
+                ShuntingResult::Granted
+            );
+            for _ in 0..24 {
+                session.apply(&tick);
+            }
+            let head_clear = session.apply(&clear);
+            let shunter = &head_clear.state.railway.locomotives[0];
+            assert_eq!(shunter.block, "headshunt");
+            assert_eq!(shunter.position_mm, 36);
+            assert_eq!(head_clear.outcome, Some(Outcome::Unreconciled));
+            for _ in 0..2 {
+                session.apply(&tick);
+            }
+            let tail_clear = session.apply(&clear);
+            assert_eq!(tail_clear.state.railway.locomotives[0].position_mm, 276);
+            assert!(
+                tail_clear
+                    .state
+                    .railway
+                    .locks
+                    .contains_key("block:goods-siding")
+            );
+            assert_eq!(tail_clear.outcome, Some(Outcome::Unreconciled));
+
+            let released = session.apply(&tick).state;
+            assert!(released.railway.locks.is_empty());
+            let wrong_block =
+                session.apply(&sample("headshunt", SidingDetectorOccupancy::Clear, 3));
+            assert_eq!(wrong_block.outcome, Some(Outcome::NoAuthority));
+            assert_eq!(wrong_block.state, released);
+            let zero = session.apply(&sample(siding, SidingDetectorOccupancy::Clear, 0));
+            assert_eq!(zero.outcome, Some(Outcome::Unreconciled));
+            assert_eq!(zero.state, released);
+
+            let disagreement = session.apply(&clear);
+            assert_eq!(disagreement.outcome, Some(Outcome::Applied));
+            assert!(
+                disagreement
+                    .state
+                    .siding_detector
+                    .as_ref()
+                    .unwrap()
+                    .disagreement
+            );
+            assert_eq!(disagreement.state.railway, released.railway);
+            for stale_id in [2, 1] {
+                let stale =
+                    session.apply(&sample(siding, SidingDetectorOccupancy::Occupied, stale_id));
+                assert_eq!(stale.outcome, Some(Outcome::Unreconciled));
+                assert_eq!(stale.state, disagreement.state);
+            }
+            let restored = session.apply(&sample(siding, SidingDetectorOccupancy::Occupied, 3));
+            assert_eq!(restored.outcome, Some(Outcome::Applied));
+            assert!(!restored.state.siding_detector.unwrap().disagreement);
+            assert_eq!(restored.state.railway, released.railway);
             Ok(())
         })
         .unwrap();
