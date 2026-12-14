@@ -28,6 +28,8 @@ pub struct HandoverScenario {
     pub point_proof: Option<PointProofConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wagon: Option<WagonConfig>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub separation_recovery: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -75,6 +77,15 @@ pub enum HandoverEvent {
         request: RouteRequest,
     },
     TrainSeparated {
+        locomotive: String,
+    },
+    ConfirmSeparationContact {
+        locomotive: String,
+    },
+    RecoupleSeparatedWagon {
+        locomotive: String,
+    },
+    AcknowledgeSeparationRecovery {
         locomotive: String,
     },
     SidingDetectorSample {
@@ -238,6 +249,8 @@ pub struct HandoverState {
     pub siding_detector: Option<SidingDetectorObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub siding_recovery: Option<SidingRecoveryObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separation_recovery: Option<SeparationRecoveryObservation>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -245,6 +258,16 @@ pub struct HandoverState {
 pub struct SidingRecoveryObservation {
     pub standstill_verified: bool,
     pub fresh_occupied: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeparationRecoveryObservation {
+    pub locomotive: String,
+    pub standstill_verified: bool,
+    pub fresh_occupied: bool,
+    pub contact_confirmed: bool,
+    pub recoupled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -430,6 +453,8 @@ pub fn with_session<T>(
                 point_proof,
                 siding_detector: None,
                 siding_recovery: None,
+                separation_recovery_enabled: scenario.separation_recovery,
+                separation_recovery: None,
             })
         },
     )?
@@ -508,11 +533,27 @@ pub struct Session<'a> {
     point_proof: Option<PointProof>,
     siding_detector: Option<SidingDetectorObservation>,
     siding_recovery: Option<SidingRecovery>,
+    separation_recovery_enabled: bool,
+    separation_recovery: Option<SeparationRecovery>,
 }
 
 struct SidingRecovery {
     sample_floor: u64,
     standstill_verified: bool,
+}
+
+struct SeparationRecovery {
+    locomotive: String,
+    sample_floor: u64,
+    split_tick: u64,
+    stage: SeparationStage,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SeparationStage {
+    AwaitingContact,
+    ContactConfirmed,
+    Recoupled,
 }
 
 struct Signal {
@@ -607,6 +648,15 @@ impl Session<'_> {
                     fresh_occupied: self.fresh_siding_occupied(recovery),
                 }
             }),
+            separation_recovery: self.separation_recovery.as_ref().map(|recovery| {
+                SeparationRecoveryObservation {
+                    locomotive: recovery.locomotive.clone(),
+                    standstill_verified: self.separation_route_at_standstill(recovery).is_some(),
+                    fresh_occupied: self.fresh_separation_occupied(recovery),
+                    contact_confirmed: recovery.stage != SeparationStage::AwaitingContact,
+                    recoupled: recovery.stage == SeparationStage::Recoupled,
+                }
+            }),
         }
     }
 
@@ -671,6 +721,15 @@ impl Session<'_> {
             }
             HandoverEvent::TrainSeparated { locomotive } => {
                 Some(self.separate_train(locomotive, &mut effects))
+            }
+            HandoverEvent::ConfirmSeparationContact { locomotive } => {
+                Some(self.confirm_separation_contact(locomotive))
+            }
+            HandoverEvent::RecoupleSeparatedWagon { locomotive } => {
+                Some(self.recouple_separated_wagon(locomotive))
+            }
+            HandoverEvent::AcknowledgeSeparationRecovery { locomotive } => {
+                Some(self.acknowledge_separation_recovery(locomotive))
             }
             HandoverEvent::SidingDetectorSample {
                 block,
@@ -1208,8 +1267,112 @@ impl Session<'_> {
         if lease.owner == Owner::Manual {
             lease.transition(Owner::Automation, None);
         }
+        if self.separation_recovery_enabled {
+            self.separation_recovery = Some(SeparationRecovery {
+                locomotive: locomotive.to_owned(),
+                sample_floor: self
+                    .siding_detector
+                    .as_ref()
+                    .map_or(0, |sample| sample.sample_id),
+                split_tick: self.simulation.tick(),
+                stage: SeparationStage::AwaitingContact,
+            });
+        }
         effects.record(stop);
         Outcome::Applied
+    }
+
+    fn separation_route_at_standstill(&self, recovery: &SeparationRecovery) -> Option<String> {
+        if self.simulation.tick() <= recovery.split_tick {
+            return None;
+        }
+        let observed = self.simulation.control_observation(&recovery.locomotive)?;
+        if observed.train_separated
+            && observed.position_reconciled
+            && observed.route_locked
+            && observed.requested_speed_mm_per_tick == 0
+            && observed.observation.speed_mm_per_tick == 0
+        {
+            observed.observation.active_route
+        } else {
+            None
+        }
+    }
+
+    fn separation_recovery_stage(&self, locomotive: &str) -> Result<SeparationStage, Outcome> {
+        let Some(lease) = self.leases.get(locomotive) else {
+            return Err(Outcome::UnknownLocomotive);
+        };
+        if self.emergency_stop.is_some() {
+            return Err(Outcome::EmergencyStopActive);
+        }
+        if self.recovery_required() || lease.owner == Owner::Manual {
+            return Err(Outcome::NoAuthority);
+        }
+        let Some(recovery) = self
+            .separation_recovery
+            .as_ref()
+            .filter(|recovery| recovery.locomotive == locomotive)
+        else {
+            return Err(Outcome::NoAuthority);
+        };
+        let route = self
+            .separation_route_at_standstill(recovery)
+            .ok_or(Outcome::Unreconciled)?;
+        if !self.fresh_separation_occupied(recovery)
+            || self.detector_holds_route(&route)
+            || self.point_holds_movement(locomotive)
+            || self.signal_holds_movement(locomotive)
+        {
+            return Err(Outcome::Unreconciled);
+        }
+        Ok(recovery.stage)
+    }
+
+    fn confirm_separation_contact(&mut self, locomotive: &str) -> Outcome {
+        match self.separation_recovery_stage(locomotive) {
+            Ok(SeparationStage::AwaitingContact)
+                if self.simulation.separation_coupler_contact(locomotive) =>
+            {
+                self.separation_recovery
+                    .as_mut()
+                    .expect("separation recovery is active")
+                    .stage = SeparationStage::ContactConfirmed;
+                Outcome::Applied
+            }
+            Ok(_) => Outcome::Unreconciled,
+            Err(outcome) => outcome,
+        }
+    }
+
+    fn recouple_separated_wagon(&mut self, locomotive: &str) -> Outcome {
+        match self.separation_recovery_stage(locomotive) {
+            Ok(SeparationStage::ContactConfirmed)
+                if self.simulation.separation_coupler_contact(locomotive)
+                    && self.simulation.recouple_separated_wagon(locomotive) =>
+            {
+                self.separation_recovery
+                    .as_mut()
+                    .expect("separation recovery is active")
+                    .stage = SeparationStage::Recoupled;
+                Outcome::Applied
+            }
+            Ok(_) => Outcome::Unreconciled,
+            Err(outcome) => outcome,
+        }
+    }
+
+    fn acknowledge_separation_recovery(&mut self, locomotive: &str) -> Outcome {
+        match self.separation_recovery_stage(locomotive) {
+            Ok(SeparationStage::Recoupled)
+                if self.simulation.acknowledge_separation_recovery(locomotive) =>
+            {
+                self.separation_recovery = None;
+                Outcome::Applied
+            }
+            Ok(_) => Outcome::Unreconciled,
+            Err(outcome) => outcome,
+        }
     }
 
     fn acquire(&mut self, locomotive: &str, client: &str) -> Outcome {
@@ -1389,13 +1552,24 @@ impl Session<'_> {
         {
             return Outcome::Unreconciled;
         }
-        match self.simulation.parked_wagon_is_alone(block) {
-            None => return Outcome::NoAuthority,
-            Some(false) => return Outcome::Unreconciled,
-            Some(true) => {}
-        }
-        if self.simulation.block_lock_owner(block).is_some() {
-            return Outcome::Unreconciled;
+        if let Some(recovery) = &mut self.separation_recovery {
+            if !self.simulation.separation_occupies_siding(block) {
+                return Outcome::NoAuthority;
+            }
+            if reported == SidingDetectorOccupancy::Clear
+                && recovery.stage == SeparationStage::ContactConfirmed
+            {
+                recovery.stage = SeparationStage::AwaitingContact;
+            }
+        } else {
+            match self.simulation.parked_wagon_is_alone(block) {
+                None => return Outcome::NoAuthority,
+                Some(false) => return Outcome::Unreconciled,
+                Some(true) => {}
+            }
+            if self.simulation.block_lock_owner(block).is_some() {
+                return Outcome::Unreconciled;
+            }
         }
 
         // The tracked wagon remains authoritative for route occupancy. A fresh detector
@@ -1413,6 +1587,14 @@ impl Session<'_> {
         self.siding_detector.as_ref().is_some_and(|sample| {
             sample.sample_id > recovery.sample_floor
                 && sample.reported == SidingDetectorOccupancy::Occupied
+        })
+    }
+
+    fn fresh_separation_occupied(&self, recovery: &SeparationRecovery) -> bool {
+        self.siding_detector.as_ref().is_some_and(|sample| {
+            sample.sample_id > recovery.sample_floor
+                && sample.reported == SidingDetectorOccupancy::Occupied
+                && self.simulation.separation_occupies_siding(&sample.block)
         })
     }
 
@@ -1646,6 +1828,7 @@ mod tests {
             signal: None,
             point_proof: None,
             wagon: None,
+            separation_recovery: false,
         }
     }
 
@@ -1941,11 +2124,7 @@ mod tests {
 
     #[test]
     fn separation_revokes_only_the_affected_lease_and_holds_conflicting_routes() {
-        let mut scenario = wagon_scenario(80);
-        let shunter = &mut scenario.locomotives[0];
-        shunter.start_block = "goods-siding".to_owned();
-        shunter.start_facing = BlockEnd::B;
-        shunter.cruise_speed_mm_per_tick = 120;
+        let scenario = separable_wagon_scenario();
         let locomotive = "shunter".to_owned();
         let client = "shunting-cab".to_owned();
         let separate = HandoverEvent::TrainSeparated {
@@ -2066,6 +2245,150 @@ mod tests {
             assert_eq!(
                 held.railway.locomotives[1].speed_mm_per_tick,
                 moving.railway.locomotives[1].speed_mm_per_tick
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn separable_wagon_scenario() -> HandoverScenario {
+        let mut scenario = wagon_scenario(80);
+        let shunter = &mut scenario.locomotives[0];
+        shunter.start_block = "goods-siding".to_owned();
+        shunter.start_facing = BlockEnd::B;
+        shunter.cruise_speed_mm_per_tick = 120;
+        scenario
+    }
+
+    #[test]
+    fn separation_recovery_requires_new_proof_after_a_clear_report() {
+        use SidingDetectorOccupancy::{Clear, Occupied};
+
+        let mut scenario = separable_wagon_scenario();
+        scenario.separation_recovery = true;
+        let locomotive = "shunter".to_owned();
+        let tick = HandoverEvent::Tick {};
+        let separate = HandoverEvent::TrainSeparated {
+            locomotive: locomotive.clone(),
+        };
+        let confirm = HandoverEvent::ConfirmSeparationContact {
+            locomotive: locomotive.clone(),
+        };
+        let recouple = HandoverEvent::RecoupleSeparatedWagon {
+            locomotive: locomotive.clone(),
+        };
+        let acknowledge = HandoverEvent::AcknowledgeSeparationRecovery {
+            locomotive: locomotive.clone(),
+        };
+        let sample = |reported, sample_id| HandoverEvent::SidingDetectorSample {
+            block: "goods-siding".to_owned(),
+            reported,
+            sample_id,
+        };
+        with_session(&scenario, |session| {
+            assert_eq!(
+                session.apply(&shunt("siding-to-headshunt")).route_decisions[0].result,
+                ShuntingResult::Granted
+            );
+            session.apply(&tick);
+            let separated = session.apply(&separate);
+            assert_eq!(separated.outcome, Some(Outcome::Applied));
+            let locks = separated.state.railway.locks;
+
+            let sampled = session.apply(&sample(Occupied, 1));
+            assert_eq!(sampled.outcome, Some(Outcome::Applied));
+            let proof = sampled
+                .state
+                .separation_recovery
+                .expect("separation recovery");
+            assert!(proof.fresh_occupied);
+            assert!(!proof.standstill_verified);
+            assert_eq!(session.apply(&confirm).outcome, Some(Outcome::Unreconciled));
+            session.apply(&tick);
+            assert_eq!(
+                session.apply(&recouple).outcome,
+                Some(Outcome::Unreconciled)
+            );
+            assert_eq!(session.apply(&confirm).outcome, Some(Outcome::Applied));
+
+            let disagreement = session.apply(&sample(Clear, 2));
+            assert_eq!(disagreement.outcome, Some(Outcome::Applied));
+            assert_eq!(
+                disagreement.state.railway.occupancy["goods-siding"].as_deref(),
+                Some("wagon")
+            );
+            let proof = disagreement
+                .state
+                .separation_recovery
+                .expect("separation recovery");
+            assert!(!proof.fresh_occupied && !proof.contact_confirmed);
+            assert_eq!(
+                session.apply(&sample(Occupied, 2)).outcome,
+                Some(Outcome::Unreconciled)
+            );
+            assert_eq!(
+                session.apply(&sample(Occupied, 3)).outcome,
+                Some(Outcome::Applied)
+            );
+            assert_eq!(
+                session.apply(&recouple).outcome,
+                Some(Outcome::Unreconciled)
+            );
+            assert_eq!(session.apply(&confirm).outcome, Some(Outcome::Applied));
+
+            let coupled = session.apply(&recouple);
+            assert_eq!(coupled.outcome, Some(Outcome::Applied));
+            assert_eq!(coupled.state.railway.locks, locks);
+            assert!(coupled.commands.is_empty());
+            assert_eq!(
+                coupled.state.leases[&locomotive].speed_limit_mm_per_tick,
+                Some(0)
+            );
+            assert!(
+                coupled
+                    .state
+                    .separation_recovery
+                    .expect("held after coupling")
+                    .recoupled
+            );
+            let withdrawn_proof = session.apply(&sample(Clear, 4));
+            assert_eq!(withdrawn_proof.outcome, Some(Outcome::Applied));
+            let proof = withdrawn_proof
+                .state
+                .separation_recovery
+                .expect("held after false clear");
+            assert!(proof.recoupled && !proof.fresh_occupied);
+            assert_eq!(
+                session.apply(&acknowledge).outcome,
+                Some(Outcome::Unreconciled)
+            );
+            assert_eq!(
+                session.apply(&sample(Occupied, 5)).outcome,
+                Some(Outcome::Applied)
+            );
+
+            let stop = session.apply(&HandoverEvent::EmergencyStop {});
+            assert_eq!(
+                session.apply(&acknowledge).outcome,
+                Some(Outcome::EmergencyStopActive)
+            );
+            session.apply(&tick);
+            assert_eq!(
+                session
+                    .apply(&HandoverEvent::ResetEmergencyStop {
+                        stop_id: stop.sequence
+                    })
+                    .outcome,
+                Some(Outcome::Applied)
+            );
+            let released = session.apply(&acknowledge);
+            assert_eq!(released.outcome, Some(Outcome::Applied));
+            assert!(released.commands.is_empty());
+            assert!(released.state.separation_recovery.is_none());
+            assert_eq!(released.state.railway.locks, locks);
+            assert_eq!(
+                released.state.leases[&locomotive].requested_speed_mm_per_tick,
+                0
             );
             Ok(())
         })

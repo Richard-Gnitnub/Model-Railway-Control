@@ -289,6 +289,197 @@ fn replay(recording: &[u8]) -> Output {
 }
 
 #[test]
+fn maryport_separation_recovery_keeps_locks_until_the_recoupled_tail_clears() {
+    const SIDING: &str = "goods-siding";
+    const WITHDRAWAL: &str = "siding-to-headshunt";
+    const CONTACT: &str = "confirm_separation_contact";
+    const RECOUPLE: &str = "recouple_separated_wagon";
+    const ACKNOWLEDGE: &str = "acknowledge_separation_recovery";
+
+    let mut command = server_command(None);
+    command.arg("--separation-recovery-drill");
+    let server = Server::start(command);
+    let run = server.state().run_id;
+    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
+    server.wait_for(|snapshot| snapshot.state.railway.wagon_pickup.is_some());
+    let held = server.wait_for(|snapshot| snapshot.siding_feedback_ready);
+    let recovery = held
+        .state
+        .separation_recovery
+        .as_ref()
+        .expect("separation recovery");
+    assert!(recovery.standstill_verified);
+    assert!(!recovery.fresh_occupied);
+    assert!(!recovery.contact_confirmed);
+    assert!(!recovery.recoupled);
+    assert_eq!(
+        held.state.railway.occupancy[SIDING].as_deref(),
+        Some("wagon")
+    );
+    let shunter_locks = |state: &HandoverState| {
+        state
+            .railway
+            .locks
+            .iter()
+            .filter(|(_, lock)| lock.locomotive == SHUNTER)
+            .map(|(key, lock)| (key.clone(), lock.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let retained = shunter_locks(&held.state);
+    for key in ["block:goods-siding", "block:headshunt", "point:xo3-yard"] {
+        assert!(retained.contains_key(key));
+    }
+    server.wait_for(|snapshot| passenger(&snapshot.state).speed_mm_per_tick > 0);
+
+    assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Unreconciled);
+    assert_eq!(server.command(run, CONTACT), Outcome::Unreconciled);
+    assert_eq!(server.command(run, RECOUPLE), Outcome::Unreconciled);
+    assert_eq!(
+        server.command(run, "restore_siding_feedback"),
+        Outcome::Applied
+    );
+    let refreshed = server.state();
+    let feedback = refreshed
+        .state
+        .siding_detector
+        .as_ref()
+        .expect("fresh siding observation");
+    assert_eq!(feedback.reported, SidingDetectorOccupancy::Occupied);
+    assert_eq!(feedback.sample_id, 2);
+    assert!(
+        refreshed
+            .state
+            .separation_recovery
+            .as_ref()
+            .unwrap()
+            .fresh_occupied
+    );
+    assert_eq!(server.command(run, RECOUPLE), Outcome::Unreconciled);
+    assert_eq!(server.command(run, CONTACT), Outcome::Applied);
+    assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Unreconciled);
+    assert_eq!(server.command(run, RECOUPLE), Outcome::Applied);
+    let coupled = server.state();
+    assert!(
+        coupled
+            .state
+            .separation_recovery
+            .as_ref()
+            .unwrap()
+            .recoupled
+    );
+    assert!(coupled.state.railway.train_separation.is_some());
+    assert_eq!(
+        coupled
+            .state
+            .railway
+            .wagon
+            .as_ref()
+            .unwrap()
+            .attached_to
+            .as_deref(),
+        Some(SHUNTER)
+    );
+    assert_eq!(shunter(&coupled.state), shunter(&held.state));
+    assert_eq!(shunter_locks(&coupled.state), retained);
+    assert_eq!(
+        coupled.state.leases[SHUNTER].speed_limit_mm_per_tick,
+        Some(0)
+    );
+    assert_eq!(coupled.state.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+
+    let passenger_arrived = server.wait_for(|snapshot| {
+        let passenger = passenger(&snapshot.state);
+        !snapshot
+            .state
+            .railway
+            .locks
+            .values()
+            .any(|lock| lock.locomotive == PASSENGER)
+            && passenger.block == "down-platform"
+            && passenger.speed_mm_per_tick == 0
+    });
+    assert_eq!(passenger_arrived.status, "running");
+    assert_eq!(shunter(&passenger_arrived.state), shunter(&coupled.state));
+    assert_eq!(shunter_locks(&passenger_arrived.state), retained);
+    assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Applied);
+    let finished = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert_eq!(shunter(&finished.state).block, "headshunt");
+    assert_eq!(passenger(&finished.state).block, "down-platform");
+    assert!(finished.state.railway.locks.is_empty());
+    assert!(finished.state.railway.occupancy[SIDING].is_none());
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let applied = |predicate: fn(&HandoverEvent) -> bool| {
+        report
+            .scenario
+            .events
+            .iter()
+            .zip(&report.steps)
+            .position(|(event, step)| predicate(event) && step.outcome == Some(Outcome::Applied))
+            .expect("expected successful recovery event")
+    };
+    let separated = applied(|event| matches!(event, HandoverEvent::TrainSeparated { .. }));
+    let fresh = applied(|event| {
+        matches!(
+            event,
+            HandoverEvent::SidingDetectorSample { sample_id: 2, .. }
+        )
+    });
+    let contact = applied(|event| matches!(event, HandoverEvent::ConfirmSeparationContact { .. }));
+    let recoupled = applied(|event| matches!(event, HandoverEvent::RecoupleSeparatedWagon { .. }));
+    let acknowledged =
+        applied(|event| matches!(event, HandoverEvent::AcknowledgeSeparationRecovery { .. }));
+    assert!(
+        separated < fresh && fresh < contact && contact < recoupled && recoupled < acknowledged
+    );
+    assert!(
+        report.steps[separated..fresh]
+            .iter()
+            .any(|step| step.outcome == Some(Outcome::Unreconciled))
+    );
+    let release = &report.steps[acknowledged];
+    assert!(
+        release.commands.is_empty(),
+        "acknowledgement never issues speed"
+    );
+    assert_eq!(shunter_locks(&release.state), retained);
+    assert_eq!(
+        shunter(&release.state).active_route.as_deref(),
+        Some(WITHDRAWAL)
+    );
+    assert_eq!(shunter(&release.state).position_mm, 36);
+    let clearance = report.steps[acknowledged..]
+        .iter()
+        .position(|step| step.state.railway.occupancy[SIDING].is_none())
+        .expect("siding clears during withdrawal")
+        + acknowledged;
+    for step in &report.steps[separated..clearance] {
+        assert_eq!(shunter_locks(&step.state), retained);
+        assert!(step.state.railway.occupancy[SIDING].is_some());
+    }
+    assert_eq!(shunter_locks(&report.steps[clearance].state), retained);
+    assert!(shunter(&report.steps[clearance].state).position_mm > 260);
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+    report.steps[recoupled]
+        .state
+        .separation_recovery
+        .as_mut()
+        .unwrap()
+        .contact_confirmed = false;
+    let forged = replay(&serde_json::to_vec(&report).expect("encode forged contact proof"));
+    assert!(!forged.status.success());
+    assert!(String::from_utf8_lossy(&forged.stderr).contains("replay mismatch"));
+}
+
+#[test]
 fn maryport_train_separation_retains_the_route_and_rejects_stale_clear() {
     const SIDING: &str = "goods-siding";
     const ENTRY: &str = "shunt-to-siding";

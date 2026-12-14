@@ -48,7 +48,7 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--signal-pilot | --point-proof-pilot | --wagon-setout | --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill]
+      [--signal-pilot | --point-proof-pilot | --wagon-setout | --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill | --separation-recovery-drill]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -320,6 +320,9 @@ fn run() -> Result<(), String> {
                     }
                     flag if flag == "--train-separation-drill" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::TrainSeparation);
+                    }
+                    flag if flag == "--separation-recovery-drill" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::SeparationRecovery);
                     }
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
