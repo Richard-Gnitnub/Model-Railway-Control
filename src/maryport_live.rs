@@ -8,13 +8,15 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 mod layout_effects;
+mod live_language;
 mod locomotive_cab;
 pub use crate::handover::{CabAws, CabReverser};
 use layout_effects::LayoutEffects;
 pub use layout_effects::{
     LayoutCue, LayoutCueKind, LayoutEffectsReport, LayoutEffectsSnapshot, LayoutLighting,
-    LayoutWeather,
+    LayoutRadioPolicy, LayoutWeather,
 };
+pub use live_language::{LanguageReply, LanguageSource, LiveLanguageOutcome, LiveLanguageRefusal};
 pub use locomotive_cab::{CabKind, LocomotiveCabSnapshot};
 
 use crate::{
@@ -44,6 +46,16 @@ const XO2_UP: &str = "xo2-up";
 const DRILL_APPROACH_MM: u32 = 1_200;
 const CAB_TIMEOUT: Duration = Duration::from_secs(6);
 const SEPARATION_SIDING_SAMPLE_ID: u64 = 1;
+const LANGUAGE_DISPATCH_WINDOW_TICKS: u64 = 20;
+
+fn valid_cab_client(client: &str) -> bool {
+    !client.is_empty()
+        && client.len() <= 64
+        && !client.starts_with("withrottle-")
+        && client
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -60,6 +72,13 @@ pub enum CabRequest {
         run_id: u64,
         client: String,
         weather: LayoutWeather,
+    },
+    LanguageCommand {
+        run_id: u64,
+        client: String,
+        observed_revision: usize,
+        source: LanguageSource,
+        text: String,
     },
     RestoreSignalProof {
         run_id: u64,
@@ -182,6 +201,7 @@ impl CabRequest {
             Self::Start { run_id, client }
             | Self::StartDrill { run_id, client }
             | Self::SetWeather { run_id, client, .. }
+            | Self::LanguageCommand { run_id, client, .. }
             | Self::RestoreSignalProof { run_id, client }
             | Self::AcknowledgeSignalProof { run_id, client }
             | Self::RestoreFeedback { run_id, client }
@@ -264,6 +284,8 @@ pub struct LiveSnapshot {
     pub operating_session: Option<OperatingTimetableSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_effects: Option<LayoutEffectsSnapshot>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub live_language: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -282,6 +304,8 @@ pub struct OperatingSessionReport {
     pub physics_stop: Option<PhysicsStopObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_effects: Option<LayoutEffectsReport>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_language: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -292,9 +316,20 @@ pub enum OperatingSessionInput {
     StartAwsDrill,
     RestoreSignalProof,
     AcknowledgeSignalProof,
-    SetWeather { weather: LayoutWeather },
+    SetWeather {
+        weather: LayoutWeather,
+    },
+    LanguageCommand {
+        client: String,
+        observed_revision: usize,
+        source: LanguageSource,
+        text: String,
+        reply: LanguageReply,
+    },
     Tick,
-    Control { event: HandoverEvent },
+    Control {
+        event: HandoverEvent,
+    },
 }
 
 pub fn replay_operating_session(
@@ -311,8 +346,16 @@ pub fn replay_operating_session(
     } else {
         MaryportPilot::SignalledTimetable
     };
-    let effects = recorded.layout_effects.is_some();
-    with_maryport_live_environment(1, None, Some(pilot), effects, |live| {
+    let features = LiveFeatures {
+        layout_effects: recorded.layout_effects.is_some(),
+        live_language: recorded.live_language,
+    };
+    with_maryport_live_features(1, None, Some(pilot), features, |live| {
+        if let (Some(effects), Some(recorded_effects)) =
+            (&mut live.layout_effects, &recorded.layout_effects)
+        {
+            effects.set_radio_policy(recorded_effects.radio_policy);
+        }
         for input in &recorded.inputs {
             match input {
                 OperatingSessionInput::Start => {
@@ -334,6 +377,15 @@ pub fn replay_operating_session(
                 }
                 OperatingSessionInput::SetWeather { weather } if live.layout_effects.is_some() => {
                     live.set_weather(*weather);
+                }
+                OperatingSessionInput::LanguageCommand {
+                    client,
+                    observed_revision,
+                    source,
+                    text,
+                    ..
+                } if live.live_language => {
+                    live.language_command(1, client, *observed_revision, *source, text);
                 }
                 OperatingSessionInput::Tick if live.status == LiveStatus::Running => {
                     live.tick_session();
@@ -490,6 +542,7 @@ pub struct MaryportLive<'track, 'run> {
     operating_timetable: Option<OperatingTimetable>,
     operating_inputs: Vec<OperatingSessionInput>,
     layout_effects: Option<LayoutEffects>,
+    live_language: bool,
     cab_contacts: BTreeMap<&'static str, CabContact>,
     approach_drill_armed: bool,
 }
@@ -540,12 +593,42 @@ pub fn with_maryport_live_pilot<T>(
 
 pub fn with_maryport_live_environment<T>(
     run_id: u64,
-    mut rates: Option<BrakingRates>,
+    rates: Option<BrakingRates>,
     pilot: Option<MaryportPilot>,
     layout_effects: bool,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let pilot = pilot.or_else(|| layout_effects.then_some(MaryportPilot::SignalledTimetable));
+    with_maryport_live_features(
+        run_id,
+        rates,
+        pilot,
+        LiveFeatures {
+            layout_effects,
+            live_language: false,
+        },
+        run,
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LiveFeatures {
+    pub layout_effects: bool,
+    pub live_language: bool,
+}
+
+pub fn with_maryport_live_features<T>(
+    run_id: u64,
+    mut rates: Option<BrakingRates>,
+    pilot: Option<MaryportPilot>,
+    features: LiveFeatures,
+    run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let LiveFeatures {
+        layout_effects,
+        live_language,
+    } = features;
+    let pilot = pilot
+        .or_else(|| (layout_effects || live_language).then_some(MaryportPilot::SignalledTimetable));
     let engine_driver_demo = pilot == Some(MaryportPilot::EngineDriverDemo);
     let driving_physics = match pilot {
         Some(MaryportPilot::DrivingPhysics(preset)) => Some(preset),
@@ -561,6 +644,9 @@ pub fn with_maryport_live_environment<T>(
         || pilot == Some(MaryportPilot::SignalledTimetable);
     if layout_effects && !signalled_timetable {
         return Err("Maryport layout effects need a signalled operating timetable.".to_owned());
+    }
+    if live_language && !signalled_timetable {
+        return Err("Maryport live language needs a signalled operating timetable.".to_owned());
     }
     let operating_session = signalled_timetable || pilot == Some(MaryportPilot::OperatingSession);
     if operating_session && rates.is_some() {
@@ -713,6 +799,7 @@ pub fn with_maryport_live_environment<T>(
             }),
             operating_inputs: Vec::new(),
             layout_effects: layout_effects.then(LayoutEffects::default),
+            live_language,
             cab_contacts: BTreeMap::new(),
             approach_drill_armed: false,
         })
@@ -720,6 +807,14 @@ pub fn with_maryport_live_environment<T>(
 }
 
 impl MaryportLive<'_, '_> {
+    fn revision(&self) -> usize {
+        self.steps.len()
+            + self
+                .layout_effects
+                .as_ref()
+                .map_or(0, |environment| environment.weather_revision)
+    }
+
     pub fn roster(&self) -> &[RosterEntry] {
         &self.scenario.roster
     }
@@ -747,11 +842,7 @@ impl MaryportLive<'_, '_> {
         };
         LiveSnapshot {
             run_id: self.run_id,
-            revision: self.steps.len()
-                + self
-                    .layout_effects
-                    .as_ref()
-                    .map_or(0, |environment| environment.weather_revision),
+            revision: self.revision(),
             status: self.status,
             state: state.clone(),
             activity: self.activity,
@@ -787,6 +878,7 @@ impl MaryportLive<'_, '_> {
                 .layout_effects
                 .as_ref()
                 .map(|environment| environment.snapshot(state.railway.tick)),
+            live_language: self.live_language,
         }
     }
 
@@ -815,6 +907,7 @@ impl MaryportLive<'_, '_> {
                 .layout_effects
                 .as_ref()
                 .map(|environment| environment.report(self.state().railway.tick)),
+            live_language: self.live_language,
         })
     }
 
@@ -934,19 +1027,14 @@ impl MaryportLive<'_, '_> {
         if run_id != self.run_id {
             return Err("This session has changed. Reload the cab state.".to_owned());
         }
-        if client.is_empty()
-            || client.len() > 64
-            || client.starts_with("withrottle-")
-            || !client
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        {
+        if !valid_cab_client(client) {
             return Err("Invalid cab identifier.".to_owned());
         }
 
         match request {
             CabRequest::Start { .. } => return self.start(false),
             CabRequest::SetWeather { weather, .. } => return Ok(self.set_weather(weather)),
+            CabRequest::LanguageCommand { .. } => return Ok(Outcome::NoAuthority),
             CabRequest::StartAwsDrill { .. } => return self.start_aws_drill(),
             CabRequest::StartDrill { .. } if self.is_signalled_timetable() => {
                 return self.start(true);
@@ -1604,6 +1692,14 @@ impl MaryportLive<'_, '_> {
                         .complete_move(index, tick);
                 }
             } else if timetable.ready(index, tick, owner) {
+                if self.live_language
+                    && movement.locomotive == PASSENGER
+                    && movement.route == PASSENGER_UP
+                    && tick < LANGUAGE_DISPATCH_WINDOW_TICKS
+                {
+                    timetable.wait(index, "Awaiting a passenger dispatch request");
+                    continue;
+                }
                 let result = self.dispatch_operating_move(movement);
                 let timetable = self
                     .operating_timetable

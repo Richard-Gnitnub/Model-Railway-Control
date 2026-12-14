@@ -235,15 +235,41 @@ impl OperatingTimetable {
     }
 
     pub(super) fn ready(&mut self, index: usize, tick: u64, owner: Owner) -> bool {
-        let movement = &self.movements[index];
-        if tick < movement.due_tick
-            || !matches!(
+        if !self.due_to_dispatch(index, tick) {
+            return false;
+        }
+        let reason = self.dispatch_wait_reason(index, tick, owner);
+        if let Some(reason) = reason {
+            self.wait(index, reason);
+        }
+        reason.is_none()
+    }
+
+    pub(super) fn next_booked(&self, locomotive: &str) -> Option<(usize, Movement)> {
+        self.movements
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(index, movement)| {
+                movement.locomotive == locomotive
+                    && self.progress[*index].status != MovementStatus::Completed
+            })
+    }
+
+    pub(super) fn ready_for_request(&self, index: usize, tick: u64, owner: Owner) -> bool {
+        self.due_to_dispatch(index, tick) && self.dispatch_wait_reason(index, tick, owner).is_none()
+    }
+
+    fn due_to_dispatch(&self, index: usize, tick: u64) -> bool {
+        tick >= self.movements[index].due_tick
+            && matches!(
                 self.progress[index].status,
                 MovementStatus::Scheduled | MovementStatus::Waiting
             )
-        {
-            return false;
-        }
+    }
+
+    fn dispatch_wait_reason(&self, index: usize, tick: u64, owner: Owner) -> Option<&'static str> {
+        let movement = &self.movements[index];
         let previous = self.movements[..index]
             .iter()
             .rposition(|earlier| earlier.locomotive == movement.locomotive);
@@ -256,15 +282,11 @@ impl OperatingTimetable {
         } else {
             None
         };
-        let reason = wait.or(match owner {
+        wait.or(match owner {
             Owner::Automation => None,
             Owner::Manual => Some("Train has a manual cab"),
             Owner::Suspended => Some("Cab disconnected. Recover the train before proceeding"),
-        });
-        if let Some(reason) = reason {
-            self.wait(index, reason);
-        }
-        reason.is_none()
+        })
     }
 
     pub(super) fn dispatched(&mut self, index: usize, tick: u64, result: ShuntingResult) {

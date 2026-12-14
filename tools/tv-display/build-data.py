@@ -3,10 +3,15 @@
 import argparse
 import base64
 import hashlib
+import io
 import json
 import math
 import subprocess
+import wave
 from pathlib import Path
+
+RADIO_SLOTS = ("signal_at_danger", "brake_test")
+MAX_RADIO_CLIP_BYTES = 4 * 1024 * 1024
 
 
 def timetable_ring():
@@ -479,16 +484,69 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
     return display
 
 
-def layout_audio_script():
+def starts_with_mp3_frame(data):
+    offset = 0
+    if data[:3] == b"ID3":
+        if len(data) < 10 or not all(byte < 128 for byte in data[6:10]):
+            return False
+        offset = 10
+        for index, byte in enumerate(data[6:10]):
+            offset += byte << (7 * (3 - index))
+        if data[3] == 4 and data[5] & 0x10:
+            offset += 10
+    header = data[offset:offset + 4]
+    return (
+        len(data) - offset >= 24  # Smallest possible Layer III frame.
+        and header[0] == 0xFF
+        and header[1] & 0xE0 == 0xE0
+        and header[1] & 0x18 != 0x08
+        and header[1] & 0x06 == 0x02
+        and 0 < header[2] >> 4 < 15
+        and header[2] & 0x0C != 0x0C
+    )
+
+
+def read_radio_clip(path):
+    with path.open("rb") as clip:
+        data = clip.read(MAX_RADIO_CLIP_BYTES + 1)
+    if len(data) > MAX_RADIO_CLIP_BYTES:
+        raise ValueError(f"{path.name} exceeds the 4 MiB radio clip limit")
+    if path.suffix == ".wav":
+        try:
+            with wave.open(io.BytesIO(data), "rb") as pcm:
+                frames = pcm.getnframes()
+                expected_bytes = frames * pcm.getnchannels() * pcm.getsampwidth()
+                if frames and len(pcm.readframes(frames)) == expected_bytes:
+                    return data
+        except (wave.Error, EOFError):
+            pass
+        raise ValueError(f"{path.name} must be a complete PCM WAV file with audio")
+    if not starts_with_mp3_frame(data):
+        raise ValueError(f"{path.name} must start with an MP3 frame after any ID3 tag")
+    return data
+
+
+def layout_audio_script(radio_voices=None):
     directory = Path(__file__).parent
     script = (directory / "layout-audio.js").read_text(encoding="utf-8")
     marker = "/*__RADIO_CLIPS__*/ {}"
     if script.count(marker) != 1:
         raise ValueError("Expected one voice clip marker in layout-audio.js")
-    clips = {
-        cue: base64.b64encode((directory / "sound" / f"{cue}.wav").read_bytes()).decode("ascii")
-        for cue in ("signal_clearance", "brake_test")
-    }
+    clips = {}
+    imported = False
+    for cue in RADIO_SLOTS:
+        sources = [directory / "sound" / f"{cue}.wav"]
+        if radio_voices is not None:
+            candidates = [radio_voices / f"{cue}{extension}" for extension in (".wav", ".mp3")]
+            supplied = [candidate for candidate in candidates if candidate.exists()]
+            if len(supplied) > 1:
+                raise ValueError(f"Supply only one WAV or MP3 voice clip for {cue}")
+            if supplied:
+                sources.insert(0, supplied[0])
+                imported = True
+        clips[cue] = [base64.b64encode(read_radio_clip(source)).decode("ascii") for source in sources]
+    if radio_voices is not None and not imported:
+        raise ValueError("Supply signal_at_danger.wav, brake_test.wav or their MP3 equivalents in --radio-voices")
     return script.replace(marker, json.dumps(clips, separators=(",", ":")))
 
 
@@ -498,7 +556,16 @@ def main():
     parser.add_argument("fixtures", type=Path, help="Directory with the B03, B05, B06, B09 and B11 fixtures")
     parser.add_argument("--output", type=Path, help="Write the JSON data separately")
     parser.add_argument("--html", type=Path, help="Write a standalone HTML replay display")
+    parser.add_argument("--radio-voices", type=Path, metavar="DIR",
+                        help="Use local signal_at_danger and/or brake_test WAV or MP3 exports in the HTML")
     options = parser.parse_args()
+    if options.radio_voices is not None and not options.html:
+        parser.error("--radio-voices requires --html")
+    if options.html:
+        try:
+            audio = layout_audio_script(options.radio_voices)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     live_maryport = {}
     scenarios = [
         make_scenario(identifier, options.binary.resolve(), options.fixtures.resolve(), live_maryport)
@@ -519,7 +586,7 @@ def main():
             raise ValueError("Expected one layout audio marker in monitor.html")
         options.html.parent.mkdir(parents=True, exist_ok=True)
         bundled = template.replace(marker, data.replace("<", "\\u003c"))
-        options.html.write_text(bundled.replace(audio_marker, layout_audio_script()), encoding="utf-8")
+        options.html.write_text(bundled.replace(audio_marker, audio), encoding="utf-8")
     for scenario in scenarios:
         print(f"{scenario['id']} {len(scenario['frames'])} verified frames · {scenario['reportSha256']}")
 

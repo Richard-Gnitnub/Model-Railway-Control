@@ -49,7 +49,7 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--operator-station <private-ip:port>] [--layout-effects]
+      [--operator-station <private-ip:port>] [--layout-effects] [--live-language]
       [--operating-session | --signalled-timetable | --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
@@ -292,7 +292,9 @@ fn run() -> Result<(), String> {
             live_cli::run(JsonInput::read(source)?.parse()?)
         }
         [command, display, address, tick_ms, options @ ..] if command == "serve-maryport" => {
-            use model_railway_control::maryport_live::{CabKind, MaryportPilot, PhysicsPreset};
+            use model_railway_control::maryport_live::{
+                CabKind, LiveFeatures, MaryportPilot, PhysicsPreset,
+            };
 
             let (withrottle, flags) = match options {
                 [port, flags @ ..] if !port.as_encoded_bytes().starts_with(b"--") => {
@@ -305,11 +307,15 @@ fn run() -> Result<(), String> {
             let mut pilot = None;
             let mut operator_address = None;
             let mut layout_effects = false;
+            let mut live_language = false;
             let mut flags = flags.iter();
             while let Some(flag) = flags.next() {
                 match flag {
                     flag if flag == "--layout-effects" && !layout_effects => {
                         layout_effects = true;
+                    }
+                    flag if flag == "--live-language" && !live_language => {
+                        live_language = true;
                     }
                     flag if flag == "--checkpoint" && checkpoint.is_none() => {
                         let file = flags.next().ok_or("expected a checkpoint file")?;
@@ -393,7 +399,7 @@ fn run() -> Result<(), String> {
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
             }
-            if operator_address.is_some() || layout_effects {
+            if operator_address.is_some() || layout_effects || live_language {
                 match pilot {
                     None => pilot = Some(MaryportPilot::SignalledTimetable),
                     Some(
@@ -402,6 +408,11 @@ fn run() -> Result<(), String> {
                         | MaryportPilot::DrivingPhysics(_)
                         | MaryportPilot::LocomotiveCab(_),
                     ) => {}
+                    _ if live_language => {
+                        return Err(
+                            "Live language requires a signalled virtual timetable.".to_owned()
+                        );
+                    }
                     _ if layout_effects => {
                         return Err(
                             "Layout effects require a signalled virtual timetable.".to_owned()
@@ -470,7 +481,10 @@ fn run() -> Result<(), String> {
                     checkpoint,
                     braking_profile,
                     pilot,
-                    layout_effects,
+                    features: LiveFeatures {
+                        layout_effects,
+                        live_language,
+                    },
                 },
             )
         }

@@ -51,7 +51,6 @@
   .status[data-offline] { color: var(--amber); }
   #surface[data-mode="tv"] { grid-template-rows: auto minmax(400px, 1fr); }
   #surface[data-alerts] { grid-template-rows: auto auto minmax(400px, 1fr) auto; }
-  #surface[data-mode="tv"][data-alerts] { grid-template-rows: auto auto minmax(400px, 1fr); }
   #surface[data-mode="cab"][data-operating-session] { grid-template-rows: auto auto minmax(400px, 1fr); }
   #surface[data-mode="cab"][data-operating-session][data-alerts] { grid-template-rows: auto auto auto minmax(400px, 1fr); }
   .live-alerts { display: grid; gap: 8px; }
@@ -94,7 +93,8 @@
   .layout-strip button { min-height: 33px; padding: 4px 9px; font-size: .79rem; font-weight: 750; }
   .layout-strip button[aria-pressed="true"] { border-color: #488378; color: var(--accent); background: #15342f; }
   .layout-callout { display: flex; flex-wrap: wrap; gap: 3px 14px; align-items: baseline; }
-  .layout-environment .layout-caption { margin: 0; color: #c2d4de; font-size: clamp(.79rem, .9vw, .98rem); }
+  .layout-callout:not(:has(.layout-caption:not([hidden]))) { display: none; }
+  .layout-callout .layout-caption { margin: 0; color: #c2d4de; font-size: clamp(.79rem, .9vw, .98rem); }
   .layout-caption strong { margin-right: .42em; color: #e9cb8f; }
   .layout-caption[data-channel="crew"] strong { color: #9ed6f4; }
   .layout-weather-field { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 9px; color: var(--muted); font-size: .87rem; font-weight: 750; }
@@ -334,6 +334,23 @@
   .cab-tv dd { margin: 1px 0 0; font: 650 clamp(.76rem, .95vw, .96rem)/1.2 var(--mono); }
   #live-feedback { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .86rem; }
   #live-feedback[data-error] { color: var(--amber); }
+  .language-panel {
+    grid-column: 1 / -1; min-width: 0; padding: 10px 14px;
+    border: 1px solid #395760; background: #101f26; border-radius: 9px;
+  }
+  .language-panel summary { cursor: pointer; font-weight: 750; }
+  .language-panel summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .language-form { display: grid; gap: 7px; margin-top: 10px; }
+  .language-form label { font-size: .86rem; color: var(--muted); }
+  .language-form input {
+    width: 100%; min-width: 0; min-height: 42px; padding: 7px 10px;
+    background: #0b161c; color: var(--white); border: 1px solid var(--line); border-radius: 6px;
+  }
+  .language-form p { margin: 0; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+  .language-result { margin-top: 8px; padding: 9px 11px; border-inline-start: 3px solid var(--accent); background: #152b32; }
+  .language-result[data-error] { border-color: var(--amber); }
+  .language-result p { margin: 0; }
+  .language-result p + p { margin-top: 4px; }
   #operator-train-group { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
   #operator-train-group label { font-size: .87rem; font-weight: 750; color: var(--muted); }
   #operator-train { flex: 1; min-width: 10rem; }
@@ -453,6 +470,24 @@
     #operator-service-list { grid-template-columns: minmax(0, 1fr); }
     .session-timetable th, .session-timetable td { padding-inline: 4px; }
   }
+  /* TV track geometry follows the screen, independently of live status text. */
+  #surface[data-mode="tv"] { overflow-anchor: none; }
+  #surface[data-mode="tv"] .diagram { display: block; align-self: start; }
+  #surface[data-mode="tv"] #layout-map { height: clamp(285px, 33.5dvh, 380px); }
+  .tv-rail-details { display: grid; gap: 4px; border-top: 1px solid var(--line); padding: 7px clamp(13px, 1.4vw, 26px); }
+  .tv-rail-details :is(.traction, .cab-tv) { margin: 0; }
+  #surface[data-mode="tv"] #operator-services { padding-block: 9px 11px; }
+  #surface[data-mode="tv"] .operator-service { padding-block: 10px; }
+  #surface[data-mode="tv"] .operator-service dl { margin-block: 7px; }
+  #surface[data-mode="tv"] .side .live-alert strong { font-size: clamp(.95rem, 1.2vw, 1.3rem); }
+  #surface[data-mode="tv"] .side .live-alert p { font-size: .86rem; }
+  #surface[data-mode="tv"] #layout-sound { min-width: 9rem; }
+  @media (max-width: 560px) {
+    #surface[data-mode="tv"] .toolbar { flex-wrap: wrap; }
+    #surface[data-mode="tv"] .layout-strip { display: grid; grid-template-columns: max-content max-content; }
+    #surface[data-mode="tv"] .layout-status { grid-column: 1 / -1; }
+    #surface[data-mode="tv"] #layout-sound { min-width: 0; }
+  }
 </style>
 </head>
 <body>
@@ -490,7 +525,7 @@
               <button id="layout-effects" type="button" aria-pressed="true">Scene effects</button>
             </div>
             <div class="layout-callout" aria-live="polite">
-              <p id="layout-signaller-caption" class="layout-caption" hidden><strong>Last signaller call</strong><span></span></p>
+              <p id="layout-signaller-caption" class="layout-caption" hidden><strong>Driver at danger</strong><span></span></p>
               <p id="layout-crew-caption" class="layout-caption" data-channel="crew" hidden><strong>Last crew call</strong><span></span></p>
             </div>
           </section>
@@ -543,6 +578,7 @@
         <span id="route-signal-key" hidden><i class="key signal" aria-hidden="true"></i>Signal</span>
         <span id="source"></span>
       </div>
+      <section id="tv-rail-details" class="tv-rail-details" aria-label="Cab readings and radio calls" hidden></section>
       <section id="operator-services" aria-labelledby="operator-services-title" hidden>
         <div class="timetable-heading"><h3 id="operator-services-title">Services</h3><output id="operator-progress" aria-live="off"></output></div>
         <div id="operator-service-list"></div>
@@ -659,6 +695,24 @@
         <button type="button" id="live-release" disabled>Return to automation</button>
       </div>
     </div>
+    <details id="language-panel" class="language-panel" open hidden>
+      <summary>Text and voice commands</summary>
+      <form id="language-form" class="language-form">
+        <label for="language-text">Movement request or transcript</label>
+        <input id="language-text" type="text" maxlength="240" autocomplete="off" spellcheck="false"
+          placeholder="Send passenger via Up main" aria-describedby="language-voice-status" disabled>
+        <div class="cab-buttons">
+          <button type="button" id="language-microphone" aria-pressed="false" disabled>Speak command</button>
+          <button type="button" id="language-offline" hidden disabled>Install offline speech</button>
+          <button type="submit" id="language-submit" class="cab-primary" disabled>Send command</button>
+        </div>
+        <p id="language-voice-status" role="status"></p>
+      </form>
+      <div id="language-result" class="language-result" role="status" aria-atomic="true" hidden>
+        <p id="language-intent"></p>
+        <p id="language-outcome"></p>
+      </div>
+    </details>
     <form id="live-throttle" class="cab-group">
       <div class="cab-throttle">
         <label class="cab-label" for="live-speed">Throttle step</label>
@@ -1002,23 +1056,26 @@
     };
   }
 
+  function activeDangerSignal(snapshot, cue) {
+    return snapshot?.state.route_signals?.find((signal) =>
+      signal.id === cue.signal && signal.aspect === "red" && signal.proof === "feedback_lost" && signal.holds_movement
+      && snapshot.state.railway.locomotives.some((train) => train.id === signal.locomotive
+        && train.active_route === signal.route && train.block === signal.approach_block && train.speed_mm_per_tick === 0)
+      && snapshot.state.leases[signal.locomotive]?.requested_speed_mm_per_tick === 0);
+  }
+
   function updateLayoutAudio(snapshot) {
     const effects = snapshot?.layout_effects;
     if (!effects || layoutStale) {
       layoutAudio?.update({ online: false });
       return;
     }
-    const clearSignals = new Set(snapshot.state.route_signals
-      ?.filter((signal) => signal.aspect === "green" && !signal.restricted && !signal.holds_movement)
-      .map((signal) => signal.id));
-    const latestClearances = new Map(effects.cues
-      .filter((cue) => cue.kind === "signal_clearance").map((cue) => [cue.signal, cue.id]));
     layoutAudio?.update({
       online: true,
       runId: snapshot.run_id,
       tick: snapshot.state.railway.tick,
       cues: effects.cues.filter((cue) => cue.kind !== "signal_clearance"
-        || (clearSignals.has(cue.signal) && latestClearances.get(cue.signal) === cue.id)),
+        && (cue.kind !== "signal_at_danger" || activeDangerSignal(snapshot, cue))),
       weather: effects.weather,
       panForBlock(id) {
         const path = currentScenario().blocks.find((block) => block.id === id)?.path;
@@ -1647,6 +1704,8 @@
     if (!effects) {
       delete map.dataset.layoutLight;
       delete map.dataset.layoutWeather;
+      byId("layout-signaller-caption").hidden = true;
+      byId("layout-crew-caption").hidden = true;
       return;
     }
     map.dataset.layoutLight = effects.lighting;
@@ -1666,15 +1725,19 @@
     sound.textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
     sound.setAttribute("aria-pressed", String(layoutSound));
     byId("layout-effects").setAttribute("aria-pressed", String(layoutVisual));
-    for (const [kind, selector, text] of [
-      ["signal_clearance", "layout-signaller-caption", "The route is proved and the signal has cleared."],
-      ["brake_test", "layout-crew-caption", "Coupling confirmed. Start the brake test."],
+    for (const [kind, selector] of [
+      ["signal_at_danger", "layout-signaller-caption"],
+      ["brake_test", "layout-crew-caption"],
     ]) {
       const caption = byId(selector);
-      const cue = effects.cues.findLast((item) => item.kind === kind);
+      const cue = effects.cues.findLast((item) => item.kind === kind
+        && (kind !== "signal_at_danger" || activeDangerSignal(liveSnapshot, item)));
       caption.hidden = !cue || layoutStale;
       if (cue) {
-        const label = `${displayLabel(cue.block, scenario.blocks)} · ${text}`;
+        const signal = liveSnapshot?.state.route_signals?.find((entry) => entry.id === cue.signal);
+        const label = kind === "signal_at_danger"
+          ? `${displayLabel(cue.locomotive, scenario.trains)} driver standing at the ${displayLabel(signal?.protected_block ?? cue.block, scenario.blocks)} signal at danger.`
+          : `${displayLabel(cue.block, scenario.blocks)} · Coupling confirmed. Start the brake test.`;
         const value = caption.lastElementChild;
         if (value.textContent !== label) value.textContent = label;
       }
@@ -1738,6 +1801,10 @@
     renderTvDesk(frame);
     renderTraction(scenario, frame);
     renderLayout(scenario, frame.layoutEffects);
+    if (isTv) {
+      byId("tv-rail-details").hidden = ["traction", "cab-tv", "layout-signaller-caption", "layout-crew-caption"]
+        .every((id) => byId(id).hidden);
+    }
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
     paint();
@@ -2032,6 +2099,14 @@
     const step = byId("live-step");
     const feedback = byId("live-feedback");
     const desk = byId("locomotive-desk");
+    const languagePanel = byId("language-panel");
+    const languageText = byId("language-text");
+    const languageMic = byId("language-microphone");
+    const languageOffline = byId("language-offline");
+    const languageSubmit = byId("language-submit");
+    const voiceStatus = byId("language-voice-status");
+    const SpeechRecognizer = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
+    const offlineVoiceOptions = { langs: ["en-GB"], processLocally: true };
     const deskReverser = byId("desk-reverser");
     const deskDemand = [...byId("desk-demand").querySelectorAll("input")];
     const deskApply = byId("desk-apply");
@@ -2071,8 +2146,17 @@
     let lastHeartbeat = 0;
     let soundContext;
     let awsSound;
+    let languageSource = "text";
+    let voiceAvailability;
+    let voiceInstalling = false;
+    let recognition = null;
+    let voiceFeedback = "";
 
     elements.surface.dataset.mode = isCab ? "cab" : "tv";
+    if (isTv) {
+      elements["train-panel"].prepend(elements["live-alerts"]);
+      byId("tv-rail-details").append(document.querySelector(".layout-callout"), byId("traction"), byId("cab-tv"));
+    }
     byId("scenario-picker").hidden = true;
     byId("replay-controls").hidden = true;
     cabPanel.hidden = !isCab;
@@ -2085,6 +2169,188 @@
       feedback.textContent = text;
       feedback.hidden = !text;
       feedback.toggleAttribute("data-error", error);
+    }
+
+    function updateLanguageControls(available) {
+      const enabled = liveSnapshot?.live_language === true;
+      const running = liveSnapshot?.status === "running";
+      const takingDrafts = running || liveSnapshot?.status === "ready";
+      const canDraft = enabled && takingDrafts && available;
+      const voiceAvailable = globalThis.isSecureContext && Boolean(SpeechRecognizer);
+      languagePanel.hidden = !enabled;
+      if ((!enabled || !online || !authorized() || !takingDrafts) && recognition) {
+        const current = recognition;
+        recognition = null;
+        try { current.abort(); } catch {}
+        voiceFeedback = "";
+      }
+      languageText.disabled = !canDraft || Boolean(recognition);
+      languageSubmit.disabled = !canDraft || !running || Boolean(recognition) || !languageText.value.trim();
+      languageMic.disabled = !canDraft || !voiceAvailable || voiceAvailability == null || voiceInstalling;
+      languageMic.setAttribute("aria-pressed", String(Boolean(recognition)));
+      const micLabel = recognition ? "Stop listening" : "Speak command";
+      if (languageMic.textContent !== micLabel) languageMic.textContent = micLabel;
+      languageOffline.hidden = !voiceAvailable || typeof SpeechRecognizer?.install !== "function"
+        || !["downloadable", "downloading"].includes(voiceAvailability);
+      languageOffline.disabled = languageOffline.hidden || !canDraft || Boolean(recognition) || voiceInstalling;
+      const offlineLabel = voiceInstalling ? "Installing offline speech…" : "Install offline speech";
+      if (languageOffline.textContent !== offlineLabel) languageOffline.textContent = offlineLabel;
+      if (!enabled) return;
+      const status = voiceFeedback || (
+        !globalThis.isSecureContext ? "Microphone input needs localhost or HTTPS. You can type here."
+          : !SpeechRecognizer ? "This browser has no speech recognition. You can type here."
+          : voiceAvailability == null ? "Checking on-device speech recognition."
+          : voiceAvailability === "available" ? "On-device speech recognition. Review the transcript before sending."
+          : "Your browser may use an online speech service. Review the transcript before sending."
+      );
+      if (voiceStatus.textContent !== status) voiceStatus.textContent = status;
+    }
+
+    function checkLocalSpeech() {
+      if (!globalThis.isSecureContext || !SpeechRecognizer || voiceAvailability !== undefined) return;
+      if (typeof SpeechRecognizer.available !== "function") {
+        voiceAvailability = "unavailable";
+        return;
+      }
+      voiceAvailability = null;
+      void Promise.resolve()
+        .then(() => SpeechRecognizer.available(offlineVoiceOptions))
+        .then((status) => { voiceAvailability = status ?? "unavailable"; }, () => { voiceAvailability = "unavailable"; })
+        .finally(updateControls);
+    }
+
+    async function installLocalSpeech() {
+      if (languageOffline.disabled) return;
+      voiceInstalling = true;
+      voiceFeedback = "Installing the browser’s British English speech pack.";
+      updateControls();
+      try {
+        if (await SpeechRecognizer.install(offlineVoiceOptions)) {
+          voiceAvailability = "available";
+          voiceFeedback = "On-device British English speech is ready.";
+        } else {
+          voiceFeedback = "Offline speech could not be installed. You can type or use browser speech.";
+        }
+      } catch {
+        voiceFeedback = "Offline speech could not be installed. You can type or use browser speech.";
+      } finally {
+        voiceInstalling = false;
+        updateControls();
+      }
+    }
+
+    function transcribeCommand() {
+      if (languageMic.disabled) return;
+      if (recognition) {
+        try {
+          recognition.stop();
+        } catch {
+          recognition = null;
+          voiceFeedback = "Speech recognition stopped. You can type a command.";
+          updateControls();
+        }
+        return;
+      }
+      try {
+        const current = new SpeechRecognizer();
+        recognition = current;
+        current.lang = "en-GB";
+        current.continuous = false;
+        current.interimResults = false;
+        if ("processLocally" in current) current.processLocally = voiceAvailability === "available";
+        current.onresult = (event) => {
+          if (recognition !== current) return;
+          const transcript = Array.from(event.results)
+            .filter((result) => result.isFinal)
+            .map((result) => result[0].transcript).join(" ").trim();
+          if (!transcript) return;
+          languageText.value = transcript.slice(0, languageText.maxLength);
+          languageSource = "voice";
+          voiceFeedback = "Review or edit the transcript, then choose Send command.";
+          updateControls();
+        };
+        current.onnomatch = () => {
+          if (recognition === current) voiceFeedback = "No speech matched. Try again or type a command.";
+        };
+        current.onerror = (event) => {
+          if (recognition !== current) return;
+          voiceFeedback = {
+            "not-allowed": "Microphone permission denied. You can type a command.",
+            "service-not-allowed": "Speech recognition permission denied. You can type a command.",
+            "audio-capture": "Microphone unavailable. You can type a command.",
+            "no-speech": "No speech heard. Try again or type a command.",
+            "network": "Speech service unavailable. You can type a command.",
+            "language-not-supported": "British English recognition unavailable. You can type a command.",
+          }[event.error] ?? "Speech recognition stopped. You can type a command.";
+          recognition = null;
+          updateControls();
+        };
+        current.onend = () => {
+          if (recognition !== current) return;
+          recognition = null;
+          if (voiceFeedback === "Listening for a movement request.") {
+            voiceFeedback = "No transcript received. Try again or type a command.";
+          }
+          updateControls();
+        };
+        voiceFeedback = "Listening for a movement request.";
+        current.start();
+      } catch {
+        recognition = null;
+        voiceFeedback = "Could not start speech recognition. You can type a command.";
+      }
+      updateControls();
+    }
+
+    function showLanguageResult(language, error) {
+      const result = byId("language-result");
+      const intent = language?.intent;
+      const outcome = language?.outcome;
+      const accepted = outcome?.type === "control" && ["granted", "reversed"].includes(outcome.result);
+      const outcomeReason = {
+        stale_context: "State changed before the request arrived. Review and send again.",
+        unsupported: "Use a complete request such as Send passenger via Up main.",
+        unknown_locomotive: "The named train is not in this timetable.",
+        unknown_route: "Maryport has no route by that name.",
+        ambiguous: "Name one train and one route.",
+        unauthorized: "This operator cannot send movement requests.",
+        disabled: "Text and voice commands are disabled for this session.",
+        session_not_running: "Start the timetable before requesting a movement.",
+        not_booked: "That route is not this train’s next booked movement.",
+        movement_not_ready: "The booked movement is not ready to depart.",
+        timetable_controlled: "The timetable controls the train’s direction.",
+      }[outcome?.type];
+      const controlReason = {
+        granted: "Route granted.",
+        reversed: "Reversal granted.",
+        route_conflict: "The route conflicts with a lock already held.",
+        block_occupied: "A block on the requested route is occupied.",
+        signal_held: "A protecting signal is held at danger.",
+        point_proof_held: "The required point position is unproved.",
+        locomotive_busy: "The train already has a movement or cab.",
+        emergency_stop_active: "Emergency stop is active.",
+        recovery_required: "Recovery is required before movement.",
+        wrong_origin: "The train is not at the route entrance.",
+        wrong_direction: "The train faces the wrong direction for this route.",
+        destination_too_short: "The train does not fit in the destination block.",
+        detector_held: "Detector feedback is holding the route.",
+      }[outcome?.result];
+      const route = {
+        "passenger-via-up": "Up main",
+        "passenger-via-down": "Down main",
+        "shunt-to-headshunt": "headshunt",
+        "shunt-to-siding": "goods siding",
+        "siding-to-headshunt": "siding withdrawal",
+      }[intent?.route] ?? intent?.route;
+      const name = displayLabel(intent?.locomotive, currentScenario().trains);
+      byId("language-intent").textContent = intent?.type === "reserve_route"
+        ? `Interpreted: send ${name} via ${route}.`
+        : intent?.type === "reverse" ? `Interpreted: reverse ${name}.` : "No movement intent accepted.";
+      const reason = error ?? outcomeReason ?? controlReason
+        ?? outcome?.result?.replaceAll("_", " ") ?? "Movement request refused.";
+      byId("language-outcome").textContent = `${accepted ? "Accepted" : "Refused"} · ${reason}`;
+      result.toggleAttribute("data-error", !accepted);
+      result.hidden = false;
     }
 
     function validPhone(value) {
@@ -2303,6 +2569,8 @@
       const trainName = cabName();
       const own = ownsCab();
       const available = authorized() && online && !pending;
+      if (liveSnapshot?.live_language === true) checkLocalSpeech();
+      updateLanguageControls(available);
       const effects = liveSnapshot?.layout_effects;
       const weather = byId("layout-weather");
       byId("layout-weather-field").hidden = !effects;
@@ -2488,6 +2756,17 @@
         queued = null;
         if (isCab) setThrottle(0);
       }
+      if (isCab && runChanged && liveSnapshot) {
+        if (recognition) {
+          const current = recognition;
+          recognition = null;
+          try { current.abort(); } catch {}
+        }
+        languageText.value = "";
+        languageSource = "text";
+        voiceFeedback = "";
+        byId("language-result").hidden = true;
+      }
       if (emergencyChanged && snapshot.state.emergency_stop) {
         queued = null;
         if (isCab) setThrottle(0);
@@ -2645,10 +2924,15 @@
         if (result.snapshot) applySnapshot(result.snapshot);
         if (!response.ok) {
           if (response.status === 403 && phone) forgetPhone();
-          if (!heartbeat) message(result.error || "Cab request rejected.", true);
+          if (action === "language_command") showLanguageResult(result.language, result.error || "Cab request rejected.");
+          else if (!heartbeat) message(result.error || "Cab request rejected.", true);
           return;
         }
         if (heartbeat) return;
+        if (action === "language_command") {
+          showLanguageResult(result.language);
+          return;
+        }
         const confirmation = {
           acquired: cabName() + " cab acquired.", released: cabName() + " returned to automation.",
           applied: {
@@ -2804,6 +3088,22 @@
         if (ownsCab()) void command(action, { epoch: cabLease().epoch, ...rest });
       };
       start.addEventListener("click", () => command("start"));
+      languageMic.addEventListener("click", transcribeCommand);
+      languageOffline.addEventListener("click", () => void installLocalSpeech());
+      languageText.addEventListener("input", () => {
+        if (!languageText.value.trim()) languageSource = "text";
+        updateControls();
+      });
+      byId("language-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!languageSubmit.disabled) {
+          void command("language_command", {
+            observed_revision: liveSnapshot.revision,
+            source: languageSource,
+            text: languageText.value.trim(),
+          });
+        }
+      });
       byId("layout-weather").addEventListener("change", (event) => {
         if (!event.currentTarget.disabled) void command("set_weather", { weather: event.currentTarget.value });
       });
