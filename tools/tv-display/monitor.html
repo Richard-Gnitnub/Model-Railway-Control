@@ -525,6 +525,9 @@
       siding_detector: sidingDetector, siding_recovery: sidingRecovery,
     } = snapshot.state;
     const wagon = railway.wagon && { ...railway.wagon };
+    const pickup = railway.wagon_pickup;
+    const pickupDrill = snapshot.wagon_pickup_drill === true;
+    let pickupPhase = pickupDrill && snapshot.status === "complete" ? "complete" : null;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const tracks = new Map(maryport.blocks.map((block) => [block.id, block]));
     const trains = {};
@@ -532,10 +535,21 @@
       const id = observation.id;
       const train = maryport.trains.find((entry) => entry.id === id);
       const lease = leases[id];
-      const displaySpeeds = snapshot.braking_pilot === true && id === "passenger";
       const occupied = Object.keys(railway.occupancy).filter((block) => railway.occupancy[block] === id);
       const head = liveHeadPosition(observation, tracks);
       const coupled = wagon?.attached_to === id;
+      const approachingWagon = pickup?.locomotive === id;
+      const withdrawingWagon = pickupDrill && coupled && observation.active_route === "siding-to-headshunt";
+      const moving = observation.speed_mm_per_tick > 0;
+      if (approachingWagon) {
+        const stoppedAtWagon = observation.active_route === "shunt-to-siding"
+          && observation.block === wagon?.block && observation.position_mm === pickup.stop_mm
+          && observation.speed_mm_per_tick === 0 && lease.requested_speed_mm_per_tick === 0;
+        pickupPhase = pickup.coupled ? "coupled" : stoppedAtWagon ? "contact" : moving ? "crawl" : "approach-held";
+      } else if (withdrawingWagon) {
+        pickupPhase = moving ? "withdrawing" : "withdrawal-held";
+      }
+      const displaySpeeds = approachingWagon || withdrawingWagon || (snapshot.braking_pilot === true && id === "passenger");
       const trainHead = coupled && wagon.leading ? offsetBehind(head, wagon.length_mm, tracks) : head;
       const footprintUnknown = observation.block === unknownBlock || occupied.includes(unknownBlock);
       if (coupled) {
@@ -570,7 +584,7 @@
     const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
     return {
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
-      detector, recoveryRequired, emergencyStop, signal, pointProof, sidingDetector, sidingRecovery, sidingRestartReady, wagon,
+      detector, recoveryRequired, emergencyStop, signal, pointProof, sidingDetector, sidingRecovery, sidingRestartReady, wagon, pickupPhase,
     };
   }
 
@@ -1066,14 +1080,25 @@
   }
 
   function renderWagonStatus(scenario, frame) {
-    const { wagon } = frame;
+    const { wagon, pickupPhase } = frame;
     const panel = elements["wagon-status"];
     panel.hidden = !wagon;
     if (!wagon) return;
+    panel.dataset.pickup = pickupPhase ?? "";
     const attached = Boolean(wagon.attached_to);
-    const headline = attached ? "Wagon coupled" : "Wagon left in siding";
-    const detail = attached ? displayLabel(wagon.attached_to, scenario.trains)
-      : displayLabel(wagon.block, scenario.blocks) + " · " + blockOccupancy(frame.blocks[wagon.block]);
+    const pickupLabel = {
+      crawl: "Restricted crawl to wagon",
+      "approach-held": "Restricted approach held",
+      contact: "Verified standstill at wagon",
+      coupled: "Wagon coupled",
+      withdrawing: "Withdrawing wagon under lock",
+      "withdrawal-held": "Wagon withdrawal held",
+      complete: "Wagon clear of siding",
+    }[pickupPhase];
+    const headline = pickupLabel ?? (attached ? "Wagon coupled" : "Wagon left in siding");
+    const block = pickupPhase ? "goods-siding" : wagon.block;
+    const detail = block ? displayLabel(block, scenario.blocks) + " · " + blockOccupancy(frame.blocks[block])
+      : displayLabel(wagon.attached_to, scenario.trains);
     if (elements["wagon-headline"].textContent !== headline) elements["wagon-headline"].textContent = headline;
     if (elements["wagon-detail"].textContent !== detail) elements["wagon-detail"].textContent = detail;
   }
@@ -1249,7 +1274,7 @@
         item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0
       ) : holdStopped;
       const proof = liveSnapshot?.state.point_proof;
-      const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon || liveSnapshot?.false_clear_drill);
+      const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon || liveSnapshot?.false_clear_drill || liveSnapshot?.wagon_pickup_drill);
       const sidingRecovery = liveSnapshot?.state.siding_recovery;
       const sidingFeedbackReady = liveSnapshot?.siding_feedback_ready && (sidingRecovery
         || (!liveSnapshot.siding_restart_drill && liveSnapshot.state.siding_detector?.disagreement));
@@ -1313,6 +1338,7 @@
       const signalDrill = Boolean(snapshot.state.signal);
       const pointDrill = Boolean(snapshot.state.point_proof);
       const wagonDrill = Boolean(snapshot.state.railway.wagon);
+      const pickupDrill = Boolean(snapshot.wagon_pickup_drill);
       const falseClearDrill = Boolean(snapshot.false_clear_drill);
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const changed = runChanged
@@ -1333,11 +1359,12 @@
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
       if (Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
         || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
+        || Boolean(liveSnapshot?.wagon_pickup_drill) !== pickupDrill
         || Boolean(liveSnapshot?.false_clear_drill) !== falseClearDrill
         || Boolean(liveSnapshot?.siding_restart_drill) !== sidingRestartDrill
         || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
         startDrill.textContent = sidingRestartDrill ? "Start occupied-siding restart drill"
-          : falseClearDrill ? "Start false-clear drill" : wagonDrill ? "Start wagon set-out"
+          : falseClearDrill ? "Start false-clear drill" : pickupDrill ? "Start wagon pickup" : wagonDrill ? "Start wagon set-out"
           : pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
           : snapshot.braking_pilot ? "Start braking pilot" : "Start detector-loss drill";
       }
@@ -1420,6 +1447,7 @@
             speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
             start_drill: liveSnapshot.siding_restart_drill ? "Occupied-siding restart drill started."
               : liveSnapshot.false_clear_drill ? "False-clear drill started."
+              : liveSnapshot.wagon_pickup_drill ? "Wagon pickup started."
               : liveSnapshot.state.railway.wagon ? "Wagon set-out started."
               : liveSnapshot.state.point_proof ? "Point-proof drill started."
               : liveSnapshot.state.signal ? "Signal drill started."

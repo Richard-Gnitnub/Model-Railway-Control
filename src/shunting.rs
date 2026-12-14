@@ -14,6 +14,8 @@ mod topology;
 
 use topology::{Layout, PlannedRoute};
 
+const WAGON_PICKUP_SPEED_MM_PER_TICK: u32 = 60;
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockEnd {
@@ -266,6 +268,18 @@ pub struct ShuntingState {
     pub points: BTreeMap<String, PointPosition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wagon: Option<WagonObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wagon_pickup: Option<WagonPickupObservation>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WagonPickupObservation {
+    pub locomotive: String,
+    /// The coupling coordinate measured from end A of the siding.
+    pub stop_mm: u32,
+    pub speed_limit_mm_per_tick: u32,
+    pub coupled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -345,18 +359,42 @@ struct ActiveMovement<'a> {
     route: &'a PlannedRoute<'a>,
     station: SimulatedCommandStation,
     speed_limit_mm_per_tick: u32,
+    pickup: Option<WagonPickup>,
+}
+
+struct WagonPickup {
+    stop_mm: u32,
+    stop_progress_mm: u64,
+    coupled: bool,
 }
 
 impl ActiveMovement<'_> {
+    fn effective_speed_limit(&self) -> u32 {
+        if self
+            .pickup
+            .as_ref()
+            .is_some_and(|pickup| self.station.position_mm >= pickup.stop_progress_mm)
+        {
+            0
+        } else {
+            self.speed_limit_mm_per_tick
+        }
+    }
+
     fn advance(
         &mut self,
         profile: Option<&MotionProfile>,
         observed_speed: u32,
         protected_limit: Option<u64>,
     ) -> u32 {
+        let endpoint = self
+            .pickup
+            .as_ref()
+            .filter(|pickup| !pickup.coupled)
+            .map_or_else(|| self.route.length_mm(), |pickup| pickup.stop_progress_mm);
         let Some(profile) = profile else {
             self.station
-                .tick_bounded(protected_limit.unwrap_or_else(|| self.route.length_mm()));
+                .tick_bounded(protected_limit.unwrap_or(endpoint).min(endpoint));
             return self.station.drive_speed_mm_per_tick;
         };
 
@@ -365,7 +403,7 @@ impl ActiveMovement<'_> {
         // speed change or a position clamp to fit the remaining distance.
         // The station retains the commanded speed while the train stores
         // the speed actually achieved on this tick.
-        let remaining = self.route.length_mm() - self.station.position_mm;
+        let remaining = endpoint - self.station.position_mm;
         let target = profile.safe_speed(remaining, self.station.drive_speed_mm_per_tick);
         let speed = if target >= observed_speed {
             target.min(observed_speed.saturating_add(profile.acceleration_mm_per_tick_squared))
@@ -381,6 +419,9 @@ impl ActiveMovement<'_> {
         });
         self.station.position_mm += u64::from(speed);
         self.station.tick += 1;
+        if self.pickup.is_some() && self.station.position_mm == endpoint {
+            self.station.drive_speed_mm_per_tick = 0;
+        }
         speed
     }
 }
@@ -442,6 +483,7 @@ impl<'a> Train<'a> {
         &mut self,
         route: &'a PlannedRoute<'a>,
         start_stopped: bool,
+        pickup: Option<WagonPickup>,
     ) -> (ShuntingCommand, ShuntingCommand) {
         // Measuring towards the first block's exit is the inverse of
         // expressing a distance as a coordinate measured from end A.
@@ -461,6 +503,9 @@ impl<'a> Train<'a> {
                     profile.safe_speed(u64::from(profile.approach.observation_window_mm), limit);
             }
         }
+        if pickup.is_some() {
+            limit = limit.min(WAGON_PICKUP_SPEED_MM_PER_TICK);
+        }
         let mut movement = ActiveMovement {
             route,
             station: SimulatedCommandStation {
@@ -468,6 +513,7 @@ impl<'a> Train<'a> {
                 ..SimulatedCommandStation::default()
             },
             speed_limit_mm_per_tick: limit,
+            pickup,
         };
         let speed = if start_stopped {
             0
@@ -501,6 +547,7 @@ impl<'a> Train<'a> {
         self.facing = segment.facing;
         let tail = head - u64::from(self.length_mm);
         if release_arrivals
+            && movement.pickup.is_none()
             && head == route.length_mm()
             && self.speed_mm_per_tick == 0
             && tail > segment.start_mm
@@ -516,16 +563,20 @@ impl<'a> Train<'a> {
         if self.movement.is_some() || self.speed_mm_per_tick != 0 {
             return Err(ShuntingResult::LocomotiveBusy);
         }
+        Ok(self.reverse_facing())
+    }
+
+    fn reverse_facing(&mut self) -> ShuntingCommand {
         self.position_mm = match self.facing {
             BlockEnd::A => self.position_mm + self.length_mm,
             BlockEnd::B => self.position_mm - self.length_mm,
         };
         self.facing = self.facing.opposite();
         self.direction = self.direction.opposite();
-        Ok(ShuntingCommand::SetDirection {
+        ShuntingCommand::SetDirection {
             locomotive: self.config.id.clone(),
             direction: self.direction,
-        })
+        }
     }
 }
 
@@ -556,6 +607,7 @@ pub(crate) struct ControlObservation {
     pub route_locked: bool,
     pub speed_limit_mm_per_tick: Option<u32>,
     pub profiled_motion: bool,
+    pub restricted_pickup: bool,
     pub requested_speed_mm_per_tick: u32,
     pub position_reconciled: bool,
 }
@@ -963,22 +1015,25 @@ impl<'a> Simulation<'a> {
         };
         Some(ControlObservation {
             observation: train.observe(),
-            route_locked: route.is_some_and(|route| {
-                route.resources.iter().all(|resource| {
-                    self.locks
-                        .get(resource)
-                        .is_some_and(|lock| lock.locomotive == locomotive && lock.route == route.id)
-                }) && route
-                    .points
-                    .iter()
-                    .all(|point| self.points.get(point.id) == Some(&point.position))
-            }),
-            speed_limit_mm_per_tick: movement.map(|movement| movement.speed_limit_mm_per_tick),
+            route_locked: route.is_some_and(|route| self.route_is_locked(route, locomotive)),
+            speed_limit_mm_per_tick: movement.map(ActiveMovement::effective_speed_limit),
             profiled_motion: train.config.motion_profile.is_some(),
+            restricted_pickup: movement.is_some_and(|movement| movement.pickup.is_some()),
             requested_speed_mm_per_tick: movement
                 .map_or(0, |movement| movement.station.drive_speed_mm_per_tick),
             position_reconciled,
         })
+    }
+
+    fn route_is_locked(&self, route: &PlannedRoute<'_>, locomotive: &str) -> bool {
+        route.resources.iter().all(|resource| {
+            self.locks
+                .get(resource)
+                .is_some_and(|lock| lock.locomotive == locomotive && lock.route == route.id)
+        }) && route
+            .points
+            .iter()
+            .all(|point| self.points.get(point.id) == Some(&point.position))
     }
 
     pub(crate) fn set_handover_speed(
@@ -988,6 +1043,9 @@ impl<'a> Simulation<'a> {
     ) -> Option<(ShuntingCommand, ShuntingCommand)> {
         let index = self.train_index(locomotive).ok()?;
         let movement = self.trains[index].movement.as_mut()?;
+        if movement.pickup.is_some() && speed_mm_per_tick > movement.effective_speed_limit() {
+            return None;
+        }
         Some(set_station_speed(
             &mut movement.station,
             locomotive,
@@ -1006,6 +1064,23 @@ impl<'a> Simulation<'a> {
         &mut self,
         request: &RouteRequest,
         start_stopped: bool,
+    ) -> Result<(ShuntingCommand, ShuntingCommand), ShuntingResult> {
+        self.reserve_approach(request, start_stopped, false)
+    }
+
+    pub(crate) fn reserve_wagon_pickup(
+        &mut self,
+        request: &RouteRequest,
+        start_stopped: bool,
+    ) -> Result<(ShuntingCommand, ShuntingCommand), ShuntingResult> {
+        self.reserve_approach(request, start_stopped, true)
+    }
+
+    fn reserve_approach(
+        &mut self,
+        request: &RouteRequest,
+        start_stopped: bool,
+        pick_up_wagon: bool,
     ) -> Result<(ShuntingCommand, ShuntingCommand), ShuntingResult> {
         let index = self.train_index(&request.locomotive)?;
         let route = self
@@ -1031,13 +1106,22 @@ impl<'a> Simulation<'a> {
         if route_locking::conflicts(&self.locks, &route.resources) {
             return Err(ShuntingResult::RouteConflict);
         }
+        let pickup = pick_up_wagon
+            .then(|| self.wagon_pickup_approach(train, route))
+            .transpose()?;
         if self
             .wagon
             .as_ref()
             .is_some_and(|wagon| !wagon.can_depart_from_parked_wagon(train))
-            || route.segments[1..]
-                .iter()
-                .any(|section| self.occupant(&section.block.id).is_some())
+            || route.segments[1..].iter().any(|section| {
+                if pickup.is_some() && section.block.id == destination.block.id {
+                    self.trains
+                        .iter()
+                        .any(|train| train.occupies(&section.block.id))
+                } else {
+                    self.occupant(&section.block.id).is_some()
+                }
+            })
         {
             return Err(ShuntingResult::BlockOccupied);
         }
@@ -1051,7 +1135,142 @@ impl<'a> Simulation<'a> {
         for point in &route.points {
             self.points.insert(point.id.to_owned(), point.position);
         }
-        Ok(self.trains[index].start_route(route, start_stopped))
+        Ok(self.trains[index].start_route(route, start_stopped, pickup))
+    }
+
+    fn wagon_pickup_approach(
+        &self,
+        train: &Train<'_>,
+        route: &PlannedRoute<'_>,
+    ) -> Result<WagonPickup, ShuntingResult> {
+        let destination = route.segments.last().expect("validated route");
+        let wagon = self
+            .wagon
+            .as_ref()
+            .filter(|wagon| {
+                wagon.config.locomotive == train.config.id && wagon.parks_in(&destination.block.id)
+            })
+            .ok_or(ShuntingResult::BlockOccupied)?;
+        if destination.facing != wagon.buffer_end || train.direction != Direction::Reverse {
+            return Err(ShuntingResult::WrongDirection);
+        }
+        let parked = wagon.parked.expect("wagon occupies the destination");
+        let stop_mm = match destination.facing {
+            BlockEnd::A => parked.end_mm,
+            BlockEnd::B => parked.start_mm,
+        };
+        let distance = destination
+            .facing
+            .distance_to_position(destination.block.length_mm, stop_mm);
+        if distance <= train.length_mm {
+            return Err(ShuntingResult::DestinationTooShort);
+        }
+        Ok(WagonPickup {
+            stop_mm,
+            stop_progress_mm: destination.start_mm + u64::from(distance),
+            coupled: false,
+        })
+    }
+
+    pub(crate) fn couple_wagon(&mut self, locomotive: &str) -> bool {
+        let Ok(index) = self.train_index(locomotive) else {
+            return false;
+        };
+        let train = &self.trains[index];
+        let Some(movement) = &train.movement else {
+            return false;
+        };
+        let Some(pickup) = &movement.pickup else {
+            return false;
+        };
+        let Some(wagon) = self.wagon.as_ref().filter(|wagon| {
+            wagon.config.locomotive == locomotive && wagon.parks_in(&train.block.id)
+        }) else {
+            return false;
+        };
+        if pickup.coupled
+            || train.facing != wagon.buffer_end
+            || train.position_mm != pickup.stop_mm
+            || movement.station.position_mm != pickup.stop_progress_mm
+            || train.speed_mm_per_tick != 0
+            || movement.station.drive_speed_mm_per_tick != 0
+            || !self.route_is_locked(movement.route, locomotive)
+        {
+            return false;
+        }
+
+        let parked = wagon.parked.expect("wagon occupies the destination");
+        let (contact, wagon_head) = match train.facing {
+            BlockEnd::A => (parked.end_mm, parked.start_mm),
+            BlockEnd::B => (parked.start_mm, parked.end_mm),
+        };
+        if train.position_mm != contact {
+            return false;
+        }
+
+        // Move the head to the far end of the wagon while the couplers and rear stay put.
+        let wagon_length = wagon.config.length_mm;
+        let train = &mut self.trains[index];
+        train.position_mm = wagon_head;
+        train.length_mm += wagon_length;
+        let movement = train.movement.as_mut().expect("pickup owns the route");
+        movement.station.position_mm += u64::from(wagon_length);
+        movement.pickup.as_mut().expect("pickup is active").coupled = true;
+        self.wagon.as_mut().expect("pickup has a wagon").parked = None;
+        true
+    }
+
+    pub(crate) fn withdraw_wagon_pickup(
+        &mut self,
+        request: &RouteRequest,
+        start_stopped: bool,
+    ) -> Result<(ShuntingCommand, (ShuntingCommand, ShuntingCommand)), ShuntingResult> {
+        let index = self.train_index(&request.locomotive)?;
+        let route = self
+            .layout
+            .routes
+            .get(request.route.as_str())
+            .ok_or(ShuntingResult::UnknownRoute)?;
+        let train = &self.trains[index];
+        let approach = train
+            .movement
+            .as_ref()
+            .filter(|movement| {
+                movement
+                    .pickup
+                    .as_ref()
+                    .is_some_and(|pickup| pickup.coupled)
+                    && movement.station.drive_speed_mm_per_tick == 0
+                    && train.speed_mm_per_tick == 0
+            })
+            .ok_or(ShuntingResult::LocomotiveBusy)?;
+        let origin = &route.segments[0];
+        if train.block.id != origin.block.id {
+            return Err(ShuntingResult::WrongOrigin);
+        }
+        if train.facing.opposite() != origin.facing {
+            return Err(ShuntingResult::WrongDirection);
+        }
+        let destination = route.segments.last().expect("validated route");
+        if train.length_mm >= destination.block.length_mm {
+            return Err(ShuntingResult::DestinationTooShort);
+        }
+        if !is_reverse_route(approach.route, route)
+            || !self.route_is_locked(approach.route, &request.locomotive)
+        {
+            return Err(ShuntingResult::RouteConflict);
+        }
+
+        // Transfer each existing lock to the reverse route without releasing any resource.
+        for resource in &route.resources {
+            self.locks
+                .get_mut(resource)
+                .expect("reverse route has the same resources")
+                .route = route.id.to_owned();
+        }
+        let train = &mut self.trains[index];
+        let direction = train.reverse_facing();
+        Ok((direction, train.start_route(route, start_stopped, None)))
     }
 
     pub(crate) fn uncouple_wagon(&mut self, locomotive: &str) -> bool {
@@ -1122,13 +1341,199 @@ impl<'a> Simulation<'a> {
             locks: self.locks.clone(),
             points: self.points.clone(),
             wagon: self.wagon.as_ref().map(|wagon| wagon.observe(&self.trains)),
+            wagon_pickup: self.wagon.as_ref().and_then(|wagon| {
+                let train = &self.trains[self.train_index(&wagon.config.locomotive).ok()?];
+                let movement = train.movement.as_ref()?;
+                let pickup = movement.pickup.as_ref()?;
+                Some(WagonPickupObservation {
+                    locomotive: train.config.id.clone(),
+                    stop_mm: pickup.stop_mm,
+                    speed_limit_mm_per_tick: movement.speed_limit_mm_per_tick,
+                    coupled: pickup.coupled,
+                })
+            }),
         }
     }
+}
+
+fn is_reverse_route(approach: &PlannedRoute<'_>, withdrawal: &PlannedRoute<'_>) -> bool {
+    approach.segments.len() == withdrawal.segments.len()
+        && approach
+            .segments
+            .iter()
+            .rev()
+            .zip(&withdrawal.segments)
+            .all(|(inbound, outbound)| {
+                inbound.block.id == outbound.block.id
+                    && inbound.facing.opposite() == outbound.facing
+            })
+        && approach.points.len() == withdrawal.points.len()
+        && approach
+            .points
+            .iter()
+            .rev()
+            .zip(&withdrawal.points)
+            .all(|(inbound, outbound)| {
+                inbound.id == outbound.id && inbound.position == outbound.position
+            })
+        && approach.resources.len() == withdrawal.resources.len()
+        && withdrawal
+            .resources
+            .iter()
+            .all(|resource| approach.resources.contains(resource))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wagon_pickup_requires_proved_locks_at_contact_and_on_withdrawal() {
+        let mut scenario: ShuntingScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
+        scenario.shunting.routes.push(ShuntingRoute {
+            id: "siding-to-headshunt".to_owned(),
+            blocks: vec!["goods-siding".to_owned(), "headshunt".to_owned()],
+        });
+        let wagon = WagonConfig {
+            id: "wagon".to_owned(),
+            locomotive: "shunter".to_owned(),
+            length_mm: 80,
+            set_out_block: "goods-siding".to_owned(),
+        };
+        let request = |route: &str| RouteRequest {
+            locomotive: "shunter".to_owned(),
+            route: route.to_owned(),
+        };
+        let inbound = request("shunt-to-siding");
+        let outbound = request("siding-to-headshunt");
+        with_wagon_simulation(
+            &scenario.shunting,
+            &scenario.locomotives,
+            Some(&wagon),
+            |mut simulation| {
+                simulation.reserve(&request("shunt-to-headshunt")).unwrap();
+                for _ in 0..16 {
+                    simulation.advance_tick();
+                }
+                simulation.trains[0].reverse().unwrap();
+                simulation.reserve(&inbound).unwrap();
+                for _ in 0..16 {
+                    simulation.advance_tick();
+                }
+                assert!(simulation.uncouple_wagon("shunter"));
+                simulation.trains[0].reverse().unwrap();
+                simulation.reserve(&outbound).unwrap();
+                for _ in 0..16 {
+                    simulation.advance_tick();
+                }
+                simulation.trains[0].reverse().unwrap();
+
+                assert_eq!(
+                    simulation.reserve(&inbound),
+                    Err(ShuntingResult::BlockOccupied)
+                );
+                simulation.reserve_wagon_pickup(&inbound, false).unwrap();
+                assert!(simulation.set_handover_speed("shunter", 61).is_none());
+                assert!(!simulation.couple_wagon("shunter"));
+                let approach_locks = simulation.locks.clone();
+                for _ in 0..64 {
+                    simulation.advance_tick();
+                }
+                let contact = simulation.control_observation("shunter").unwrap();
+                assert_eq!(contact.observation.position_mm, 80);
+                assert_eq!(contact.observation.speed_mm_per_tick, 0);
+                assert_eq!(contact.requested_speed_mm_per_tick, 0);
+                assert_eq!(contact.speed_limit_mm_per_tick, Some(0));
+                assert_eq!(simulation.locks, approach_locks);
+                assert!(simulation.set_handover_speed("shunter", 1).is_none());
+
+                simulation
+                    .points
+                    .insert("xo3-yard".to_owned(), PointPosition::Reverse);
+                assert!(!simulation.couple_wagon("shunter"));
+                simulation
+                    .points
+                    .insert("xo3-yard".to_owned(), PointPosition::Normal);
+                assert!(simulation.couple_wagon("shunter"));
+                assert_eq!(simulation.trains[0].position_mm, 0);
+                assert_eq!(simulation.trains[0].length_mm, 260);
+                assert_eq!(simulation.locks, approach_locks);
+
+                let removed = simulation.locks.remove("block:goods-siding").unwrap();
+                let incomplete = simulation.state();
+                assert_eq!(
+                    simulation.withdraw_wagon_pickup(&outbound, false),
+                    Err(ShuntingResult::RouteConflict)
+                );
+                assert_eq!(simulation.state(), incomplete);
+                simulation
+                    .locks
+                    .insert("block:goods-siding".to_owned(), removed);
+                simulation.withdraw_wagon_pickup(&outbound, false).unwrap();
+                assert_eq!(
+                    simulation.locks.keys().collect::<Vec<_>>(),
+                    approach_locks.keys().collect::<Vec<_>>()
+                );
+                for _ in 0..12 {
+                    simulation.advance_tick();
+                }
+                assert_eq!(simulation.trains[0].block.id, "headshunt");
+                assert_eq!(simulation.occupant("goods-siding"), Some("shunter"));
+                simulation.advance_tick();
+                assert_eq!(simulation.occupant("goods-siding"), None);
+                assert!(simulation.locks.contains_key("block:goods-siding"));
+                simulation.advance_tick();
+                assert!(simulation.locks.is_empty());
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn profiled_wagon_pickup_brakes_at_the_coupling_coordinate() {
+        let scenario: ShuntingScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/b11.json")).unwrap();
+        let layout = Layout::new(&scenario.shunting).unwrap();
+        let route = &layout.routes["shunt-to-siding"];
+        let contact = route.length_mm() - 80;
+        let approach = BrakingApproach {
+            route: "shunt-to-siding".to_owned(),
+            detector_block: "goods-siding".to_owned(),
+            observation_window_mm: 200,
+        };
+        let profile = MotionProfile {
+            acceleration_mm_per_tick_squared: 20,
+            braking_mm_per_tick_squared: 15,
+            approach,
+        };
+        let mut movement = ActiveMovement {
+            route,
+            station: SimulatedCommandStation {
+                position_mm: contact - 300,
+                drive_speed_mm_per_tick: WAGON_PICKUP_SPEED_MM_PER_TICK,
+                ..SimulatedCommandStation::default()
+            },
+            speed_limit_mm_per_tick: WAGON_PICKUP_SPEED_MM_PER_TICK,
+            pickup: Some(WagonPickup {
+                stop_mm: 80,
+                stop_progress_mm: contact,
+                coupled: false,
+            }),
+        };
+        let mut speed = 0;
+        for _ in 0..20 {
+            let next_speed = movement.advance(Some(&profile), speed, None);
+            assert!(next_speed <= WAGON_PICKUP_SPEED_MM_PER_TICK);
+            assert!(speed.saturating_sub(next_speed) <= profile.braking_mm_per_tick_squared);
+            assert!(movement.station.position_mm <= contact);
+            speed = next_speed;
+        }
+        assert_eq!(movement.station.position_mm, contact);
+        assert_eq!(speed, 0);
+        assert_eq!(movement.station.drive_speed_mm_per_tick, 0);
+        assert_eq!(movement.effective_speed_limit(), 0);
+    }
 
     #[test]
     fn route_observation_requires_both_point_alignment_and_all_locks() {

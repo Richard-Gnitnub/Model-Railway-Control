@@ -59,11 +59,20 @@ pub enum HandoverEvent {
     ReserveRoutes {
         requests: Vec<RouteRequest>,
     },
+    ReserveWagonPickup {
+        request: RouteRequest,
+    },
     Reverse {
         locomotive: String,
     },
     UncoupleWagon {
         locomotive: String,
+    },
+    CoupleWagon {
+        locomotive: String,
+    },
+    WithdrawWagonPickup {
+        request: RouteRequest,
     },
     SidingDetectorSample {
         block: String,
@@ -479,6 +488,12 @@ impl Effects {
     }
 }
 
+enum RouteMovement {
+    Running,
+    WagonPickup,
+    WagonWithdrawal,
+}
+
 pub struct Session<'a> {
     simulation: Simulation<'a>,
     leases: BTreeMap<String, Authority>,
@@ -531,7 +546,9 @@ impl Session<'_> {
                         client: authority.client.clone(),
                         epoch: authority.epoch,
                         requested_speed_mm_per_tick: observed.requested_speed_mm_per_tick,
-                        speed_limit_mm_per_tick: if observed.profiled_motion {
+                        speed_limit_mm_per_tick: if observed.profiled_motion
+                            || observed.restricted_pickup
+                        {
                             observed.speed_limit_mm_per_tick
                         } else {
                             None
@@ -598,8 +615,16 @@ impl Session<'_> {
                 route_decisions.extend(
                     requests
                         .iter()
-                        .map(|request| self.reserve(request, &mut effects)),
+                        .map(|request| self.reserve(request, RouteMovement::Running, &mut effects)),
                 );
+                None
+            }
+            HandoverEvent::ReserveWagonPickup { request } => {
+                route_decisions.push(self.reserve(
+                    request,
+                    RouteMovement::WagonPickup,
+                    &mut effects,
+                ));
                 None
             }
             HandoverEvent::Reverse { locomotive } => {
@@ -631,6 +656,15 @@ impl Session<'_> {
                 None
             }
             HandoverEvent::UncoupleWagon { locomotive } => Some(self.uncouple_wagon(locomotive)),
+            HandoverEvent::CoupleWagon { locomotive } => Some(self.couple_wagon(locomotive)),
+            HandoverEvent::WithdrawWagonPickup { request } => {
+                route_decisions.push(self.reserve(
+                    request,
+                    RouteMovement::WagonWithdrawal,
+                    &mut effects,
+                ));
+                None
+            }
             HandoverEvent::SidingDetectorSample {
                 block,
                 reported,
@@ -773,6 +807,14 @@ impl Session<'_> {
                 .simulation
                 .control_observation(&signal.config.locomotive)
                 .is_some_and(|observed| observed.route_locked && observed.position_reconciled)
+    }
+
+    fn signal_holds_movement(&self, locomotive: &str) -> bool {
+        self.signal.as_ref().is_some_and(|signal| {
+            signal.config.locomotive == locomotive
+                && self.signal_entrance(&signal.config).is_some()
+                && !self.signal_route_is_proven(signal)
+        })
     }
 
     fn protect_movements(&mut self, effects: &mut Effects) {
@@ -987,22 +1029,28 @@ impl Session<'_> {
             .is_some_and(|lease| lease.owner != Owner::Automation)
     }
 
-    fn reserve(&mut self, request: &RouteRequest, effects: &mut Effects) -> ShuntingDecision {
+    fn detector_holds_route(&self, route: &str) -> bool {
+        self.detector_hold
+            .as_ref()
+            .is_some_and(|hold| self.simulation.route_uses_block(route, &hold.block))
+            || self.siding_detector.as_ref().is_some_and(|detector| {
+                detector.disagreement && self.simulation.route_uses_block(route, &detector.block)
+            })
+    }
+
+    fn reserve(
+        &mut self,
+        request: &RouteRequest,
+        movement: RouteMovement,
+        effects: &mut Effects,
+    ) -> ShuntingDecision {
         let result = if self.emergency_stop.is_some() {
             ShuntingResult::EmergencyStopActive
         } else if self.recovery_required() {
             ShuntingResult::RecoveryRequired
         } else if self.held_by_operator(&request.locomotive) {
             ShuntingResult::LocomotiveBusy
-        } else if self.detector_hold.as_ref().is_some_and(|hold| {
-            self.simulation
-                .route_uses_block(&request.route, &hold.block)
-        }) || self.siding_detector.as_ref().is_some_and(|detector| {
-            detector.disagreement
-                && self
-                    .simulation
-                    .route_uses_block(&request.route, &detector.block)
-        }) {
+        } else if self.detector_holds_route(&request.route) {
             ShuntingResult::DetectorHeld
         } else if self.point_proof.as_ref().is_some_and(|proof| {
             !self.point_proof_is_proven(proof)
@@ -1034,7 +1082,20 @@ impl Session<'_> {
                             .is_none_or(|sample| sample.position != position)
                     })
             });
-            match self.simulation.reserve_movement(request, start_stopped) {
+            let reserved = match movement {
+                RouteMovement::Running => self.simulation.reserve_movement(request, start_stopped),
+                RouteMovement::WagonPickup => {
+                    self.simulation.reserve_wagon_pickup(request, start_stopped)
+                }
+                RouteMovement::WagonWithdrawal => self
+                    .simulation
+                    .withdraw_wagon_pickup(request, start_stopped)
+                    .map(|(direction, speed)| {
+                        effects.record((direction.clone(), direction));
+                        speed
+                    }),
+            };
+            match reserved {
                 Ok(pair) => {
                     effects.record(pair);
                     self.sample_point_feedback();
@@ -1080,6 +1141,44 @@ impl Session<'_> {
             Outcome::Applied
         } else {
             Outcome::NoAuthority
+        }
+    }
+
+    fn couple_wagon(&mut self, locomotive: &str) -> Outcome {
+        let Some(lease) = self.leases.get(locomotive) else {
+            return Outcome::UnknownLocomotive;
+        };
+        if self.emergency_stop.is_some() {
+            return Outcome::EmergencyStopActive;
+        }
+        if self.recovery_required() || lease.owner != Owner::Automation {
+            return Outcome::NoAuthority;
+        }
+        let observed = self
+            .simulation
+            .control_observation(locomotive)
+            .expect("each lease has a locomotive");
+        let Some(route) = observed.observation.active_route.as_deref() else {
+            return Outcome::NoAuthority;
+        };
+        if !observed.restricted_pickup {
+            return Outcome::NoAuthority;
+        }
+        if !observed.position_reconciled
+            || !observed.route_locked
+            || observed.requested_speed_mm_per_tick != 0
+            || observed.observation.speed_mm_per_tick != 0
+            || self.detector_holds_route(route)
+            || self.point_holds_movement(locomotive)
+            || self.signal_holds_movement(locomotive)
+        {
+            return Outcome::Unreconciled;
+        }
+
+        if self.simulation.couple_wagon(locomotive) {
+            Outcome::Applied
+        } else {
+            Outcome::Unreconciled
         }
     }
 
@@ -1460,11 +1559,7 @@ impl Session<'_> {
                 || self.detector_hold.as_ref().is_some_and(|hold| {
                     self.simulation.block_lock_owner(&hold.block) == Some(locomotive)
                 })
-                || self.signal.as_ref().is_some_and(|signal| {
-                    signal.config.locomotive == locomotive
-                        && self.signal_entrance(&signal.config).is_some()
-                        && !self.signal_route_is_proven(signal)
-                })
+                || self.signal_holds_movement(locomotive)
             {
                 return Outcome::NoAuthority;
             }
@@ -1643,6 +1738,164 @@ mod tests {
             let denied = session.apply(&uncouple);
             assert_eq!(denied.outcome, Some(Outcome::Unreconciled));
             assert_eq!(denied.state, lost.state);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn wagon_pickup_keeps_the_speed_cap_and_requires_proved_authority() {
+        let locomotive = "shunter".to_owned();
+        let tick = HandoverEvent::Tick {};
+        let reverse = HandoverEvent::Reverse {
+            locomotive: locomotive.clone(),
+        };
+        let couple = HandoverEvent::CoupleWagon {
+            locomotive: locomotive.clone(),
+        };
+        let pickup = HandoverEvent::ReserveWagonPickup {
+            request: RouteRequest {
+                locomotive: locomotive.clone(),
+                route: "shunt-to-siding".to_owned(),
+            },
+        };
+        let withdraw = HandoverEvent::WithdrawWagonPickup {
+            request: RouteRequest {
+                locomotive: locomotive.clone(),
+                route: "siding-to-headshunt".to_owned(),
+            },
+        };
+        with_session(&wagon_scenario(80), |session| {
+            for route in [
+                "shunt-to-headshunt",
+                "shunt-to-siding",
+                "siding-to-headshunt",
+            ] {
+                assert_eq!(
+                    session.apply(&shunt(route)).route_decisions[0].result,
+                    ShuntingResult::Granted
+                );
+                for _ in 0..16 {
+                    session.apply(&tick);
+                }
+                if route == "shunt-to-siding" {
+                    let uncoupled = session.apply(&HandoverEvent::UncoupleWagon {
+                        locomotive: locomotive.clone(),
+                    });
+                    assert_eq!(uncoupled.outcome, Some(Outcome::Applied));
+                }
+                assert_eq!(
+                    session.apply(&reverse).route_decisions[0].result,
+                    ShuntingResult::Reversed
+                );
+            }
+
+            let sample = |reported, sample_id| HandoverEvent::SidingDetectorSample {
+                block: "goods-siding".to_owned(),
+                reported,
+                sample_id,
+            };
+            let disagreement = session.apply(&sample(SidingDetectorOccupancy::Clear, 1));
+            assert_eq!(disagreement.outcome, Some(Outcome::Applied));
+            for event in [&pickup, &withdraw] {
+                let denied = session.apply(event);
+                assert_eq!(
+                    denied.route_decisions[0].result,
+                    ShuntingResult::DetectorHeld
+                );
+                assert_eq!(denied.state, disagreement.state);
+                assert!(denied.commands.is_empty());
+            }
+            assert_eq!(
+                session
+                    .apply(&sample(SidingDetectorOccupancy::Occupied, 2))
+                    .outcome,
+                Some(Outcome::Applied)
+            );
+            let reserved = session.apply(&pickup);
+            assert_eq!(reserved.route_decisions[0].result, ShuntingResult::Granted);
+            assert_eq!(
+                reserved.state.leases[&locomotive].speed_limit_mm_per_tick,
+                Some(60)
+            );
+            let locks = reserved.state.railway.locks;
+            session.apply(&tick);
+            assert_eq!(session.apply(&couple).outcome, Some(Outcome::Unreconciled));
+
+            let client = "pickup-cab".to_owned();
+            let acquired = session.apply(&HandoverEvent::Acquire {
+                locomotive: locomotive.clone(),
+                client: client.clone(),
+            });
+            assert_eq!(acquired.outcome, Some(Outcome::Acquired));
+            let epoch = acquired.state.leases[&locomotive].epoch;
+            let too_fast = session.apply(&HandoverEvent::ManualSpeed {
+                locomotive: locomotive.clone(),
+                client: client.clone(),
+                epoch,
+                speed_step: 126,
+            });
+            assert_eq!(too_fast.outcome, Some(Outcome::InvalidSpeed));
+            assert!(too_fast.commands.is_empty());
+            assert_eq!(session.apply(&couple).outcome, Some(Outcome::NoAuthority));
+            let returned = session.apply(&HandoverEvent::Release {
+                locomotive: locomotive.clone(),
+                client,
+                epoch,
+            });
+            assert_eq!(returned.outcome, Some(Outcome::Released));
+            assert_eq!(returned.state.railway.locks, locks);
+
+            for _ in 0..64 {
+                if session.apply(&tick).state.leases[&locomotive].speed_limit_mm_per_tick == Some(0)
+                {
+                    break;
+                }
+            }
+            let stopped = session.state();
+            assert_eq!(stopped.leases[&locomotive].speed_limit_mm_per_tick, Some(0));
+            assert_eq!(stopped.railway.locks, locks);
+
+            let block = "headshunt".to_owned();
+            assert_eq!(
+                session
+                    .apply(&HandoverEvent::DetectorLost {
+                        block: block.clone()
+                    })
+                    .outcome,
+                Some(Outcome::Applied)
+            );
+            assert_eq!(session.apply(&couple).outcome, Some(Outcome::Unreconciled));
+            assert_eq!(
+                session
+                    .apply(&HandoverEvent::DetectorFresh {
+                        block: block.clone()
+                    })
+                    .outcome,
+                Some(Outcome::Applied)
+            );
+            assert_eq!(session.apply(&couple).outcome, Some(Outcome::Unreconciled));
+            assert_eq!(
+                session
+                    .apply(&HandoverEvent::AcknowledgeDetector { block })
+                    .outcome,
+                Some(Outcome::Applied)
+            );
+
+            let coupled = session.apply(&couple);
+            assert_eq!(coupled.outcome, Some(Outcome::Applied));
+            assert_eq!(coupled.state.railway.locks, locks);
+            assert!(coupled.commands.is_empty());
+            let withdrawn = session.apply(&withdraw);
+            assert_eq!(withdrawn.route_decisions[0].result, ShuntingResult::Granted);
+            assert!(matches!(
+                withdrawn.commands.as_slice(),
+                [
+                    ShuntingCommand::SetDirection { .. },
+                    ShuntingCommand::SetSpeed { .. }
+                ]
+            ));
+            assert_eq!(withdrawn.commands, withdrawn.acknowledgements);
             Ok(())
         })
         .unwrap();

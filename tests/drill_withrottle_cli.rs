@@ -289,6 +289,168 @@ fn replay(recording: &[u8]) -> Output {
 }
 
 #[test]
+fn maryport_wagon_pickup_holds_authority_from_crawl_through_tail_clearance() {
+    const SIDING: &str = "goods-siding";
+    const ENTRY: &str = "shunt-to-siding";
+    const DRAW_OUT: &str = "siding-to-headshunt";
+    const CRAWL: u32 = 60;
+
+    let mut command = server_command(None);
+    command.arg("--wagon-pickup");
+    let server = Server::start(command);
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    let run = server.state().run_id;
+    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
+    let approach = server.wait_for(|snapshot| snapshot.state.railway.wagon_pickup.is_some());
+    assert_eq!(
+        approach.state.leases[SHUNTER].speed_limit_mm_per_tick,
+        Some(CRAWL)
+    );
+    let finished = server.wait_for(|snapshot| snapshot.status == "complete");
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let find = |predicate: fn(&HandoverEvent) -> bool| {
+        report
+            .scenario
+            .events
+            .iter()
+            .position(predicate)
+            .expect("pickup event recorded")
+    };
+    let reserved = find(|event| matches!(event, HandoverEvent::ReserveWagonPickup { .. }));
+    let coupled = find(|event| matches!(event, HandoverEvent::CoupleWagon { .. }));
+    let drawing = find(|event| matches!(event, HandoverEvent::WithdrawWagonPickup { .. }));
+    assert!(reserved < coupled && coupled < drawing);
+    assert_eq!(
+        report.steps[reserved - 1].route_decisions[0].result,
+        ShuntingResult::BlockOccupied
+    );
+    assert_eq!(
+        report.steps[reserved].route_decisions[0].result,
+        ShuntingResult::Granted
+    );
+    let first = &report.steps[reserved].state;
+    let shunter_resources = |state: &HandoverState| {
+        state
+            .railway
+            .locks
+            .iter()
+            .filter(|(_, lock)| lock.locomotive == SHUNTER)
+            .map(|(resource, _)| resource.clone())
+            .collect::<Vec<_>>()
+    };
+    let locks = shunter_resources(first);
+    assert!(
+        locks
+            .iter()
+            .any(|resource| resource == "block:goods-siding")
+    );
+    assert!(locks.iter().any(|resource| resource == "point:xo3-yard"));
+    let approaching = &report.steps[reserved..coupled];
+    assert!(
+        approaching
+            .iter()
+            .any(|step| shunter(&step.state).speed_mm_per_tick == CRAWL)
+    );
+    for step in approaching {
+        let train = shunter(&step.state);
+        assert!(train.speed_mm_per_tick <= CRAWL);
+        assert!(step.state.leases[SHUNTER].requested_speed_mm_per_tick <= CRAWL);
+        assert_eq!(train.active_route.as_deref(), Some(ENTRY));
+        assert_eq!(shunter_resources(&step.state), locks);
+        assert_eq!(
+            step.state.railway.occupancy[SIDING].as_deref(),
+            Some("wagon")
+        );
+        if train.block == SIDING {
+            assert!(
+                train.position_mm >= 80,
+                "shunter must stop at the wagon's near end"
+            );
+        }
+    }
+    assert!(
+        approaching
+            .iter()
+            .any(|step| passenger(&step.state).speed_mm_per_tick > 0)
+    );
+    let contact = &report.steps[coupled - 1].state;
+    assert_eq!(shunter(contact).block, SIDING);
+    assert_eq!(shunter(contact).position_mm, 80);
+    assert_eq!(shunter(contact).speed_mm_per_tick, 0);
+    assert_eq!(contact.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+    assert_eq!(contact.leases[SHUNTER].speed_limit_mm_per_tick, Some(0));
+
+    let coupled_step = &report.steps[coupled];
+    let couple_state = &coupled_step.state;
+    assert_eq!(coupled_step.outcome, Some(Outcome::Applied));
+    assert_eq!(shunter_resources(couple_state), locks);
+    assert_eq!(shunter(couple_state).position_mm, 0);
+    assert_eq!(shunter(couple_state).speed_mm_per_tick, 0);
+    let wagon = couple_state.railway.wagon.as_ref().expect("coupled wagon");
+    assert_eq!(wagon.attached_to.as_deref(), Some(SHUNTER));
+    assert!(wagon.leading);
+
+    assert_eq!(
+        report.steps[drawing].route_decisions[0].result,
+        ShuntingResult::Granted
+    );
+    let withdrawal = &report.steps[drawing].state;
+    assert_eq!(shunter(withdrawal).active_route.as_deref(), Some(DRAW_OUT));
+    assert_eq!(shunter_resources(withdrawal), locks);
+    assert!(!withdrawal.railway.wagon.as_ref().unwrap().leading);
+    let drawing_steps = &report.steps[drawing..];
+    let clear = drawing_steps
+        .iter()
+        .position(|step| step.state.railway.occupancy[SIDING].is_none())
+        .expect("wagon clears the goods siding");
+    assert!(
+        drawing_steps[..clear].iter().any(|step| {
+            let train = shunter(&step.state);
+            train.block == "headshunt" && train.position_mm <= 260
+        }),
+        "the wagon still occupies the siding after the shunter head clears"
+    );
+    for step in &drawing_steps[..clear] {
+        assert_eq!(shunter_resources(&step.state), locks);
+        assert_eq!(
+            step.state.railway.occupancy[SIDING].as_deref(),
+            Some(SHUNTER)
+        );
+    }
+    assert!(shunter(&drawing_steps[clear].state).position_mm > 260);
+    assert!(
+        drawing_steps[clear..]
+            .iter()
+            .all(|step| step.state.railway.occupancy[SIDING].is_none())
+    );
+    assert_eq!(shunter(&finished.state).block, "headshunt");
+    assert_eq!(passenger(&finished.state).block, "down-platform");
+    assert!(finished.state.railway.locks.is_empty());
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+    let forged_shunter = report.steps[coupled - 1]
+        .state
+        .railway
+        .locomotives
+        .iter_mut()
+        .find(|train| train.id == SHUNTER)
+        .unwrap();
+    forged_shunter.position_mm = 79;
+    let forged = replay(&serde_json::to_vec(&report).expect("encode forged contact"));
+    assert!(!forged.status.success());
+    assert!(String::from_utf8_lossy(&forged.stderr).contains("replay mismatch"));
+}
+
+#[test]
 fn maryport_wagon_set_out_blocks_another_entry_after_the_shunter_clears() {
     const SIDING: &str = "goods-siding";
     const ENTRY: &str = "shunt-to-siding";
