@@ -99,7 +99,7 @@
   .feedback-comparison-heading strong { font-size: clamp(.87rem, 1.1vw, 1.1rem); }
   .feedback-comparison-heading span { color: var(--muted); font-size: clamp(.76rem, .94vw, .95rem); }
   .feedback-comparison[data-status="disagreement"] .feedback-comparison-heading span { color: var(--signal-red); }
-  .feedback-comparison[data-status="awaiting_acknowledgement"] .feedback-comparison-heading span { color: var(--amber); }
+  .feedback-comparison:is([data-status="awaiting_acknowledgement"], [data-status="stale"]) .feedback-comparison-heading span { color: var(--amber); }
   .feedback-comparison dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
   .feedback-comparison dt { color: var(--muted); font-size: clamp(.73rem, .93vw, .9rem); }
   .feedback-comparison dd { margin: 2px 0 0; color: var(--white); font: 680 clamp(.76rem, 1vw, 1.08rem)/1.25 var(--mono); }
@@ -262,7 +262,7 @@
       <section id="siding-feedback" class="feedback-comparison" role="status" aria-atomic="true" hidden>
         <div class="feedback-comparison-heading"><strong id="siding-feedback-name"></strong><span id="siding-feedback-status"></span></div>
         <dl>
-          <div><dt>Reported</dt><dd id="siding-feedback-reported"></dd></div>
+          <div><dt id="siding-feedback-reading-label">Reported</dt><dd id="siding-feedback-reported"></dd></div>
           <div><dt>Known occupancy</dt><dd id="siding-feedback-known"></dd></div>
         </dl>
       </section>
@@ -315,7 +315,9 @@
         <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
         <button type="button" class="cab-primary" id="live-restore-point-feedback" hidden disabled>Restore point feedback</button>
         <button type="button" id="live-acknowledge-point-proof" hidden disabled>Acknowledge point recovery</button>
+        <button type="button" id="live-test-stale-siding-feedback" hidden disabled>Test stale feedback</button>
         <button type="button" class="cab-primary" id="live-restore-siding-feedback" hidden disabled>Restore siding feedback</button>
+        <button type="button" class="cab-primary" id="live-acknowledge-siding-recovery" hidden disabled>Acknowledge siding recovery</button>
         <button type="button" id="live-reset" hidden disabled>New session</button>
         <a id="live-recording" href="/api/replay" download="maryport-live-report.json" hidden>Download replay</a>
       </div>
@@ -356,7 +358,7 @@
     "emergency-status", "emergency-headline", "emergency-detail",
     "signal-status", "signal-name", "signal-aspect",
     "point-proof", "point-proof-name", "point-proof-status", "point-proof-commanded", "point-proof-observed",
-    "siding-feedback", "siding-feedback-name", "siding-feedback-status", "siding-feedback-reported", "siding-feedback-known",
+    "siding-feedback", "siding-feedback-name", "siding-feedback-status", "siding-feedback-reading-label", "siding-feedback-reported", "siding-feedback-known",
     "wagon-key", "wagon-status", "wagon-headline", "wagon-detail",
     "detector-status", "detector-headline", "detector-detail", "restart", "prev",
     "play", "next", "scrub", "frame-position", "speed", "repeat", "load-error",
@@ -416,6 +418,7 @@
   const displayLabel = (id, items) => items.find((item) => item.id === id)?.label ?? id;
   const blockNames = (ids, scenario) => ids.map((id) => displayLabel(id, scenario.blocks));
   const trackColor = (index) => trainColors[index % trainColors.length];
+  const sidingRestartInstruction = "Checkpoint ready. Restart the simulator now.";
 
   function pathLocation(path, ratio) {
     if (path.length === 1) return { position: path[0], angle: 0 };
@@ -518,7 +521,8 @@
   function liveFrameFrom(snapshot) {
     const {
       railway, leases, detector_hold: detector, recovery_required: recoveryRequired,
-      emergency_stop: emergencyStop, signal, point_proof: pointProof, siding_detector: sidingDetector,
+      emergency_stop: emergencyStop, signal, point_proof: pointProof,
+      siding_detector: sidingDetector, siding_recovery: sidingRecovery,
     } = snapshot.state;
     const wagon = railway.wagon && { ...railway.wagon };
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
@@ -563,9 +567,10 @@
     const points = Object.fromEntries(maryport.points.map(({ id }) => [
       id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
     ]));
+    const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
     return {
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
-      detector, recoveryRequired, emergencyStop, signal, pointProof, sidingDetector, wagon,
+      detector, recoveryRequired, emergencyStop, signal, pointProof, sidingDetector, sidingRecovery, sidingRestartReady, wagon,
     };
   }
 
@@ -966,7 +971,7 @@
     elements.play.setAttribute("aria-label", playing ? "Pause" : "Play");
     elements.play.title = playing ? "Pause (Space)" : "Play (Space)";
     const events = frame.activity?.length ? frame.activity : frame.event === "Railway tick" ? [] : [frame.event];
-    elements.activity.textContent = events.filter(Boolean).join(" · ");
+    elements.activity.textContent = [...events, frame.sidingRestartReady && sidingRestartInstruction].filter(Boolean).join(" · ");
     elements.activity.hidden = !elements.activity.textContent;
     elements["block-summary"].textContent = scenario.blocks.map((block) => {
       const state = frame.blocks[block.id];
@@ -1043,10 +1048,16 @@
     if (!sidingDetector) return;
     const { block, reported, disagreement } = sidingDetector;
     const reading = { clear: "Clear", occupied: "Occupied" }[reported];
-    panel.dataset.status = !reading ? "unavailable" : disagreement ? "disagreement" : "matching";
+    const stale = frame.sidingRecovery && !frame.sidingRecovery.fresh_occupied;
+    const status = !reading ? "unavailable" : stale ? "stale" : disagreement ? "disagreement" : "matching";
+    panel.dataset.status = status;
     for (const [id, value] of Object.entries({
       "siding-feedback-name": displayLabel(block, scenario.blocks) + " detector",
-      "siding-feedback-status": !reading ? "Feedback unavailable" : disagreement ? "Detector disagreement" : "Feedback agrees",
+      "siding-feedback-status": {
+        unavailable: "Feedback unavailable", stale: "Stale feedback",
+        disagreement: "Detector disagreement", matching: "Feedback agrees",
+      }[status],
+      "siding-feedback-reading-label": stale ? "Reported before restart" : "Reported",
       "siding-feedback-reported": reading ?? "Unavailable",
       "siding-feedback-known": blockOccupancy(frame.blocks[block]),
     })) {
@@ -1074,7 +1085,12 @@
     panel.toggleAttribute("data-recovery", Boolean(frame.recoveryRequired));
     if (frame.recoveryRequired) {
       const block = detector && displayLabel(detector.block, scenario.blocks);
-      const detail = detector?.status === "awaiting_acknowledgement"
+      const recovery = frame.sidingRecovery;
+      const detail = recovery ? [
+        recovery.standstill_verified ? "Standstill verified." : "Verifying standstill.",
+        recovery.fresh_occupied ? "Fresh occupied siding feedback received." : "Fresh occupied siding feedback required.",
+        recovery.standstill_verified && recovery.fresh_occupied ? "Cab acknowledgement required." : "",
+      ].filter(Boolean).join(" ") : detector?.status === "awaiting_acknowledgement"
         ? block + " feedback is fresh. Cab acknowledgement required."
         : detector ? block + " is Unknown. Fresh feedback required." : "Movement held.";
       if (elements["detector-headline"].textContent !== "Recovery required") elements["detector-headline"].textContent = "Recovery required";
@@ -1158,7 +1174,9 @@
     const acknowledge = byId("live-acknowledge-detector");
     const restorePoint = byId("live-restore-point-feedback");
     const acknowledgePoint = byId("live-acknowledge-point-proof");
+    const testStaleSiding = byId("live-test-stale-siding-feedback");
     const restoreSiding = byId("live-restore-siding-feedback");
+    const acknowledgeSiding = byId("live-acknowledge-siding-recovery");
     const reset = byId("live-reset");
     const emergencyStop = byId("live-emergency-stop");
     const resetEmergencyStop = byId("live-reset-emergency-stop");
@@ -1232,7 +1250,9 @@
       ) : holdStopped;
       const proof = liveSnapshot?.state.point_proof;
       const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon || liveSnapshot?.false_clear_drill);
-      const sidingFeedbackReady = liveSnapshot?.siding_feedback_ready && liveSnapshot.state.siding_detector?.disagreement;
+      const sidingRecovery = liveSnapshot?.state.siding_recovery;
+      const sidingFeedbackReady = liveSnapshot?.siding_feedback_ready && (sidingRecovery
+        || (!liveSnapshot.siding_restart_drill && liveSnapshot.state.siding_detector?.disagreement));
       const pointHeld = proof && proof.status !== "proved";
       const pointOwner = proof && (owner(liveSnapshot.state.railway.locks[`point:${proof.point}`])
         ?? liveSnapshot.state.signal?.locomotive);
@@ -1250,8 +1270,11 @@
       restorePoint.disabled = !available || proof?.status !== "disagreement";
       acknowledgePoint.hidden = !pointHeld;
       acknowledgePoint.disabled = !available || proof?.status !== "awaiting_acknowledgement" || !pointStopped;
+      testStaleSiding.hidden = acknowledgeSiding.hidden = !sidingRecovery;
+      testStaleSiding.disabled = !available || !sidingRecovery;
       restoreSiding.hidden = !sidingFeedbackReady;
       restoreSiding.disabled = !available || !sidingFeedbackReady;
+      acknowledgeSiding.disabled = !available || stopLatched || !sidingRecovery?.standstill_verified || !sidingRecovery.fresh_occupied;
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       emergencyStop.hidden = !running || stopLatched;
@@ -1268,6 +1291,7 @@
       byId("live-run-status").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Emergency stop active"
         : recoveryRequired ? "Recovery required"
+        : liveFrame?.sidingRestartReady ? sidingRestartInstruction
         : ({ ready: "Ready to start", running: "Simulation running", complete: "Session complete" }[status] ?? "Session unavailable");
       byId("live-owner").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Movement held by emergency stop"
@@ -1290,6 +1314,7 @@
       const pointDrill = Boolean(snapshot.state.point_proof);
       const wagonDrill = Boolean(snapshot.state.railway.wagon);
       const falseClearDrill = Boolean(snapshot.false_clear_drill);
+      const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const changed = runChanged
         || liveSnapshot?.revision !== snapshot.revision
         || liveSnapshot?.status !== snapshot.status
@@ -1309,8 +1334,10 @@
       if (Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
         || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
         || Boolean(liveSnapshot?.false_clear_drill) !== falseClearDrill
+        || Boolean(liveSnapshot?.siding_restart_drill) !== sidingRestartDrill
         || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
-        startDrill.textContent = falseClearDrill ? "Start false-clear drill" : wagonDrill ? "Start wagon set-out"
+        startDrill.textContent = sidingRestartDrill ? "Start occupied-siding restart drill"
+          : falseClearDrill ? "Start false-clear drill" : wagonDrill ? "Start wagon set-out"
           : pointDrill ? "Start point-proof drill" : signalDrill ? "Start signal drill"
           : snapshot.braking_pilot ? "Start braking pilot" : "Start detector-loss drill";
       }
@@ -1340,6 +1367,7 @@
           signal: liveFrame.signal && { ...liveFrame.signal, aspect: "unavailable" },
           pointProof: liveFrame.pointProof && { ...liveFrame.pointProof, status: "unavailable" },
           sidingDetector: liveFrame.sidingDetector && { ...liveFrame.sidingDetector, reported: null },
+          sidingRestartReady: false,
         };
         render();
       }
@@ -1390,7 +1418,8 @@
           acquired: "Shunter cab acquired.", released: "Shunter returned to automation.",
           applied: {
             speed: "Throttle command accepted.", start: "Session started.", reset: "New session ready.",
-            start_drill: liveSnapshot.false_clear_drill ? "False-clear drill started."
+            start_drill: liveSnapshot.siding_restart_drill ? "Occupied-siding restart drill started."
+              : liveSnapshot.false_clear_drill ? "False-clear drill started."
               : liveSnapshot.state.railway.wagon ? "Wagon set-out started."
               : liveSnapshot.state.point_proof ? "Point-proof drill started."
               : liveSnapshot.state.signal ? "Signal drill started."
@@ -1400,6 +1429,7 @@
             restore_point_feedback: "Fresh point feedback received.",
             acknowledge_point_proof: "Point recovery acknowledged.",
             restore_siding_feedback: "Fresh occupied siding feedback received.",
+            acknowledge_siding_recovery: "Siding recovery acknowledged.",
             emergency_stop: "Emergency stop latched.",
             reset_emergency_stop: "Emergency stop reset.",
           }[action],
@@ -1413,7 +1443,9 @@
             acknowledge_detector: "Recovery requires fresh feedback and a confirmed stop.",
             restore_point_feedback: "Fresh feedback did not confirm the commanded point position.",
             acknowledge_point_proof: "Point recovery requires matching feedback and a confirmed stop.",
+            test_stale_siding_feedback: "Stale siding feedback rejected.",
             restore_siding_feedback: "Siding recovery requires fresh occupied feedback.",
+            acknowledge_siding_recovery: "Siding recovery requires verified standstill and fresh occupied feedback.",
             reset_emergency_stop: "Wait for verified standstill before resetting the emergency stop.",
           }[action] ?? "Wait for the observed and requested speeds to agree.",
           invalid_speed: "Choose a throttle step from 0 to 126.",
@@ -1474,7 +1506,9 @@
       acknowledge.addEventListener("click", () => command("acknowledge_detector"));
       restorePoint.addEventListener("click", () => command("restore_point_feedback"));
       acknowledgePoint.addEventListener("click", () => command("acknowledge_point_proof"));
+      testStaleSiding.addEventListener("click", () => command("test_stale_siding_feedback"));
       restoreSiding.addEventListener("click", () => command("restore_siding_feedback"));
+      acknowledgeSiding.addEventListener("click", () => command("acknowledge_siding_recovery"));
       reset.addEventListener("click", () => command("reset"));
       emergencyStop.addEventListener("click", () => command("emergency_stop"));
       resetEmergencyStop.addEventListener("click", () => command("reset_emergency_stop", {

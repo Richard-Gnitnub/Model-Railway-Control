@@ -1604,6 +1604,249 @@ fn maryport_restart_requires_new_feedback_and_a_new_cab_lease() {
 }
 
 #[test]
+fn maryport_siding_restart_preserves_authority_and_requires_fresh_occupied_feedback() {
+    const SIDING: &str = "goods-siding";
+    const ENTRY: &str = "shunt-to-siding";
+    const ACKNOWLEDGE: &str = "acknowledge_siding_recovery";
+    const RESTORE: &str = "restore_siding_feedback";
+
+    let scratch = ScratchDirectory::new();
+    let checkpoint = scratch.0.join("siding-checkpoint.json");
+    let command = || {
+        let mut command = server_command(Some(&checkpoint));
+        command.arg("--siding-restart-drill");
+        command
+    };
+    let server = Server::start(command());
+    let run = server.state().run_id;
+    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
+    server.wait_for(|snapshot| {
+        snapshot
+            .state
+            .siding_detector
+            .as_ref()
+            .is_some_and(|sample| sample.disagreement)
+            && passenger(&snapshot.state).active_route.is_some()
+            && checkpoint.exists()
+    });
+    assert_eq!(server.command(run, RESTORE), Outcome::Unreconciled);
+    drop(server);
+
+    let mut saved: Value = serde_json::from_slice(&fs::read(&checkpoint).expect("read checkpoint"))
+        .expect("decode checkpoint");
+    let saved_recording: HandoverReport =
+        serde_json::from_value(saved["recording"].take()).expect("decode saved recording");
+    let saved = &saved_recording
+        .steps
+        .last()
+        .expect("saved operations")
+        .state;
+    let locks = passenger_locks(saved);
+    assert!(!locks.is_empty());
+    assert!(passenger(saved).active_route.is_some());
+    assert_eq!(shunter(saved).block, "headshunt");
+    assert_eq!(shunter(saved).active_route, None);
+    assert_eq!(saved.railway.occupancy[SIDING].as_deref(), Some("wagon"));
+    let wagon = saved.railway.wagon.as_ref().expect("saved wagon");
+    assert_eq!(wagon.block.as_deref(), Some(SIDING));
+    assert_eq!(wagon.attached_to, None);
+
+    let server = Server::start(command());
+    let recovered = server.state();
+    assert_ne!(recovered.run_id, run);
+    assert_eq!(recovered.status, "running");
+    assert!(recovered.state.recovery_required);
+    assert_eq!(passenger_locks(&recovered.state), locks);
+    assert_eq!(recovered.state.railway.wagon.as_ref(), Some(wagon));
+    assert!(recovered.state.leases[PASSENGER].epoch > saved.leases[PASSENGER].epoch);
+    assert_eq!(
+        recovered.state.leases[PASSENGER].requested_speed_mm_per_tick,
+        0
+    );
+
+    let run = recovered.run_id;
+    assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Unreconciled);
+    assert_eq!(
+        server.command(run, "test_stale_siding_feedback"),
+        Outcome::Unreconciled
+    );
+    let stopped = server.wait_for(|snapshot| {
+        snapshot
+            .state
+            .siding_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.standstill_verified)
+    });
+    let recovery = stopped
+        .state
+        .siding_recovery
+        .as_ref()
+        .expect("siding recovery");
+    assert!(!recovery.fresh_occupied);
+    assert!(stopped.state.recovery_required);
+    assert_eq!(passenger(&stopped.state).speed_mm_per_tick, 0);
+    assert_eq!(passenger_locks(&stopped.state), locks);
+    assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Unreconciled);
+    assert_eq!(server.command(run, RESTORE), Outcome::Applied);
+    let fresh = server.state();
+    let recovery = fresh
+        .state
+        .siding_recovery
+        .as_ref()
+        .expect("acknowledgement pending");
+    assert!(recovery.standstill_verified && recovery.fresh_occupied);
+    assert!(fresh.state.recovery_required);
+    assert_eq!(passenger(&fresh.state).speed_mm_per_tick, 0);
+    assert_eq!(passenger_locks(&fresh.state), locks);
+    assert_eq!(fresh.state.railway.wagon.as_ref(), Some(wagon));
+    assert!(checkpoint.exists());
+
+    // Fresh evidence from this process cannot authorise movement in the next one.
+    drop(server);
+    let server = Server::start(command());
+    let recovered_again = server.state();
+    assert_ne!(recovered_again.run_id, run);
+    assert!(recovered_again.state.recovery_required);
+    assert!(
+        !recovered_again
+            .state
+            .siding_recovery
+            .as_ref()
+            .unwrap()
+            .fresh_occupied
+    );
+    assert_eq!(passenger_locks(&recovered_again.state), locks);
+    let run = recovered_again.run_id;
+    assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Unreconciled);
+    assert_eq!(server.command(run, RESTORE), Outcome::Applied);
+    server.wait_for(|snapshot| {
+        snapshot
+            .state
+            .siding_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.standstill_verified)
+    });
+    assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Applied);
+    let complete = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert!(!complete.state.recovery_required);
+    assert!(complete.state.siding_recovery.is_none());
+    assert_eq!(complete.state.railway.wagon.as_ref(), Some(wagon));
+    assert_eq!(
+        complete.state.railway.occupancy[SIDING].as_deref(),
+        Some("wagon")
+    );
+    assert_eq!(passenger(&complete.state).block, "down-platform");
+    assert_eq!(passenger(&complete.state).speed_mm_per_tick, 0);
+    assert!(complete.state.railway.locks.is_empty());
+    assert!(!checkpoint.exists());
+
+    let recording = server.request("/api/replay", None);
+    let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
+    let applied_indices = |matches_event: fn(&HandoverEvent) -> bool| {
+        report
+            .scenario
+            .events
+            .iter()
+            .zip(&report.steps)
+            .enumerate()
+            .filter_map(|(index, (event, step))| {
+                (matches_event(event) && step.outcome == Some(Outcome::Applied)).then_some(index)
+            })
+            .collect::<Vec<_>>()
+    };
+    let restarts = applied_indices(
+        |event| matches!(event, HandoverEvent::RestartRecovery { block } if block == SIDING),
+    );
+    assert_eq!(restarts.len(), 2);
+    let acknowledgements = applied_indices(
+        |event| matches!(event, HandoverEvent::AcknowledgeDetector { block } if block == SIDING),
+    );
+    assert_eq!(acknowledgements.len(), 1);
+    let acknowledged_at = acknowledgements[0];
+    assert!(restarts[0] < restarts[1] && restarts[1] < acknowledged_at);
+    for &restart_at in &restarts {
+        let restart = &report.steps[restart_at].state;
+        let recovery = restart.siding_recovery.as_ref().expect("recorded restart");
+        assert!(!recovery.standstill_verified);
+        assert!(!recovery.fresh_occupied);
+        assert_eq!(restart.railway, report.steps[restart_at - 1].state.railway);
+    }
+    for step in &report.steps[restarts[0]..acknowledged_at] {
+        assert!(step.state.recovery_required);
+        assert_eq!(step.state.leases[PASSENGER].requested_speed_mm_per_tick, 0);
+        assert_eq!(passenger_locks(&step.state), locks);
+        assert_eq!(step.state.railway.wagon.as_ref(), Some(wagon));
+        assert_eq!(
+            step.state.railway.occupancy[SIDING].as_deref(),
+            Some("wagon")
+        );
+    }
+    let samples = report
+        .scenario
+        .events
+        .iter()
+        .zip(&report.steps)
+        .filter_map(|(event, step)| match event {
+            HandoverEvent::SidingDetectorSample {
+                block,
+                reported,
+                sample_id,
+            } if block == SIDING => {
+                Some((*reported, *sample_id, step.outcome.expect("sample outcome")))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        samples,
+        [
+            (SidingDetectorOccupancy::Clear, 1, Outcome::Applied),
+            (SidingDetectorOccupancy::Occupied, 1, Outcome::Unreconciled),
+            (SidingDetectorOccupancy::Occupied, 2, Outcome::Applied),
+            (SidingDetectorOccupancy::Occupied, 3, Outcome::Applied),
+        ]
+    );
+    let resumed = &report.steps[acknowledged_at..];
+    assert!(resumed.iter().any(|step| {
+        step.route_decisions.iter().any(|decision| {
+            decision.locomotive == SHUNTER
+                && decision.route.as_deref() == Some(ENTRY)
+                && decision.result == ShuntingResult::BlockOccupied
+        })
+    }));
+    assert!(resumed.iter().any(|step| {
+        passenger(&step.state).speed_mm_per_tick > 0 && passenger_locks(&step.state) == locks
+    }));
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+
+    report.steps[restarts[0]]
+        .state
+        .railway
+        .occupancy
+        .insert(SIDING.to_owned(), None);
+    let forged = replay(&serde_json::to_vec(&report).expect("encode forged restart occupancy"));
+    assert!(!forged.status.success());
+    assert!(String::from_utf8_lossy(&forged.stderr).contains("replay mismatch"));
+}
+
+#[test]
+fn maryport_siding_restart_requires_a_checkpoint() {
+    let mut command = server_command(None);
+    command.arg("--siding-restart-drill");
+    assert_startup_failed(
+        command,
+        "--siding-restart-drill requires --checkpoint <file>",
+    );
+}
+
+#[test]
 fn maryport_rejects_an_unreadable_restart_checkpoint() {
     let scratch = ScratchDirectory::new();
     let checkpoint = scratch.0.join("checkpoint.json");

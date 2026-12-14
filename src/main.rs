@@ -48,7 +48,7 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--signal-pilot | --point-proof-pilot | --wagon-setout | --false-clear-drill]
+      [--signal-pilot | --point-proof-pilot | --wagon-setout | --false-clear-drill | --siding-restart-drill]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -312,8 +312,14 @@ fn run() -> Result<(), String> {
                     flag if flag == "--false-clear-drill" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::FalseClear);
                     }
+                    flag if flag == "--siding-restart-drill" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::SidingRestart);
+                    }
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
+            }
+            if pilot == Some(MaryportPilot::SidingRestart) && checkpoint.is_none() {
+                return Err("--siding-restart-drill requires --checkpoint <file>".to_owned());
             }
             let address: SocketAddr = address
                 .to_str()

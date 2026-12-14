@@ -224,6 +224,15 @@ pub struct HandoverState {
     pub point_proof: Option<PointProofObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub siding_detector: Option<SidingDetectorObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siding_recovery: Option<SidingRecoveryObservation>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SidingRecoveryObservation {
+    pub standstill_verified: bool,
+    pub fresh_occupied: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -400,7 +409,7 @@ pub fn with_session<T>(
                 leases,
                 sequence: 0,
                 detector_hold: None,
-                recovery_required: false,
+                detector_recovery_required: false,
                 emergency_stop: None,
                 signal: scenario.signal.clone().map(|config| Signal {
                     config,
@@ -408,6 +417,7 @@ pub fn with_session<T>(
                 }),
                 point_proof,
                 siding_detector: None,
+                siding_recovery: None,
             })
         },
     )?
@@ -474,11 +484,17 @@ pub struct Session<'a> {
     leases: BTreeMap<String, Authority>,
     sequence: usize,
     detector_hold: Option<DetectorHold>,
-    recovery_required: bool,
+    detector_recovery_required: bool,
     emergency_stop: Option<(usize, EmergencyStopState)>,
     signal: Option<Signal>,
     point_proof: Option<PointProof>,
     siding_detector: Option<SidingDetectorObservation>,
+    siding_recovery: Option<SidingRecovery>,
+}
+
+struct SidingRecovery {
+    sample_floor: u64,
+    standstill_verified: bool,
 }
 
 struct Signal {
@@ -528,7 +544,7 @@ impl Session<'_> {
             railway: self.simulation.state(),
             leases,
             detector_hold: self.detector_hold.clone(),
-            recovery_required: self.recovery_required,
+            recovery_required: self.recovery_required(),
             emergency_stop: self.emergency_stop.map(|(_, state)| state),
             emergency_stop_id: self.emergency_stop.map(|(id, _)| id),
             signal: self.signal.as_ref().map(|signal| {
@@ -564,6 +580,12 @@ impl Session<'_> {
                     holds_movement: !self.point_proof_is_proven(proof),
                 }),
             siding_detector: self.siding_detector.clone(),
+            siding_recovery: self.siding_recovery.as_ref().map(|recovery| {
+                SidingRecoveryObservation {
+                    standstill_verified: recovery.standstill_verified,
+                    fresh_occupied: self.fresh_siding_occupied(recovery),
+                }
+            }),
         }
     }
 
@@ -583,7 +605,7 @@ impl Session<'_> {
             HandoverEvent::Reverse { locomotive } => {
                 let rejection = if self.emergency_stop.is_some() {
                     Some(ShuntingResult::EmergencyStopActive)
-                } else if self.recovery_required {
+                } else if self.recovery_required() {
                     Some(ShuntingResult::RecoveryRequired)
                 } else {
                     self.held_by_operator(locomotive)
@@ -686,6 +708,7 @@ impl Session<'_> {
             let entrance = self.simulation.approaching_point(owner, &proof.point)?;
             Some((owner, entrance))
         });
+        let release_arrivals = self.emergency_stop.is_none() && self.siding_recovery.is_none();
         if protected.is_some() || unproved.is_some() {
             let unproved = unproved.map(|(owner, entrance)| (owner.to_owned(), entrance));
             self.simulation.advance_tick_protecting_entrances(
@@ -695,23 +718,32 @@ impl Session<'_> {
                         .as_ref()
                         .map(|(owner, entrance)| (owner.as_str(), *entrance)),
                 ],
-                self.emergency_stop.is_none(),
+                release_arrivals,
             );
-        } else if self.emergency_stop.is_some() {
+        } else if !release_arrivals {
             self.simulation.advance_tick_holding_routes();
         } else {
             self.simulation.advance_tick();
         }
         self.sample_point_feedback();
         self.sample_signal_feedback();
-        if let Some((id, _)) = self.emergency_stop {
-            let state = if self.all_stopped_and_reconciled() {
-                EmergencyStopState::StandstillVerified
-            } else {
-                EmergencyStopState::Stopping
-            };
-            self.emergency_stop = Some((id, state));
+        if !release_arrivals {
+            let standstill_verified = self.all_stopped_and_reconciled();
+            if let Some((_, state)) = &mut self.emergency_stop {
+                *state = if standstill_verified {
+                    EmergencyStopState::StandstillVerified
+                } else {
+                    EmergencyStopState::Stopping
+                };
+            }
+            if let Some(recovery) = &mut self.siding_recovery {
+                recovery.standstill_verified = standstill_verified;
+            }
         }
+    }
+
+    fn recovery_required(&self) -> bool {
+        self.detector_recovery_required || self.siding_recovery.is_some()
     }
 
     fn signal_entrance(&self, config: &SignalConfig) -> Option<u64> {
@@ -725,7 +757,7 @@ impl Session<'_> {
 
     fn signal_feedback_is_proven(&self, signal: &Signal) -> bool {
         self.emergency_stop.is_none()
-            && !self.recovery_required
+            && !self.recovery_required()
             && self.detector_hold.is_none()
             && signal.clear_sample_tick == Some(self.simulation.tick())
             && self
@@ -958,7 +990,7 @@ impl Session<'_> {
     fn reserve(&mut self, request: &RouteRequest, effects: &mut Effects) -> ShuntingDecision {
         let result = if self.emergency_stop.is_some() {
             ShuntingResult::EmergencyStopActive
-        } else if self.recovery_required {
+        } else if self.recovery_required() {
             ShuntingResult::RecoveryRequired
         } else if self.held_by_operator(&request.locomotive) {
             ShuntingResult::LocomotiveBusy
@@ -1025,7 +1057,7 @@ impl Session<'_> {
         if self.emergency_stop.is_some() {
             return Outcome::EmergencyStopActive;
         }
-        if self.recovery_required || lease.owner != Owner::Automation {
+        if self.recovery_required() || lease.owner != Owner::Automation {
             return Outcome::NoAuthority;
         }
         let observed = self
@@ -1052,6 +1084,7 @@ impl Session<'_> {
     }
 
     fn acquire(&mut self, locomotive: &str, client: &str) -> Outcome {
+        let recovery_required = self.recovery_required();
         let Some(lease) = self.leases.get_mut(locomotive) else {
             return Outcome::UnknownLocomotive;
         };
@@ -1061,7 +1094,7 @@ impl Session<'_> {
         if self.emergency_stop.is_some() {
             return Outcome::EmergencyStopActive;
         }
-        if self.recovery_required {
+        if recovery_required {
             return Outcome::NoAuthority;
         }
         if lease.owner == Owner::Manual {
@@ -1244,6 +1277,13 @@ impl Session<'_> {
         Outcome::Applied
     }
 
+    fn fresh_siding_occupied(&self, recovery: &SidingRecovery) -> bool {
+        self.siding_detector.as_ref().is_some_and(|sample| {
+            sample.sample_id > recovery.sample_floor
+                && sample.reported == SidingDetectorOccupancy::Occupied
+        })
+    }
+
     fn lose_detector(&mut self, block: &str, effects: &mut Effects) -> Outcome {
         if self.simulation.block_is_clear(block).is_none()
             || self
@@ -1300,15 +1340,28 @@ impl Session<'_> {
     }
 
     fn restart_recovery(&mut self, block: &str, effects: &mut Effects) -> Outcome {
-        let Some(hold) = self
+        if let Some(sample) = self.siding_detector.as_ref().filter(|sample| {
+            sample.block == block && (sample.disagreement || self.siding_recovery.is_some())
+        }) {
+            if self.simulation.parked_wagon_is_alone(block) != Some(true)
+                || self.simulation.block_lock_owner(block).is_some()
+            {
+                return Outcome::Unreconciled;
+            }
+            self.siding_recovery = Some(SidingRecovery {
+                sample_floor: sample.sample_id,
+                standstill_verified: false,
+            });
+        } else if let Some(hold) = self
             .detector_hold
             .as_mut()
             .filter(|hold| hold.block == block)
-        else {
+        {
+            hold.status = DetectorStatus::Unknown;
+            self.detector_recovery_required = true;
+        } else {
             return Outcome::NoAuthority;
-        };
-        hold.status = DetectorStatus::Unknown;
-        self.recovery_required = true;
+        }
         if let Some(signal) = &mut self.signal {
             signal.clear_sample_tick = None;
         }
@@ -1334,6 +1387,22 @@ impl Session<'_> {
     }
 
     fn acknowledge_detector(&mut self, block: &str) -> Outcome {
+        if let Some(recovery) = &self.siding_recovery
+            && self
+                .siding_detector
+                .as_ref()
+                .is_some_and(|sample| sample.block == block)
+        {
+            if !recovery.standstill_verified
+                || !self.fresh_siding_occupied(recovery)
+                || !self.all_stopped_and_reconciled()
+            {
+                return Outcome::Unreconciled;
+            }
+            self.siding_recovery = None;
+            return Outcome::Applied;
+        }
+
         let Some(hold) = self
             .detector_hold
             .as_ref()
@@ -1346,7 +1415,7 @@ impl Session<'_> {
         {
             return Outcome::Unreconciled;
         }
-        let unreconciled = if self.recovery_required {
+        let unreconciled = if self.detector_recovery_required {
             !self.all_stopped_and_reconciled()
         } else {
             self.simulation
@@ -1357,7 +1426,7 @@ impl Session<'_> {
             return Outcome::Unreconciled;
         }
         self.detector_hold = None;
-        self.recovery_required = false;
+        self.detector_recovery_required = false;
         Outcome::Applied
     }
 
@@ -1386,7 +1455,7 @@ impl Session<'_> {
             if self.emergency_stop.is_some() {
                 return Outcome::EmergencyStopActive;
             }
-            if self.recovery_required
+            if self.recovery_required()
                 || self.point_holds_movement(locomotive)
                 || self.detector_hold.as_ref().is_some_and(|hold| {
                     self.simulation.block_lock_owner(&hold.block) == Some(locomotive)
@@ -1425,7 +1494,7 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shunting::{BrakingApproach, MotionProfile, ShuntingScenario};
+    use crate::shunting::{BrakingApproach, MotionProfile, ShuntingRoute, ShuntingScenario};
 
     fn maryport_scenario() -> HandoverScenario {
         let fixture: ShuntingScenario =
@@ -1468,6 +1537,10 @@ mod tests {
 
     fn wagon_scenario(length_mm: u32) -> HandoverScenario {
         let mut scenario = maryport_scenario();
+        scenario.handover.routes.push(ShuntingRoute {
+            id: "siding-to-headshunt".to_owned(),
+            blocks: vec!["goods-siding".to_owned(), "headshunt".to_owned()],
+        });
         scenario.wagon = Some(WagonConfig {
             id: "wagon".to_owned(),
             locomotive: "shunter".to_owned(),
@@ -1577,15 +1650,9 @@ mod tests {
 
     #[test]
     fn siding_detector_requires_wagon_only_occupancy_no_lock_and_fresh_samples() {
-        use crate::shunting::ShuntingRoute;
-
         let mut scenario = wagon_scenario(80);
         // This speed exposes separate samples for head clearance, tail clearance, and release.
         scenario.locomotives[0].cruise_speed_mm_per_tick = 120;
-        scenario.handover.routes.push(ShuntingRoute {
-            id: "siding-to-headshunt".to_owned(),
-            blocks: vec!["goods-siding".to_owned(), "headshunt".to_owned()],
-        });
         let being_reversed = HandoverEvent::Reverse {
             locomotive: "shunter".to_owned(),
         };
@@ -1675,6 +1742,178 @@ mod tests {
             assert_eq!(restored.outcome, Some(Outcome::Applied));
             assert!(!restored.state.siding_detector.unwrap().disagreement);
             assert_eq!(restored.state.railway, released.railway);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn siding_restart_invalidates_feedback_and_retains_arrival_locks_until_acknowledged() {
+        let mut scenario = wagon_scenario(80);
+        scenario.locomotives[1].motion_profile = Some(MotionProfile {
+            acceleration_mm_per_tick_squared: 100,
+            braking_mm_per_tick_squared: 120,
+            approach: BrakingApproach {
+                route: "passenger-via-up".to_owned(),
+                detector_block: "up-ne-liftout".to_owned(),
+                observation_window_mm: 1200,
+            },
+        });
+        let sid = "goods-siding";
+        let restart = HandoverEvent::RestartRecovery {
+            block: sid.to_owned(),
+        };
+        let acknowledge = HandoverEvent::AcknowledgeDetector {
+            block: sid.to_owned(),
+        };
+        let sample = |reported, sample_id| HandoverEvent::SidingDetectorSample {
+            block: sid.to_owned(),
+            reported,
+            sample_id,
+        };
+        let reverse = HandoverEvent::Reverse {
+            locomotive: "shunter".to_owned(),
+        };
+        let tick = HandoverEvent::Tick {};
+        with_session(&scenario, |session| {
+            assert_eq!(session.apply(&restart).outcome, Some(Outcome::NoAuthority));
+            session.apply(&shunt("shunt-to-headshunt"));
+            for _ in 0..16 {
+                session.apply(&tick);
+            }
+            session.apply(&reverse);
+            session.apply(&shunt("shunt-to-siding"));
+            for _ in 0..16 {
+                session.apply(&tick);
+            }
+            assert_eq!(
+                session
+                    .apply(&HandoverEvent::UncoupleWagon {
+                        locomotive: "shunter".to_owned(),
+                    })
+                    .outcome,
+                Some(Outcome::Applied),
+            );
+            session.apply(&reverse);
+            session.apply(&shunt("siding-to-headshunt"));
+            for _ in 0..16 {
+                session.apply(&tick);
+            }
+            session.apply(&reverse);
+            assert_eq!(
+                session
+                    .apply(&sample(SidingDetectorOccupancy::Clear, 1))
+                    .outcome,
+                Some(Outcome::Applied),
+            );
+
+            let passenger_route = session.apply(&HandoverEvent::ReserveRoutes {
+                requests: vec![RouteRequest {
+                    locomotive: "passenger".to_owned(),
+                    route: "passenger-via-up".to_owned(),
+                }],
+            });
+            assert_eq!(
+                passenger_route.route_decisions[0].result,
+                ShuntingResult::Granted
+            );
+            // A profiled passenger reports its last nonzero speed at the end of the route.
+            // The next tick would release that route once the observed speed reaches zero.
+            let arriving = (0..64)
+                .find_map(|_| {
+                    let state = session.apply(&tick).state;
+                    let passenger = &state.railway.locomotives[1];
+                    (passenger.block == "down-west" && passenger.position_mm == 0).then_some(state)
+                })
+                .expect("passenger approached the end of its route");
+            assert!(arriving.railway.locomotives[1].speed_mm_per_tick > 0);
+            assert!(!arriving.railway.locks.is_empty());
+            let cab = session.apply(&HandoverEvent::Acquire {
+                locomotive: "passenger".to_owned(),
+                client: "test-cab".to_owned(),
+            });
+            assert_eq!(cab.outcome, Some(Outcome::Acquired));
+
+            let restarted = session.apply(&restart);
+            assert_eq!(restarted.outcome, Some(Outcome::Applied));
+            assert!(restarted.state.recovery_required);
+            assert_eq!(restarted.state.railway, arriving.railway);
+            assert_eq!(restarted.state.leases["passenger"].epoch, 2);
+            assert_eq!(restarted.state.leases["passenger"].client, None);
+            assert_eq!(
+                restarted.state.leases["passenger"].requested_speed_mm_per_tick,
+                0
+            );
+            assert_eq!(
+                restarted.state.siding_recovery,
+                Some(SidingRecoveryObservation {
+                    standstill_verified: false,
+                    fresh_occupied: false,
+                })
+            );
+            assert_eq!(
+                session
+                    .apply(&sample(SidingDetectorOccupancy::Occupied, 1))
+                    .outcome,
+                Some(Outcome::Unreconciled),
+            );
+            let occupied = session.apply(&sample(SidingDetectorOccupancy::Occupied, 2));
+            let required = occupied.state.siding_recovery.unwrap();
+            assert!(required.fresh_occupied);
+            assert!(!required.standstill_verified);
+            assert_eq!(
+                session.apply(&acknowledge).outcome,
+                Some(Outcome::Unreconciled)
+            );
+
+            let stopped = session.apply(&tick).state;
+            assert!(stopped.siding_recovery.unwrap().standstill_verified);
+            assert_eq!(stopped.railway.locks, arriving.railway.locks);
+            let clear = session.apply(&sample(SidingDetectorOccupancy::Clear, 3));
+            assert!(!clear.state.siding_recovery.unwrap().fresh_occupied);
+            assert_eq!(
+                session.apply(&acknowledge).outcome,
+                Some(Outcome::Unreconciled)
+            );
+            let occupied = session.apply(&sample(SidingDetectorOccupancy::Occupied, 4));
+            assert!(occupied.state.siding_recovery.unwrap().fresh_occupied);
+
+            let repeated = session.apply(&restart);
+            assert_eq!(repeated.outcome, Some(Outcome::Applied));
+            assert_eq!(repeated.state.railway.locks, arriving.railway.locks);
+            assert_eq!(
+                repeated.state.siding_recovery,
+                Some(SidingRecoveryObservation {
+                    standstill_verified: false,
+                    fresh_occupied: false,
+                })
+            );
+            assert_eq!(
+                session
+                    .apply(&sample(SidingDetectorOccupancy::Occupied, 4))
+                    .outcome,
+                Some(Outcome::Unreconciled),
+            );
+            let stopped_again = session.apply(&tick).state;
+            assert!(stopped_again.siding_recovery.unwrap().standstill_verified);
+            assert_eq!(
+                session.apply(&acknowledge).outcome,
+                Some(Outcome::Unreconciled)
+            );
+            let occupied_again = session.apply(&sample(SidingDetectorOccupancy::Occupied, 5));
+            assert!(occupied_again.state.siding_recovery.unwrap().fresh_occupied);
+            let cleared = session.apply(&acknowledge);
+            assert_eq!(cleared.outcome, Some(Outcome::Applied));
+            assert_eq!(cleared.state.siding_recovery, None);
+            assert!(!cleared.state.recovery_required);
+            assert_eq!(cleared.state.railway.locks, arriving.railway.locks);
+            assert_eq!(cleared.state.railway.wagon, arriving.railway.wagon);
+            let blocked = session.apply(&shunt("shunt-to-siding"));
+            assert_eq!(
+                blocked.route_decisions[0].result,
+                ShuntingResult::BlockOccupied
+            );
+            assert!(session.apply(&tick).state.railway.locks.is_empty());
             Ok(())
         })
         .unwrap();
