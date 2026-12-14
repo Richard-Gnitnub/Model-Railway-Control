@@ -67,7 +67,6 @@
     const motionBuffers = new Map();
     const decodedClips = new Map();
     const active = new Set();
-    const pendingClearances = new Map();
 
     function disconnect(note) {
       if (!active.delete(note)) return;
@@ -85,7 +84,6 @@
     function silence() {
       if (master) master.gain.value = 0;
       for (const note of active) stop(note);
-      pendingClearances.clear();
       audibleWeather = "clear";
     }
 
@@ -156,10 +154,10 @@
 
     function playRadio(cue) {
       const buffer = decodedClips.get(cue.kind);
-      if (!buffer || (radio && cue.kind !== "brake_test")) return;
+      if (!buffer || (radio && cue.kind !== "signal_at_danger")) return;
       stop(radio);
       radio = play(buffer, 0.43, 0, [["highpass", 320], ["lowpass", 3700]]);
-      if (cue.kind === "signal_clearance") radio.clearanceId = cue.id;
+      if (cue.kind === "signal_at_danger") radio.incidentId = cue.id;
     }
 
     async function enable() {
@@ -182,9 +180,16 @@
           motionBuffers.clear();
           weatherBuffer = null;
           decodedClips.clear();
-          readyClips = Promise.all(Object.entries(radioClips).map(async ([kind, base64]) => {
-            const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
-            decodedClips.set(kind, await context.decodeAudioData(bytes.buffer));
+          readyClips = Promise.allSettled(Object.entries(radioClips).map(async ([kind, sources]) => {
+            for (const base64 of sources) {
+              try {
+                const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+                decodedClips.set(kind, await context.decodeAudioData(bytes.buffer));
+                return;
+              } catch {
+                // A local export can have a codec this browser cannot decode. Try the bundled WAV.
+              }
+            }
           }));
         }
         await Promise.all([context.resume(), readyClips]);
@@ -222,27 +227,14 @@
       online = true;
       weather = ["rain", "fog"].includes(scene.weather) ? scene.weather : "clear";
       if (!enabled || context.state !== "running") return;
-      const provedClearances = new Set(cues.filter((cue) => cue.kind === "signal_clearance").map((cue) => cue.id));
-      if (radio?.clearanceId !== undefined && !provedClearances.has(radio.clearanceId)) stop(radio);
-      for (const id of pendingClearances.keys()) {
-        if (!provedClearances.has(id)) pendingClearances.delete(id);
-      }
+      if (radio?.incidentId !== undefined && !cues.some((cue) => cue.id === radio.incidentId)) stop(radio);
       refreshWeather();
       for (const cue of fresh) {
         if (Object.hasOwn(durations, cue.kind)) playMotion(cue, scene.panForBlock);
-        else if (cue.kind === "signal_clearance") pendingClearances.set(cue.id, cue);
       }
-      const brakeTest = fresh.find((cue) => cue.kind === "brake_test");
-      if (brakeTest) playRadio(brakeTest);
-      else if (!radio) {
-        // Wait for another proved tick before speaking. A short-lived green
-        // cannot cut off an existing call or introduce an obsolete clearance.
-        const clearance = [...pendingClearances.values()].find((cue) => scene.tick > cue.tick);
-        if (clearance) {
-          pendingClearances.delete(clearance.id);
-          playRadio(clearance);
-        }
-      }
+      const call = fresh.find((cue) => cue.kind === "signal_at_danger")
+        ?? fresh.find((cue) => cue.kind === "brake_test");
+      if (call) playRadio(call);
     }
 
     return { enable, mute, update };

@@ -279,27 +279,28 @@ fn assert_cue_evidence(report: &OperatingSessionReport) {
                 assert_eq!(now.speed_mm_per_tick, 0);
                 assert_eq!(cue["block"], now.block);
             }
-            "signal_clearance" => {
+            "signal_at_danger" => {
                 let signal = step
                     .state
                     .route_signals
                     .iter()
                     .find(|signal| cue["signal"] == signal.id)
-                    .expect("signal proof for clearance");
-                assert_eq!(signal.aspect, SignalAspect::Green);
-                assert!(!signal.restricted && !signal.holds_movement);
-                assert_eq!(signal.proof, RouteSignalProof::Ready);
-                assert_eq!(signal.clear_sample_tick, Some(step.state.railway.tick));
+                    .expect("protecting signal for radio report");
+                assert_eq!(signal.aspect, SignalAspect::Red);
+                assert!(signal.holds_movement);
+                assert_eq!(signal.proof, RouteSignalProof::FeedbackLost);
                 assert_eq!(signal.locomotive, id);
+                assert_eq!(now.active_route.as_deref(), Some(signal.route.as_str()));
+                assert_eq!(now.speed_mm_per_tick, 0);
+                assert_eq!(step.state.leases[id].requested_speed_mm_per_tick, 0);
                 assert!(
-                    signal
-                        .points
-                        .iter()
-                        .all(|point| point.observed == Some(point.commanded))
+                    step.state
+                        .railway
+                        .locks
+                        .values()
+                        .any(|lock| { lock.locomotive == id && lock.route == signal.route })
                 );
-                assert!(previous.route_signals.iter().any(
-                    |earlier| earlier.id == signal.id && earlier.aspect != SignalAspect::Green
-                ));
+                assert_eq!(cue["block"], now.block);
             }
             "brake_test" => {
                 assert!(
@@ -320,20 +321,18 @@ fn assert_cue_evidence(report: &OperatingSessionReport) {
             _ => panic!("unexpected effect cue {kind}"),
         }
     }
-    assert_eq!(
-        kinds.into_iter().collect::<Vec<_>>(),
-        [
-            "arrival",
-            "brake_test",
-            "departure",
-            "passing",
-            "signal_clearance"
-        ]
-    );
+    let mut expected = BTreeSet::from(["arrival", "brake_test", "departure", "passing"]);
+    if report
+        .inputs
+        .contains(&OperatingSessionInput::StartSignalDrill)
+    {
+        expected.insert("signal_at_danger");
+    }
+    assert_eq!(kinds, expected);
 }
 
 #[test]
-fn signal_stop_and_disagreement_do_not_announce_clearance_before_proof() {
+fn only_the_verified_stop_at_danger_prompts_a_driver_call() {
     let report = with_maryport_live_environment(
         RUN_ID,
         None,
@@ -358,12 +357,17 @@ fn signal_stop_and_disagreement_do_not_announce_clearance_before_proof() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .filter(|cue| cue["signal"] == SIGNAL)
+                    .filter(|cue| cue["signal"] == SIGNAL && cue["kind"] == "signal_at_danger")
                     .map(|cue| cue["id"].as_u64().unwrap())
                     .collect::<Vec<_>>()
             };
+            assert!(train(&lost.state, PASSENGER).speed_mm_per_tick > 0);
+            assert!(cue_ids(&lost).is_empty());
             let before = cue_ids(&stopped);
-            assert_eq!(before, cue_ids(&lost));
+            assert_eq!(before.len(), 1);
+            for _ in 0..3 {
+                assert_eq!(cue_ids(&trial.tick()), before);
+            }
             assert_eq!(
                 trial.command(CabRequest::RestoreSignalProof {
                     run_id: RUN_ID,
@@ -380,13 +384,21 @@ fn signal_stop_and_disagreement_do_not_announce_clearance_before_proof() {
                 }),
                 Outcome::Applied
             );
-            let cleared = trial.until(|snapshot| cue_ids(snapshot).last() > before.last());
+            let cleared = trial.until(|snapshot| {
+                snapshot
+                    .state
+                    .route_signals
+                    .iter()
+                    .any(|signal| signal.id == SIGNAL && signal.aspect == SignalAspect::Green)
+            });
+            assert_eq!(cue_ids(&cleared), before);
             assert_eq!(train(&cleared.state, PASSENGER).speed_mm_per_tick, 0);
             assert_eq!(stopped.state.railway.locks, cleared.state.railway.locks);
             Ok(trial.finish())
         },
     )
     .expect("exercise the signalled effects drill");
+    assert_cue_evidence(&report);
     assert_replay(&report);
 }
 

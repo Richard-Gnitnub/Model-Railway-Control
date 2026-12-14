@@ -12,8 +12,8 @@ import wave
 
 
 LINES = {
-    "signal_clearance": (
-        "Signaller to driver. The route is proved and the signal has cleared.",
+    "signal_at_danger": (
+        "Maryport box, passenger driver here. Standing at the Up lift-out signal at danger.",
         157,
         44,
     ),

@@ -13,8 +13,8 @@ use std::{
 use model_railway_control::{
     handover::Outcome,
     maryport_live::{
-        BrakingRates, CabRequest, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot,
-        with_maryport_live_environment,
+        BrakingRates, CabRequest, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
+        MaryportPilot, with_maryport_live_features,
     },
     withrottle::Gateway,
 };
@@ -47,7 +47,7 @@ pub struct SessionOptions<'a> {
     pub checkpoint: Option<&'a Path>,
     pub braking_profile: Option<BrakingRates>,
     pub pilot: Option<MaryportPilot>,
-    pub layout_effects: bool,
+    pub features: LiveFeatures,
 }
 
 pub fn serve(
@@ -80,11 +80,11 @@ pub fn serve(
     let origin = format!("http://{host}");
     let mut gateway = withrottle
         .map(|address| {
-            with_maryport_live_environment(
+            with_maryport_live_features(
                 0,
                 options.braking_profile,
                 options.pilot,
-                options.layout_effects,
+                options.features,
                 |live| Gateway::bind(address, live.roster(), live.locomotives()),
             )
         })
@@ -116,11 +116,11 @@ pub fn serve(
     };
     let mut pending_reset: Option<Responder> = None;
     loop {
-        pending_reset = Some(with_maryport_live_environment(
+        pending_reset = Some(with_maryport_live_features(
             run_id,
             options.braking_profile,
             options.pilot,
-            options.layout_effects,
+            options.features,
             |live| {
                 if let Some(responder) = pending_reset.take() {
                     if let Some(gateway) = &mut gateway {
@@ -355,6 +355,23 @@ impl Server {
                     check_target(self.phone.is_some(), local, &request, &command)
                 {
                     responder.reject(rejection);
+                    return Ok(None);
+                }
+                if let CabRequest::LanguageCommand {
+                    run_id,
+                    client,
+                    observed_revision,
+                    source,
+                    text,
+                } = command
+                {
+                    let reply =
+                        live.language_command(run_id, &client, observed_revision, source, &text);
+                    self.persist(live)?;
+                    responder.send_json(
+                        "200 OK",
+                        json!({"snapshot": view(live, Some(&client)), "language": reply}),
+                    );
                     return Ok(None);
                 }
                 let now = Instant::now();
@@ -657,7 +674,6 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use model_railway_control::maryport_live::with_maryport_live_pilot;
     use std::sync::mpsc;
 
     #[test]
@@ -681,7 +697,10 @@ mod tests {
             interval: Duration::from_millis(100),
             checkpoint: None,
         };
-        with_maryport_live_pilot(12, None, Some(MaryportPilot::SignalledTimetable), |live| {
+        with_maryport_live_features(12, None, Some(MaryportPilot::SignalledTimetable), LiveFeatures {
+            live_language: true,
+            ..LiveFeatures::default()
+        }, |live| {
             let mut call = |path: &str, credential: Option<&str>, payload: Value| {
                 let (reply, response) = mpsc::sync_channel(1);
                 let request = Request {
@@ -726,9 +745,92 @@ mod tests {
             let started = call("/api/cab", credential, start);
             let started: Value = serde_json::from_slice(&started.body).unwrap();
             assert_eq!(started["outcome"], "applied");
+
+            // Let the shunter clear the passenger's opening route while the
+            // passenger is still awaiting its language dispatch request.
+            let start = Instant::now();
+            let mut before = live.snapshot();
+            for tick in 1..20 {
+                live.tick(start + Duration::from_millis(100 * tick));
+                before = live.snapshot();
+                if before.state.railway.locomotives.iter().any(|train| {
+                    train.id == "shunter" && train.active_route.as_deref() == Some("shunt-to-siding")
+                }) {
+                    break;
+                }
+            }
+            let phone_origin = server.phone.as_ref().unwrap().origin().to_owned();
+            let command = json!({
+                "action":"language_command", "run_id":12, "client":"phone-1",
+                "observed_revision":before.revision, "source":"voice",
+                "text":"Please, send passenger via Up main."
+            });
+            for (origin, credential) in [
+                ("http://other.example", credential),
+                (phone_origin.as_str(), None),
+                (phone_origin.as_str(), Some("stale")),
+            ] {
+                assert_eq!(post_language(&mut server, live, origin, credential, &command).status, "403 Forbidden");
+            }
+            let mut mismatched_client = command.clone();
+            mismatched_client["client"] = json!("phone-2");
+            assert_eq!(post_language(&mut server, live, &phone_origin, credential, &mismatched_client).status, "403 Forbidden");
+            assert_eq!(live.snapshot().state, before.state);
+
+            let dispatched = post_language(&mut server, live, &phone_origin, credential, &command);
+            assert_eq!(dispatched.status, "200 OK");
+            let dispatched: Value = serde_json::from_slice(&dispatched.body).unwrap();
+            assert_eq!(dispatched["language"], json!({
+                "intent":{"type":"reserve_route","locomotive":"passenger","route":"passenger-via-up"},
+                "outcome":{"type":"control","result":"granted"}
+            }));
+            let locked = live.snapshot();
+            assert!(locked.state.railway.locks.values().any(|lock| lock.locomotive == "passenger"));
+
+            let repeated = post_language(&mut server, live, &phone_origin, credential, &command);
+            assert_eq!(repeated.status, "200 OK");
+            let repeated: Value = serde_json::from_slice(&repeated.body).unwrap();
+            assert_eq!(repeated["language"], json!({
+                "intent": null, "outcome": {"type": "stale_context"}
+            }));
+            assert_eq!(live.snapshot().state, locked.state);
             Ok(())
         })
         .unwrap();
+    }
+
+    fn post_language(
+        server: &mut Server,
+        live: &mut MaryportLive<'_, '_>,
+        origin: &str,
+        credential: Option<&str>,
+        body: &Value,
+    ) -> Response {
+        let expected_origin = server.phone.as_ref().unwrap().origin();
+        let host = expected_origin.strip_prefix("http://").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut connection, _) = listener.accept().unwrap();
+        let payload = serde_json::to_vec(body).unwrap();
+        write!(client, "POST /api/cab HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", payload.len()).unwrap();
+        if let Some(credential) = credential {
+            write!(client, "X-Maryport-Phone: {credential}\r\n").unwrap();
+        }
+        client.write_all(b"\r\n").unwrap();
+        client.write_all(&payload).unwrap();
+        match Request::read(&mut connection, host, expected_origin) {
+            Ok(request) => {
+                let (reply, response) = mpsc::sync_channel(1);
+                assert!(
+                    server
+                        .serve_request(request, Responder::Phone(reply), live)
+                        .unwrap()
+                        .is_none()
+                );
+                response.try_recv().unwrap()
+            }
+            Err((status, message)) => Response::json(status, json!({"error":message})),
+        }
     }
 
     #[test]

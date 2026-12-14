@@ -178,18 +178,20 @@ fn apply_event(
         }
     };
 
-    let interpretation = if !operators.contains(operator.as_str()) {
-        Err(Outcome::Unauthorized)
-    } else if observed_sequence != sequence - 1 {
-        Err(Outcome::StaleContext)
-    } else if matches!(
-        event,
-        NaturalLanguageEvent::InterpretationUnavailable { .. }
-    ) {
-        Err(Outcome::ProviderUnavailable)
-    } else {
-        interpret(text, scenario)
-    };
+    let interpretation = validate_context(
+        operators.contains(operator.as_str()),
+        observed_sequence,
+        sequence - 1,
+    )
+    .and_then(|()| {
+        if matches!(
+            event,
+            NaturalLanguageEvent::InterpretationUnavailable { .. }
+        ) {
+            return Err(Outcome::ProviderUnavailable);
+        }
+        interpret(text, &scenario.locomotives, &scenario.natural_language, &[])
+    });
     let intent = match interpretation {
         Ok(intent) => intent,
         Err(outcome) => {
@@ -214,11 +216,39 @@ fn apply_event(
     }
 }
 
-fn interpret(text: &str, scenario: &NaturalLanguageScenario) -> Result<Intent, Outcome> {
+pub(crate) fn validate_context(
+    authorized: bool,
+    observed_sequence: usize,
+    current_sequence: usize,
+) -> Result<(), Outcome> {
+    if !authorized {
+        return Err(Outcome::Unauthorized);
+    }
+    if observed_sequence != current_sequence {
+        return Err(Outcome::StaleContext);
+    }
+    Ok(())
+}
+
+pub(crate) fn interpret(
+    text: &str,
+    locomotives: &[ShuntingLocomotive],
+    track: &ShuntingTrack,
+    route_aliases: &[(&str, &str)],
+) -> Result<Intent, Outcome> {
     let text = text.trim_ascii().to_ascii_lowercase();
     let text = text.strip_suffix('.').unwrap_or(&text);
     let words: Vec<_> = text.split_ascii_whitespace().collect();
-    let words = words.strip_prefix(&["please"]).unwrap_or(&words);
+    let words = words
+        .strip_prefix(&["please"])
+        .or_else(|| {
+            if route_aliases.is_empty() {
+                None
+            } else {
+                words.strip_prefix(&["please,"])
+            }
+        })
+        .unwrap_or(&words);
     let (locomotive, route) = match words {
         ["send" | "move", locomotive, "via", route]
         | ["send" | "move", "train", locomotive, "via", route]
@@ -227,6 +257,10 @@ fn interpret(text: &str, scenario: &NaturalLanguageScenario) -> Result<Intent, O
             (*locomotive, Some(*route))
         }
         ["reverse", locomotive] | ["reverse", "train", locomotive] => (*locomotive, None),
+        ["send" | "move", selector @ ..] if !route_aliases.is_empty() => {
+            let (locomotive, route) = explicit_route_alias(selector, route_aliases, track)?;
+            (locomotive, Some(route))
+        }
         _ => return Err(Outcome::Unsupported),
     };
     if !valid_selector(locomotive) || route.is_some_and(|route| !valid_selector(route)) {
@@ -235,24 +269,60 @@ fn interpret(text: &str, scenario: &NaturalLanguageScenario) -> Result<Intent, O
 
     let locomotive = resolve(
         locomotive,
-        scenario.locomotives.iter().map(|train| train.id.as_str()),
+        locomotives.iter().map(|train| train.id.as_str()),
         Outcome::UnknownLocomotive,
     )?;
     match route {
         Some(route) => {
+            let route = route_aliases
+                .iter()
+                .find_map(|(spoken, canonical)| (*spoken == route).then_some(*canonical))
+                .unwrap_or(route);
             let route = resolve(
                 route,
-                scenario
-                    .natural_language
-                    .routes
-                    .iter()
-                    .map(|route| route.id.as_str()),
+                track.routes.iter().map(|route| route.id.as_str()),
                 Outcome::UnknownRoute,
             )?;
             Ok(Intent::ReserveRoute { locomotive, route })
         }
         None => Ok(Intent::Reverse { locomotive }),
     }
+}
+
+fn explicit_route_alias<'a>(
+    selector: &[&'a str],
+    aliases: &[(&str, &'a str)],
+    track: &ShuntingTrack,
+) -> Result<(&'a str, &'a str), Outcome> {
+    let (locomotive, route) = match selector {
+        ["train", locomotive, "via", route @ ..] | [locomotive, "via", route @ ..] => {
+            (*locomotive, route)
+        }
+        _ => return Err(Outcome::Unsupported),
+    };
+    let route = route.strip_prefix(&["route"]).unwrap_or(route);
+    if route.contains(&"or")
+        && route.split(|word| *word == "or").all(|choice| {
+            let choice = choice.strip_prefix(&["route"]).unwrap_or(choice);
+            aliases
+                .iter()
+                .any(|(spoken, _)| spoken.split_ascii_whitespace().eq(choice.iter().copied()))
+                || matches!(choice, [name] if track.routes.iter().any(|route| route.id == *name))
+        })
+    {
+        return Err(Outcome::Ambiguous);
+    }
+    let mut matches = aliases.iter().filter_map(|(spoken, canonical)| {
+        spoken
+            .split_ascii_whitespace()
+            .eq(route.iter().copied())
+            .then_some(*canonical)
+    });
+    let canonical = matches.next().ok_or(Outcome::Unsupported)?;
+    if matches.next().is_some() {
+        return Err(Outcome::Ambiguous);
+    }
+    Ok((locomotive, canonical))
 }
 
 fn valid_selector(selector: &str) -> bool {
