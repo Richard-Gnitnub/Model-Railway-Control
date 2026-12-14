@@ -27,6 +27,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 sh firmware/bd4n-pico2/test.sh
+python3 -m unittest discover -s tools/tv-display/sound
 cargo build --release --locked
 
 target_dir=${CARGO_TARGET_DIR:-target}

@@ -1,65 +1,10 @@
 """Generate local Maryport radio clips with the ElevenLabs Text to Speech API."""
 
 import argparse
-from getpass import getpass
-from http.client import HTTPSConnection, HTTPException
-import json
-import os
 from pathlib import Path
-import re
-import sys
-from tempfile import NamedTemporaryFile
 
+from elevenlabs_api import read_api_key, render_mp3, voice_id, write_clip
 from radio_lines import RADIO_LINES
-
-
-MAX_CLIP_BYTES = 4 * 1024 * 1024  # The TV bundle's per-clip limit.
-
-
-def voice_id(value):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
-        raise argparse.ArgumentTypeError("expected a voice ID from ElevenLabs My Voices")
-    return value
-
-
-def render(key, voice, line):
-    connection = HTTPSConnection("api.elevenlabs.io", timeout=30)
-    try:
-        connection.request(
-            "POST",
-            f"/v1/text-to-speech/{voice}?output_format=mp3_44100_128",
-            body=json.dumps({"text": line, "model_id": "eleven_multilingual_v2"}).encode(),
-            headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
-        )
-        response = connection.getresponse()
-        if response.status != 200:
-            hint = {
-                401: " Check the API key.",
-                403: " Check the key's Text to Speech access and available credits.",
-                404: " Check that the voice is available in your ElevenLabs workspace.",
-                429: " Check your generation limits before retrying.",
-            }.get(response.status, "")
-            raise ValueError(f"ElevenLabs returned HTTP {response.status}.{hint}")
-        audio = response.read(MAX_CLIP_BYTES + 1)
-        if len(audio) > MAX_CLIP_BYTES:
-            raise ValueError("ElevenLabs clip exceeds the TV bundle's 4 MiB limit.")
-        if len(audio) < 24 or not (
-            audio.startswith(b"ID3") or (audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0)
-        ):
-            raise ValueError("ElevenLabs did not return MP3 audio.")
-        return audio
-    except (OSError, HTTPException) as error:
-        raise ValueError(f"ElevenLabs request failed ({type(error).__name__}).") from None
-    finally:
-        connection.close()
-
-
-def write_clip(output, audio):
-    # Keep half-written downloads out of the TV bundle and preserve existing clips.
-    with NamedTemporaryFile(dir=output.parent) as staged:
-        staged.write(audio)
-        staged.flush()
-        os.link(staged.name, output)
 
 
 def main():
@@ -86,16 +31,16 @@ def main():
     if not jobs:
         return
 
-    key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
-    if not key and sys.stdin.isatty():
-        key = getpass("ElevenLabs API key: ").strip()
-    if not key:
-        parser.error("set ELEVENLABS_API_KEY or run from a terminal to enter the key privately")
-
+    key = read_api_key(parser)
     try:
         args.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         for cue, voice, output in jobs:
-            write_clip(output, render(key, voice, RADIO_LINES[cue]))
+            audio = render_mp3(
+                key,
+                f"/v1/text-to-speech/{voice}",
+                {"text": RADIO_LINES[cue], "model_id": "eleven_multilingual_v2"},
+            )
+            write_clip(output, audio)
             print(f"Wrote {output}")
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")

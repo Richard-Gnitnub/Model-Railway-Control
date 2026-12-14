@@ -299,6 +299,29 @@ python3 tools/tv-display/build-data.py target/release/model-railway-control test
 
 Restart the simulator with the rebuilt bundle. The API generates the radio clips once. Playback uses the local clips even when offline. Cab microphone recognition is a separate browser feature.
 
+### Prerecord a multi-speaker radio conversation
+
+Choose a distinct voice for each role in ElevenLabs **My Voices**. Create a restricted key with **Text to Speech** to render and **Voices read** to check the voice IDs. The exporter accepts the key through a hidden terminal prompt or `ELEVENLABS_API_KEY`. Keep scripts, rendered MP3s and credentials local. [Create an API key](https://elevenlabs.io/app/developers/api-keys) · [Find voice IDs](https://elevenlabs.io/docs/help-center/technical/how-do-i-find-the-voice-id-of-my-voices-via-the-website-and-api)
+
+Save the exchange as a JSON object with a `turns` array in speaking order. Each turn has a `speaker` and `text`. Use 2–10 voices and up to 2,000 characters of dialogue.
+
+```json
+{
+  "turns": [
+    {"speaker": "driver", "text": "Maryport box, passenger driver here. Standing at the Up lift-out signal at danger."},
+    {"speaker": "signalman", "text": "Understood. Remain where you are while I check."}
+  ]
+}
+```
+
+```sh
+python3 tools/tv-display/sound/generate-elevenlabs-dialogue.py /path/to/dialogue.json \
+  /path/to/preview/signal_at_danger.mp3 --voice driver=DRIVER_VOICE_ID \
+  --voice signalman=SIGNALMAN_VOICE_ID --check-voices
+```
+
+Use `--dry-run` in place of `--check-voices` for a local check with no account required. Remove the flag to render the exchange in one request. Rendering uses ElevenLabs credits and preserves existing exports. Listen to the MP3 before placing it in the TV's `--radio-voices` directory under the matching cue name. Use a single format per cue. Playback uses the exported file offline, and the detector, signal and route-lock evidence still determines when the TV plays it. [Text to Dialogue](https://elevenlabs.io/docs/api-reference/text-to-dialogue/convert) · [Layout-effects cues](#run-maryport-with-layout-effects)
+
 ## Dispatch Maryport by text or voice
 
 Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start a signalled session with live language enabled.
