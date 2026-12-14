@@ -159,6 +159,7 @@ fn add_station(scenario: &mut TimetableScenario, index: usize, station_count: us
             length_mm: train.length_mm,
             cruise_speed_mm_per_tick: train.cruise_mm_per_tick,
             motion_profile: None,
+            traction_profile: None,
         });
         scenario.track.routes.push(ShuntingRoute {
             id: route.clone(),
