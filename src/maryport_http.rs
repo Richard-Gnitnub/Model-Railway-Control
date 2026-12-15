@@ -141,9 +141,9 @@ pub fn serve(
                 // Both a process restart and a cab restart create a new owner
                 // and commit its recovery hold before exposing a snapshot.
                 if let Some(saved) = saved.take() {
-                    saved.restore(live).map_err(|error| {
-                        format!("cannot restore Maryport checkpoint: {error}")
-                    })?;
+                    saved
+                        .restore(live)
+                        .map_err(|error| format!("cannot restore Maryport checkpoint: {error}"))?;
                 }
                 server.persist(live)?;
                 if let Some(responder) = pending_reply.take() {

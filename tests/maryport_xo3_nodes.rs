@@ -648,3 +648,66 @@ fn xo3_restart_rejects_a_missing_lock_or_carried_over_proof_without_partial_rest
         stopped(&live.snapshot().state);
     });
 }
+
+#[test]
+fn restart_during_passenger_realignment_needs_contacts_instead_of_the_normal_command() {
+    let changing = checkpoint_session(RUN, |live| {
+        assert_eq!(send(live, start()), Outcome::Applied);
+        await_proof(live, Xo3Phase::Held);
+        let restore = CabRequest::RestoreXo3Feedback {
+            run_id: RUN,
+            client: CAB.into(),
+        };
+        assert_eq!(send(live, restore), Outcome::Applied);
+        let proved = await_proof(live, Xo3Phase::AwaitingAcknowledgement);
+        let epoch = proved.xo3.unwrap().yard.epoch;
+        assert_eq!(send(live, ack(epoch, proved.railway.tick)), Outcome::Applied);
+        for _ in 0..450 {
+            live.tick(Instant::now());
+            let state = live.snapshot().state;
+            if train(&state, PASSENGER).active_route.is_some() {
+                assert_eq!(state.railway.points["xo3-main"], PointPosition::Normal);
+                let main = state.xo3.unwrap().main;
+                assert_eq!(main.servo.commanded, Indication::Normal);
+                assert_eq!(main.servo.position, 100);
+                return;
+            }
+        }
+        panic!("passenger not booked after the wagon cleared");
+    });
+    let restored = checkpoint_session(RUN + 1, |live| {
+        live.restore_operating_checkpoint(&changing).unwrap();
+        let before = live.snapshot().state;
+        let hold_id = before.session_recovery.unwrap().id;
+        let poll = |sample_id| CabRequest::SampleSessionRecovery {
+            run_id: RUN + 1,
+            client: CAB.into(),
+            hold_id,
+            sample_id,
+        };
+        for sample in 1..=4 {
+            live.tick(Instant::now());
+            let state = live.snapshot().state;
+            assert_eq!(state.railway.locks, before.railway.locks);
+            assert_eq!(train(&state, PASSENGER).speed_mm_per_tick, 0);
+            let main = state.xo3.unwrap().main;
+            assert_eq!(main.sample_tick, Some(state.railway.tick));
+            if sample < 4 {
+                assert_eq!(main.servo.observed, Indication::Unknown);
+                assert_eq!(send(live, poll(sample)), Outcome::Unreconciled);
+            } else {
+                assert_eq!(main.servo.observed, Indication::Normal);
+                assert_eq!(send(live, poll(sample)), Outcome::Applied);
+            }
+        }
+        let resume = CabRequest::AcknowledgeSessionRecovery {
+            run_id: RUN + 1,
+            client: CAB.into(),
+            hold_id,
+        };
+        assert_eq!(send(live, resume), Outcome::Applied);
+        finish(live);
+    });
+    check_opening_and_completion(&restored, 0);
+    assert_eq!(replay_operating_session(&restored).unwrap(), restored);
+}
