@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BlockEnd, HandoverEvent, LiveStatus, MaryportLive, Movement, MovementKind, OperatingSessionInput,
-    Outcome, Owner, SHUNTER, ShuntingResult,
+    BlockEnd, HandoverEvent, LiveStatus, MaryportLive, Movement, MovementKind,
+    OperatingSessionInput, Outcome, Owner, SHUNTER, ShuntingResult,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]

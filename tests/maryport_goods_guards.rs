@@ -219,6 +219,16 @@ fn passenger_desk_can_stop_the_layout_but_cannot_take_a_moving_train() {
         };
         let early = live.operator_command(PASSENGER, reset(), now).unwrap();
         assert_eq!(early, Outcome::Unreconciled);
+        // The Up approach brakes at 120 mm/tick² with its route retained.
+        for speed in [180, 60] {
+            live.tick(now);
+            let slowing = live.snapshot().state;
+            assert_eq!(slowing.emergency_stop, Some(EmergencyStopState::Stopping));
+            assert_eq!(observed(&slowing, PASSENGER), speed);
+            assert_eq!(slowing.railway.locks, moving.railway.locks);
+            let retry = live.operator_command(PASSENGER, reset(), now).unwrap();
+            assert_eq!(retry, Outcome::Unreconciled);
+        }
         live.tick(now);
         let held = live.snapshot().state;
         let verified = EmergencyStopState::StandstillVerified;

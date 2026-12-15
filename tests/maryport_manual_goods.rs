@@ -11,7 +11,8 @@ use model_railway_control::{
     },
     maryport_live::{
         CabRequest, GoodsAction, LiveFeatures, LiveStatus, MaryportLive, MaryportPilot,
-        OperatingSessionInput, OperatingSessionReport, replay_operating_session, with_maryport_plan,
+        OperatingSessionInput, OperatingSessionReport, replay_operating_session,
+        with_maryport_plan,
     },
     shunting::{Direction, ShuntingObservation, ShuntingResult},
     timetable::MovementStatus,
