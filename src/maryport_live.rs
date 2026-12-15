@@ -389,6 +389,12 @@ pub enum OperatingSessionInput {
 pub fn replay_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<OperatingSessionReport, String> {
+    verify_operating_session(recorded).map(|(report, _)| report)
+}
+
+fn verify_operating_session(
+    recorded: &OperatingSessionReport,
+) -> Result<(OperatingSessionReport, LiveStatus), String> {
     let pilot = if let Some(kind) = recorded.locomotive_cab {
         MaryportPilot::LocomotiveCab(kind)
     } else if let Some(preset) = recorded.driving_physics {
@@ -418,7 +424,7 @@ pub fn replay_operating_session(
         if &report != recorded {
             return Err("Replay diverges from the recorded operating session.".to_owned());
         }
-        Ok(report)
+        Ok((report, live.status))
     })
 }
 
@@ -1021,10 +1027,20 @@ impl MaryportLive<'_, '_> {
         if self.status != LiveStatus::Running {
             return None;
         }
-        let state = self.state();
-        let passenger = self.train(PASSENGER);
+        self.checkpoint_block_for(self.state())
+    }
+
+    fn checkpoint_block_for(&self, state: &HandoverState) -> Option<&'static str> {
+        let train = |id: &str| {
+            state
+                .railway
+                .locomotives
+                .iter()
+                .find(|train| train.id == id)
+        };
+        let passenger = train(PASSENGER)?;
         if self.siding_restart_drill {
-            return (self.arrived(SHUNTER, HEADSHUNT)
+            return (Self::arrived_at(train(SHUNTER)?, HEADSHUNT)
                 && matches!(
                     passenger.active_route.as_deref(),
                     Some(PASSENGER_UP | PASSENGER_DOWN)
@@ -1052,6 +1068,12 @@ impl MaryportLive<'_, '_> {
     }
 
     pub fn restore_checkpoint(&mut self, recording: HandoverReport) -> Result<(), String> {
+        if self.status != LiveStatus::Ready
+            || !self.steps.is_empty()
+            || self.operating_timetable.is_some()
+        {
+            return Err("Detector checkpoints require a fresh Maryport drill.".to_owned());
+        }
         let HandoverReport {
             mut scenario,
             initial,
@@ -1061,15 +1083,28 @@ impl MaryportLive<'_, '_> {
         if scenario != self.scenario || initial != self.initial || events.len() != steps.len() {
             return Err("recording does not match the Maryport scenario".to_owned());
         }
-        for (event, expected) in events.into_iter().zip(steps) {
-            if *self.record(event) != expected {
-                return Err(format!("recording diverges at event {}", expected.sequence));
+        // Validate the entire journal and its restart hold before touching the live session.
+        let block = with_session(&scenario, |trial| {
+            for (event, expected) in events.iter().zip(steps) {
+                if trial.apply(event) != expected {
+                    return Err(format!("recording diverges at event {}", expected.sequence));
+                }
             }
+            let block = self.checkpoint_block_for(&trial.state()).ok_or_else(|| {
+                "recording does not contain the configured Maryport checkpoint".to_owned()
+            })?;
+            let restart = trial.apply(&HandoverEvent::RestartRecovery {
+                block: block.to_owned(),
+            });
+            if restart.outcome != Some(Outcome::Applied) {
+                return Err("restart could not protect the saved authority".to_owned());
+            }
+            Ok(block)
+        })?;
+        for event in events {
+            self.record(event);
         }
         self.status = LiveStatus::Running;
-        let block = self.checkpoint_block().ok_or_else(|| {
-            "recording does not contain the configured Maryport checkpoint".to_owned()
-        })?;
         self.passenger_leg =
             if self.train(PASSENGER).active_route.as_deref() == Some(PASSENGER_DOWN) {
                 PassengerLeg::ViaDown
@@ -2379,7 +2414,10 @@ impl MaryportLive<'_, '_> {
     }
 
     fn arrived(&self, id: &str, destination: &str) -> bool {
-        let train = self.train(id);
+        Self::arrived_at(self.train(id), destination)
+    }
+
+    fn arrived_at(train: &crate::shunting::ShuntingObservation, destination: &str) -> bool {
         train.block == destination && train.active_route.is_none() && train.speed_mm_per_tick == 0
     }
 

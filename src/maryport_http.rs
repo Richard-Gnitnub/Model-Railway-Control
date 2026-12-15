@@ -20,7 +20,7 @@ use model_railway_control::{
 };
 use serde_json::{Value, json};
 
-use crate::maryport_checkpoint::CheckpointStore;
+use crate::maryport_checkpoint::{CheckpointStore, RUN_ID_LIMIT};
 
 mod phone;
 #[cfg(test)]
@@ -29,7 +29,6 @@ use phone::PhoneStation;
 
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
-const RUN_ID_LIMIT: u64 = 1 << 53; // Browser JSON parses integers as Number.
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_TIMED_OUT: Rejection = ("408 Request Timeout", "Request timed out.");
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -98,7 +97,7 @@ pub fn serve(
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|elapsed| u64::try_from(elapsed.as_micros()).ok())
-        .filter(|run_id| *run_id < RUN_ID_LIMIT)
+        .filter(|run_id| (1..RUN_ID_LIMIT).contains(run_id))
         .ok_or("cannot allocate a Maryport run ID")?;
     if let Some(saved) = &saved {
         let next = saved
