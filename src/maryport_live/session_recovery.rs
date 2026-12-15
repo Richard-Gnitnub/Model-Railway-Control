@@ -263,6 +263,9 @@ impl MaryportLive<'_, '_> {
 }
 
 #[cfg(test)]
+mod safeguards;
+
+#[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 

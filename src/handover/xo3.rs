@@ -394,10 +394,13 @@ impl Session<'_> {
 }
 
 #[cfg(test)]
+pub(super) mod recovery_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn three_fresh_pairs() -> Xo3Snapshot {
+    pub(super) fn three_fresh_pairs() -> Xo3Snapshot {
         let mut pair = Xo3Snapshot {
             phase: Xo3Phase::Checking,
             main: Xo3End::normal(),

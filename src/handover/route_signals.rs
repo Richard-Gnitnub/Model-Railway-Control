@@ -477,3 +477,6 @@ impl Session<'_> {
         Outcome::Applied
     }
 }
+
+#[cfg(test)]
+mod tests;

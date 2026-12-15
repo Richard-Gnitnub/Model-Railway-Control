@@ -344,6 +344,46 @@ fn b02_conflicting_route_waits_for_release_after_tail_clearance() {
 }
 
 #[test]
+fn b02_busy_train_keeps_its_original_route_until_a_contained_stop() {
+    let mut scenario = fixture();
+    scenario["locomotives"][1]["start_block"] = json!("siding");
+    let enter = json!({"locomotive": "A", "route": "west-main"});
+    let onward = json!({"locomotive": "A", "route": "main-east"});
+    scenario["events"] = json!([
+        {"type": "reserve_routes", "requests": [enter]},
+        {"type": "tick"},
+        {"type": "tick"},
+        {"type": "reserve_routes", "requests": [enter, onward]},
+        {"type": "tick"},
+        {"type": "reserve_routes", "requests": [onward]}
+    ]);
+    let report = simulate_json(&scenario);
+    let steps = &report["steps"];
+    // The tail has cleared West, but A is still moving on Main.
+    let moving = &steps[2]["state"];
+    assert!(moving["occupancy"]["west"].is_null());
+    assert_eq!(moving["locomotives"][0]["speed_mm_per_tick"], 400);
+    assert_eq!(
+        steps[3]["decisions"],
+        json!([
+            decision("A", "west-main", "locomotive_busy"),
+            decision("A", "main-east", "locomotive_busy")
+        ])
+    );
+    assert_eq!(steps[3]["commands"], json!([]));
+    assert_eq!(steps[3]["acknowledgements"], json!([]));
+    assert_eq!(&steps[3]["state"], moving);
+    assert_eq!(steps[3]["state"]["locks"], steps[0]["state"]["locks"]);
+    assert_eq!(steps[4]["state"]["locks"], json!({}));
+    assert_eq!(
+        steps[5]["decisions"],
+        json!([decision("A", "main-east", "granted")])
+    );
+    let replay = expect_success(run("replay", &serde_json::to_vec(&report).unwrap()));
+    assert_eq!(serde_json::from_slice::<Value>(&replay).unwrap(), report);
+}
+
+#[test]
 fn b02_rejects_occupied_destination_and_invalid_requests_without_effects() {
     let mut scenario = fixture();
     scenario["locomotives"][1]["start_block"] = json!("main");
@@ -398,10 +438,42 @@ fn b02_replay_rejects_a_missing_point_lock() {
 }
 
 #[test]
+fn b02_rejects_unidentified_resources_and_ambiguous_point_connections() {
+    let reject = |scenario: &Value, reason: &str| {
+        let output = run("simulate", &serde_json::to_vec(scenario).unwrap());
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(diagnostic.contains(reason), "{diagnostic}");
+    };
+    for (field, kind) in [
+        ("/passing_loop/blocks/0/id", "block"),
+        ("/passing_loop/points/0/id", "point"),
+        ("/passing_loop/routes/0/id", "route"),
+        ("/locomotives/0/id", "locomotive"),
+    ] {
+        let mut scenario = fixture();
+        *scenario.pointer_mut(field).unwrap() = json!("  ");
+        reject(&scenario, &format!("blank or duplicate {kind} ID"));
+    }
+    let mut scenario = fixture();
+    let points = scenario["passing_loop"]["points"].as_array_mut().unwrap();
+    let mut duplicate = points[0].clone();
+    duplicate["id"] = json!("other-west-point");
+    points.push(duplicate);
+    reject(
+        &scenario,
+        "route west-main must match exactly one point connection",
+    );
+}
+
+#[test]
 fn b02_rejects_invalid_topology_train_values_and_event_shapes() {
+    let one_train = fixture()["locomotives"][0].clone();
     let cases = [
         ("/schema_version", json!(2)),
         ("/passing_loop/blocks/0/length_mm", json!(0)),
+        ("/passing_loop/blocks/0/speed_limit_mm_per_tick", json!(0)),
         ("/passing_loop/blocks/0/id", json!("east")),
         ("/passing_loop/points/0/id", json!("east-point")),
         ("/passing_loop/points/0/reverse", json!("main")),
@@ -409,9 +481,12 @@ fn b02_rejects_invalid_topology_train_values_and_event_shapes() {
         ("/passing_loop/routes/0/id", json!("east-main")),
         ("/passing_loop/routes/0/to", json!("east")),
         ("/passing_loop/routes", json!([])),
+        ("/locomotives", json!([one_train])),
         ("/locomotives/1/start_block", json!("west")),
         ("/locomotives/1/id", json!("A")),
+        ("/locomotives/1/length_mm", json!(0)),
         ("/locomotives/1/length_mm", json!(1000)),
+        ("/locomotives/1/cruise_speed_mm_per_tick", json!(0)),
         ("/locomotives/1/cruise_speed_mm_per_tick", json!(401)),
         ("/events/2", json!({"type": "tick", "millimetres": 1})),
         (
