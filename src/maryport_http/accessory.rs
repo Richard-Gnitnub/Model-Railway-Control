@@ -62,7 +62,10 @@ impl Drill {
         let Ok(action) = serde_json::from_value::<Action>(Value::String(cmd.action)) else {
             return invalid();
         };
-        if matches!(action, Action::Tick | Action::StaleSample | Action::StaleCommand) {
+        if matches!(
+            action,
+            Action::Tick | Action::StaleSample | Action::StaleCommand
+        ) {
             return invalid();
         }
         self.revision += 1;
@@ -81,12 +84,9 @@ impl Drill {
 
     fn respond(&mut self, request: Request, display: &Arc<[u8]>) -> Response {
         match (request.post, request.path.as_str()) {
-            (false, "/") => Response::new(
-                "303 See Other",
-                HTML,
-                "Location: /cab\r\n",
-                Arc::from([]),
-            ),
+            (false, "/") => {
+                Response::new("303 See Other", HTML, "Location: /cab\r\n", Arc::from([]))
+            }
             (false, "/cab" | "/tv") => Response::new("200 OK", HTML, "", Arc::clone(display)),
             (false, "/favicon.ico") => Response::new("204 No Content", HTML, "", Arc::from([])),
             (false, "/api/state") => self.snapshot(),
@@ -145,7 +145,8 @@ mod tests {
         let cmd = |run_id: u64, revision: u64, action: &str| {
             json!({"run_id":run_id, "revision":revision, "action":action}).to_string()
         };
-        let mut post = |run_id, rev, action| drill.command(cmd(run_id, rev, action).as_bytes()).status;
+        let mut post =
+            |run_id, rev, action| drill.command(cmd(run_id, rev, action).as_bytes()).status;
         for invalid in ["tick", "stale_sample", "stale_command", "set_speed"] {
             assert_eq!(post(1, 0, invalid), "400 Bad Request");
         }
