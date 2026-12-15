@@ -2342,7 +2342,7 @@
     byId("operator-service-list").replaceChildren(...services);
   }
 
-  function renderOperatingTimetable(session, status) {
+  function renderOperatingTimetable(session, status, xo3) {
     elements["session-timetable"].hidden = !session || elements.surface.hasAttribute("data-operator-tv");
     if (elements["session-timetable"].hidden) return;
     const { movements } = session;
@@ -2352,7 +2352,9 @@
     const rows = movements.map((movement) => {
       const row = document.createElement("tr");
       row.dataset.movement = movement.id;
-      row.dataset.state = movement.status;
+      const held = xo3 && xo3.phase !== "released" && movement.route === "up-to-siding"
+        && movement.locomotive === "shunter" && movement.status === "running";
+      row.dataset.state = held ? "waiting" : movement.status;
       const title = document.createElement("th");
       title.scope = "row";
       title.textContent = movement.label;
@@ -2371,6 +2373,7 @@
       progress.textContent = {
         scheduled: "Scheduled", waiting: "Waiting", running: "Running", completed: "Complete",
       }[movement.status] ?? "Unavailable";
+      if (held) progress.textContent = xo3.phase === "unavailable" ? "Unknown" : "Held at XO3";
       if (movement.wait_reason) {
         const wait = document.createElement("span");
         wait.className = "timetable-wait";
@@ -2639,7 +2642,14 @@
     elements.play.firstElementChild.textContent = playing ? "Ⅱ" : "▶";
     elements.play.setAttribute("aria-label", playing ? "Pause" : "Play");
     elements.play.title = playing ? "Pause (Space)" : "Play (Space)";
-    const events = frame.activity?.length ? frame.activity : frame.event === "Railway tick" ? [] : [frame.event];
+    const crossover = !frame.emergencyStop && ({
+      setting: "Setting both ends of XO3 for 08317.",
+      held: "XO3 yard offline. Passenger route blocked.",
+      checking: "Checking both XO3 ends under lock.",
+      awaiting_acknowledgement: "Both ends proved. Waiting for cab acknowledgement.",
+    })[frame.xo3?.phase];
+    const events = crossover ? [crossover]
+      : frame.activity?.length ? frame.activity : frame.event === "Railway tick" ? [] : [frame.event];
     elements.activity.textContent = [...events, frame.sidingRestartReady && sidingRestartInstruction].filter(Boolean).join(" · ");
     elements.activity.hidden = !elements.activity.textContent;
     elements["block-summary"].textContent = scenario.blocks.map((block) => {
@@ -2663,7 +2673,7 @@
     renderSidingFeedback(scenario, frame);
     renderWagonStatus(scenario, frame);
     renderDetectorStatus(scenario, frame);
-    renderOperatingTimetable(frame.operatingSession, liveSnapshot?.status);
+    renderOperatingTimetable(frame.operatingSession, liveSnapshot?.status, frame.xo3);
     renderOperatorServices(scenario, frame, liveSnapshot?.status);
     renderTvDesk(frame);
     renderTraction(scenario, frame);
@@ -2822,8 +2832,12 @@
         : points.length > 0 && (signal.aspect === "green" || signal.restricted)
         ? `${points.length} point${points.length === 1 ? "" : "s"} proved` : "";
       const summary = [intervention, proof, profile, pointSummary].filter(Boolean).join(" · ");
-      if (detail.textContent !== summary) detail.textContent = summary;
-      detail.title = disagreeing.length > 1 ? disagreeing.map(pointStatus).join(" · ") : "";
+      // The XO3 panel already shows both contacts. Keep this two-line
+      // signal cell readable without scrolling while the shunter is held.
+      const compact = frame.xo3 && signal.id === "workington-shunt" && signal.holds_movement;
+      const visible = compact ? [intervention, "Limit " + limit + " mm/tick"].filter(Boolean).join(" · ") : summary;
+      if (detail.textContent !== visible) detail.textContent = visible;
+      detail.title = compact ? summary : disagreeing.length > 1 ? disagreeing.map(pointStatus).join(" · ") : "";
     });
   }
 

@@ -73,6 +73,10 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       await expect(tv.locator('#xo3-aspect')).toHaveText('Danger');
       await expect(tv.locator(aspect)).toHaveAttribute('data-aspect', 'red');
       await expect(tv.locator('#xo3-locks')).toContainText('5 locks');
+      await expect(tv.locator('#activity')).toContainText('Passenger route blocked');
+      await expect(tv.locator('#session-movements tr').first()).toContainText('Held at XO3');
+      const detail = tv.locator(aspect + ' small');
+      expect(await detail.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
       await expect(cab.locator('#xo3-ack')).toBeDisabled();
       await expect(cab.locator('#xo3-restore')).toBeEnabled();
       checkHold(await live.state());
