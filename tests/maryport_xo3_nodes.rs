@@ -714,3 +714,72 @@ fn restart_during_passenger_realignment_needs_contacts_instead_of_the_normal_com
     check_opening_and_completion(&restored, 0);
     assert_eq!(replay_operating_session(&restored).unwrap(), restored);
 }
+
+#[test]
+fn a_second_fault_and_an_emergency_stop_retire_the_previous_xo3_acknowledgement() {
+    let outage = outage_checkpoint();
+    let run_id = RUN + 1;
+    let report = checkpoint_session(run_id, |live| {
+        restart_and_sample(live, &outage, 4);
+        let first = live.snapshot().state;
+        let previous = first.xo3.unwrap();
+        let fault = CabRequest::InjectSessionFault {
+            run_id,
+            client: CAB.into(),
+            fault: SessionRecoveryReason::CommandStation,
+        };
+        assert_eq!(send(live, fault), Outcome::Applied);
+        let lost = live.snapshot().state;
+        stopped(&lost);
+        assert!(!lost.session_recovery.unwrap().ready());
+        let reset = lost.xo3.unwrap();
+        assert_eq!(reset.phase, Xo3Phase::Held);
+        assert!(reset.main.epoch > previous.main.epoch);
+        assert!(reset.yard.epoch > previous.yard.epoch);
+        assert!(!reset.yard.online);
+        live.tick(Instant::now());
+        let restore = CabRequest::RestoreXo3Feedback {
+            run_id,
+            client: CAB.into(),
+        };
+        assert_eq!(send(live, restore), Outcome::Applied);
+        let ready = await_proof(live, Xo3Phase::AwaitingAcknowledgement);
+        let request = |epoch, sample_tick| CabRequest::AcknowledgeXo3 {
+            run_id,
+            client: CAB.into(),
+            epoch,
+            sample_tick,
+        };
+        let tick = ready.railway.tick;
+        let epoch = ready.xo3.unwrap().yard.epoch;
+        let old_poll = ready.session_recovery.unwrap().feedback_floor;
+        let expired = request(previous.yard.epoch, tick);
+        assert_eq!(send(live, expired), Outcome::Unreconciled);
+
+        let stop = CabRequest::EmergencyStop {
+            run_id,
+            client: CAB.into(),
+        };
+        assert_eq!(send(live, stop), Outcome::Applied);
+        assert_eq!(send(live, request(epoch, tick)), Outcome::Unreconciled);
+        live.tick(Instant::now());
+        let held = live.snapshot().state;
+        stopped(&held);
+        let hold = held.session_recovery.unwrap();
+        assert!(hold.ready());
+        assert_eq!(hold.feedback_floor, old_poll + 1);
+        let reset = CabRequest::ResetEmergencyStop {
+            run_id,
+            client: CAB.into(),
+            stop_id: held.emergency_stop_id.unwrap(),
+        };
+        assert_eq!(send(live, reset), Outcome::Applied);
+        assert_eq!(send(live, request(epoch, tick)), Outcome::Unreconciled);
+        stopped(&live.snapshot().state);
+        let current = request(epoch, held.railway.tick);
+        assert_eq!(send(live, current), Outcome::Applied);
+        locked(&live.snapshot().state);
+        assert!(!live.snapshot().state.recovery_required);
+    });
+    assert_eq!(replay_operating_session(&report).unwrap(), report);
+}

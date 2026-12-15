@@ -226,11 +226,10 @@ impl Session<'_> {
         nodes.main.target(self.simulation.point_position(MAIN));
         nodes.yard.target(self.simulation.point_position(YARD));
         if advance {
-            let checking = nodes.phase == Xo3Phase::Checking;
             nodes.advance(self.simulation.tick(), stopped);
-            if checking && nodes.phase == Xo3Phase::AwaitingAcknowledgement {
-                // The fourth pair triggers a new station and occupancy poll.
-                // Both proofs share this tick and one cab acknowledgement.
+            if nodes.phase == Xo3Phase::AwaitingAcknowledgement {
+                // Keep all evidence on the same tick, including a new
+                // standstill sample after an independent emergency stop.
                 self.poll_xo3_session();
             }
         }
