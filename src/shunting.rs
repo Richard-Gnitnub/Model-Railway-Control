@@ -686,7 +686,9 @@ impl<'a> Train<'a> {
                 .find(|segment| segment.block.id == block)
         });
         let head = movement.station.position_mm;
-        let detector = held.map(|segment| segment.start_mm).filter(|mm| *mm >= head);
+        let detector = held
+            .map(|segment| segment.start_mm)
+            .filter(|mm| *mm >= head);
         let protected_limit = entrance
             .into_iter()
             .chain(detector)
