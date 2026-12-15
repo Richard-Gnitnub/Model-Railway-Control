@@ -1186,6 +1186,18 @@ impl MaryportLive<'_, '_> {
                 .find(|train| train.id == id)
         };
         let passenger = train(PASSENGER)?;
+        if self.scenario.brake_test == Some(BrakeTestMode::Retest) {
+            // Save every pending attempt, including failures and interrupted
+            // retries. Only a matching cab acknowledgement consumes the hold.
+            let test = state.brake_test.as_ref()?;
+            let proof = state.separation_recovery.as_ref()?;
+            return (test.retest
+                && !test.withdrawn
+                && test.locomotive == SHUNTER
+                && proof.recoupled
+                && train(SHUNTER)?.active_route.as_deref() == Some(SIDING_TO_HEADSHUNT))
+            .then_some(GOODS_SIDING);
+        }
         if self.siding_restart_drill {
             return (Self::arrived_at(train(SHUNTER)?, HEADSHUNT)
                 && matches!(
@@ -1252,22 +1264,26 @@ impl MaryportLive<'_, '_> {
             self.record(event);
         }
         self.status = LiveStatus::Running;
-        self.passenger_leg =
-            if self.train(PASSENGER).active_route.as_deref() == Some(PASSENGER_DOWN) {
-                PassengerLeg::ViaDown
-            } else {
-                PassengerLeg::ViaUp
-            };
-        if block == GOODS_SIDING {
-            self.wagon_set_out = Some(WagonSetOut::AwaitingSidingFeedback);
+        // An arrived passenger no longer has an active route. Recover the last
+        // granted leg, including a completed return to the platform.
+        for decision in self.steps.iter().flat_map(|step| &step.route_decisions) {
+            if decision.result != ShuntingResult::Granted {
+                continue;
+            }
+            match (decision.locomotive.as_str(), decision.route.as_deref()) {
+                (PASSENGER, Some(PASSENGER_UP)) => self.passenger_leg = PassengerLeg::ViaUp,
+                (PASSENGER, Some(PASSENGER_DOWN)) => self.passenger_leg = PassengerLeg::ViaDown,
+                (SHUNTER, Some(TO_SIDING | UP_TO_SIDING)) => self.shunter_to_siding = true,
+                _ => {}
+            }
         }
-        self.shunter_to_siding = self.steps.iter().any(|step| {
-            step.route_decisions.iter().any(|decision| {
-                decision.locomotive == SHUNTER
-                    && matches!(decision.route.as_deref(), Some(TO_SIDING | UP_TO_SIDING))
-                    && decision.result == ShuntingResult::Granted
-            })
-        });
+        if block == GOODS_SIDING {
+            self.wagon_set_out = Some(if self.separation_recovery_drill {
+                WagonSetOut::SeparationHeld
+            } else {
+                WagonSetOut::AwaitingSidingFeedback
+            });
+        }
         let restart = self.record(HandoverEvent::RestartRecovery {
             block: block.to_owned(),
         });
@@ -1737,6 +1753,11 @@ impl MaryportLive<'_, '_> {
         if emergency_stop == Some(EmergencyStopState::Stopping)
             || signal_needs_sample
             || verify_siding_standstill
+            || (recovering
+                && state
+                    .separation_recovery
+                    .as_ref()
+                    .is_some_and(|proof| !proof.standstill_verified))
             || (!recovering && emergency_stop.is_none() && self.automatic_brake_test_pending())
             || recovery_braking
             || (operating_session && !recovering && emergency_stop.is_none())
@@ -2531,8 +2552,11 @@ impl MaryportLive<'_, '_> {
         let outcome = self.sample_siding(SidingDetectorOccupancy::Occupied, sample_id);
         if outcome == Outcome::Applied {
             if self.separation_recovery_drill {
-                self.activity =
-                    "Fresh Occupied feedback received. Check coupler contact before recoupling.";
+                self.activity = if self.state().recovery_required {
+                    "Recovery required. Occupied confirmed. Retry the brake test."
+                } else {
+                    "Fresh Occupied feedback received. Check coupler contact before recoupling."
+                };
             } else if self.siding_restart_drill {
                 self.activity =
                     "Fresh Occupied feedback received. Siding recovery awaits cab acknowledgement.";
@@ -2545,7 +2569,12 @@ impl MaryportLive<'_, '_> {
     }
 
     fn test_stale_siding_feedback(&mut self) -> Outcome {
-        if !self.siding_restart_drill || self.state().siding_recovery.is_none() {
+        let state = self.state();
+        let retest_restart = self.scenario.brake_test == Some(BrakeTestMode::Retest)
+            && state.recovery_required
+            && state.separation_recovery.is_some();
+        let siding_restart = self.siding_restart_drill && state.siding_recovery.is_some();
+        if !retest_restart && !siding_restart {
             return Outcome::NoAuthority;
         }
         let Some(sample_id) = self

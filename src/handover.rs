@@ -656,7 +656,8 @@ struct SidingRecovery {
 struct SeparationRecovery {
     locomotive: String,
     sample_floor: u64,
-    split_tick: u64,
+    verify_after_tick: u64,
+    restarting: bool,
     stage: SeparationStage,
 }
 
@@ -1046,6 +1047,16 @@ impl Session<'_> {
     }
 
     fn recovery_required(&self) -> bool {
+        self.other_recovery_required() || self.retest_restart()
+    }
+
+    fn retest_restart(&self) -> bool {
+        self.separation_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.restarting)
+    }
+
+    fn other_recovery_required(&self) -> bool {
         self.detector_recovery_required
             || self.siding_recovery.is_some()
             || self.session_recovery.hold.is_some()
@@ -1511,7 +1522,8 @@ impl Session<'_> {
                     .siding_detector
                     .as_ref()
                     .map_or(0, |sample| sample.sample_id),
-                split_tick: self.simulation.tick(),
+                verify_after_tick: self.simulation.tick(),
+                restarting: false,
                 stage: SeparationStage::AwaitingContact,
             });
         }
@@ -1520,7 +1532,9 @@ impl Session<'_> {
     }
 
     fn separation_route_at_standstill(&self, recovery: &SeparationRecovery) -> Option<String> {
-        if self.simulation.tick() <= recovery.split_tick {
+        if self.simulation.tick() <= recovery.verify_after_tick
+            || (recovery.restarting && !self.all_stopped_and_reconciled())
+        {
             return None;
         }
         let observed = self.simulation.control_observation(&recovery.locomotive)?;
@@ -1543,7 +1557,9 @@ impl Session<'_> {
         if self.emergency_stop.is_some() {
             return Err(Outcome::EmergencyStopActive);
         }
-        if self.recovery_required() || lease.owner == Owner::Manual {
+        // The retest may progress under its own restart hold. Independent
+        // detector and session holds must still block it.
+        if self.other_recovery_required() || lease.owner == Owner::Manual {
             return Err(Outcome::NoAuthority);
         }
         let Some(recovery) = self
@@ -1976,7 +1992,25 @@ impl Session<'_> {
     }
 
     fn restart_recovery(&mut self, block: &str, effects: &mut Effects) -> Outcome {
-        if let Some(sample) = self.siding_detector.as_ref().filter(|sample| {
+        if let Some(recovery) = &mut self.separation_recovery
+            && recovery.stage == SeparationStage::Recoupled
+            && self.brake_test_mode == Some(BrakeTestMode::Retest)
+            && let Some(sample) = self.siding_detector.as_ref().filter(|s| s.block == block)
+        {
+            // Keep the coupled footprint and its withdrawal authority. The old
+            // speed, detector and brake observations cannot prove this restart.
+            if !self.simulation.separation_occupies_siding(block)
+                || !self.brake_test.as_ref().is_some_and(|test| {
+                    test.retest && !test.withdrawn && test.locomotive == recovery.locomotive
+                })
+            {
+                return Outcome::Unreconciled;
+            }
+            recovery.restarting = true;
+            recovery.verify_after_tick = self.simulation.tick();
+            recovery.sample_floor = sample.sample_id;
+            // reconcile_brake_test interrupts this attempt before publishing the step.
+        } else if let Some(sample) = self.siding_detector.as_ref().filter(|sample| {
             sample.block == block && (sample.disagreement || self.siding_recovery.is_some())
         }) {
             if self.simulation.parked_wagon_is_alone(block) != Some(true)
@@ -2011,6 +2045,11 @@ impl Session<'_> {
             self.emergency_stop = Some((id, EmergencyStopState::Stopping));
         }
         self.stop_all_movements(effects);
+        if self.retest_restart() {
+            // As in a session restart, retain every saved position. Only a
+            // subsequent tick can verify the simulated station is at rest.
+            self.simulation.settle_restarted_trains();
+        }
         for lease in self.leases.values_mut() {
             let owner = if lease.owner == Owner::Suspended {
                 Owner::Suspended

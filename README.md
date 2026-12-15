@@ -34,6 +34,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport R13 track display | Virtual | TV, cab and replay follow the accepted centrelines at a uniform scale. North points right. | [Track SVG](tools/tv-display/maryport-r13.svg) · [Reading the diagram](#reading-the-maryport-diagram) · [Display checks](tools/gui-checks/displays.spec.mjs) |
+| Maryport R13 brake retest restart | Virtual | Restart with 08317 recoupled. Both trains stay stopped under lock until fresh occupancy and a new brake pass are acknowledged. TV shows the hold at 4K and Full HD. | [Restart drill](#restart-during-the-r13-brake-retest) · [Replay tests](tests/maryport_brake_retest.rs) · [TV checks](tools/gui-checks/tv.spec.mjs) |
 | Maryport R13 brake retest | Virtual | After recoupling, 08317 stays under lock until a new brake test passes and the cab acknowledges that attempt. The passenger can finish independently. | [Drill](#run-the-r13-brake-retest-after-recoupling) · [Brake proof](src/handover/brake_test.rs) · [Replay](tests/maryport_brake_retest.rs) |
 | Maryport R13 brake test | Virtual | Shunter 08317 waits under lock for fresh brake application and release after coupling. TV shows progress and the cab can inject stale or failed feedback. | [Drill](#run-the-r13-brake-test-drill) · [Withdrawal check](src/handover/brake_test.rs) · [Replay](tests/maryport_brake_test.rs) |
 | Maryport R13 and pickup call | Virtual | 08317 propels the wagon through XO3 into the siding. After collection, the crew report the whole train clear once stopped in the headshunt. | [R13](tests/fixtures/maryport-r13.json) · [Route tests](tests/maryport_r13.rs) · [Radio and replay](src/maryport_live/pickup_radio.rs) · [Run](#run-the-wagon-pickup) |
@@ -159,7 +160,7 @@ The shunter reaches the headshunt before a stopped reversal into the goods sidin
 
 Use the standalone display from the [Actions package](#run-the-headless-simulation). The workflow generates it with Python 3 from the release executable and replay fixtures.
 
-Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. For Full HD, set the connected display to 1920 × 1080 and use 100% browser zoom. The diagram resizes automatically. Maryport R13 opens first. Use the scenario selector for the B11 Maryport R12 replay, B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
+Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. For a 4K TV, select 3840 × 2160 on the connected computer and start with 100% browser zoom. The live TV view scales the controls and track labels for UHD. For larger desktop controls, try 200% display scaling with the same 4K video output. Full HD at 1920 × 1080 also works. The diagram resizes automatically. Maryport R13 opens first. Use the scenario selector for the B11 Maryport R12 replay, B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
 
 ### Reading the Maryport diagram
 
@@ -598,6 +599,23 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 
 The same protection applies to `--maryport-r13 --separation-recovery-drill`. Unlike the automatic transfer at pickup, the retest waits for a person. The pass stays valid only for the same attempt while standstill, route locks, attachment and fresh Occupied proof remain intact. An emergency stop or loss of proof interrupts the test. After restoring protection, retry and acknowledge the new pass. Earlier journals replay with their recorded rules.
 
+## Restart during the R13 brake retest
+
+Run the [brake retest](#run-the-r13-brake-retest-after-recoupling) with a dedicated checkpoint file. The simulator saves each change from recoupling until the cab acknowledges the current pass. A fresh session needs a new file name. Use the same path to recover an existing hold.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8889 200 --brake-retest-drill --checkpoint target/r13-retest.json
+```
+
+1. Open the [TV](http://127.0.0.1:8889/tv) and [cab](http://127.0.0.1:8889/cab). Start the drill, restore siding feedback, check contact, recouple, apply and release the brakes. Wait for **Brake retest passed**. Leave the acknowledgement pending.
+2. Stop the simulator with Ctrl+C. Run the same command again. Refresh both views. The TV shows **Recovery required**. Both trains keep their positions and route locks. The saved pass is invalid. The coupling call stays silent.
+3. Wait for **Standstill verified**. Try **Test stale feedback**. The old reading cannot clear the hold. Choose **Restore siding feedback** to confirm the wagon still occupies the siding.
+4. Choose **Retry brake test**, **Apply brakes** and **Release brakes**. The new pass alone cannot move 08317. Choose **Acknowledge separation recovery** for this attempt. The original withdrawal continues under the goods siding, XO3 yard and headshunt locks. The simulator removes the checkpoint on acknowledgement.
+5. Download the completed recording from the cab. Replay includes the restart and the rejected readings. A second restart before acknowledgement requires fresh proof again.
+
+This checkpoint covers the recoupled hold. Use [whole-session recovery](#recover-a-live-maryport-session) for timetable sessions.
+
 ## Run the train-separation drill
 
 Use the packaged display, then start the separation drill.
@@ -757,7 +775,7 @@ For the compatibility check, stage the two executable and HTML packages in separ
 
 ### Verify browser GUIs
 
-The [display suite](tools/gui-checks/displays.spec.mjs) captures the simulator viewport for replay, TV, desktop cab and a phone-sized cab. The browser artefact includes PNGs and the XML test report. It excludes pairing details. The checks compare the map background across weather and light changes, verify all four seasons and midnight rollover into BST on both screens, and reject offline replay positions during a live connection failure. They check R13 landmarks, both train names and equal horizontal and vertical scale at 1920 × 1080, 1600 × 900, 1280 × 720 and 412 × 844. They verify turnout direction and a live crossing under lock, preserve R12 orientation and bend continuity, toggle Details on a paused frame and verify alerts and locks during signal failure.
+The [display suite](tools/gui-checks/displays.spec.mjs) captures the simulator viewport for replay, TV, desktop cab and a phone-sized cab. The browser artefact includes PNGs and the XML test report. It excludes pairing details. The checks compare the map background across weather and light changes, verify all four seasons and midnight rollover into BST on both screens, and reject offline replay positions during a live connection failure. They check R13 landmarks, both train names and equal horizontal and vertical scale at 1920 × 1080, 1600 × 900, 1280 × 720 and 412 × 844. The [retest restart checks](tools/gui-checks/tv.spec.mjs) restart the process, verify the retained locks and capture the recovery hold at 1920 × 1080 and 3840 × 2160, including 200% desktop scaling. The display checks verify turnout direction and a live crossing under lock, preserve R12 orientation and bend continuity, toggle Details on a paused frame and verify alerts and locks during signal failure.
 
 The browser job checks the package hashes and runs Playwright against the same executable and display. The runner uses Node.js 20 or newer, the locked test dependencies and Chromium. The commands below document the test entry points.
 
