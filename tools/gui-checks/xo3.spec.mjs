@@ -424,7 +424,7 @@ test('R13 XO3 reconnects with a jammed yard drive and keeps five locks until fre
       });
       for (const page of [tv, cab]) {
         await expect(page.locator('#xo3-status')).toHaveText('Yard drive jammed');
-        await expect(page.locator('#xo3-instruction')).toHaveText('Stopped · clear yard jam');
+        await expect(page.locator('#xo3-instruction')).toHaveText('0/4 pairs · Clear yard jam');
         await expect(page.locator('#xo3-yard-link')).toHaveText('Online');
         await expect(page.locator('#xo3-yard-command')).toHaveText('Reverse');
         await expect(page.locator('#xo3-yard-observed')).toHaveText('Unknown');
@@ -466,6 +466,9 @@ test('R13 XO3 reconnects with a jammed yard drive and keeps five locks until fre
       await expect(tv.locator('#xo3-yard-observed')).toHaveText('Reverse');
       await expect(tv.locator('#xo3-aspect')).toHaveText('Danger');
       await expect(ack).toBeEnabled();
+      for (const page of [tv, cab]) {
+        await expect(page.locator('#xo3-instruction')).toHaveText('4/4 pairs · Acknowledge XO3');
+      }
       const proved = await live.state();
       checkHold(proved);
       expect(proved.state.xo3.matching_ticks).toBe(4);

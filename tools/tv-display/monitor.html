@@ -2967,7 +2967,8 @@
   }
 
   function canClearXo3Jam(proof, tick) {
-    if (proof?.phase !== "checking" || !proof.standstill_verified || !proof.yard.jammed) return false;
+    if (proof?.phase !== "checking" || proof.matching_ticks !== 0
+        || !proof.standstill_verified || !proof.yard.jammed) return false;
     const { main, yard } = proof;
     return main.servo.commanded === "reverse" && xo3Observation(main, tick) === "reverse"
       && yard.online && yard.sample_tick === tick && yardMidThrow(yard)
@@ -3013,10 +3014,10 @@
       held: [frame.sessionRecovery ? "Yard offline" : "Recovery required",
         proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
       jammed: ["Yard drive jammed", canClearXo3Jam(proof, frame.tick)
-        ? "Stopped · clear yard jam" : "Awaiting fresh feedback"],
+        ? "0/4 pairs · Clear yard jam" : "Awaiting fresh feedback"],
       checking: ["Checking feedback", `${proof.matching_ticks} of 4 fresh pairs`],
       awaiting_acknowledgement: canAcknowledgeXo3(proof, frame.tick, frame.sessionRecovery)
-        ? ["Both ends proved", "Acknowledge XO3 in the cab"] : ["Recovery required", "Awaiting fresh feedback"],
+        ? ["Both ends proved", "4/4 pairs · Acknowledge XO3"] : ["Recovery required", "Awaiting fresh feedback"],
       released: ["Recovery complete", "Follow timetable signals"],
     }[phase] ?? ["Connection lost", "Waiting for live proof"];
     if (byId("xo3-status").textContent !== status) byId("xo3-status").textContent = status;

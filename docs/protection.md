@@ -61,10 +61,10 @@ cover the live cab and TV. The drill sends no physical Wi-Fi or DCC commands.
    **Acknowledge XO3**. The train can now move. The controller keeps the
    route locked until the tail clears. All eight movements can finish.
 
-A [restart](#restart-with-the-xo3-yard-node-offline) preserves the jam.
-Choose **Restore yard Wi-Fi** after restart to see the same blocked drive.
-Only fresh feedback can enable **Clear yard jam**. The controls affect the
-virtual railway only.
+If the server restarts from a [checkpoint](#restart-with-the-xo3-yard-node-offline)
+during the jam, the yard node returns offline. Choose **Restore yard Wi-Fi**
+to see the same blocked drive. Only fresh feedback can enable **Clear yard jam**.
+The controls affect the virtual railway only.
 
 ## Restart with the XO3 yard node offline
 
