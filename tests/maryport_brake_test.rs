@@ -303,10 +303,17 @@ fn automatic_pickup_observes_each_phase_on_a_separate_tick() {
                 },
                 Instant::now(),
             )?;
-            for _ in 0..94 {
+            // The stationary coupling operation consumes a controller poll
+            // without advancing the railway clock. Observe the actual hold.
+            for _ in 0..180 {
                 live.tick(Instant::now());
+                if live.snapshot().state.brake_test.is_some() {
+                    break;
+                }
             }
-            let test_id = held(&live.snapshot().state, BrakeTestStage::AwaitingApplication);
+            let coupled = live.snapshot().state;
+            assert_eq!(coupled.railway.tick, 94);
+            let test_id = held(&coupled, BrakeTestStage::AwaitingApplication);
             let forged = HandoverEvent::SampleBrakeTest {
                 test_id,
                 sample_id: 1,
