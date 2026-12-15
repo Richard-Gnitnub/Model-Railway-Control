@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
 use model_railway_control::{
-    handover::Outcome,
+    handover::{Outcome, replay_handover},
     maryport_live::{
         CabRequest, LanguageSource, LiveFeatures, LiveLanguageOutcome, LiveStatus,
         OperatingSessionInput, OperatingSessionReport, replay_operating_session,
-        with_maryport_live_features,
+        with_maryport_live, with_maryport_live_features,
     },
     natural_language::Outcome as LanguageOutcome,
     shunting::ShuntingResult,
@@ -53,6 +53,67 @@ fn dispatch_checkpoint(source: LanguageSource) -> Result<OperatingSessionReport,
             live.tick(now);
         }
         Err("No shunt-to-siding movement in the dispatch window".into())
+    })
+}
+
+#[test]
+fn detector_restore_refuses_partial_replay_and_allows_a_clean_retry() -> Result<(), String> {
+    let saved = with_maryport_live(1, |live| {
+        let now = Instant::now();
+        let drill = CabRequest::StartDrill {
+            run_id: 1,
+            client: CAB.into(),
+        };
+        assert_eq!(live.command(drill, now)?, Outcome::Applied);
+        for _ in 0..60 {
+            live.tick(now);
+            if live.checkpoint_revision().is_some() {
+                return Ok(live.report());
+            }
+        }
+        Err("Detector drill did not reach its hold".into())
+    })?;
+    let mut damaged = saved.clone();
+    let locks = &mut damaged.steps.last_mut().unwrap().state.railway.locks;
+    assert_eq!(locks.remove(LIFT_OUT).unwrap().locomotive, "passenger");
+    with_maryport_live(2, |live| {
+        let fresh = live.report();
+        for invalid in [damaged, fresh.clone()] {
+            assert!(live.restore_checkpoint(invalid).is_err());
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.checkpoint_revision(), None);
+            assert!(
+                live.report() == fresh,
+                "rejected restore changed the journal"
+            );
+        }
+        live.restore_checkpoint(saved.clone())?;
+        let state = live.snapshot().state;
+        assert_eq!(
+            state.railway.locks,
+            saved.steps.last().unwrap().state.railway.locks
+        );
+        assert!(state.detector_hold.is_some());
+        assert!(live.checkpoint_revision().is_some());
+        let recovered = live.report();
+        assert!(live.restore_checkpoint(saved).is_err());
+        assert_eq!(live.report(), recovered);
+        assert_eq!(replay_handover(&recovered)?, recovered);
+        Ok(())
+    })
+}
+
+#[test]
+fn restore_cannot_append_to_an_existing_pre_start_journal() -> Result<(), String> {
+    let saved = dispatch_checkpoint(LanguageSource::Text)?;
+    with_maryport_live_features(42, None, None, FEATURES, |live| {
+        live.language_command(42, CAB, 0, LanguageSource::Text, COMMAND);
+        let before = live.operating_session_report().unwrap();
+        assert_eq!(before.inputs.len(), 1);
+        assert_eq!(live.snapshot().status, LiveStatus::Ready);
+        assert!(live.restore_operating_checkpoint(&saved).is_err());
+        assert_eq!(live.operating_session_report().unwrap(), before);
+        Ok(())
     })
 }
 

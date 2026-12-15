@@ -21,6 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
+const RECOVERY_OPTIONS: &[&str] = &["--session-recovery", "--layout-effects"];
 const CAB: &str = "operating-session-desk";
 const SHUNTER: &str = "shunter";
 const PASSENGER: &str = "passenger";
@@ -79,13 +80,10 @@ impl Server {
     }
 
     fn recovery(checkpoint: &Path) -> Self {
-        Self::spawn(
-            &["--session-recovery", "--layout-effects"],
-            Some(checkpoint),
-        )
+        Self::spawn(RECOVERY_OPTIONS, Some(checkpoint))
     }
 
-    fn spawn(options: &[&str], checkpoint: Option<&Path>) -> Self {
+    fn program(options: &[&str], checkpoint: Option<&Path>) -> Command {
         let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
         let mut command = Command::new(BINARY);
         command
@@ -96,9 +94,13 @@ impl Server {
         if let Some(checkpoint) = checkpoint {
             command.arg("--checkpoint").arg(checkpoint);
         }
+        command.stdout(Stdio::piped());
+        command
+    }
+
+    fn spawn(options: &[&str], checkpoint: Option<&Path>) -> Self {
         let mut process = Process(
-            command
-                .stdout(Stdio::piped())
+            Self::program(options, checkpoint)
                 .spawn()
                 .expect("start live Maryport operating session"),
         );
@@ -128,6 +130,10 @@ impl Server {
     }
 
     fn request(&self, path: &str, command: Option<Value>) -> Vec<u8> {
+        self.request_with_status(path, command, 200)
+    }
+
+    fn request_with_status(&self, path: &str, command: Option<Value>, status: u16) -> Vec<u8> {
         let timeout = Duration::from_secs(3);
         let mut stream =
             TcpStream::connect_timeout(&self.address, timeout).expect("connect to Maryport");
@@ -159,7 +165,7 @@ impl Server {
             .read_to_end(&mut response)
             .unwrap_or_else(|error| panic!("read Maryport {path}: {error}"));
         assert!(
-            response.starts_with(b"HTTP/1.1 200 "),
+            response.starts_with(format!("HTTP/1.1 {status} ").as_bytes()),
             "{}",
             String::from_utf8_lossy(&response)
         );
@@ -221,6 +227,30 @@ impl Drop for TestCheckpoint {
     }
 }
 
+fn assert_recovery_refused(path: &Path, expected: &str) {
+    let original = std::fs::read(path).unwrap();
+    let mut child = Process(
+        Server::program(RECOVERY_OPTIONS, Some(path))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("attempt recovery"),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "Maryport startup did not exit");
+        thread::sleep(Duration::from_millis(10));
+    };
+    let stdout = std::io::read_to_string(child.0.stdout.take().unwrap()).unwrap();
+    let stderr = std::io::read_to_string(child.0.stderr.take().unwrap()).unwrap();
+    assert!(!status.success());
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains(expected), "{stderr}");
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
 fn recovery_command(server: &Server, snapshot: &Snapshot, action: &str, fields: Value) -> CabReply {
     let mut command = json!({"action": action, "run_id": snapshot.run_id, "client": CAB});
     command
@@ -247,6 +277,18 @@ fn wait_for_recovery_standstill(server: &Server, held: &Snapshot) -> Snapshot {
                 .values()
                 .all(|lease| lease.requested_speed_mm_per_tick == 0)
     })
+}
+
+fn assert_recovery_proof(snapshot: &Snapshot, expected: bool) {
+    let hold = &snapshot.session_recovery["hold"];
+    for field in [
+        "standstill_verified",
+        "station_ready",
+        "detectors_ready",
+        "points_ready",
+    ] {
+        assert_eq!(hold[field], expected, "{field}");
+    }
 }
 
 fn clear_session_hold(server: &Server, held: &Snapshot) -> Snapshot {
@@ -288,17 +330,7 @@ fn clear_session_hold(server: &Server, held: &Snapshot) -> Snapshot {
     assert_eq!(stopped.state.railway.locks, held.state.railway.locks);
     let proved = sample(floor + 1);
     assert_eq!(proved.outcome, Outcome::Applied);
-    for field in [
-        "standstill_verified",
-        "station_ready",
-        "detectors_ready",
-        "points_ready",
-    ] {
-        assert_eq!(
-            proved.snapshot.session_recovery["hold"][field], true,
-            "{field}"
-        );
-    }
+    assert_recovery_proof(&proved.snapshot, true);
     assert_ne!(sample(floor + 1).outcome, Outcome::Applied);
     assert_ne!(acknowledge(id + 1).outcome, Outcome::Applied);
     let resumed = acknowledge(id);
@@ -323,8 +355,8 @@ fn signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart(
             && train(&snapshot.state, PASSENGER).speed_mm_per_tick > 0
     });
     drop(server);
-    let persisted: Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("durable session checkpoint")).unwrap();
+    let moving = std::fs::read(&path).expect("durable session checkpoint");
+    let persisted: Value = serde_json::from_slice(&moving).unwrap();
     assert_eq!(persisted["version"], 2);
     let recording: OperatingSessionReport =
         serde_json::from_value(persisted["recording"].clone()).unwrap();
@@ -372,26 +404,44 @@ fn signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart(
         }),
     );
     assert_eq!(proved_before_crash.outcome, Outcome::Applied);
+    assert_recovery_proof(&proved_before_crash.snapshot, true);
     let old_id = held.session_recovery["hold"]["id"].clone();
+    assert_recovery_refused(&path, "cannot open Maryport checkpoint");
     drop(restarted);
 
+    // Neither a complete older write nor a partial write supersedes the committed poll.
+    std::fs::write(path.with_extension("json.tmp-999-1"), &moving).unwrap();
+    std::fs::write(path.with_extension("json.tmp-999-2"), &moving[..16]).unwrap();
     let restarted = Server::recovery(&path);
     let held_again = restarted.state();
+    assert!(held_again.run_id > held.run_id);
     assert_eq!(held_again.session_recovery["hold"]["reason"], "restart");
     assert_ne!(held_again.session_recovery["hold"]["id"], old_id);
     assert_eq!(held_again.session_recovery["hold"]["feedback_floor"], 1);
-    assert_eq!(
-        held_again.session_recovery["hold"]["standstill_verified"],
-        false
-    );
+    assert_recovery_proof(&held_again, false);
     assert_eq!(held_again.state.railway.locks, saved.railway.locks);
+    assert_eq!(held_again.state.railway.wagon, saved.railway.wagon);
+    assert_eq!(held_again.state.railway.occupancy, saved.railway.occupancy);
+
+    // Only the run ID is stale. The poll would otherwise prove this new hold.
+    let stopped = wait_for_recovery_standstill(&restarted, &held_again);
+    let committed = std::fs::read(&path).unwrap();
+    let stale_poll = json!({
+        "action": "sample_session_recovery", "client": CAB, "run_id": held.run_id,
+        "hold_id": held_again.session_recovery["hold"]["id"], "sample_id": 2
+    });
+    let refused = restarted.request_with_status("/api/cab", Some(stale_poll), 409);
+    let refusal: Value = serde_json::from_slice(&refused).unwrap();
+    assert_eq!(refusal["snapshot"]["run_id"], held_again.run_id);
+    assert_eq!(restarted.state().state, stopped.state);
+    assert_eq!(std::fs::read(&path).unwrap(), committed);
     let stale_ack = recovery_command(
         &restarted,
         &held_again,
         "acknowledge_session_recovery",
         json!({"hold_id": old_id}),
     );
-    assert_ne!(stale_ack.outcome, Outcome::Applied);
+    assert_eq!(stale_ack.outcome, Outcome::NoAuthority);
     let resumed = clear_session_hold(&restarted, &held_again);
     for fault in ["detector", "point", "command_station"] {
         let faulted = recovery_command(
@@ -440,6 +490,12 @@ fn signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart(
     let reopened = Server::recovery(&path);
     assert_eq!(reopened.state().status, "complete");
     assert_eq!(reopened.request("/api/replay", None), recorded);
+    drop(reopened);
+
+    // A valid temporary file cannot rescue an unreadable committed session.
+    std::fs::write(path.with_extension("json.tmp-999-3"), &moving).unwrap();
+    std::fs::write(&path, &moving[..16]).unwrap();
+    assert_recovery_refused(&path, "cannot read Maryport checkpoint");
 }
 
 fn train<'a>(state: &'a HandoverState, id: &str) -> &'a ShuntingObservation {
