@@ -5,15 +5,15 @@ use std::time::{Duration, Instant};
 
 use model_railway_control::{
     handover::{
-        HandoverEvent, HandoverState, Outcome, RouteSignalObservation, RouteSignalProof,
-        SignalAspect, simulate_handover,
+        HandoverEvent, HandoverScenario, HandoverState, Outcome, RouteSignalConfig,
+        RouteSignalObservation, RouteSignalProof, SignalAspect, replay_handover, simulate_handover,
     },
     maryport_live::{
         CabRequest, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport,
         with_maryport_live_pilot,
     },
-    passing_loop::PointPosition,
-    shunting::{ShuntingCommand, ShuntingObservation},
+    passing_loop::{PointPosition, RouteRequest},
+    shunting::{ShuntingCommand, ShuntingObservation, ShuntingResult},
     timetable::MovementStatus,
     withrottle::ThrottleSession,
 };
@@ -337,6 +337,147 @@ fn assert_replay(report: &OperatingSessionReport) {
         String::from_utf8_lossy(&replayed.stderr)
     );
     assert_eq!(replayed.stdout, recording.as_bytes());
+}
+
+fn up_booking() -> HandoverScenario {
+    let mut scenario = with_maryport_live_pilot(
+        RUN_ID,
+        None,
+        Some(MaryportPilot::SignalledTimetable),
+        |live| Ok(live.report().scenario),
+    )
+    .unwrap();
+    scenario.events.push(HandoverEvent::ReserveRoutes {
+        requests: vec![RouteRequest {
+            route: "passenger-via-up".into(),
+            locomotive: PASSENGER.into(),
+        }],
+    });
+    scenario
+}
+
+fn lift_out_config(scenario: &mut HandoverScenario) -> &mut RouteSignalConfig {
+    scenario
+        .route_signals
+        .iter_mut()
+        .find(|signal| signal.id == UP_SIGNAL)
+        .unwrap()
+}
+
+#[test]
+fn ambiguous_or_invalid_signal_protection_fails_before_booking() {
+    let scenario = up_booking();
+    let reject = |change: fn(&mut RouteSignalConfig), reason: &str| {
+        let mut trial = scenario.clone();
+        change(lift_out_config(&mut trial));
+        let error = simulate_handover(trial).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    };
+    reject(|s| s.id = " ".into(), "blank or duplicate");
+    reject(|s| s.id = "platform-up".into(), "blank or duplicate");
+    reject(|s| s.approach_speed_mm_per_tick = 0, "positive speed");
+    reject(|s| s.braking_mm_per_tick_squared = 0, "positive speed");
+    reject(|s| s.locomotive = "missing".into(), "known train");
+    reject(|s| s.approach_block = "xo1-lead".into(), "adjacent route");
+    reject(
+        |s| {
+            s.approach_block = "down-platform".into();
+            s.protected_block = "down-platform-south".into();
+        },
+        "duplicate route signal entrance",
+    );
+}
+
+#[test]
+fn a_shared_entrance_requires_a_matching_signal_for_the_booked_train() {
+    let mut scenario = up_booking();
+    let mut other = lift_out_config(&mut scenario).clone();
+    other.id = "shunter-lift-out".into();
+    other.locomotive = SHUNTER.into();
+    scenario.route_signals.push(other);
+    let booked = simulate_handover(scenario.clone()).unwrap();
+    let step = &booked.steps[0];
+    assert_eq!(step.route_decisions[0].result, ShuntingResult::Granted);
+    assert_eq!(signal(&step.state, UP_SIGNAL).aspect, SignalAspect::Green);
+    assert_eq!(
+        signal(&step.state, "shunter-lift-out").aspect,
+        SignalAspect::Red
+    );
+
+    scenario.route_signals.retain(|s| s.id != UP_SIGNAL);
+    let refused = simulate_handover(scenario).unwrap();
+    let step = &refused.steps[0];
+    assert_eq!(step.route_decisions[0].result, ShuntingResult::SignalHeld);
+    assert_eq!(step.state, refused.initial);
+    assert!(step.commands.is_empty());
+    assert!(step.acknowledgements.is_empty());
+    assert_eq!(replay_handover(&refused).unwrap(), refused);
+}
+
+#[test]
+fn detector_loss_invalidates_restored_proof_before_signal_acknowledgement() {
+    let mut scenario = up_booking();
+    let lose = |id: &str| HandoverEvent::RouteSignalFeedbackLost { signal: id.into() };
+    let restore = |id: &str| HandoverEvent::RestoreRouteSignalFeedback { signal: id.into() };
+    let acknowledge = |id: &str| HandoverEvent::AcknowledgeRouteSignal { signal: id.into() };
+    let drive = HandoverEvent::AutoSpeed {
+        locomotive: PASSENGER.into(),
+        epoch: 0,
+        speed_mm_per_tick: 60,
+    };
+    let lost = HandoverEvent::DetectorLost {
+        block: LIFT_OUT.into(),
+    };
+    let fresh = HandoverEvent::DetectorFresh {
+        block: LIFT_OUT.into(),
+    };
+    let confirm = HandoverEvent::AcknowledgeDetector {
+        block: LIFT_OUT.into(),
+    };
+    let held = [
+        (lose(UP_SIGNAL), Some(Outcome::Applied), false),
+        (restore("missing"), Some(Outcome::NoAuthority), false),
+        (restore(UP_SIGNAL), Some(Outcome::Applied), true),
+        (restore(UP_SIGNAL), Some(Outcome::Unreconciled), true),
+        (lose("missing"), Some(Outcome::NoAuthority), true),
+        (acknowledge("missing"), Some(Outcome::NoAuthority), true),
+        (lost, Some(Outcome::Applied), false),
+        (HandoverEvent::Tick {}, None, false),
+        (acknowledge(UP_SIGNAL), Some(Outcome::Unreconciled), false),
+        (fresh, Some(Outcome::Applied), false),
+        (acknowledge(UP_SIGNAL), Some(Outcome::Unreconciled), false),
+        (confirm, Some(Outcome::Applied), true),
+        (drive.clone(), Some(Outcome::NoAuthority), true),
+    ];
+    let events = held.iter().map(|(event, ..)| event.clone());
+    scenario.events.extend(events);
+    scenario.events.extend([acknowledge(UP_SIGNAL), drive]);
+    let report = simulate_handover(scenario).unwrap();
+    let booked = &report.steps[0].state;
+    assert_eq!(signal(booked, UP_SIGNAL).aspect, SignalAspect::Green);
+    assert!(booked.railway.locks.contains_key("block:up-ne-liftout"));
+    for ((event, outcome, clear), step) in held.iter().zip(&report.steps[1..]) {
+        let up = signal(&step.state, UP_SIGNAL);
+        assert_eq!(step.outcome, *outcome, "{event:?}");
+        assert_eq!(up.aspect, SignalAspect::Red);
+        assert!(up.holds_movement && !up.restricted);
+        assert_eq!(up.effective_speed_limit_mm_per_tick, Some(0));
+        let expected_tick = clear.then_some(step.state.railway.tick);
+        assert_eq!(up.clear_sample_tick, expected_tick, "{event:?}");
+        assert_eq!(step.state.railway.locks, booked.railway.locks);
+        assert_eq!(train(&step.state, PASSENGER), train(booked, PASSENGER));
+        assert!(step.commands.is_empty());
+        assert!(step.acknowledgements.is_empty());
+    }
+    let [ack, resumed] = &report.steps[1 + held.len()..] else {
+        panic!("expected acknowledgement followed by drive");
+    };
+    assert_eq!(ack.outcome, Some(Outcome::Applied));
+    assert_eq!(signal(&ack.state, UP_SIGNAL).aspect, SignalAspect::Green);
+    assert_eq!(resumed.outcome, Some(Outcome::Applied));
+    let lease = &resumed.state.leases[PASSENGER];
+    assert_eq!(lease.requested_speed_mm_per_tick, 60);
+    assert_eq!(replay_handover(&report).unwrap(), report);
 }
 
 #[test]

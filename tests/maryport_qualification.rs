@@ -8,7 +8,8 @@ use std::{
 use model_railway_control::{
     handover::{
         HandoverEvent, HandoverReport, HandoverScenario, HandoverState, HandoverStep, Outcome,
-        Owner, RosterEntry, Session, SessionRecoveryReason, replay_handover, with_session,
+        Owner, RosterEntry, Session, SessionRecoveryReason, replay_handover, simulate_handover,
+        with_session,
     },
     maryport_live::{MaryportPilot, with_maryport_live_pilot},
     passing_loop::{PointPosition, RouteRequest},
@@ -552,6 +553,74 @@ fn qualification_oracle_rejects_an_impossible_grant_and_missing_lock() {
         Ok(())
     })
     .expect("negative controls");
+}
+
+#[test]
+fn stopped_head_in_the_headshunt_does_not_clear_the_tail_or_release_xo3() {
+    let mut scenario = maryport();
+    let oracle = authority_oracle(&scenario.handover);
+    let reserve = |train, route| HandoverEvent::ReserveRoutes {
+        requests: vec![request(train, route)],
+    };
+    let drive = |speed_mm_per_tick| HandoverEvent::AutoSpeed {
+        locomotive: SHUNTER.into(),
+        epoch: 0,
+        speed_mm_per_tick,
+    };
+    // R12 has 73 + 547 mm between the starting berth and the headshunt.
+    // At 660 mm the head is 40 mm inside and the tail still fouls XO3.
+    let tick = HandoverEvent::Tick {};
+    scenario
+        .events
+        .extend([reserve(SHUNTER, HEADSHUNT), drive(110)]);
+    scenario.events.extend(vec![tick.clone(); 6]);
+    scenario.events.extend([
+        drive(0),
+        tick.clone(),
+        reserve(PASSENGER, UP),
+        drive(120),
+        tick.clone(),
+        tick,
+        reserve(PASSENGER, UP),
+    ]);
+    let report = simulate_handover(scenario).unwrap();
+    let locks = &report.steps[0].state.railway.locks;
+    assert!(locks.contains_key("point:xo3-yard"));
+    let [brake, stopped, refused, restart, moving, arrived, granted] = &report.steps[8..] else {
+        panic!("unexpected headshunt sequence");
+    };
+    for step in [stopped, refused, restart, moving] {
+        let railway = &step.state.railway;
+        assert_eq!(&railway.locks, locks);
+        for block in ["xo3-lead", "headshunt"] {
+            assert_eq!(railway.occupancy[block].as_deref(), Some(SHUNTER));
+        }
+    }
+    assert_eq!(stopped.state.railway.locomotives[0].speed_mm_per_tick, 0);
+    assert_eq!(stopped.state.railway.locomotives[0].position_mm, 40);
+    assert_eq!(
+        refused.route_decisions[0].result,
+        ShuntingResult::RouteConflict
+    );
+    assert!(arrived.state.railway.locks.is_empty());
+    assert_eq!(arrived.state.railway.occupancy["xo3-lead"], None);
+    assert_eq!(granted.route_decisions[0].result, ShuntingResult::Granted);
+    assert_eq!(replay_handover(&report).unwrap(), report);
+
+    // A consistent-looking unlocked snapshot must still fail the independent audit.
+    let mut premature = stopped.clone();
+    premature.state.railway.locks.clear();
+    premature.state.railway.locomotives[0].active_route = None;
+    assert_eq!(audit(&oracle, &brake.state, stopped), Ok(0));
+    assert_eq!(audit(&oracle, &moving.state, arrived), Ok(1));
+    assert!(audit(&oracle, &brake.state, &premature).is_err());
+    let mut fouled = arrived.clone();
+    fouled
+        .state
+        .railway
+        .occupancy
+        .insert("xo3-lead".into(), Some(SHUNTER.into()));
+    assert!(audit(&oracle, &moving.state, &fouled).is_err());
 }
 
 #[test]
