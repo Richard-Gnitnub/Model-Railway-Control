@@ -6,6 +6,14 @@ const hd = { width: 1920, height: 1080 };
 const uhd = { width: 3840, height: 2160 };
 const route = ['block:goods-siding', 'block:up-east', 'block:xo3-lead', 'point:xo3-main', 'point:xo3-yard'];
 const aspect = '[data-signal="workington-shunt"]';
+const spring = {
+  season: 'Spring', date: '2026-03-21', label: '21 Mar · GMT', weather: 'Clear',
+  daylight: ['05:38', '06:14', '18:29', '19:05'],
+};
+const summer = {
+  season: 'Summer', date: '2026-06-21', label: '21 Jun · BST', weather: 'Rain',
+  daylight: ['03:39', '04:37', '21:55', '22:52'],
+};
 
 async function press(page, button, action, outcome = 'applied') {
   const [response] = await Promise.all([
@@ -18,19 +26,116 @@ async function press(page, button, action, outcome = 'applied') {
   return reply.snapshot;
 }
 
+// The timetable starts at 16:30 and advances ten layout minutes per tick.
+// Derive the expected clock from the railway, independently of layout_effects.
+function clockAt(snapshot) {
+  const minutes = 16 * 60 + 30 + snapshot.state.railway.tick * 10;
+  return [Math.floor(minutes / 60) % 24, minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+
+async function ribbon(page, profile, clock, stale = false) {
+  const panel = page.getByRole('region', { name: 'Maryport weather and daylight' });
+  await expect(panel.getByRole('heading', { name: 'Maryport weather' })).toBeVisible();
+  await expect(panel.locator('#layout-conditions')).toBeVisible();
+  await expect(panel.locator('#layout-clock')).toBeVisible();
+  await expect(panel.locator('#season-info')).toBeVisible();
+  await expect(panel.locator('#daylight')).toBeVisible();
+  await expect(panel.locator('#layout-conditions')).toHaveText(
+    'Day · ' + profile.weather + (stale ? ' · Last received' : ''));
+  if (stale) await expect(panel.locator('#scene-icon')).toBeHidden();
+  else await expect(panel.locator(profile.weather === 'Rain' ? '#scene-icon .rain' : '#scene-icon .sun')).toBeVisible();
+  await expect(panel.locator('#layout-clock')).toHaveText(clock ?? /^\d\d:\d\d$/);
+  await expect(panel.locator('#season-name')).toHaveText(profile.season);
+  await expect(panel.locator('#layout-year')).toHaveText('2026');
+  await expect(panel.locator('#season-date')).toHaveAttribute('datetime', profile.date);
+  await expect(panel.locator('#season-date')).toHaveText(profile.label);
+  await expect(panel.locator('#daylight dt')).toHaveText(['First light', 'Sunrise', 'Sunset', 'Last light']);
+  await expect(panel.locator('#daylight time')).toHaveText(profile.daylight);
+}
+
+async function bothRibbons(tv, cab, profile, clock) {
+  await Promise.all([ribbon(tv, profile, clock), ribbon(cab, profile, clock)]);
+  await expect(tv.locator('#layout-weather-field')).toBeHidden();
+  await expect(cab.locator('#layout-weather-field')).toBeVisible();
+  await expect(cab.locator('#layout-weather')).toHaveValue(profile.weather.toLowerCase());
+  await expect(cab.locator('#layout-season')).toHaveValue(profile.season.toLowerCase());
+  await expect(cab.locator('#layout-date')).toHaveValue(profile.date);
+}
+
 async function geometry(tv) {
-  for (const id of ['#diagram', '#authority-title', aspect]) {
+  for (const id of ['#layout-environment', '#diagram', '#authority-title', aspect]) {
     await expect(tv.locator(id)).toBeInViewport({ ratio: 1 });
   }
-  return tv.evaluate(signal => ['#diagram', '#train-panel', signal, '#authority-title'].map(id => {
+  // A visible container can still clip the time or a daylight label.
+  const clipped = await tv.locator('#layout-environment').evaluate(panel => {
+    const bounds = panel.getBoundingClientRect();
+    const failures = [];
+    for (const group of panel.querySelectorAll('.layout-status, .layout-time, #season-info, #daylight div')) {
+      const column = group.getBoundingClientRect();
+      for (const label of group.querySelectorAll('h2, span, dt, time')) {
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const text = range.getBoundingClientRect();
+        if (!label.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+            || !text.width || !text.height || text.left < column.left - 1 || text.right > column.right + 1
+            || text.top < bounds.top || text.bottom > bounds.bottom) failures.push(label.textContent);
+      }
+    }
+    for (const id of ['#diagram', '#train-panel']) {
+      if (document.querySelector(id).getBoundingClientRect().top < bounds.bottom) failures.push(id);
+    }
+    return failures;
+  });
+  expect(clipped).toEqual([]);
+  return tv.evaluate(signal => ['#layout-environment', '#diagram', '#train-panel', signal, '#authority-title'].map(id => {
     const { x, y, width, height } = document.querySelector(id).getBoundingClientRect();
     return [x, y, width, height];
   }), aspect);
 }
 
+test('R13 quick start shows the same running weather and daylight on cab and TV without extra flags',
+  async ({ page: tv, context }) => {
+    const live = await launchMaryport({ args: ['--maryport-r13', '--signalled-timetable'] });
+    try {
+      const cab = await context.newPage();
+      await tv.setViewportSize(uhd);
+      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await bothRibbons(tv, cab, spring, '16:30');
+      const ready = await geometry(tv);
+      await expect(tv.locator('#layout-sound')).toBeHidden();
+      await cab.locator('#live-start').click();
+      await expect(tv.locator('#layout-clock')).not.toHaveText('16:30');
+      await bothRibbons(tv, cab, spring);
+      expect(await geometry(tv)).toEqual(ready);
+    } finally {
+      await live.close();
+    }
+  });
+
+test('R13 still offers XO3 with explicit layout effects', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--maryport-r13', '--signalled-timetable', '--layout-effects'] });
+  try {
+    const cab = await context.newPage();
+    await tv.setViewportSize(hd);
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await expect(tv.locator('#layout-sound')).toBeVisible();
+    await press(cab, '#xo3-start', 'start_xo3_drill');
+    await expect(tv.locator('#xo3-main-observed')).toHaveText('Reverse');
+    const held = await live.state();
+    checkHold(held);
+    await bothRibbons(tv, cab, spring, clockAt(held));
+  } finally {
+    await live.close();
+  }
+});
+
 async function capture(tv, name, viewport, stage = 'hold') {
   await expect(tv.locator('#xo3-proof')).toBeInViewport({ ratio: 1 });
   await expect(tv.locator('#locks')).toBeInViewport({ ratio: 1 });
+  const movements = tv.locator('#session-movements tr');
+  await expect(movements).toHaveCount(8);
+  await expect(movements.first()).toBeInViewport({ ratio: 1 });
+  await expect(movements.last()).toBeInViewport({ ratio: 1 });
   expect(await tv.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const path = fileURLToPath(new URL(`../../target/displays/r13-xo3-${stage}-${name}.png`, import.meta.url));
   const png = await tv.screenshot({ path });
@@ -62,6 +167,7 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
       await expect(tv.locator('#scenario-title')).toHaveText('Maryport R13');
       await expect(tv.locator('#xo3-start')).toBeHidden();
+      await bothRibbons(tv, cab, spring, '16:30');
       const before = await geometry(tv);
       await press(cab, '#xo3-start', 'start_xo3_drill');
       await expect(tv.locator('#xo3-status')).toHaveText('Recovery required');
@@ -80,7 +186,9 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       await expect(cab.locator('#xo3-ack')).toBeDisabled();
       await expect(cab.locator('#xo3-restore')).toBeEnabled();
       await expect(cab.locator('#xo3-restart')).toBeHidden();
-      checkHold(await live.state());
+      const stopped = await live.state();
+      checkHold(stopped);
+      await bothRibbons(tv, cab, spring, clockAt(stopped));
       expect(await geometry(tv)).toEqual(before);
       await capture(tv, '1080p', hd);
       await tv.setViewportSize(uhd);
@@ -91,6 +199,8 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       await expect(cab.locator('#live-feedback')).toHaveText('Stale XO3 feedback rejected.');
       await expect(cab.locator('#xo3-ack')).toBeDisabled();
       await expect(cab.locator('#xo3-yard-observed')).toHaveText('Unknown');
+      await bothRibbons(tv, cab, spring, clockAt(stopped));
+      expect(await geometry(tv)).toEqual(held);
       checkHold(await press(cab, '#xo3-restore', 'restore_xo3_feedback'));
       await expect(tv.locator('#xo3-status')).toHaveText('Both ends proved');
       await expect(tv.locator('#xo3-yard-link')).toHaveText('Online');
@@ -99,6 +209,7 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       await expect(cab.locator('#xo3-ack')).toBeEnabled();
       const proved = await live.state();
       checkHold(proved);
+      await bothRibbons(tv, cab, spring, clockAt(proved));
       expect(await geometry(tv)).toEqual(held);
 
       // A stale browser view must never enable the confirmation button.
@@ -114,9 +225,11 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       await expect(tv.locator('#xo3-status')).toHaveText('Connection lost');
       await expect(tv.locator('#xo3-aspect')).toHaveText('Unavailable');
       await expect(tv.locator('#xo3-main-observed')).toHaveText('Unknown');
+      await ribbon(tv, spring, clockAt(proved), true);
       expect(await geometry(tv)).toEqual(held);
       await tv.unroute('**/api/state');
       await expect(tv.locator('#xo3-status')).toHaveText('Both ends proved');
+      await bothRibbons(tv, cab, spring, clockAt(proved));
       await tv.setViewportSize(hd);
       expect(await geometry(tv)).toEqual(before);
 
@@ -133,6 +246,8 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       await cab.locator('#live-reset').click();
       await expect(cab.locator('#xo3-start')).toBeEnabled();
       await expect(tv.locator('#xo3-proof')).toBeHidden();
+      await bothRibbons(tv, cab, spring, '16:30');
+      expect(await geometry(tv)).toEqual(before);
       expect(errors).toEqual([]);
     } finally {
       await live.close();
@@ -154,12 +269,22 @@ test('R13 XO3 restart holds five locks at Danger until fresh proof and cab ackno
     try {
       await tv.setViewportSize(hd);
       await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await bothRibbons(tv, cab, spring, '16:30');
+      const ready = await geometry(tv);
+      await cab.locator('#layout-weather').selectOption('rain');
+      await expect(tv.locator('#layout-conditions')).toHaveText('Day · Rain');
+      await cab.locator('#layout-season').selectOption('summer');
+      await bothRibbons(tv, cab, summer, '16:30');
       await press(cab, '#xo3-start', 'start_xo3_drill');
       await expect(cab.locator('#xo3-restart')).toBeEnabled();
       await expect(tv.locator('#xo3-yard-link')).toHaveText('Offline');
       const before = await live.state();
       checkHold(before);
+      await bothRibbons(tv, cab, summer, clockAt(before));
       const map = await geometry(tv);
+      expect(map).toEqual(ready);
+      await expect(tv.locator('#locks')).toBeInViewport({ ratio: 1 });
+      const locks = await tv.locator('#locks').boundingBox();
       const reboot = await press(cab, '#xo3-restart', 'restart_xo3');
       expect(reboot.run_id).not.toBe(before.run_id);
       checkHold(reboot);
@@ -187,7 +312,9 @@ test('R13 XO3 restart holds five locks at Danger until fresh proof and cab ackno
       await expect(cab.locator('#session-recovery-controls')).toBeHidden();
       await expect(cab.locator('#live-apply-speed')).toBeDisabled();
       await expect(ack).toBeDisabled();
+      await bothRibbons(tv, cab, summer, clockAt(await live.state()));
       expect(await geometry(tv)).toEqual(map);
+      expect(await tv.locator('#locks').boundingBox()).toEqual(locks);
       await expect(alert).toBeInViewport({ ratio: 1 });
       await capture(tv, '1080p', hd, 'restart');
       await tv.setViewportSize(uhd);
@@ -207,6 +334,8 @@ test('R13 XO3 restart holds five locks at Danger until fresh proof and cab ackno
       checkHold(await press(cab, '#xo3-stale', 'test_stale_xo3_feedback', 'unreconciled'));
       await expect(cab.locator('#xo3-yard-observed')).toHaveText('Unknown');
       await expect(ack).toBeDisabled();
+      await bothRibbons(tv, cab, summer, clockAt(reset));
+      expect(await geometry(tv)).toEqual(map4k);
       checkHold(await press(cab, '#xo3-restore', 'restore_xo3_feedback'));
       await expect(tv.locator('#xo3-status')).toHaveText('Both ends proved');
       await expect(tv.locator('#xo3-aspect')).toHaveText('Danger');
@@ -219,6 +348,7 @@ test('R13 XO3 restart holds five locks at Danger until fresh proof and cab ackno
       expect(proved.session_recovery.hold).toMatchObject({
         standstill_verified: true, station_ready: true, points_ready: true, detectors_ready: true,
       });
+      await bothRibbons(tv, cab, summer, clockAt(proved));
       expect(await geometry(tv)).toEqual(map4k);
 
       // Fresh contacts alone do not replace the post-restart station poll.
@@ -248,6 +378,7 @@ test('R13 XO3 restart holds five locks at Danger until fresh proof and cab ackno
       await expect(alert).toBeHidden();
       await expect(cab.locator('#session-recovery-controls')).toBeVisible();
       await expect(tv.locator('#xo3-aspect')).toHaveText('Proceed');
+      await bothRibbons(tv, cab, summer);
       expect(await geometry(tv)).toEqual(map);
       expect(errors).toEqual([]);
     } finally {

@@ -24,7 +24,12 @@ the timetable from the [cab](http://127.0.0.1:8850/cab). The clock starts at
 
 ### Maryport weather and daylight
 
-Choose **Operating date** in the live cab with `--layout-effects`. Select any
+The [R13 signalled timetable](../README.md#run-maryport-r13) includes the
+ribbon on both screens, including during the XO3 drill. Use the cab to change
+conditions for the whole layout. Add `--layout-effects` to enable sound
+controls. The weather-only setting adds no radio calls or detector readings.
+
+Choose **Operating date** in the live cab. Select any
 day from 2000 through 2099. New sessions start on 21 March 2026. Changing the
 date keeps the current local time. Midnight advances to the next day and
 recalculates the four light times. **Season** jumps to the corresponding 2026

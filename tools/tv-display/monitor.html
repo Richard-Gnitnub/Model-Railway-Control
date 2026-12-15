@@ -656,6 +656,9 @@
       --gap: min(.9vw, 1.125rem);
     }
     #surface[data-mode="tv"] { max-width: 140.625rem; }
+    #surface[data-mode="tv"] .layout-status { width: 20rem; height: 3.25rem; gap: .5rem; }
+    #surface[data-mode="tv"] .scene-icon { width: 3.625rem; height: 2.4375rem; }
+    #surface[data-mode="tv"] #layout-environment { padding-block: .44rem; }
     #surface[data-mode="tv"] .identity { width: 2.375rem; height: 2.375rem; }
     #surface[data-mode="tv"] .icon { width: 1.125rem; height: 1.125rem; }
     #surface[data-mode="tv"] #diagram-north svg { width: 1.7rem; height: 1.7rem; }
@@ -664,6 +667,22 @@
     #surface[data-mode="tv"] .map-footer { padding-block: .75rem; }
     #surface[data-mode="tv"] :is(.authority li, .train-main) { padding: .56rem .7rem; }
     #surface[data-mode="tv"] :is(#brake-test, #separation-radio) { padding-block: .5rem; }
+  }
+  /* Make room for daylight and all eight movements, even with the XO3 panel.
+     Keep this geometry fixed across ready, held and released states. */
+  @media (min-width: 1700px) and (min-height: 950px) {
+    #surface[data-mode="tv"] #season-info { width: 8rem; }
+    #surface[data-mode="tv"][data-maryport-r13][data-signalled-timetable] {
+      --space: .85rem;
+      --gap: .625rem;
+    }
+    #surface[data-mode="tv"][data-maryport-r13][data-signalled-timetable] .diagram-head { padding-block: .65rem; }
+    #surface[data-mode="tv"][data-maryport-r13][data-signalled-timetable] .diagram-head > div:first-child {
+      display: flex; align-items: baseline; gap: 1rem;
+    }
+    #surface[data-mode="tv"][data-maryport-r13][data-signalled-timetable] .diagram-head p { margin: 0; }
+    #surface[data-mode="tv"][data-maryport-r13][data-signalled-timetable] #layout-map { height: min(37dvh, 40.625rem); }
+    #surface[data-mode="tv"][data-maryport-r13][data-signalled-timetable] .map-footer { padding-block: .55rem; }
   }
   /* Keep the next recovery action visible without scrolling the TV status strip. */
   .tv-status .live-alert[data-compact] { padding: 6px 10px; }
@@ -1719,7 +1738,7 @@
       const caption = byId(id);
       if (caption.ariaHidden !== String(!visible)) caption.ariaHidden = String(!visible);
     }
-    if ((!effects && !drill) || layoutStale) {
+    if ((!effects && !drill) || effects?.radio_policy === "weather_only" || layoutStale) {
       layoutAudio?.update({ online: false });
       return;
     }
@@ -2531,7 +2550,9 @@
     const sound = byId("layout-sound");
     const controls = drill ? byId("radio-controls") : panel.querySelector(".layout-strip");
     if (sound.parentElement !== controls) controls.insertBefore(sound, drill ? null : byId("layout-effects"));
-    sound.hidden = !layoutAudio || Boolean(drill && !layoutAudio.hasClip(drill)
+    const quiet = effects?.radio_policy === "weather_only";
+    byId("layout-effects").title = quiet ? "Show weather icons" : "Show weather icons and allow layout sound";
+    sound.hidden = quiet || !layoutAudio || Boolean(drill && !layoutAudio.hasClip(drill)
       && !(liveSnapshot.brake_retest_drill && layoutAudio.hasClip("brake_test")));
     byId("captions-only").hidden = !sound.hidden;
     sound.disabled = (!drill && !layoutVisual) || layoutStale || layoutSoundPending;
@@ -3898,7 +3919,10 @@
       }
       if (signallingModeChanged) elements.surface.toggleAttribute("data-signalled-timetable", signalledTimetable);
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
-      if (layoutChanged) document.title = liveScenario(snapshot).title + " · " + viewTitle;
+      if (layoutChanged) {
+        elements.surface.toggleAttribute("data-maryport-r13", Boolean(snapshot.maryport_r13));
+        document.title = liveScenario(snapshot).title + " · " + viewTitle;
+      }
       if (signallingModeChanged || Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
         || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
         || Boolean(liveSnapshot?.wagon_pickup_drill) !== pickupDrill

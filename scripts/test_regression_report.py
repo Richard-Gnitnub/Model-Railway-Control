@@ -29,10 +29,20 @@ class RegressionReport(unittest.TestCase):
             report(LOG.replace("qualification_generated_conflicts", "interlocking"), {SUITE})
 
     def test_browser_report_requires_executed_cases(self):
-        self.assertEqual(browser_count("<testsuite><testcase/></testsuite>"), 1)
-        for body in ("", "<testcase><skipped/></testcase>", "<testcase><failure/></testcase>"):
+        required = {"tv | weather", "cab | weather"}
+        tv = '<testcase classname="tv" name="weather"/>'
+        cab = '<testcase classname="cab" name="weather"/>'
+        suite = f"<testsuite>{tv}{cab}</testsuite>"
+        self.assertEqual(browser_count(suite, required), 2)
+        with self.assertRaises(ValueError):
+            browser_count(suite, set())
+        for tag in ("skipped", "failure", "error"):
             with self.assertRaises(ValueError):
-                browser_count(f"<testsuite>{body}</testsuite>")
+                browser_count(suite.replace("/>", f"><{tag}/></testcase>", 1), required)
+        # The count can stay the same while a feature loses its only check.
+        for body in ("", tv, tv + tv, tv + cab.replace("weather", "sound")):
+            with self.assertRaises(ValueError):
+                browser_count(f"<testsuite>{body}</testsuite>", required)
 
 
 if __name__ == "__main__":

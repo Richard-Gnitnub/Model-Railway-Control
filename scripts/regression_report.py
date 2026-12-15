@@ -1,4 +1,4 @@
-"""Fail a partial Rust run even if the selected test targets exited successfully."""
+"""Reject partial Rust or browser runs even when the selected tests pass."""
 
 import json
 import os
@@ -42,17 +42,25 @@ def report(log, required):
     return {"suites": suites, "deferred": deferred, "passed": sum(s["passed"] for s in suites.values())}
 
 
-def browser_count(xml):
+def browser_count(xml, required):
     cases = ElementTree.fromstring(xml).findall(".//testcase")
     if not cases or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
         raise ValueError("Empty, skipped or failed browser tests")
+    if not required:
+        raise ValueError("Empty browser regression list")
+    executed = {f"{case.get('classname')} | {case.get('name')}" for case in cases}
+    missing = sorted(required - executed)
+    if missing:
+        raise ValueError(f"Missing browser tests: {missing}")
     return len(cases)
 
 
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     if path.suffix == ".xml":
-        print(f"Browser tests passed: {browser_count(path.read_bytes())}")
+        manifest = Path(__file__).with_name("required-browser-tests.txt")
+        required = set(manifest.read_text(encoding="utf-8").splitlines())
+        print(f"Browser tests passed: {browser_count(path.read_bytes(), required)}")
         sys.exit(0)
     required = {"src/lib.rs", "src/main.rs", *(str(file) for file in Path("tests").glob("*.rs"))}
     results = report(path.read_text(), required)

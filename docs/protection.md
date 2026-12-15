@@ -55,9 +55,12 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 ```
 
 1. Open the [local cab](http://127.0.0.1:8892/cab) and [TV](http://127.0.0.1:8892/tv).
-   Choose **Start XO3 drill**. Wait for 08317 to stop with the yard offline.
+   Set **Rain** and **Summer** in the cab. Check that the TV shows 21 June
+   with BST and all four daylight times. Choose **Start XO3 drill** and wait
+   for 08317 to stop with the yard offline.
 2. Select **Restart XO3** in the local cab. This reloads the saved session
-   into a fresh controller. The TV shows **Recovery required**. Workington
+   into a fresh controller. Both screens keep the same weather and operating
+   date. The TV shows **Recovery required**. Workington
    shunt stays at Danger. Up East, the XO3 lead, the goods siding and both
    turnout ends stay locked to 08317. The conflicting passenger route is refused.
 3. Watch the Up end prove Reverse again. The yard remains **Unknown**.

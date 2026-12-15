@@ -10,8 +10,9 @@ use model_railway_control::{
         replay_handover,
     },
     maryport_live::{
-        CabRequest, LiveFeatures, LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport,
-        SessionRecoveryReason, replay_operating_session, with_maryport_plan,
+        CabRequest, LayoutDaylight, LayoutRadioPolicy, LayoutSeason, LayoutWeather, LiveFeatures,
+        LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport, SessionRecoveryReason,
+        replay_operating_session, with_maryport_plan,
     },
     passing_loop::PointPosition,
     shunting::{ShuntingCommand, ShuntingObservation, ShuntingResult},
@@ -240,7 +241,42 @@ fn run() -> OperatingSessionReport {
 
 #[test]
 fn xo3_holds_five_resources_until_the_wagon_and_shunter_clear_the_crossover() {
-    check_opening_and_completion(&run(), 0);
+    let report = run();
+    check_opening_and_completion(&report, 0);
+    assert!(report.layout_effects.unwrap().cues.is_empty());
+    for event in &report.handover.scenario.events {
+        assert!(!matches!(event, HandoverEvent::SidingDetectorSample { .. }));
+    }
+}
+
+#[test]
+fn layout_audio_allows_xo3_on_the_signalled_timetable_but_not_the_brake_drill() {
+    let features = LiveFeatures {
+        layout_effects: true,
+        ..LiveFeatures::default()
+    };
+    for pilot in [MaryportPilot::SignalledTimetable, MaryportPilot::BrakeTest] {
+        with_maryport_plan(RUN, None, Some(pilot), features, true, |live| {
+            let ready = live.snapshot();
+            assert_eq!(
+                ready.layout_effects.unwrap().radio_policy,
+                LayoutRadioPolicy::DriverAtDangerAndSetOut
+            );
+            if pilot == MaryportPilot::BrakeTest {
+                assert!(!ready.xo3_available);
+                assert_eq!(send(live, start()), Outcome::NoAuthority);
+            } else {
+                assert!(ready.xo3_available);
+                recover(live);
+                finish(live);
+                let report = live.operating_session_report().unwrap();
+                assert!(!report.layout_effects.as_ref().unwrap().cues.is_empty());
+                assert_eq!(replay_operating_session(&report)?, report);
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
 }
 
 fn check_opening_and_completion(report: &OperatingSessionReport, restarts: usize) {
@@ -469,6 +505,87 @@ fn outage_checkpoint() -> OperatingSessionReport {
         assert!(!held.xo3.as_ref().unwrap().yard.online);
         assert_eq!(send(live, restart(RUN)), Outcome::Applied);
     })
+}
+
+#[test]
+fn xo3_weather_replays_across_restart_without_changing_movement_or_authority() {
+    let saved = checkpoint_session(RUN, |live| {
+        let ready = live.snapshot().layout_effects.unwrap();
+        assert_eq!(ready.radio_policy, LayoutRadioPolicy::WeatherOnly);
+        assert_eq!(ready.operating_date.as_deref(), Some("2026-03-21"));
+        assert_eq!(ready.minute_of_day, 16 * 60 + 30);
+        assert_eq!(ready.utc_offset_minutes, Some(0));
+        assert_eq!(ready.weather, LayoutWeather::Clear);
+        assert_eq!(send(live, start()), Outcome::Applied);
+        let held = await_proof(live, Xo3Phase::Held);
+        let winter = CabRequest::SetSeason {
+            run_id: RUN,
+            client: CAB.into(),
+            season: LayoutSeason::Winter,
+        };
+        let summer = CabRequest::SetOperatingDate {
+            run_id: RUN,
+            client: CAB.into(),
+            date: "2026-06-21".into(),
+        };
+        let rain = CabRequest::SetWeather {
+            run_id: RUN,
+            client: CAB.into(),
+            weather: LayoutWeather::Rain,
+        };
+        assert_eq!(send(live, winter), Outcome::Applied);
+        assert_eq!(live.snapshot().state, held);
+        let preset = live.snapshot().layout_effects.unwrap();
+        assert_eq!(preset.operating_date.as_deref(), Some("2026-12-21"));
+        for request in [summer, rain] {
+            assert_eq!(send(live, request), Outcome::Applied);
+            assert_eq!(live.snapshot().state, held);
+        }
+        let weather = live.snapshot().layout_effects.unwrap();
+        let minute = u64::from(ready.minute_of_day) + 10 * held.railway.tick;
+        assert_eq!(u64::from(weather.minute_of_day), minute);
+        assert_eq!(weather.weather, LayoutWeather::Rain);
+        assert_eq!(weather.operating_date.as_deref(), Some("2026-06-21"));
+        assert_eq!(weather.utc_offset_minutes, Some(60));
+        let report = live.operating_session_report().unwrap();
+        assert_eq!(report.layout_effects.as_ref(), Some(&weather));
+        assert_eq!(
+            weather.daylight,
+            Some(LayoutDaylight {
+                season: LayoutSeason::Summer,
+                first_light: 3 * 60 + 39,
+                sunrise: 4 * 60 + 37,
+                sunset: 21 * 60 + 55,
+                last_light: 22 * 60 + 52,
+            })
+        );
+    });
+    let unchanged = checkpoint_session(RUN, |live| {
+        assert_eq!(send(live, start()), Outcome::Applied);
+        await_proof(live, Xo3Phase::Held);
+    });
+    assert_eq!(saved.handover, unchanged.handover);
+    assert_eq!(saved.operating_session, unchanged.operating_session);
+    assert_eq!(replay_operating_session(&saved).unwrap(), saved);
+
+    let restarted = checkpoint_session(RUN + 1, |live| {
+        let mut dry = saved.clone();
+        dry.layout_effects.as_mut().unwrap().weather = LayoutWeather::Clear;
+        let mut wrong_date = saved.clone();
+        wrong_date.layout_effects.as_mut().unwrap().operating_date = Some("2026-06-20".into());
+        for damaged in [dry, wrong_date] {
+            assert!(replay_operating_session(&damaged).is_err());
+            assert!(live.restore_operating_checkpoint(&damaged).is_err());
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.operating_checkpoint_revision(), None);
+        }
+        live.restore_operating_checkpoint(&saved).unwrap();
+        let restored = live.snapshot();
+        stopped(&restored.state);
+        assert!(restored.state.recovery_required);
+        assert_eq!(restored.layout_effects, saved.layout_effects);
+    });
+    assert_eq!(replay_operating_session(&restarted).unwrap(), restarted);
 }
 
 fn reject_shortcuts(live: &mut MaryportLive<'_, '_>) {
