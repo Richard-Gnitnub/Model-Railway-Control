@@ -81,13 +81,18 @@ test('standalone replay changes scenarios and plays without network requests', a
   noErrors();
 });
 
-async function buildRadioTV(directory, kind, samples) {
+async function writeRadioClip(directory, kind, samples) {
   const clip = join(directory, `${kind}.wav`);
-  const withVoice = join(directory, 'tv.html');
   await run('python3', ['-c', `import sys, wave
 with wave.open(sys.argv[1], "wb") as clip:
     clip.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
     clip.writeframes(bytes((1, 0)) * int(sys.argv[2]))`, clip, String(samples)]);
+  return clip;
+}
+
+async function buildRadioTV(directory, kind, samples) {
+  const clip = await writeRadioClip(directory, kind, samples);
+  const withVoice = join(directory, 'tv.html');
   await run('python3', ['tools/tv-display/build-data.py', binaryPath, 'tests/fixtures', '--html',
     withVoice, '--radio-voices', directory], { cwd: repository });
   return { clip, withVoice };
@@ -470,6 +475,178 @@ test('R13 holds 08317 through a failed brake test and accepts only fresh applica
     expect(final.pickup_call.kind).toBe('wagon_pickup');
     expect(await heard()).toHaveLength(1);
     expect(await trackGeometry(tv)).toEqual(geometry);
+    expect(await sidebarGeometry(tv)).toEqual(sidebar);
+    checkTV();
+    checkCab();
+  } finally {
+    await live?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('R13 recoupling needs a new brake pass and a separate cab acknowledgement', async ({ page: tv, context }) => {
+  const directory = await mkdtemp(join(tmpdir(), 'maryport-retest-'));
+  let live;
+  try {
+    // Distinct lengths prove which recording plays when the crew recouples
+    // during the earlier separation call. No private voices are needed in CI.
+    await writeRadioClip(directory, 'train_separation', 8 * 8000);
+    await writeFile(join(directory, 'brake_test.reply_ms'), '1800\n');
+    const { withVoice } = await buildRadioTV(directory, 'brake_test', 5 * 8000);
+    const heard = await observeRadio(tv, '#brake-caption', 'nick', 5);
+    live = await launchMaryport({ args: ['--brake-retest-drill'], tickMs: 130 });
+    const cab = await context.newPage();
+    const checkTV = expectNoBrowserErrors(tv);
+    const checkCab = expectNoBrowserErrors(cab);
+    await tv.setViewportSize({ width: 1600, height: 900 });
+    await tv.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await tv.bringToFront();
+    await expect(tv.locator('#scenario-title')).toHaveText('Maryport R13');
+    const status = tv.locator('#brake-status');
+    const steps = tv.locator('#brake-steps [data-confirmed]');
+    const caption = tv.locator('#brake-caption');
+    const ack = cab.locator('#live-acknowledge-separation-recovery');
+    const sound = tv.getByRole('button', { name: 'Layout sound' });
+    await sound.click();
+    await expect(sound).toHaveAttribute('aria-pressed', 'true');
+    await expect(status).toHaveText('Waiting for recoupling');
+    const map = await trackGeometry(tv);
+    const sidebar = await sidebarGeometry(tv);
+
+    await cab.getByRole('button', { name: 'Start brake-retest drill' }).click();
+    await expect(tv.locator('#separation-caption')).toBeVisible({ timeout: 24000 });
+    await expect(cab.locator('#live-restore-siding-feedback')).toBeEnabled();
+    const split = await live.state();
+    expect(split).toMatchObject({ maryport_r13: true, brake_retest_drill: true, separation_recovery_drill: true });
+    expect(split.state.brake_test).toBeUndefined();
+    expect(split.retest_call).toBeUndefined();
+    async function visibleInstruction(message) {
+      const detail = tv.locator('#separation-detail');
+      await expect(detail).toBeVisible();
+      await expect(detail).toHaveText(message);
+      const overflow = await tv.locator('.tv-status').evaluate(panel =>
+        Math.max(panel.scrollHeight - panel.clientHeight, panel.scrollWidth - panel.clientWidth));
+      expect(overflow, 'The TV must show the whole recovery alert without scrolling').toBeLessThanOrEqual(1);
+    }
+    await visibleInstruction('Restore siding feedback.');
+    await expect(steps).toHaveCount(0);
+    await expect(ack).toBeDisabled();
+    await cab.locator('#live-restore-siding-feedback').click();
+    await cab.locator('#live-confirm-separation-contact').click();
+    await expect(cab.locator('#live-recouple-separated-wagon')).toBeEnabled();
+    await expect(caption).toBeHidden();
+    expect(await heard()).toEqual([]);
+    await cab.locator('#live-recouple-separated-wagon').click();
+    await expect(caption).toHaveAttribute('data-speaker', 'derek');
+    await expect(caption).toBeVisible();
+    await expect(caption).toContainText('Ready for the brake test?');
+    await expect(caption).toContainText('Standing still. Ready for the test.');
+    await expect(tv.locator('#separation-caption')).toBeHidden();
+    await expect(steps).toHaveText(['Recoupled']);
+    await expect(caption).toHaveAttribute('data-speaker', 'nick');
+    await tv.screenshot({ path: join(repository, 'target/displays/r13-brake-retest.png') });
+
+    // Full HD TV during the actual hold. The canvas must redraw at native
+    // resolution and leave the instructions and the entire track in view.
+    await tv.setViewportSize({ width: 1920, height: 1080 });
+    await expect.poll(() => tv.locator('#diagram').evaluate(canvas => {
+      const rect = canvas.getBoundingClientRect();
+      return canvas.width === Math.round(rect.width * devicePixelRatio)
+        && canvas.height === Math.round(rect.height * devicePixelRatio)
+        && rect.bottom <= innerHeight && rect.top >= 0;
+    })).toBe(true);
+    const hd = await trackGeometry(tv);
+    expect(hd.overflow).toBe(0);
+    expect(hd.width).toBeGreaterThan(map.width);
+    expect(hd.height).toBeGreaterThan(map.height);
+    await visibleInstruction('Apply the brakes.');
+    await expect(tv.locator('#brake-lock')).toContainText('XO3 locked');
+    await tv.screenshot({ path: join(repository, 'target/displays/r13-brake-retest-1080p.png') });
+    await tv.setViewportSize({ width: 1600, height: 900 });
+    await expect.poll(() => trackGeometry(tv)).toEqual(map);
+
+    async function held(stage, label) {
+      await expect(status).toHaveText(label);
+      await visibleInstruction({
+        awaiting_application: 'Apply the brakes.',
+        awaiting_release: 'Release the brakes.',
+        failed: 'Retry the brake test.',
+        passed: 'Acknowledge recovery in the cab.',
+      }[stage]);
+      await expect(tv.locator('#brake-lock')).toContainText('XO3 locked');
+      await expect(ack).toBeVisible();
+      if (stage === 'passed') await expect(ack).toBeEnabled();
+      else await expect(ack).toBeDisabled();
+      expect(await trackGeometry(tv)).toEqual(map);
+      expect(await sidebarGeometry(tv)).toEqual(sidebar);
+      const { state } = await live.state();
+      expect(state.brake_test).toMatchObject({ stage, retest: true, withdrawn: false });
+      expect(state.separation_recovery).toMatchObject({ recoupled: true, fresh_occupied: true });
+      expect(state.leases.shunter.requested_speed_mm_per_tick).toBe(0);
+      expect(state.railway.locomotives.find(train => train.id === 'shunter')).toMatchObject({
+        block: 'headshunt', active_route: 'siding-to-headshunt', speed_mm_per_tick: 0,
+      });
+      for (const key of ['block:goods-siding', 'point:xo3-yard', 'block:headshunt']) {
+        expect(state.railway.locks[key]).toMatchObject({ locomotive: 'shunter', route: 'siding-to-headshunt' });
+      }
+      return state.brake_test;
+    }
+
+    const first = await held('awaiting_application', 'Brake retest required');
+    expect((await live.state()).retest_call).toMatchObject({
+      kind: 'brake_test', block: 'headshunt', locomotive: 'shunter', sequence: first.test_id, tick: first.started_tick,
+    });
+    await expect.poll(async () => (await heard())[0]?.ended ?? 0, { timeout: 8000 }).toBeGreaterThan(4.5);
+    const [call] = await heard();
+    expect(call.reply).toBeGreaterThan(1.5);
+    expect(call.reply).toBeLessThan(2.6);
+    await cab.locator('#brake-apply').click();
+    const applied = await held('awaiting_release', 'Awaiting release');
+    await expect(steps).toHaveText(['Recoupled', 'Applied']);
+    await cab.locator('#brake-stale').click();
+    await expect(cab.locator('#live-feedback')).toContainText('Stale brake feedback');
+    expect(await held('awaiting_release', 'Awaiting release')).toEqual(applied);
+    await cab.locator('#brake-fail').click();
+    await held('failed', 'Brake retest failed');
+    await expect(caption).toBeHidden();
+    await cab.locator('#brake-retry').click();
+    const retry = await held('awaiting_application', 'Brake retest required');
+    expect(retry.test_id).not.toBe(first.test_id);
+    await expect(caption).toBeHidden();
+    await cab.locator('#brake-apply').click();
+    await held('awaiting_release', 'Awaiting release');
+    await cab.locator('#brake-release').click();
+    await held('passed', 'Brake retest passed');
+    await expect(steps).toHaveText(['Recoupled', 'Applied', 'Released']);
+    await expect(tv.locator('#brake-steps [aria-current]')).toHaveText('Acknowledged');
+    await cab.screenshot({ path: join(repository, 'target/displays/r13-retest-awaiting-ack.png'), fullPage: true });
+
+    // Replace only the cab's copy with the shape of a consumed pickup pass.
+    // Without retest proof, a valid recovery and a green result are insufficient.
+    const damaged = await live.state();
+    delete damaged.state.brake_test.retest;
+    damaged.state.brake_test.withdrawn = true;
+    damaged.revision++;
+    await cab.route('**/api/state', route => route.fulfill({ json: damaged }));
+    await expect(cab.locator('#brake-status')).toHaveText('Feedback unavailable');
+    await expect(ack).toBeDisabled();
+    await cab.unroute('**/api/state');
+    await expect(ack).toBeEnabled();
+    const [request] = await Promise.all([
+      cab.waitForRequest(req => req.url().endsWith('/api/cab') && req.method() === 'POST'),
+      ack.click(),
+    ]);
+    expect(request.postDataJSON()).toMatchObject({ action: 'acknowledge_brake_retest', test_id: retry.test_id });
+    await expect(steps).toHaveText(['Recoupled', 'Applied', 'Released', 'Acknowledged']);
+    await expect(tv.locator('#brake-lock')).toHaveText('Siding clear');
+    await expect(cab.locator('#live-recording')).toBeVisible();
+    const final = await live.state();
+    expect(final.status).toBe('complete');
+    expect(final.state.railway.occupancy['goods-siding']).toBeNull();
+    expect(final.state.railway.locks).toEqual({});
+    expect(await heard()).toHaveLength(1);
+    expect(await trackGeometry(tv)).toEqual(map);
     expect(await sidebarGeometry(tv)).toEqual(sidebar);
     checkTV();
     checkCab();

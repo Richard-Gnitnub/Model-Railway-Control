@@ -56,7 +56,7 @@ Usage:
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
        --false-clear-drill | --siding-restart-drill | --wagon-pickup | --brake-test-drill | --train-separation-drill |
-       --separation-recovery-drill]
+       --separation-recovery-drill | --brake-retest-drill]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -407,6 +407,10 @@ fn run() -> Result<(), String> {
                         pilot = Some(MaryportPilot::TrainSeparation);
                     }
                     flag if flag == "--separation-recovery-drill" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::SeparationRecovery);
+                    }
+                    flag if flag == "--brake-retest-drill" && pilot.is_none() => {
+                        maryport_r13 = true;
                         pilot = Some(MaryportPilot::SeparationRecovery);
                     }
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),

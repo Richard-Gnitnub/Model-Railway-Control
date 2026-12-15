@@ -3,16 +3,50 @@
 
 use crate::handover::{BrakeFeedback, BrakeTestMode, BrakeTestStage, HandoverEvent, Outcome};
 
-use super::{MaryportLive, PASSENGER, SHUNTER};
+use super::{HEADSHUNT, LayoutCue, LayoutCueKind, MaryportLive, PASSENGER, SHUNTER};
 
 impl MaryportLive<'_, '_> {
     pub(super) fn brake_test_input(&mut self, locomotive: &str, event: HandoverEvent) -> Outcome {
-        if locomotive != SHUNTER || self.scenario.brake_test != Some(BrakeTestMode::Drill) {
+        let interactive = match self.scenario.brake_test {
+            Some(BrakeTestMode::Drill) => true,
+            Some(BrakeTestMode::Retest) => {
+                self.state().brake_test.as_ref().is_some_and(|t| t.retest)
+            }
+            _ => false,
+        };
+        if locomotive != SHUNTER || !interactive {
             return Outcome::NoAuthority;
         }
         self.record_control(event)
             .outcome
             .expect("brake feedback has an outcome")
+    }
+
+    // The recording belongs to the recoupling event. Retrying the sensor
+    // starts a new attempt without announcing another physical coupling.
+    pub(super) fn retest_call(&self) -> Option<LayoutCue> {
+        let test = self.state().brake_test.as_ref()?;
+        if !test.retest
+            || !matches!(
+                test.stage,
+                BrakeTestStage::AwaitingApplication | BrakeTestStage::AwaitingRelease
+            )
+            || !matches!(
+                self.events.get(test.test_id.checked_sub(1)?),
+                Some(HandoverEvent::RecoupleSeparatedWagon { locomotive }) if locomotive == SHUNTER
+            )
+        {
+            return None;
+        }
+        Some(LayoutCue {
+            id: test.test_id,
+            sequence: test.test_id,
+            tick: test.started_tick,
+            kind: LayoutCueKind::BrakeTest,
+            locomotive: SHUNTER.to_owned(),
+            block: HEADSHUNT.to_owned(),
+            signal: None,
+        })
     }
 
     pub(super) fn brake_test_ready(&self) -> Result<(), &'static str> {
@@ -33,6 +67,15 @@ impl MaryportLive<'_, '_> {
         let test = state.brake_test.as_ref()?;
         if test.withdrawn || state.recovery_required || state.emergency_stop.is_some() {
             return None;
+        }
+        if test.retest {
+            return Some(match test.stage {
+                BrakeTestStage::AwaitingApplication => "Brake retest required. Apply the brakes.",
+                BrakeTestStage::AwaitingRelease => "Brake application proved. Awaiting release.",
+                BrakeTestStage::Failed => "Brake retest failed. Route held until a fresh pass.",
+                BrakeTestStage::Interrupted => "Brake retest interrupted. Start a new attempt.",
+                BrakeTestStage::Passed => "Brake retest passed. Cab acknowledgement required.",
+            });
         }
         Some(
             self.brake_test_ready()
@@ -59,12 +102,14 @@ impl MaryportLive<'_, '_> {
     }
 
     pub(super) fn automatic_brake_test_pending(&self) -> bool {
-        self.scenario.brake_test == Some(BrakeTestMode::Automatic)
-            && self
-                .state()
-                .brake_test
-                .as_ref()
-                .is_some_and(|test| !test.withdrawn)
+        matches!(
+            self.scenario.brake_test,
+            Some(BrakeTestMode::Automatic | BrakeTestMode::Retest)
+        ) && self
+            .state()
+            .brake_test
+            .as_ref()
+            .is_some_and(|test| !test.retest && !test.withdrawn)
     }
 
     pub(super) fn sample_virtual_brakes(&mut self) {

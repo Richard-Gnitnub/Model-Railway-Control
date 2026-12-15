@@ -115,6 +115,10 @@ pub enum HandoverEvent {
     AcknowledgeSeparationRecovery {
         locomotive: String,
     },
+    AcknowledgeBrakeRetest {
+        locomotive: String,
+        test_id: usize,
+    },
     SidingDetectorSample {
         block: String,
         reported: SidingDetectorOccupancy,
@@ -473,6 +477,9 @@ pub fn with_session<T>(
     if scenario.brake_test.is_some() && wagon.is_none() {
         return Err("A pickup brake test requires a wagon.".to_owned());
     }
+    if scenario.brake_test == Some(BrakeTestMode::Retest) && !scenario.separation_recovery {
+        return Err("A brake retest requires separation recovery.".to_owned());
+    }
     with_wagon_simulation(
         &scenario.handover,
         &scenario.locomotives,
@@ -549,7 +556,7 @@ pub fn with_session<T>(
                 siding_recovery: None,
                 separation_recovery_enabled: scenario.separation_recovery,
                 separation_recovery: None,
-                brake_test_required: scenario.brake_test.is_some(),
+                brake_test_mode: scenario.brake_test,
                 brake_test: None,
                 session_recovery: SessionRecovery::default(),
             };
@@ -636,7 +643,7 @@ pub struct Session<'a> {
     siding_recovery: Option<SidingRecovery>,
     separation_recovery_enabled: bool,
     separation_recovery: Option<SeparationRecovery>,
-    brake_test_required: bool,
+    brake_test_mode: Option<BrakeTestMode>,
     brake_test: Option<BrakeTestObservation>,
     session_recovery: SessionRecovery,
 }
@@ -855,8 +862,12 @@ impl Session<'_> {
                 Some(self.recouple_separated_wagon(locomotive))
             }
             HandoverEvent::AcknowledgeSeparationRecovery { locomotive } => {
-                Some(self.acknowledge_separation_recovery(locomotive))
+                Some(self.acknowledge_separation_recovery(locomotive, None))
             }
+            HandoverEvent::AcknowledgeBrakeRetest {
+                locomotive,
+                test_id,
+            } => Some(self.acknowledge_separation_recovery(locomotive, Some(*test_id))),
             HandoverEvent::SidingDetectorSample {
                 block,
                 reported,
@@ -1466,8 +1477,8 @@ impl Session<'_> {
         }
 
         if self.simulation.couple_wagon(locomotive) {
-            if self.brake_test_required {
-                self.begin_brake_test(locomotive);
+            if self.brake_test_mode.is_some() {
+                self.begin_brake_test(locomotive, false);
             }
             Outcome::Applied
         } else {
@@ -1488,6 +1499,10 @@ impl Session<'_> {
         let lease = self.leases.get_mut(locomotive).expect("known locomotive");
         if lease.owner == Owner::Manual {
             lease.transition(Owner::Automation, None);
+        }
+        if self.brake_test_mode == Some(BrakeTestMode::Retest) {
+            // The previous proof described a consist that no longer exists.
+            self.brake_test = None;
         }
         if self.separation_recovery_enabled {
             self.separation_recovery = Some(SeparationRecovery {
@@ -1577,6 +1592,9 @@ impl Session<'_> {
                     .as_mut()
                     .expect("separation recovery is active")
                     .stage = SeparationStage::Recoupled;
+                if self.brake_test_mode == Some(BrakeTestMode::Retest) {
+                    self.begin_brake_test(locomotive, true);
+                }
                 Outcome::Applied
             }
             Ok(_) => Outcome::Unreconciled,
@@ -1584,17 +1602,26 @@ impl Session<'_> {
         }
     }
 
-    fn acknowledge_separation_recovery(&mut self, locomotive: &str) -> Outcome {
-        match self.separation_recovery_stage(locomotive) {
-            Ok(SeparationStage::Recoupled)
-                if self.simulation.acknowledge_separation_recovery(locomotive) =>
-            {
-                self.separation_recovery = None;
-                Outcome::Applied
-            }
-            Ok(_) => Outcome::Unreconciled,
-            Err(outcome) => outcome,
+    fn acknowledge_separation_recovery(
+        &mut self,
+        locomotive: &str,
+        test_id: Option<usize>,
+    ) -> Outcome {
+        let stage = match self.separation_recovery_stage(locomotive) {
+            Ok(stage) => stage,
+            Err(outcome) => return outcome,
+        };
+        if stage != SeparationStage::Recoupled
+            || !self.brake_retest_permits_acknowledgement(locomotive, test_id)
+            || !self.simulation.acknowledge_separation_recovery(locomotive)
+        {
+            return Outcome::Unreconciled;
         }
+        if let Some(test) = &mut self.brake_test {
+            test.withdrawn = true;
+        }
+        self.separation_recovery = None;
+        Outcome::Applied
     }
 
     fn acquire(&mut self, locomotive: &str, client: &str) -> Outcome {
@@ -2702,6 +2729,84 @@ mod tests {
         shunter.start_facing = BlockEnd::B;
         shunter.cruise_speed_mm_per_tick = 120;
         scenario
+    }
+
+    #[test]
+    fn recoupled_brakes_lose_their_pass_if_siding_proof_is_withdrawn() {
+        use BrakeFeedback::{Applied, Released};
+        use SidingDetectorOccupancy::{Clear, Occupied};
+
+        let mut scenario = separable_wagon_scenario();
+        scenario.separation_recovery = true;
+        scenario.brake_test = Some(BrakeTestMode::Retest);
+        let locomotive = "shunter".to_owned();
+        let sample = |reported, sample_id| HandoverEvent::SidingDetectorSample {
+            block: "goods-siding".to_owned(),
+            reported,
+            sample_id,
+        };
+        let acknowledge = |test_id| HandoverEvent::AcknowledgeBrakeRetest {
+            locomotive: locomotive.clone(),
+            test_id,
+        };
+        with_session(&scenario, |session| {
+            session.apply(&shunt("siding-to-headshunt"));
+            let tick = HandoverEvent::Tick {};
+            session.apply(&tick);
+            let split = session.apply(&HandoverEvent::TrainSeparated {
+                locomotive: locomotive.clone(),
+            });
+            assert_eq!(split.outcome, Some(Outcome::Applied));
+            let locks = split.state.railway.locks;
+            session.apply(&tick);
+            session.apply(&sample(Occupied, 1));
+            session.apply(&HandoverEvent::ConfirmSeparationContact {
+                locomotive: locomotive.clone(),
+            });
+            let joined = session.apply(&HandoverEvent::RecoupleSeparatedWagon {
+                locomotive: locomotive.clone(),
+            });
+            assert_eq!(joined.outcome, Some(Outcome::Applied));
+            let id = joined.sequence;
+            let prove = |session: &mut Session<'_>, test_id| {
+                session.apply(&brake_sample(test_id, 1, Applied));
+                let step = session.apply(&brake_sample(test_id, 2, Released));
+                assert_eq!(step.state.brake_test.unwrap().stage, BrakeTestStage::Passed);
+                assert_eq!(step.state.railway.locks, locks);
+            };
+            prove(session, id);
+            let lost = session.apply(&sample(Clear, 2));
+            assert_eq!(lost.outcome, Some(Outcome::Applied));
+            let test = lost.state.brake_test.unwrap();
+            assert_eq!(test.stage, BrakeTestStage::Interrupted);
+            assert!(test.passed_tick.is_none());
+            let retry = HandoverEvent::RetryBrakeTest { test_id: id };
+            assert_eq!(session.apply(&retry).outcome, Some(Outcome::Unreconciled));
+            session.apply(&sample(Occupied, 3));
+            assert_eq!(
+                session.apply(&acknowledge(id)).outcome,
+                Some(Outcome::Unreconciled)
+            );
+            let blocked = session.apply(&HandoverEvent::AutoSpeed {
+                locomotive: locomotive.clone(),
+                epoch: session.state().leases[&locomotive].epoch,
+                speed_mm_per_tick: 1,
+            });
+            assert_eq!(blocked.outcome, Some(Outcome::NoAuthority));
+            assert!(blocked.commands.is_empty());
+            let next = session.apply(&retry);
+            assert_eq!(next.outcome, Some(Outcome::Applied));
+            prove(session, next.sequence);
+            let stale = session.apply(&acknowledge(id));
+            assert_eq!(stale.outcome, Some(Outcome::Unreconciled));
+            assert_eq!(stale.state.railway.locks, locks);
+            let accepted = session.apply(&acknowledge(next.sequence));
+            assert_eq!(accepted.outcome, Some(Outcome::Applied));
+            assert!(accepted.state.brake_test.unwrap().withdrawn);
+            assert_eq!(accepted.state.railway.locks, locks);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

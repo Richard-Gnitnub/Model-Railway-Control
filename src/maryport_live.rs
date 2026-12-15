@@ -162,6 +162,11 @@ pub enum CabRequest {
         run_id: u64,
         client: String,
     },
+    AcknowledgeBrakeRetest {
+        run_id: u64,
+        client: String,
+        test_id: usize,
+    },
     AcknowledgeDetector {
         run_id: u64,
         client: String,
@@ -264,6 +269,7 @@ impl CabRequest {
             | Self::ConfirmSeparationContact { run_id, client }
             | Self::RecoupleSeparatedWagon { run_id, client }
             | Self::AcknowledgeSeparationRecovery { run_id, client }
+            | Self::AcknowledgeBrakeRetest { run_id, client, .. }
             | Self::AcknowledgeDetector { run_id, client }
             | Self::RestorePointFeedback { run_id, client }
             | Self::AcknowledgePointProof { run_id, client }
@@ -317,6 +323,10 @@ pub struct LiveSnapshot {
     pub wagon_pickup_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub brake_test_drill: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub brake_retest_drill: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retest_call: Option<LayoutCue>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub train_separation_drill: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -960,6 +970,8 @@ fn with_plan<T>(
     }
     let brake_test = if plan != Plan::R13 || !(wagon_pickup_drill || operating_session) {
         None
+    } else if separation_recovery_drill {
+        Some(BrakeTestMode::Retest)
     } else if brake_test_drill {
         Some(BrakeTestMode::Drill)
     } else {
@@ -1097,6 +1109,8 @@ impl MaryportLive<'_, '_> {
             siding_feedback_ready: self.siding_feedback_ready(),
             wagon_pickup_drill: self.wagon_pickup_drill,
             brake_test_drill: self.scenario.brake_test == Some(BrakeTestMode::Drill),
+            brake_retest_drill: self.scenario.brake_test == Some(BrakeTestMode::Retest),
+            retest_call: self.retest_call(),
             train_separation_drill: self.train_separation_drill,
             separation_call: self.separation_radio.cue().cloned(),
             pickup_call: self.pickup_radio.cue().cloned(),
@@ -1426,7 +1440,10 @@ impl MaryportLive<'_, '_> {
                 return Ok(self.acknowledge_siding_recovery());
             }
             CabRequest::AcknowledgeSeparationRecovery { .. } => {
-                return Ok(self.acknowledge_separation_recovery());
+                return Ok(self.acknowledge_separation_recovery(None));
+            }
+            CabRequest::AcknowledgeBrakeRetest { test_id, .. } => {
+                return Ok(self.acknowledge_separation_recovery(Some(test_id)));
             }
             _ => {}
         }
@@ -1442,7 +1459,11 @@ impl MaryportLive<'_, '_> {
                 HandoverEvent::RecoupleSeparatedWagon {
                     locomotive: SHUNTER.to_owned(),
                 },
-                "Wagon recoupled under lock. Withdrawal awaits cab acknowledgement.",
+                if self.scenario.brake_test == Some(BrakeTestMode::Retest) {
+                    "Wagon recoupled under lock. Brake retest required."
+                } else {
+                    "Wagon recoupled under lock. Withdrawal awaits cab acknowledgement."
+                },
             )),
             CabRequest::RestoreFeedback { .. } => Some((
                 HandoverEvent::DetectorFresh {
@@ -2556,11 +2577,17 @@ impl MaryportLive<'_, '_> {
         outcome
     }
 
-    fn acknowledge_separation_recovery(&mut self) -> Outcome {
+    fn acknowledge_separation_recovery(&mut self, test_id: Option<usize>) -> Outcome {
+        let locomotive = SHUNTER.to_owned();
+        let event = match test_id {
+            Some(test_id) => HandoverEvent::AcknowledgeBrakeRetest {
+                locomotive,
+                test_id,
+            },
+            None => HandoverEvent::AcknowledgeSeparationRecovery { locomotive },
+        };
         let outcome = self
-            .record(HandoverEvent::AcknowledgeSeparationRecovery {
-                locomotive: SHUNTER.to_owned(),
-            })
+            .record(event)
             .outcome
             .expect("separation recovery acknowledgement has an outcome");
         if outcome == Outcome::Applied {
@@ -2761,9 +2788,10 @@ impl ThrottleSession for MaryportLive<'_, '_> {
     }
 
     fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep {
-        // A throttle may drive a train, but cannot act as the wagon sensor.
+        // A throttle cannot supply wagon evidence or acknowledge a retest.
         if self.status == LiveStatus::Running
             && !is_brake_test_input(&event)
+            && !matches!(event, HandoverEvent::AcknowledgeBrakeRetest { .. })
             && (self.operating_timetable.is_none() || self.accepts_control_event(&event))
         {
             return self.record_control(event).clone();

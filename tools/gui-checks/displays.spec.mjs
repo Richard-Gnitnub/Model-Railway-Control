@@ -37,12 +37,12 @@ function matchesMaryport(paths) {
       x > down.at(-1)[0] && y > top(siding)));
 }
 
-function smoothBend(path) {
+function smoothBend(path, maxCosine = .9) {
   if (path.length < 3) return false;
   if (path.some(([x, y], i) => i && path[i - 1][0] === x && path[i - 1][1] === y)) return false;
   const angles = path.slice(1).map(([x, y], i) => Math.atan2(y - path[i][1], x - path[i][0]));
   const cosine = (a, b) => Math.cos(a - b);
-  return cosine(angles[0], angles.at(-1)) < .9
+  return cosine(angles[0], angles.at(-1)) < maxCosine
     && angles.slice(1).every((angle, i) => cosine(angle, angles[i]) > .96);
 }
 
@@ -61,11 +61,39 @@ function followsR13(paths) {
       && Math.cos(Math.atan2(y - v, x - u) - Math.atan2(q - y, p - x)) > .995;
   };
   return lead[0][0] < lead.at(-1)[0] && lead[0][1] > lead.at(-1)[1]
-    && smoothBend(lead) && smoothBend(siding) && smoothBend(paths.headshunt)
+    // The R13 lead turns about 25 degrees. The yard roads turn further.
+    && smoothBend(lead, .95) && smoothBend(siding) && smoothBend(paths.headshunt)
     && angles.every((angle, i) => angle >= -Math.PI / 2 && angle < 0 && (!i || angle >= angles[i - 1]))
     && tangent(paths['up-east'], lead)
     && tangent(lead, [...siding].reverse())
     && tangent(siding, paths.headshunt);
+}
+
+// Independent R13 plan datums (8e3cad0d317b), in [north, east] millimetres.
+// Each row gives the two ends in running order and a point on the intervening curve.
+// A trace may simplify chords without keeping the same sample indices.
+const r13Datums = {
+  'down-west': [[560.08, 388.87], [2779.92, 388.87], [1670, 222.50]],
+  'up-west': [[235, 1092.20], [3105, 1092.20], [1667.50, 277.50]],
+  'down-platform': [[1046.29, 202.28], [2293.71, 202.28], [1666.86, 167.50]],
+  'down-ne-liftout': [[3157.50, 1600], [2922.68, 2416.86], [3103.88, 2149.73]],
+  'up-ne-liftout': [[3105, 1600], [2878.65, 2370.57], [3054.09, 2110.60]],
+  'down-east': [[2922.68, 2416.86], [523.68, 412.36], [2367.15, 2622.50]],
+  'up-east': [[2878.65, 2370.57], [235, 1436], [2339.64, 2570]],
+  'xo1-lead': [[523.68, 412.36], [235, 1092.20], [286.26, 730.45]],
+  'xo2-lead': [[2816.32, 412.36], [3105, 1092.20], [3053.74, 730.45]],
+  'xo3-lead': [[235, 1436], [357.74, 896], [260.51, 1165.84]],
+  'goods-siding': [[2440, 452.89], [357.74, 896], [645.02, 542.07]],
+  headshunt: [[357.74, 896], [331.96, 2004.97], [285, 1730.98]],
+};
+
+function distanceToTrace(path, [x, y]) {
+  return Math.min(...path.slice(1).map(([bx, by], i) => {
+    const [ax, ay] = path[i];
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+    return Math.hypot(x - ax - dx * t, y - ay - dy * t);
+  }));
 }
 
 test('R13 curves off Up east into the siding and reverses to reach the headshunt', async ({ page }) => {
@@ -85,12 +113,24 @@ test('R13 curves off Up east into the siding and reverses to reach the headshunt
     };
   });
   expect(matchesMaryport(paths)).toBe(true);
+  expect(Object.keys(paths)).toHaveLength(19);
+  for (const [id, [a, b, datum]] of Object.entries(r13Datums)) {
+    const path = paths[id];
+    expect([path[0], path.at(-1)], id).toEqual([a, b]);
+    expect(distanceToTrace(path, datum), id).toBeLessThan(.20);
+    expect(distanceToTrace([a, b], datum), id).toBeGreaterThan(.20);
+  }
+  const berth = paths['down-platform'];
+  const length = berth.slice(1).reduce((mm, [x, y], i) => mm + Math.hypot(x - berth[i][0], y - berth[i][1]), 0);
+  expect(Math.round(length)).toBe(1250);
   expect(followsR13(paths)).toBe(true);
   expect(followsR13(previous)).toBe(false);
   const lead = paths['xo3-lead'];
-  const kink = lead.map(([x, y], i) => i === Math.floor(lead.length / 2) ? [x + 6, y] : [x, y]);
   expect(followsR13({ ...paths, 'xo3-lead': undefined })).toBe(false);
-  expect(followsR13({ ...paths, 'xo3-lead': kink })).toBe(false);
+  for (const shift of [6, 100]) {
+    const kink = lead.map(([x, y], i) => i === Math.floor(lead.length / 2) ? [x + shift, y] : [x, y]);
+    expect(followsR13({ ...paths, 'xo3-lead': kink })).toBe(false);
+  }
   expect(followsR13({ ...paths, 'xo3-lead': [...lead].reverse() })).toBe(false);
   expect(routes['up-to-siding']).toEqual({
     blocks: ['up-east', 'xo3-lead', 'goods-siding'], directions: ['b', 'b', 'a'],
@@ -112,6 +152,59 @@ test('R13 curves off Up east into the siding and reverses to reach the headshunt
   await page.locator('#diagram-detail').click();
   await expect(page.locator('#diagram-detail')).toHaveAttribute('aria-pressed', 'true');
   await capture(page, 'r13-details');
+});
+
+test('R13 keeps both train names and equal scales from phone to Full HD', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const viewport of [
+    { width: 1920, height: 1080 }, { width: 1600, height: 900 },
+    { width: 1280, height: 720 }, { width: 412, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto(pathToFileURL(displayPath).href);
+    await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
+    await checkNorth(page);
+    // Observe one real redraw, including the canvas transform and CSS sizing.
+    const { span, depth, captions } = await page.locator('#diagram').evaluate(canvas => {
+      const ctx = canvas.getContext('2d');
+      const rect = canvas.getBoundingClientRect();
+      const paths = [];
+      const captions = [];
+      const fillText = ctx.fillText;
+      ctx.fillText = function (text, ...args) {
+        captions.push(text);
+        fillText.call(this, text, ...args);
+      };
+      for (const method of ['moveTo', 'lineTo']) {
+        const draw = ctx[method];
+        ctx[method] = function (x, y) {
+          if (method === 'moveTo') paths.push([]);
+          const p = this.getTransform().transformPoint({ x, y });
+          paths.at(-1).push([p.x * rect.width / canvas.width, p.y * rect.height / canvas.height]);
+          draw.call(this, x, y);
+        };
+      }
+      try {
+        document.querySelector('#diagram-detail').click();
+      } finally {
+        delete ctx.fillText;
+        delete ctx.moveTo;
+        delete ctx.lineTo;
+      }
+      // Up west has the largest left-to-right span of any single stroke.
+      const across = path => path.at(-1)[0] - path[0][0];
+      const up = paths.sort((a, b) => across(b) - across(a))[0];
+      return { span: across(up), depth: up[0][1] - Math.min(...up.map(([, y]) => y)), captions };
+    });
+    // The platform train used to lose its name against the closely spaced tracks.
+    expect(captions).toEqual(expect.arrayContaining(['Shunter', 'Passenger']));
+    expect(span).toBeGreaterThan(150);
+    // XO1 Up to XO2 Up spans 2870 mm. The bow reaches 814.70 mm west of the toes.
+    expect(Math.abs(depth - span * 814.70 / 2870)).toBeLessThan(1);
+    if (viewport.width === 1920) await capture(page, 'r13-details-1080p');
+    if (viewport.width === 1280) await capture(page, 'r13-720p');
+    if (viewport.width === 412) await capture(page, 'r13-narrow');
+  }
 });
 
 test('R12 keeps the rotated platform, yard and two curved lift-out spans', async ({ page }) => {

@@ -197,6 +197,7 @@
   #brake-steps li[data-confirmed]::before { content: "✓"; color: #0b2920; background: var(--accent); border-color: var(--accent); }
   #brake-steps li[aria-current] { color: var(--test); }
   #brake-steps li[aria-current]::before { border-color: currentColor; }
+  #brake-test[data-retest][data-stage="passed"] li[aria-current] { color: var(--amber); }
   #brake-controls { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
   #brake-controls h2 { font-size: 1rem; margin: 0; }
   #brake-controls .cab-buttons { margin: 0; }
@@ -209,6 +210,10 @@
   }
   @media (max-width: 370px) {
     #brake-test { font-size: .82rem; }
+  }
+  @media (max-width: 540px) {
+    #brake-test[data-retest] #brake-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    #brake-test[data-retest] [role="status"] { max-width: 11em; min-height: 3.3em; align-content: center; }
   }
   @media (max-width: 660px) {
     #separation-radio { grid-template-columns: minmax(0, 1fr); }
@@ -596,6 +601,9 @@
   #surface[data-mode="tv"] .operator-service dl { margin-block: 7px; }
   #surface[data-mode="tv"] .side .live-alert strong { font-size: clamp(.95rem, 1.2vw, 1.3rem); }
   #surface[data-mode="tv"] .side .live-alert p { font-size: .86rem; }
+  /* Keep the next recovery action visible without scrolling the TV status strip. */
+  .tv-status #separation-status[data-compact] { padding: 6px 10px; }
+  .tv-status:has(#separation-status[data-compact]) #activity { display: none; }
   .tv-status { display: grid; align-content: start; gap: 7px; block-size: 4.5rem; overflow-y: auto; scrollbar-gutter: stable; border-bottom: 1px solid var(--line); }
   .tv-status:not(:has(.live-alerts:not([hidden]), .signal-status:not([hidden]), .feedback-comparison:not([hidden])))::before {
     content: "Activity"; color: var(--muted); font-size: .72rem; letter-spacing: .1em; font-weight: 700; text-transform: uppercase;
@@ -1475,21 +1483,42 @@
     awaiting_release: "Awaiting release", failed: "Brake test failed",
     interrupted: "Test interrupted", passed: "Brake test passed", unavailable: "Feedback unavailable",
   };
+  const retestLabels = {
+    ...brakeLabels, ready: "Waiting for recoupling", awaiting_application: "Brake retest required",
+    failed: "Brake retest failed", passed: "Brake retest passed", interrupted: "Retest interrupted",
+  };
+
+  function confirmedRecoupling(snapshot, train) {
+    const { railway, separation_recovery: recovery, siding_detector: detector } = snapshot.state;
+    const split = railway.train_separation;
+    return train.block === "headshunt" && train.active_route === "siding-to-headshunt"
+      && split?.locomotive === train.id && split.block === "goods-siding" && split.route === train.active_route
+      && railway.occupancy[train.block] === train.id && railway.occupancy[split.block] === train.id
+      && recovery?.locomotive === train.id && recovery.standstill_verified && recovery.fresh_occupied
+      && recovery.contact_confirmed && recovery.recoupled
+      && detector?.block === split.block && detector.reported === "occupied" && detector.disagreement === false;
+  }
 
   function brakeStage(snapshot) {
     if (layoutStale) return "unavailable";
-    const { brake_test: test, railway, leases } = snapshot.state;
+    const { brake_test: test, railway, leases, separation_recovery: recovery } = snapshot.state;
+    const retest = snapshot.brake_retest_drill;
+    // The initial pickup pass predates the split. It cannot supply any retest step.
+    if (retest && !test?.retest) return recovery?.recoupled ? "unavailable" : "ready";
     if (!test) return railway.wagon_pickup?.coupled ? "unavailable" : "ready";
     if (test.locomotive !== "shunter" || !Object.hasOwn(brakeLabels, test.stage)
-      || !Number.isSafeInteger(test.test_id) || !Number.isSafeInteger(test.sample_id)) return "unavailable";
-    if (test.stage === "passed" && (!Number.isSafeInteger(test.passed_tick)
+      || !Number.isSafeInteger(test.test_id) || test.test_id < 1 || !Number.isSafeInteger(test.sample_id)
+      || !Number.isSafeInteger(test.started_tick) || test.started_tick > railway.tick) return "unavailable";
+    if (test.stage === "passed" && (test.sample_id !== 2 || !Number.isSafeInteger(test.passed_tick)
       || test.passed_tick < test.started_tick || test.passed_tick > railway.tick)) return "unavailable";
+    if (retest && test.withdrawn && (recovery || railway.train_separation)) return "unavailable";
     if (test.withdrawn) return test.stage === "passed" ? "passed" : "unavailable";
     const train = railway.locomotives.find((item) => item.id === test.locomotive);
-    const held = train?.block === "goods-siding" && train.active_route === "shunt-to-siding"
-      && train.speed_mm_per_tick === 0 && leases.shunter?.requested_speed_mm_per_tick === 0
-      && railway.wagon_pickup?.coupled && railway.wagon_pickup.locomotive === train.id
-      && railway.wagon?.attached_to === train.id && !railway.train_separation
+    const held = train?.speed_mm_per_tick === 0 && leases.shunter?.requested_speed_mm_per_tick === 0
+      && railway.wagon?.attached_to === train.id
+      && (retest ? confirmedRecoupling(snapshot, train)
+        : train.block === "goods-siding" && train.active_route === "shunt-to-siding" && !railway.train_separation
+          && railway.wagon_pickup?.coupled && railway.wagon_pickup.locomotive === train.id)
       && ["block:goods-siding", "point:xo3-yard", "block:headshunt"].every((key) =>
         railway.locks[key]?.locomotive === train.id && railway.locks[key].route === train.active_route);
     return held ? test.stage : "unavailable";
@@ -1497,7 +1526,8 @@
 
   function currentBrakeCall(snapshot, cue) {
     const test = snapshot.state.brake_test;
-    return test && cue.locomotive === test.locomotive && cue.block === "goods-siding"
+    return test && cue?.kind === "brake_test" && cue.locomotive === test.locomotive
+      && (snapshot.brake_retest_drill ? confirmedYardStop(snapshot, cue, "siding-to-headshunt") : cue.block === "goods-siding")
       && cue.sequence === test.test_id && cue.tick === test.started_tick
       && ["awaiting_application", "awaiting_release"].includes(brakeStage(snapshot))
       && !snapshot.state.emergency_stop && !snapshot.state.recovery_required && !snapshot.state.session_recovery;
@@ -1505,22 +1535,45 @@
 
   function renderBrakeTest(snapshot) {
     const panel = byId("brake-test");
-    panel.hidden = snapshot?.brake_test_drill !== true;
+    const retest = snapshot?.brake_retest_drill === true;
+    panel.hidden = !retest && snapshot?.brake_test_drill !== true;
     const caption = byId("brake-caption");
-    caption.hidden = panel.hidden || !isTv || !snapshot.layout_effects?.cues.some((cue) =>
-      cue.kind === "brake_test" && currentBrakeCall(snapshot, cue));
+    const steps = byId("brake-steps");
+    if (panel.hasAttribute("data-retest") !== retest) {
+      panel.toggleAttribute("data-retest", retest);
+      delete panel.dataset.stage;
+      byId("brake-title").lastChild.textContent = retest ? "Brake retest" : "Wagon brake test";
+      steps.firstElementChild.textContent = retest ? "Recoupled" : "Coupled";
+      if (retest) {
+        const ack = document.createElement("li");
+        ack.textContent = "Acknowledged";
+        steps.append(ack);
+        // Share the reserved yard-radio area so neither exchange resizes the TV map.
+        byId("radio-listening").before(caption);
+      } else {
+        steps.lastElementChild.remove();
+        document.querySelector(".layout-callout").append(caption);
+        caption.removeAttribute("aria-hidden");
+      }
+    }
+    if (retest) {
+      caption.hidden = !isTv;
+      caption.ariaHidden = String(!currentBrakeCall(snapshot, snapshot.retest_call));
+    } else {
+      caption.hidden = panel.hidden || !isTv || !snapshot.layout_effects?.cues.some((cue) => currentBrakeCall(snapshot, cue));
+    }
     if (panel.hidden) return;
     const stage = brakeStage(snapshot);
-    const lock = stage === "unavailable" ? "Check live feedback" : stage === "ready" ? "Goods siding"
+    const lock = stage === "unavailable" ? "Check live feedback" : stage === "ready" ? (retest ? "Headshunt" : "Goods siding")
       : !snapshot.state.brake_test.withdrawn ? "XO3 locked"
       : snapshot.state.railway.occupancy["goods-siding"] === null ? "Siding clear" : "Drawing out";
     if (panel.dataset.stage === stage && byId("brake-lock").textContent === lock) return;
     panel.dataset.stage = stage;
-    byId("brake-status").textContent = brakeLabels[stage];
+    byId("brake-status").textContent = (retest ? retestLabels : brakeLabels)[stage];
     byId("brake-lock").textContent = lock;
-    const proved = stage === "passed" ? 3 : stage === "awaiting_release" ? 2
+    const proved = stage === "passed" ? (retest && snapshot.state.brake_test.withdrawn ? 4 : 3) : stage === "awaiting_release" ? 2
       : stage === "ready" || stage === "unavailable" ? 0 : 1;
-    [...byId("brake-steps").children].forEach((step, index) => {
+    [...steps.children].forEach((step, index) => {
       step.toggleAttribute("data-confirmed", index < proved);
       if (index === proved && stage !== "unavailable") step.setAttribute("aria-current", "step");
       else step.removeAttribute("aria-current");
@@ -1532,10 +1585,12 @@
     const drill = yardDrill(snapshot);
     const split = drill === "train_separation";
     const pickup = drill === "wagon_pickup" || (isTv && effects && snapshot.operating_session);
-    const yardCall = split ? snapshot.separation_call : pickup ? snapshot.pickup_call : null;
+    const retest = split && snapshot.brake_retest_drill && snapshot.retest_call;
+    const yardCall = retest || (split ? snapshot.separation_call : pickup ? snapshot.pickup_call : null);
     const confirmed = Boolean(yardCall && !layoutStale
-      && (split ? confirmedSeparation(snapshot, yardCall) : confirmedPickup(snapshot, yardCall)));
-    for (const [id, visible] of [["separation-caption", split && confirmed], ["pickup-caption", !split && confirmed]]) {
+      && (retest ? currentBrakeCall(snapshot, yardCall)
+        : split ? confirmedSeparation(snapshot, yardCall) : confirmedPickup(snapshot, yardCall)));
+    for (const [id, visible] of [["separation-caption", split && !retest && confirmed], ["pickup-caption", !split && confirmed]]) {
       const caption = byId(id);
       if (caption.ariaHidden !== String(!visible)) caption.ariaHidden = String(!visible);
     }
@@ -1548,7 +1603,7 @@
       runId: snapshot.run_id,
       tick: snapshot.state.railway.tick,
       cues: effects?.cues,
-      brakeDrill: snapshot.brake_test_drill,
+      brakeDrill: snapshot.brake_test_drill || snapshot.brake_retest_drill,
       yardCall,
       cueIsCurrent(cue) {
         if (cue === yardCall) return confirmed;
@@ -1559,8 +1614,10 @@
       },
       weather: effects?.weather,
       panForBlock(id) {
-        const path = currentScenario().blocks.find((block) => block.id === id)?.path;
-        return path && Math.max(-1, Math.min(1, pathLocation(path, .5).position[0] / 500 - 1));
+        const scenario = currentScenario();
+        const path = scenario.blocks.find((block) => block.id === id)?.path;
+        const halfWidth = (scenario.plan?.width ?? 1000) / 2;
+        return path && Math.max(-1, Math.min(1, pathLocation(path, .5).position[0] / halfWidth - 1));
       },
     });
   }
@@ -1657,6 +1714,26 @@
     return area;
   }
 
+  function paintPlanFeatures(plan, fit) {
+    for (const [name, outline] of Object.entries(plan.features)) {
+      context.beginPath();
+      outline.map(fit).forEach(([x, y], i) => i ? context.lineTo(x, y) : context.moveTo(x, y));
+      context.closePath();
+      context.fillStyle = name === "platform" ? "#27526b" : "#16415a";
+      context.fill();
+      context.strokeStyle = "#497991";
+      context.lineWidth = 1;
+      context.stroke();
+    }
+  }
+
+  function paintBuffer(end, previous, unit) {
+    const angle = Math.atan2(end[1] - previous[1], end[0] - previous[0]);
+    const dx = Math.sin(angle) * unit * 1.8;
+    const dy = Math.cos(angle) * unit * 1.8;
+    strokePath([[end[0] + dx, end[1] - dy], [end[0] - dx, end[1] + dy]], "#d5e9fa", unit);
+  }
+
   function paint() {
     if (isLive && !liveFrame) return;
     const scenario = currentScenario();
@@ -1671,14 +1748,20 @@
     const trackBed = maryportPanel ? "#081e32" : defaultTrackBed;
     const padX = width > 550 ? 24 : 10;
     const padY = height > 350 ? 16 : 10;
-    const sx = (width - padX * 2) / 1000;
-    const sy = Math.min((height - padY * 2) / 500, sx * 1.8);
-    const yOffset = (height - sy * 500) / 2;
-    const fit = (point) => fitPoint(point, sx, sy, padX, yOffset);
-    const labelSize = Math.max(10, Math.min(18, width * .014, height * .043));
-    const widthUnit = maryportPanel ? Math.max(2, Math.min(4.4, width * .0032, height * .0095))
+    // The R13 SVG and every overlay use one centred, undistorted millimetre frame.
+    const plan = scenario.plan;
+    const scale = plan && Math.min((width - padX * 2) / plan.width, (height - padY * 2) / plan.height);
+    const sx = scale ?? (width - padX * 2) / 1000;
+    const sy = scale ?? Math.min((height - padY * 2) / 500, sx * 1.8);
+    const xOffset = plan ? (width - sx * plan.width) / 2 : padX;
+    const yOffset = (height - sy * (plan?.height ?? 500)) / 2;
+    const fit = (point) => fitPoint(point, sx, sy, xOffset, yOffset);
+    const labelSize = plan ? Math.max(10, Math.min(18, scale * 104, width * .016))
+      : Math.max(10, Math.min(18, width * .014, height * .043));
+    const widthUnit = plan ? Math.max(1, Math.min(4, scale * 14))
+      : maryportPanel ? Math.max(2, Math.min(4.4, width * .0032, height * .0095))
       : Math.max(2.25, Math.min(5.6, width * .0046, height * .014));
-    const compact = width < 770;
+    const compact = plan ? scale < .115 || xOffset < labelSize * 6 : width < 770;
     const tracks = scenario.blocks.map((block) => ({ ...block, screen: block.path.map(fit) }));
     const captions = [];
     const captionArea = (x, y, textWidth) => ({
@@ -1686,6 +1769,7 @@
       top: y - labelSize / 2 - 3, bottom: y + labelSize / 2 + 3,
     });
 
+    if (plan) paintPlanFeatures(plan, fit);
     if (!maryportPanel) {
       context.fillStyle = "#233145";
       for (let y = 18; y < height; y += 24) {
@@ -1714,22 +1798,32 @@
       if (maryportPanel) {
         // A single cyan route, with room for independent occupancy or unknown markings.
         if (owner(state?.lock)) {
-          const rail = widthUnit + (occupied || unknown ? 8 : 2);
+          // Keep the adjacent road visible at R13's 50 mm track spacing.
+          const rail = plan ? widthUnit * (occupied || unknown ? 2.85 : 1.45)
+            : widthUnit + (occupied || unknown ? 8 : 2);
           strokePath(track.screen, "#228290", rail);
           context.lineCap = "butt";
-          strokePath(track.screen, "#32dded", rail, [18, 4]);
+          strokePath(track.screen, "#32dded", rail, plan ? [5 * widthUnit, 1.5 * widthUnit] : [18, 4]);
           context.lineCap = "round";
         } else {
           strokePath(track.screen, "#d5e9fa", widthUnit);
         }
         if (occupied || unknown) {
-          strokePath(track.screen, trackBed, widthUnit + 5);
-          strokePath(track.screen, unknown ? "#392b42" : "#ffcc70", widthUnit + 2);
+          strokePath(track.screen, trackBed, plan ? widthUnit * 2.05 : widthUnit + 5);
+          strokePath(track.screen, unknown ? "#392b42" : "#ffcc70", plan ? widthUnit * 1.5 : widthUnit + 2);
         }
         if (track.id === "goods-siding" || track.id === "headshunt") {
-          const [x, y] = track.id === "goods-siding" ? track.screen[0] : track.screen.at(-1);
-          const extent = widthUnit * 2;
-          strokePath([[x, y - extent], [x, y + extent]], "#d5e9fa", widthUnit);
+          if (!plan) {
+            const [x, y] = track.id === "goods-siding" ? track.screen[0] : track.screen.at(-1);
+            const extent = widthUnit * 2;
+            strokePath([[x, y - extent], [x, y + extent]], "#d5e9fa", widthUnit);
+          } else if (track.id === "goods-siding") {
+            paintBuffer(track.screen[0], track.screen[1], widthUnit);
+          } else {
+            const buffer = fit(plan.headshuntBuffer);
+            strokePath([track.screen.at(-1), buffer], "#d5e9fa", widthUnit);
+            paintBuffer(buffer, track.screen.at(-1), widthUnit);
+          }
         }
       } else {
         strokePath(track.screen, trackBed, widthUnit + 2.5);
@@ -1752,7 +1846,7 @@
       const name = (!detailed && !unknown ? primary[track.id] : null) ?? track.label ?? track.id;
       const label = unknown ? name + " · Unknown" : name;
       const [x, y] = track.labelAt ? fit(track.labelAt) : pathLocation(track.screen, .5).position;
-      const labelY = track.labelAt ? y : y + labelSize * 1.5;
+      const labelY = plan ? Math.max(labelSize * .7, y) : track.labelAt ? y : y + labelSize * 1.5;
       context.font = "600 " + labelSize + "px " + diagramFont;
       context.textAlign = "center";
       context.textBaseline = "middle";
@@ -1760,6 +1854,15 @@
       const reservedWidth = (frame.signal?.protected_block === track.id || routeProtected.has(track.id))
         ? context.measureText(name + " · Unknown").width : textWidth;
       const labelX = Math.max(textWidth / 2 + 3, Math.min(width - textWidth / 2 - 3, x));
+      if (plan && (track.id === "goods-siding" || track.id === "headshunt" || track.id === "up-east")) {
+        // Short leaders distinguish the two yard roads from the parallel main lines.
+        const anchor = pathLocation(track.screen, track.id === "headshunt" ? .8 : .32).position;
+        const from = track.id === "headshunt" ? [labelX - textWidth / 2 - 4, labelY]
+          : [labelX, labelY + (track.id === "up-east" ? 1 : -1) * labelSize * .8];
+        const to = track.id === "headshunt" ? [anchor[0] + widthUnit * 2, labelY]
+          : [labelX, anchor[1] + (track.id === "up-east" ? -1 : 1) * widthUnit * 2];
+        strokePath([from, to], "#6891a8", 1);
+      }
       context.strokeStyle = trackBed;
       context.lineWidth = 4;
       context.fillStyle = unknown ? "#efacf0" : maryportPanel ? (occupied ? "#ffda98" : "#bcdbeb")
@@ -1772,6 +1875,9 @@
     for (const landmark of scenario.landmarks ?? []) {
       if (compact && width < 480 && landmark.label === "NE lift-out") continue;
       const [x, y] = fit(landmark.at);
+      if (plan && landmark.label === "NE lift-out") {
+        strokePath([[x + labelSize * 3, y], fit([3020, 1950])], "#6891a8", 1);
+      }
       context.fillStyle = "#82cee7";
       context.font = "600 " + labelSize * .91 + "px " + diagramFont;
       context.textAlign = "center";
@@ -1782,18 +1888,18 @@
     for (const join of scenario.joins ?? []) {
       const [x, y] = fit(join.at);
       const [innerX, innerY] = fit(join.toward);
-      const extent = Math.max(5, widthUnit * 1.2);
+      const extent = plan ? widthUnit * 1.38 : Math.max(5, widthUnit * 1.2);
       const span = Math.hypot(innerX - x, innerY - y);
       const dx = (y - innerY) * extent / span;
       const dy = (innerX - x) * extent / span;
       const mark = [[x - dx, y - dy], [x + dx, y + dy]];
-      strokePath(mark, "#071117", 5);
-      strokePath(mark, "#dbeff5", 2);
+      strokePath(mark, "#071117", plan ? widthUnit * 1.5 : 5);
+      strokePath(mark, "#dbeff5", plan ? Math.max(1, widthUnit * .7) : 2);
     }
 
     for (const point of scenario.points ?? []) {
       const [x, y] = fit(point.at);
-      const radius = Math.max(3.25, widthUnit * 1.08);
+      const radius = plan ? widthUnit : Math.max(3.25, widthUnit * 1.08);
       const state = frame.points?.[point.id];
       const disagreement = (frame.pointProof?.point === point.id && frame.pointProof.status === "disagreement")
         || frame.routeSignals?.some((signal) => signal.holds_movement
@@ -1815,6 +1921,7 @@
       context.restore();
       if (point.labelAt && ((detailed && (!compact || ["t1", "t2", "xo3-yard"].includes(point.id))) || disagreement)) {
         const [labelX, labelY] = fit(point.labelAt);
+        if (plan) strokePath([[labelX, labelY], [x, y]], "#6891a8", 1);
         context.fillStyle = owner(state?.lock) ? "#ffdc9e" : "#cbdce5";
         context.font = "600 " + labelSize * .9 + "px " + diagramFont;
         context.textAlign = "center";
@@ -1841,8 +1948,8 @@
       const body = frame.wagon.body.map(fit);
       context.save();
       context.lineCap = "butt";
-      strokePath(body, "#08161c", widthUnit + 8);
-      strokePath(body, wagonColor, widthUnit + 4);
+      strokePath(body, "#08161c", plan ? widthUnit * 3.1 : widthUnit + 8);
+      strokePath(body, wagonColor, plan ? widthUnit * 2.35 : widthUnit + 4);
       strokePath(pathSlice(body, .18, .82), "#78639c", widthUnit);
       context.restore();
     }
@@ -1866,11 +1973,11 @@
       const [x, y] = marker.position;
       const radians = state.angle * Math.PI / 180;
       const angle = maryportPanel ? marker.angle : Math.atan2(Math.sin(radians) * sy, Math.cos(radians) * sx);
-      const length = Math.max(11, Math.min(27, width * .022));
-      const bodyHeight = Math.max(8, Math.min(17, width * .014));
+      const length = plan ? widthUnit * 6 : Math.max(11, Math.min(27, width * .022));
+      const bodyHeight = plan ? widthUnit * 3 : Math.max(8, Math.min(17, width * .014));
       const color = trackColor(index);
-      strokePath(body, "#08161c", widthUnit + 7);
-      strokePath(body, color, widthUnit + 3);
+      strokePath(body, "#08161c", plan ? widthUnit * 3.1 : widthUnit + 7);
+      strokePath(body, color, plan ? widthUnit * 2.25 : widthUnit + 3);
       context.save();
       context.translate(x, y);
       context.rotate(angle);
@@ -1878,7 +1985,7 @@
       context.beginPath();
       context.roundRect(-length / 2, -bodyHeight / 2, length, bodyHeight, 3);
       context.strokeStyle = "#080f17";
-      context.lineWidth = 3;
+      context.lineWidth = plan ? widthUnit * .75 : 3;
       context.stroke();
       context.fill();
       context.fillStyle = "#192c41";
@@ -1910,11 +2017,21 @@
           [-textWidth, preferredY], [textWidth, preferredY],
           [0, preferredY * 2.35], [0, -preferredY * 2.35]];
         // On the curved ends place captions beside, rather than on top of, the train.
-        if (maryportPanel && (centerX < width * .18 || centerX > width * .82)) {
+        const margin = plan ? xOffset + plan.width * scale * .18 : width * .18;
+        if (maryportPanel && (centerX < margin || centerX > width - margin)) {
           const side = (centerX < width / 2 ? 1 : -1) * (textWidth / 2 + bodyHeight + 7);
           offsets.unshift([side, 0], [side, textOffset], [side, -textOffset]);
           for (const reach of [1.5, 2, 2.5, 3]) {
             offsets.push([side * reach, 0], [side * reach, textOffset], [side * reach, -textOffset]);
+          }
+        }
+        if (plan) {
+          // A platform train has three close parallel roads below it. Search
+          // further into the open centre without displacing any of the track.
+          const inward = centerY < height / 2 ? 1 : -1;
+          for (let rows = 3; rows <= 8; rows++) {
+            const dy = inward * textOffset * rows;
+            offsets.push([0, dy], [textWidth, dy], [-textWidth, dy]);
           }
         }
         for (const [dx, dy] of offsets) {
@@ -1929,6 +2046,14 @@
           }
         }
         if (!clear) continue;
+        if (plan && Math.hypot(textX - centerX, textY - centerY) > 2 * textOffset) {
+          // A distant caption needs a pointer. Keep it behind rails and text.
+          context.save();
+          context.globalCompositeOperation = "destination-over";
+          context.globalAlpha = .7;
+          strokePath([[centerX, centerY], [textX, textY]], color, 1);
+          context.restore();
+        }
         captions.push(captionArea(textX, textY, textWidth));
       }
       context.beginPath();
@@ -2274,7 +2399,8 @@
     const sound = byId("layout-sound");
     const controls = drill ? byId("radio-controls") : panel.querySelector(".layout-strip");
     if (sound.parentElement !== controls) controls.insertBefore(sound, drill ? null : byId("layout-effects"));
-    sound.hidden = !layoutAudio || Boolean(drill && !layoutAudio.hasClip(drill));
+    sound.hidden = !layoutAudio || Boolean(drill && !layoutAudio.hasClip(drill)
+      && !(liveSnapshot.brake_retest_drill && layoutAudio.hasClip("brake_test")));
     byId("captions-only").hidden = !sound.hidden;
     sound.disabled = (!drill && !layoutVisual) || layoutStale || layoutSoundPending;
     sound.querySelector("span").textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
@@ -2414,8 +2540,8 @@
     renderTraction(scenario, frame);
     renderLayout(scenario, frame.layoutEffects);
     if (isTv) {
-      byId("tv-rail-details").hidden = ["traction", "cab-tv", "layout-signaller-caption", "layout-crew-caption", "brake-caption"]
-        .every((id) => byId(id).hidden) && (!frame.layoutEffects || byId("pickup-caption").hidden);
+      byId("tv-rail-details").hidden = ["traction", "cab-tv", "layout-signaller-caption", "layout-crew-caption"]
+        .every((id) => byId(id).hidden) && (!frame.layoutEffects || (byId("pickup-caption").hidden && byId("brake-caption").hidden));
     }
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
@@ -2445,8 +2571,25 @@
     if (target.textContent !== detail) target.textContent = detail;
   }
 
+  function retestInstruction(recovery) {
+    if (!recovery?.standstill_verified) return "Verifying standstill.";
+    if (!recovery.fresh_occupied) return "Restore siding feedback.";
+    if (!recovery.contact_confirmed) return "Check coupler contact.";
+    if (!recovery.recoupled) return "Recouple the wagon.";
+    switch (brakeStage(liveSnapshot)) {
+      case "awaiting_application": return "Apply the brakes.";
+      case "awaiting_release": return "Release the brakes.";
+      case "failed":
+      case "interrupted": return "Retry the brake test.";
+      case "passed": return "Acknowledge recovery in the cab.";
+      default: return "Check live feedback.";
+    }
+  }
+
   function renderTrainSeparation(scenario, frame) {
     const { separation, separationRecovery: recovery } = frame;
+    const compact = isTv && liveSnapshot?.brake_retest_drill && !frame.emergencyStop && !frame.sessionRecovery;
+    elements["separation-status"].toggleAttribute("data-compact", Boolean(compact && separation));
     elements["separation-status"].hidden = !separation;
     if (!separation) return;
     const { locomotive, block, route } = separation;
@@ -2457,13 +2600,17 @@
     const held = train?.activeRoute === route && owner(separatedBlock?.lock) === locomotive;
     const speed = stopped ? `${trainName} stopped.` : `${trainName} stopping.`;
     const occupancy = displayLabel(block, scenario.blocks) + " · " + blockOccupancy(separatedBlock) + ".";
-    const headline = recovery?.recoupled ? "Recoupled · Awaiting acknowledgement"
+    const retest = liveSnapshot?.brake_retest_drill && recovery?.recoupled && brakeStage(liveSnapshot) !== "passed";
+    const headline = compact ? (recovery?.recoupled ? "Recoupled · 08317 held" : "Train separated")
+      : retest ? "Recoupled · Movement held" : recovery?.recoupled ? "Recoupled · Awaiting acknowledgement"
       : recovery ? "Train separated · Awaiting recovery" : "Train separated";
     const next = !recovery ? null : !recovery.standstill_verified ? "Verifying standstill."
       : !recovery.fresh_occupied ? "Fresh occupied siding feedback required."
       : !recovery.contact_confirmed ? "Check coupler contact."
-      : !recovery.recoupled ? "Coupler contact confirmed. Recoupling required." : "Cab acknowledgement required.";
-    const detail = [speed, occupancy, held && "Route locks retained.", next].filter(Boolean).join(" ");
+      : !recovery.recoupled ? "Coupler contact confirmed. Recoupling required."
+      : retest ? "Fresh brake proof required." : "Cab acknowledgement required.";
+    const detail = compact ? retestInstruction(recovery)
+      : [speed, occupancy, held && "Route locks retained.", next].filter(Boolean).join(" ");
     if (elements["separation-headline"].textContent !== headline) elements["separation-headline"].textContent = headline;
     if (elements["separation-detail"].textContent !== detail) elements["separation-detail"].textContent = detail;
   }
@@ -3281,9 +3428,10 @@
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
       const stopLatched = Boolean(emergencyStatus);
       const brakeDrill = liveSnapshot?.brake_test_drill === true;
-      byId("brake-controls").hidden = !brakeDrill;
-      if (brakeDrill) {
-        const stage = brakeStage(liveSnapshot);
+      const retest = liveSnapshot?.brake_retest_drill === true;
+      const stage = brakeDrill || retest ? brakeStage(liveSnapshot) : null;
+      byId("brake-controls").hidden = !brakeDrill && !retest;
+      if (brakeDrill || retest) {
         const enabled = available && running && !recoveryRequired && !stopLatched;
         byId("brake-apply").disabled = !enabled || stage !== "awaiting_application";
         byId("brake-release").disabled = !enabled || stage !== "awaiting_release";
@@ -3367,7 +3515,8 @@
       confirmSeparationContact.hidden = recoupleWagon.hidden = acknowledgeSeparation.hidden = !separationRecovery;
       confirmSeparationContact.disabled = !separationProofReady || separationRecovery.contact_confirmed;
       recoupleWagon.disabled = !couplerProved || separationRecovery.recoupled;
-      acknowledgeSeparation.disabled = !couplerProved || !separationRecovery.recoupled;
+      acknowledgeSeparation.disabled = !couplerProved || !separationRecovery.recoupled
+        || (retest && (!running || recoveryRequired || stage !== "passed"));
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       emergencyStop.hidden = !running || stopLatched;
@@ -3402,6 +3551,8 @@
         : station?.enabled && !station.authorized ? "Observer access"
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
+        : retest && separationRecovery?.recoupled ? (stage === "passed"
+          ? "08317 held for cab acknowledgement" : "08317 held for the brake retest")
         : separated ? trainName + " held after train separation"
         : brakeDrill && train?.id === "shunter" && liveSnapshot.state.brake_test && !liveSnapshot.state.brake_test.withdrawn
           ? "08317 held for the brake test"
@@ -3510,10 +3661,12 @@
         || Boolean(liveSnapshot?.wagon_pickup_drill) !== pickupDrill
         || Boolean(liveSnapshot?.train_separation_drill) !== separationDrill
         || Boolean(liveSnapshot?.separation_recovery_drill) !== separationRecoveryDrill
+        || Boolean(liveSnapshot?.brake_retest_drill) !== Boolean(snapshot.brake_retest_drill)
         || Boolean(liveSnapshot?.false_clear_drill) !== falseClearDrill
         || Boolean(liveSnapshot?.siding_restart_drill) !== sidingRestartDrill
         || liveSnapshot?.braking_pilot !== snapshot.braking_pilot) {
         startDrill.textContent = signalledTimetable ? "Start signal protection drill"
+          : snapshot.brake_retest_drill ? "Start brake-retest drill"
           : separationRecoveryDrill ? "Start separation recovery"
           : separationDrill ? "Start train-separation drill"
           : sidingRestartDrill ? "Start occupied-siding restart drill"
@@ -3559,7 +3712,7 @@
 
     function lostConnection() {
       online = false;
-      if (liveSnapshot?.layout_effects || yardDrill(liveSnapshot)) {
+      if (liveSnapshot?.layout_effects || liveSnapshot?.brake_retest_drill || yardDrill(liveSnapshot)) {
         layoutStale = true;
         muteLayoutSound();
         updateLayoutAudio();
@@ -3665,6 +3818,7 @@
               : liveSnapshot.operating_session ? "Operating session started." : "Session started.",
             reset: "New session ready.",
             start_drill: liveSnapshot.signalled_timetable ? "Signal protection drill started."
+              : liveSnapshot.brake_retest_drill ? "Brake-retest drill started. Wait for separation."
               : liveSnapshot.separation_recovery_drill ? "Separation recovery drill started."
               : liveSnapshot.train_separation_drill ? "Train-separation drill started."
               : liveSnapshot.siding_restart_drill ? "Occupied-siding restart drill started."
@@ -3680,7 +3834,8 @@
             acknowledge_session_recovery: "Session recovery acknowledged.",
             sample_brake_test: {
               applied: "Brake application confirmed. Check release next.",
-              released: "Release confirmed. Brake test passed.",
+              released: liveSnapshot.brake_retest_drill ? "Brake retest passed. Acknowledge separation recovery to resume."
+                : "Release confirmed. Brake test passed.",
               failed: "Brake test failed. Route held until a successful retry.",
             }[parameters.feedback],
             retry_brake_test: "Brake test restarted. Apply the brakes.",
@@ -3693,7 +3848,9 @@
             restore_siding_feedback: "Fresh occupied siding feedback received.",
             acknowledge_siding_recovery: "Siding recovery acknowledged.",
             confirm_separation_contact: "Coupler contact confirmed.",
-            recouple_separated_wagon: "Wagon recoupled. Movement held for acknowledgement.",
+            recouple_separated_wagon: liveSnapshot.brake_retest_drill ? "Wagon recoupled. Apply the brakes for a fresh test."
+              : "Wagon recoupled. Movement held for acknowledgement.",
+            acknowledge_brake_retest: "Brake retest acknowledged. Withdrawal can resume.",
             acknowledge_separation_recovery: "Separation recovery acknowledged.",
             emergency_stop: "Emergency stop latched.",
             reset_emergency_stop: "Emergency stop reset.",
@@ -3705,7 +3862,8 @@
           emergency_stop_active: "Movement held by emergency stop.",
           unreconciled: {
             sample_brake_test: "Stale brake feedback or unexpected response rejected. Check the current test step.",
-            retry_brake_test: "Retry requires standstill and a protected pickup route.",
+            retry_brake_test: "Retry requires standstill and a protected route.",
+            acknowledge_brake_retest: "Acknowledgement requires a fresh brake retest pass.",
             restore_feedback: "Fresh detector feedback did not confirm the lift-out clear.",
             acknowledge_detector: "Recovery requires fresh feedback and a confirmed stop.",
             restore_point_feedback: "Fresh feedback did not confirm the commanded point position.",
@@ -3883,7 +4041,13 @@
       acknowledgeSiding.addEventListener("click", () => command("acknowledge_siding_recovery"));
       confirmSeparationContact.addEventListener("click", () => command("confirm_separation_contact"));
       recoupleWagon.addEventListener("click", () => command("recouple_separated_wagon"));
-      acknowledgeSeparation.addEventListener("click", () => command("acknowledge_separation_recovery"));
+      acknowledgeSeparation.addEventListener("click", () => {
+        if (!liveSnapshot.brake_retest_drill) return command("acknowledge_separation_recovery");
+        const test = liveSnapshot.state.brake_test;
+        if (test?.retest && !test.withdrawn && brakeStage(liveSnapshot) === "passed") {
+          void command("acknowledge_brake_retest", { test_id: test.test_id });
+        }
+      });
       reset.addEventListener("click", () => command("reset"));
       emergencyStop.addEventListener("click", () => command("emergency_stop"));
       resetEmergencyStop.addEventListener("click", () => command("reset_emergency_stop", {
