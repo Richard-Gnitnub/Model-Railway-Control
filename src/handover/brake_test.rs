@@ -136,9 +136,7 @@ impl Session<'_> {
         else {
             return Outcome::NoAuthority;
         };
-        if test.sample_id.checked_add(1) != Some(sample_id)
-            || !self.test_still_proved(test)
-        {
+        if test.sample_id.checked_add(1) != Some(sample_id) || !self.test_still_proved(test) {
             return Outcome::Unreconciled;
         }
         let stage = match (test.stage, feedback) {

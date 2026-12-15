@@ -9,7 +9,9 @@ impl MaryportLive<'_, '_> {
     pub(super) fn brake_test_input(&mut self, locomotive: &str, event: HandoverEvent) -> Outcome {
         let interactive = match self.scenario.brake_test {
             Some(BrakeTestMode::Drill) => true,
-            Some(BrakeTestMode::Retest) => self.state().brake_test.as_ref().is_some_and(|t| t.retest),
+            Some(BrakeTestMode::Retest) => {
+                self.state().brake_test.as_ref().is_some_and(|t| t.retest)
+            }
             _ => false,
         };
         if locomotive != SHUNTER || !interactive {
