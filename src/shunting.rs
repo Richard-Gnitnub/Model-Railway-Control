@@ -669,13 +669,31 @@ impl<'a> Train<'a> {
     fn advance(
         &mut self,
         release_arrivals: bool,
-        protected_limit: Option<u64>,
+        entrance: Option<u64>,
+        held_block: Option<&str>,
     ) -> Option<&'a PlannedRoute<'a>> {
         let Some(movement) = self.movement.as_mut() else {
             self.idle_traction();
             return None;
         };
         let route = movement.route;
+        // A detector hold protects its entrance even on an unsignalled
+        // route. A failure behind the head still prevents route release.
+        let held = held_block.and_then(|block| {
+            route
+                .segments
+                .iter()
+                .find(|segment| segment.block.id == block)
+        });
+        let head = movement.station.position_mm;
+        let detector = held
+            .map(|segment| segment.start_mm)
+            .filter(|mm| *mm >= head);
+        let protected_limit = entrance
+            .into_iter()
+            .chain(detector)
+            .min()
+            .map(|mm| mm.saturating_sub(1).max(head));
         self.speed_mm_per_tick = match (&self.config.traction_profile, &mut self.traction) {
             (Some(profile), Some(observation)) => movement.advance_traction(
                 profile,
@@ -700,6 +718,7 @@ impl<'a> Train<'a> {
         self.facing = segment.facing;
         let tail = head - u64::from(self.length_mm);
         if release_arrivals
+            && held.is_none()
             && !movement.train_separated
             && movement.pickup.is_none()
             && head == route.length_mm()
@@ -1040,11 +1059,11 @@ impl<'a> Simulation<'a> {
     }
 
     pub(crate) fn advance_tick(&mut self) {
-        self.advance_movements(true, &[]);
+        self.advance_movements(true, &[], None);
     }
 
     pub(crate) fn advance_tick_holding_routes(&mut self) {
-        self.advance_movements(false, &[]);
+        self.advance_movements(false, &[], None);
     }
 
     /// Restored virtual stock restarts at its checkpoint coordinates, with
@@ -1062,28 +1081,21 @@ impl<'a> Simulation<'a> {
         }
     }
 
-    pub(crate) fn advance_tick_protecting_entrances(
+    pub(crate) fn advance_movements(
         &mut self,
-        barriers: &[Option<(&str, u64)>],
         release_arrivals: bool,
+        barriers: &[Option<(&str, u64)>],
+        held_block: Option<&str>,
     ) {
-        self.advance_movements(release_arrivals, barriers);
-    }
-
-    fn advance_movements(&mut self, release_arrivals: bool, barriers: &[Option<(&str, u64)>]) {
         self.tick += 1;
         for train in &mut self.trains {
-            let protected_limit = barriers
+            let entrance = barriers
                 .iter()
                 .flatten()
                 .filter(|(locomotive, _)| *locomotive == train.config.id)
                 .map(|(_, entrance)| *entrance)
-                .min()
-                .and_then(|entrance| {
-                    let head = train.movement.as_ref()?.station.position_mm;
-                    Some(entrance.saturating_sub(1).max(head))
-                });
-            if let Some(route) = train.advance(release_arrivals, protected_limit) {
+                .min();
+            if let Some(route) = train.advance(release_arrivals, entrance, held_block) {
                 route_locking::release(&mut self.locks, &route.resources);
             }
         }

@@ -4,38 +4,200 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 * * 1'
 
 permissions:
   contents: read
 
+concurrency:
+  group: verification-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  bootstrap:
-    name: Bootstrap checks
+  simulation:
+    name: Rust and offline regression
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    outputs:
+      extended: ${{ steps.scope.outputs.extended }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify repository and B00 simulation
-        run: ./scripts/verify.sh
+          fetch-depth: 2
+      - name: Record the tested tree and select qualification scope
+        id: scope
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p target/evidence
+          extended=false
+          case "$GITHUB_EVENT_NAME" in
+            schedule|workflow_dispatch) extended=true ;;
+            pull_request)
+              changes=$(git diff --name-only HEAD^1 HEAD -- .github/workflows scripts tests/maryport_qualification.rs tools/benchmark-timetable.py)
+              if [[ -n "$changes" ]]; then extended=true; fi
+              ;;
+          esac
+          echo "extended=$extended" >> "$GITHUB_OUTPUT"
+          {
+            echo "PR head or triggering commit $CANDIDATE"
+            git log -1 --format='Tested commit %H tree %T'
+            echo "Extended qualification $extended"
+            uname -m
+            rustc -Vv
+            cargo -V
+            python3 -V
+            cc --version
+            sha256sum Cargo.lock tools/gui-checks/package-lock.json tests/fixtures/*.json
+          } | tee target/evidence/environment.txt
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/release/build
+            target/release/deps
+            target/release/.fingerprint
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
+      - name: Verify committed source, replay, loopback and firmware logic
+        run: |
+          python3 scripts/test_regression_report.py
+          ./scripts/verify.sh 2>&1 | tee target/evidence/regression.log
+          python3 scripts/regression_report.py target/evidence/regression.log
+      - name: Run extended virtual qualification and six fleet benchmarks
+        if: steps.scope.outputs.extended == 'true'
+        run: |
+          cargo test --release --locked --test maryport_qualification -- --include-ignored --nocapture --test-threads=1 \
+            2>&1 | tee target/evidence/qualification.log
+          grep -F '"distinct_generated_inputs":10000' target/evidence/qualification.log
+          grep -F '"simulation_ticks":28800' target/evidence/qualification.log
+          grep -F '0 failed; 0 ignored; 0 measured; 0 filtered out' target/evidence/qualification.log
+          python3 tools/benchmark-timetable.py target/release/model-railway-control \
+            --trains 2 4 8 16 32 64 --output target/evidence/benchmark.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Package the exact simulator and TV used for browser tests
+        run: |
+          sha256sum target/release/model-railway-control target/tv-display/index.html > target/evidence/SHA256SUMS
+          tar -cf target/maryport.tar target/release/model-railway-control target/tv-display/index.html target/evidence/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maryport-${{ github.sha }}
+          path: target/maryport.tar
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: regression-${{ github.sha }}
+          path: target/evidence
+          if-no-files-found: error
+          retention-days: 30
 
   browser-guis:
     name: Browser GUI checks
+    needs: simulation
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build simulator and TV bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maryport-${{ github.sha }}
+      - name: Check package integrity
         run: |
-          cargo build --release --locked
-          python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures --html target/tv-display/index.html
+          tar -xf maryport.tar
+          sha256sum --check target/evidence/SHA256SUMS
       - name: Install pinned browser test dependencies
         working-directory: tools/gui-checks
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm exec -- playwright install --with-deps chromium
       - name: Verify TV and browser cabs
-        run: npm --prefix tools/gui-checks test
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: ${{ github.workspace }}/target/browser.xml
+        run: |
+          npm --prefix tools/gui-checks test -- --reporter=list,junit --forbid-only
+          python3 scripts/regression_report.py target/browser.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: browser-${{ github.sha }}
+          path: target/browser.xml
+          if-no-files-found: error
+          retention-days: 30
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit@0.23.0
+          fallback: none
+      - run: cargo audit
+      - run: npm --prefix tools/gui-checks audit --package-lock-only
+
+  coverage:
+    name: Instrumented Rust coverage
+    needs: simulation
+    if: needs.simulation.outputs.extended == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Only branch instrumentation requires nightly. The release stays on the pinned stable toolchain.
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-12-10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-llvm-cov@0.9.4
+          fallback: none
+      - name: Measure line, region and branch coverage
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
+          cargo llvm-cov --locked --branch --json --summary-only --output-path coverage.json
+          cargo llvm-cov report --branch | tee coverage.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ github.sha }}
+          path: |
+            coverage.json
+            coverage.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  bootstrap:
+    name: Bootstrap checks
+    needs: [simulation, browser-guis, audit, coverage]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every applicable check
+        env:
+          SIMULATION: ${{ needs.simulation.result }}
+          BROWSER: ${{ needs.browser-guis.result }}
+          AUDIT: ${{ needs.audit.result }}
+          COVERAGE: ${{ needs.coverage.result }}
+          EXTENDED: ${{ needs.simulation.outputs.extended }}
+        run: |
+          [[ "$SIMULATION" == success && "$BROWSER" == success && "$AUDIT" == success ]]
+          case "$EXTENDED" in
+            true) [[ "$COVERAGE" == success ]] ;;
+            false) [[ "$COVERAGE" == skipped ]] ;;
+            *) exit 1 ;;
+          esac

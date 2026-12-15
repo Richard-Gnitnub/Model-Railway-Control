@@ -293,6 +293,69 @@ mod tests {
     }
 
     #[test]
+    fn another_fault_invalidates_proof_before_acknowledgement() -> Result<(), String> {
+        let features = LiveFeatures {
+            session_recovery: true,
+            ..LiveFeatures::default()
+        };
+        with_maryport_live_features(1, None, None, features, |live| {
+            live.start(false)?;
+            let locks = live.state().railway.locks.clone();
+            assert!(!locks.is_empty());
+            let mut previous = None;
+            for (floor, reason) in [
+                SessionRecoveryReason::Detector,
+                SessionRecoveryReason::Detector,
+                SessionRecoveryReason::Point,
+                SessionRecoveryReason::CommandStation,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let outcome = live.inject_session_fault(reason);
+                if let Some(id) = previous {
+                    assert_eq!(live.acknowledge_operating_session(id), Outcome::NoAuthority);
+                }
+                assert_eq!(outcome, Outcome::Applied);
+                let hold = live.state().session_recovery.clone().unwrap();
+                assert_eq!(hold.reason, reason);
+                assert_eq!(hold.feedback_floor, floor as u64);
+                assert!(!hold.ready());
+                assert_eq!(
+                    live.acknowledge_operating_session(hold.id),
+                    Outcome::Unreconciled
+                );
+                live.tick_session();
+                assert_eq!(live.state().railway.locks, locks);
+                assert_eq!(
+                    live.sample_operating_session(hold.id, hold.feedback_floor),
+                    Outcome::Unreconciled
+                );
+                assert_eq!(
+                    live.sample_operating_session(hold.id, hold.feedback_floor + 1),
+                    Outcome::Applied
+                );
+                previous = Some(hold.id);
+            }
+            assert_eq!(
+                live.acknowledge_operating_session(previous.unwrap()),
+                Outcome::Applied
+            );
+            for _ in 0..300 {
+                if live.status == LiveStatus::Complete {
+                    break;
+                }
+                live.tick_session();
+            }
+            assert_eq!(live.status, LiveStatus::Complete);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            assert_eq!(replay_handover(&report.handover)?, report.handover);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn cab_timeout_stops_both_trains_and_replays_the_recovered_session() -> Result<(), String> {
         const RUN: u64 = 17;
         const CAB: &str = "browser-recovery-test";

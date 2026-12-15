@@ -45,10 +45,8 @@ impl Session<'_> {
         reason: SessionRecoveryReason,
         effects: &mut Effects,
     ) -> Outcome {
-        if self.session_recovery.hold.is_some() && reason != SessionRecoveryReason::Restart {
-            return Outcome::NoAuthority;
-        }
-
+        // A new fault can arrive between the station poll and the cab's
+        // acknowledgement. Retire that proof but keep its sequence floor.
         self.session_recovery.hold = Some(SessionRecoveryHold {
             id: self.sequence,
             reason,
@@ -63,8 +61,19 @@ impl Session<'_> {
         if reason == SessionRecoveryReason::Restart {
             self.simulation.settle_restarted_trains();
         }
-        for lease in self.leases.values_mut() {
-            lease.transition(Owner::Automation, None);
+        for (locomotive, lease) in &mut self.leases {
+            // Only a driver can acknowledge AWS. Keep the stopped train
+            // recoverable by a new cab once the session hold is cleared.
+            let owner = if self
+                .cab_controls
+                .get(locomotive)
+                .is_some_and(|cab| cab.aws_pending())
+            {
+                Owner::Suspended
+            } else {
+                Owner::Automation
+            };
+            lease.transition(owner, None);
         }
         if let Some((_, state)) = &mut self.emergency_stop {
             *state = EmergencyStopState::Stopping;

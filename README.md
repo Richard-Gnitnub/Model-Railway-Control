@@ -45,6 +45,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport whole-session recovery | Passing | A virtual fault or interrupted session stops under the retained route locks. Restart restores the trains, wagon and timetable. The cab needs fresh proof and acknowledgement to resume. | [Recover a session](#recover-a-live-maryport-session) · [Checkpoint store](src/maryport_checkpoint.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
 | Maryport installed virtual rehearsal | Passing | Both Afton Canyon operating sequences run from a clean virtual install. The autonomous service completes with layout effects. The phone takes and returns a moving train under the same route locks while the other service runs. | [Rehearsal procedures](#rehearse-the-reference-sequences) · [GUI regression checks](#verify-browser-guis) |
 | Maryport virtual release qualification | Passing | The 10,000-case conflict corpus and eight simulated hours show zero conflicting grants. The 2–64-train benchmarks complete and replay. Upgrade and rollback recover the occupied siding and retained route authority. | [Qualification procedure](#qualify-the-virtual-release) · [Conflict and endurance checks](tests/maryport_qualification.rs) · [Timetable benchmarks](#benchmark-timetable-scalability) |
+| R02 control review | Virtual and offline checks | Faults invalidate stale proof. Lost feedback protects block entrances and route locks. Paired phones and Class 37 recovery retain separate cab authority. | [Findings and regression map](docs/control-review.md) · [Hosted checks](#verify) |
 
 ## Roadmap to the Afton Canyon demonstrations
 
@@ -89,7 +90,7 @@ flowchart LR
     Dialogue["Text or reviewed speech transcript"] -->|Validated booked movement request| Sim
     Sim <--> Virtual["Virtual station and observations"]
     Sim --> Replay["Deterministic report and replay"]
-    Sim <-->|Active detector hold| Checkpoint["Restart checkpoint"]
+    Sim <-->|Detector hold or operating journal| Checkpoint["Restart checkpoint"]
     Replay --> Display["Local TV display"]
     Cab["Local or paired phone cab"] -->|Selected train lease and commands| Sim
     EngineDriver["Engine Driver"] -->|WiThrottle lease and speed requests| Sim
@@ -114,11 +115,13 @@ flowchart LR
 
 ## Run the headless simulation
 
-Install [rustup](https://rustup.rs/) and use the pinned toolchain in [rust-toolchain.toml](rust-toolchain.toml). Run from the repository root on Linux.
+For Linux x86-64, download the `maryport-<commit>` artefact from a successful [verification run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/workflows/bootstrap.yml) on trusted `main`. Use the matching source checkout for the examples and fixtures. Extract the downloaded ZIP, then unpack `maryport.tar` in the repository root. It contains the executable and offline TV tested together by Actions. Keep any customised TV bundle in a separate directory before unpacking.
+
+The examples below run the simulator. The [verification workflow](#verify) compiles it using [rustup](https://rustup.rs/) and the [pinned toolchain](rust-toolchain.toml).
 
 ```sh
-cargo run --locked --quiet -- simulate tests/fixtures/b09.json > b09-report.json
-cargo run --locked --quiet -- replay b09-report.json
+target/release/model-railway-control simulate tests/fixtures/b09.json > b09-report.json
+target/release/model-railway-control replay b09-report.json
 ```
 
 The B03 fixture follows the Workington throat of Maryport R12 with synthetic lengths. The shunter runs from the Up main via the XO3 crossover lead into the headshunt under one route lock. It stops clear of the points, reverses, and runs back through the yard turnout into the goods siding. The reversal changes which end leads while the train stays in place. Each tick samples its position and occupied blocks. Locked resources stay held through a contained stop. The points and train observations are simulated.
@@ -134,8 +137,8 @@ The same commands accept the simulation fixtures in the progress table. Reports 
 ## Run the Maryport R12 scenario
 
 ```sh
-cargo run --locked --quiet -- simulate tests/fixtures/b11.json > b11-report.json
-cargo run --locked --quiet -- replay b11-report.json
+target/release/model-railway-control simulate tests/fixtures/b11.json > b11-report.json
+target/release/model-railway-control replay b11-report.json
 ```
 
 B11 represents both running circuits, the Down platform line through T1 and T2, the Workington and Carlisle crossovers XO1 and XO2, and the XO3 goods siding and headshunt. The two north-east lift-out tracks are separate blocks. Fixed joins describe the rail connections at the span boundaries. Routes lock the blocks on both sides of a join and keep the real points locked until the train stops with its tail clear.
@@ -144,24 +147,15 @@ The shunter reaches the headshunt before a stopped reversal into the goods sidin
 
 ## Watch the simulation on a TV
 
-From the repository root, build the simulator and generate the standalone display with Python 3.
-
-```sh
-cargo build --release --locked
-python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures \
-  --html target/tv-display/index.html
-```
+Use the standalone display from the [Actions package](#run-the-headless-simulation). The workflow generates it with Python 3 from the release executable and replay fixtures.
 
 Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. Maryport R12 opens first. Use the scenario selector for the B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
 
 ## Operate live Maryport
 
-Build from the repository root and start the local simulator.
+Start the [packaged simulator](#run-the-headless-simulation) from the repository root.
 
 ```sh
-cargo build --release --locked
-python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures \
-  --html target/tv-display/index.html
 target/release/model-railway-control serve-maryport target/tv-display/index.html 127.0.0.1:8766 650
 ```
 
@@ -173,7 +167,7 @@ Download the recording from the completed session and verify it with `target/rel
 
 ## Run the live Maryport timetable
 
-Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start the operating session.
+Use the [local TV bundle](#watch-the-simulation-on-a-tv), then start the operating session.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -192,7 +186,7 @@ target/release/model-railway-control replay maryport-operating-session.json
 
 ## Run the signalled Maryport timetable
 
-Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start the signalled operating session.
+Use the [local TV bundle](#watch-the-simulation-on-a-tv), then start the signalled operating session.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -207,7 +201,7 @@ The browser cab uses the active route's speed limit. An excessive demand is refu
 
 ## Rehearse moving takeover with Engine Driver
 
-Build the [local TV bundle](#watch-the-simulation-on-a-tv) and start the signalled timetable with its WiThrottle listener. This timetable books the passenger departure at tick 17, giving the phone cab a window to take the shunter while it is moving into the siding.
+Use the [local TV bundle](#watch-the-simulation-on-a-tv) and start the signalled timetable with its WiThrottle listener. This timetable books the passenger departure at tick 17, giving the phone cab a window to take the shunter while it is moving into the siding.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -226,7 +220,7 @@ The moving handover was exercised with stock Engine Driver 2.44.237 on an Androi
 
 ## Run the Maryport driving physics comparison
 
-Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start one preset. Use `heavy` or `low-adhesion` in place of `light` for the other runs.
+Use the [local TV bundle](#watch-the-simulation-on-a-tv), then start one preset. Use `heavy` or `low-adhesion` in place of `light` for the other runs.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -241,7 +235,7 @@ Download the finished recording from the cab and run `target/release/model-railw
 
 ## Drive the Maryport locomotive cab
 
-Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start the Class 37 timetable.
+Use the [local TV bundle](#watch-the-simulation-on-a-tv), then start the Class 37 timetable.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -256,7 +250,7 @@ Use `--locomotive-cab distributed-freight` to drive the separate 240 t virtual f
 
 ## Run the TV and phone operator station
 
-Build the [local TV bundle](#watch-the-simulation-on-a-tv). Use the simulator computer's private IPv4 address for the second listener. The example uses `192.168.1.20`.
+Use the [local TV bundle](#watch-the-simulation-on-a-tv). Use the simulator computer's private IPv4 address for the second listener. The example uses `192.168.1.20`.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -267,11 +261,11 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 2. Start the timetable from the [local cab](http://127.0.0.1:8830/cab). On the phone, select **Shunter** or **Passenger**, wait for the booked movement, then choose **Take over**. Return the train to automation before selecting another. The TV shows the selected train's current and next services, cab owner and locked route.
 3. Other screens on the same network can watch `/tv` at the second listener's address. If TV polling drops, the display marks the last state stale and refreshes on reconnect. If a phone cab loses contact, its train stops under the retained route. A second cab keeps its own authority.
 
-The optional listener uses local HTTP for the virtual simulator on a trusted private network. The simulator computer's loopback listener remains available for local operation. The second listener requires a paired credential for commands.
+The optional listener uses local HTTP for the virtual simulator on a trusted private network. The simulator computer's loopback listener remains available for local operation. The second listener requires a paired credential for commands. When enabled, it reserves phone identities for paired clients. Ordinary phone requests expire after two seconds in the queue. Emergency stops still require a paired client and current run ID even if delayed.
 
 ## Run Maryport with layout effects
 
-Build the [local TV bundle](#watch-the-simulation-on-a-tv) and start the signalled virtual timetable with layout effects.
+Use the [local TV bundle](#watch-the-simulation-on-a-tv) and start the signalled virtual timetable with layout effects.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -282,27 +276,33 @@ Open the [TV display](http://127.0.0.1:8850/tv) and turn on layout sound. Start 
 
 Movement sounds follow observed departures, block entries and arrivals. In the signal protection drill, the driver calls Maryport box after stopping under lock at the Up lift-out with proof lost. Routine signal changes stay visible on the TV. The crew requests a brake test after verified coupling at standstill. The TV keeps the track map in place as calls and timetable details change. Weather, cues and their evidence replay with the timetable. [RSSB Rule Book S4 on trains detained at signals](https://www.rssb.co.uk/standards-catalogue/CatalogueItem/GERT8000-S4-Iss-5)
 
-Use `--radio-voices /path/to/exports` when building the TV bundle to install your own dialogue recordings. Export each cue once and name it `signal_at_danger.wav` or `brake_test.wav`. MP3 files with the same base names also work. The bundle plays local files, with a bundled voice for any slot you leave empty. Keep named voice exports in your local voice directory. [ElevenLabs WAV and MP3 export](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-i-download-generated-files-from-text-to-speech)
+Use `--radio-voices /path/to/exports` when building the TV bundle to install your own dialogue recordings. Export each conversation from ElevenLabs Studio as one WAV or MP3. Use the base names `signal_at_danger`, `brake_test` and `wagon_set_out`. Supply only one format per cue. The first two have bundled fallback voices. The wagon call needs a local recording for speech. Keep named voice exports in your local voice directory. [ElevenLabs WAV and MP3 export](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-i-download-generated-files-from-text-to-speech)
 
 Add the optional [phone operator station](#run-the-tv-and-phone-operator-station) to drive from a paired phone during the same session.
 
 ### Generate ElevenLabs crew voices
 
-Choose the driver and ground crew voices in ElevenLabs **My Voices** and copy their voice IDs. Use an API key restricted to **Text to Speech**. Replace the two voice ID placeholders below. The generator prompts privately for the key when run in a terminal, or reads `ELEVENLABS_API_KEY` from the local environment. It requests only the missing clips in the chosen directory. [Find voice IDs](https://elevenlabs.io/docs/help-center/technical/how-do-i-find-the-voice-id-of-my-voices-via-the-website-and-api) · [API authentication](https://elevenlabs.io/docs/api-reference/authentication)
+Studio is the preferred recording workflow. Keep private recordings and the resulting custom HTML out of public CI. To use your Studio exports for playback, put them in your local voice directory and run the TV builder with the downloaded simulator.
+
+```sh
+voice_dir="$HOME/.local/share/maryport/radio-voices"
+python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures \
+  --html target/tv-display/index.html --radio-voices "$voice_dir"
+```
+
+The existing optional API script covers the original two calls. Choose the driver and ground crew voices in ElevenLabs **My Voices** and copy their voice IDs. Use an API key restricted to **Text to Speech**. Replace the two voice ID placeholders below. The generator prompts privately for the key when run in a terminal, or reads `ELEVENLABS_API_KEY` from the local environment. It requests only the missing clips in the chosen directory. [Find voice IDs](https://elevenlabs.io/docs/help-center/technical/how-do-i-find-the-voice-id-of-my-voices-via-the-website-and-api) · [API authentication](https://elevenlabs.io/docs/api-reference/authentication)
 
 ```sh
 voice_dir="$HOME/.local/share/maryport/radio-voices"
 python3 tools/tv-display/sound/generate-elevenlabs-cues.py "$voice_dir" \
   --driver-voice DRIVER_VOICE_ID --ground-crew-voice CREW_VOICE_ID
-python3 tools/tv-display/build-data.py target/release/model-railway-control tests/fixtures \
-  --html target/tv-display/index.html --radio-voices "$voice_dir"
 ```
 
-Restart the simulator with the rebuilt bundle. The API generates the radio clips once. Playback uses the local clips even when offline. Cab microphone recognition is a separate browser feature.
+After optional API generation, run the same TV builder command. Restart the simulator with the rebuilt bundle. Playback uses the local clips even when offline. Cab microphone recognition is a separate browser feature.
 
 ## Dispatch Maryport by text or voice
 
-Build the [local TV bundle](#watch-the-simulation-on-a-tv), then start a signalled session with live language enabled.
+Use the [local TV bundle](#watch-the-simulation-on-a-tv), then start a signalled session with live language enabled.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -317,7 +317,7 @@ The cab shows the recognised train and route alongside the result. Both inputs u
 
 ## Recover a live Maryport session
 
-Build the [TV bundle](#watch-the-simulation-on-a-tv), then start the signalled simulator with a private checkpoint path.
+Use the [TV bundle](#watch-the-simulation-on-a-tv), then start the signalled simulator with a private checkpoint path.
 
 ```sh
 mkdir -p target/maryport-recovery
@@ -330,10 +330,12 @@ Start from the [cab](http://127.0.0.1:8876/cab) and follow the [TV](http://127.0
 
 Request fresh virtual feedback from the cab. Acknowledge recovery once the cab shows standstill and valid station, detector and point proof. The timetable resumes from its retained progress. Download the finished replay to verify the hold, proof, acknowledgement and remaining movements. Keep the checkpoint with the same simulator options when restarting.
 
+A further session fault retires the earlier acknowledgement and its proof. Request another sample after standstill. A detector or point disagreement also invalidates the affected proof. If a Class 37 AWS warning or brake demand was pending, recover the suspended cab and acknowledge AWS before applying power or handing back. Old journals that depend on an invalid hold release can fail strict replay. Preserve the original recording for investigation.
+
 ## Run the detector-loss drill
 
 1. Start the local simulator and open the cab and TV views as above. Choose **Start detector-loss drill** in the cab.
-2. As the passenger approaches the Up lift-out, the TV marks the span **Unknown** and continues to show its route lock. The passenger stops short. The shunter can finish its separate movement.
+2. As the passenger approaches the Up lift-out, the TV marks the span **Unknown** and continues to show its route lock. The passenger stops short. The shunter can finish its separate movement. The simulator also enforces the detector boundary without a signal. Affected route locks survive arrival and restart until reconciliation.
 3. Choose **Restore feedback** to take a fresh virtual detector sample. The cab and TV show that acknowledgement is pending. The passenger stays stopped and keeps its route.
 4. Choose **Acknowledge recovery** after the cab confirms the stop. The passenger resumes automatically under automation. If a WiThrottle cab holds the passenger lease, it can now command movement or return the train to automation. Download the recording when the session completes.
 
@@ -348,7 +350,7 @@ On an Android device connected over USB with ADB configured, run `adb reverse tc
 
 ## Run the restart recovery drill
 
-Build the live bundle as above, then run the simulator with a checkpoint file in an existing directory.
+Use the packaged display, then run the simulator with a checkpoint file in an existing directory.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -366,7 +368,7 @@ For Engine Driver over USB, forward this drill's port with `adb reverse tcp:1209
 
 ## Run the braking pilot
 
-Build the live bundle as above. Start Maryport with a [passenger braking profile](tests/fixtures/maryport-braking-profile.json).
+Use the packaged display. Start Maryport with a [passenger braking profile](tests/fixtures/maryport-braking-profile.json).
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -382,7 +384,7 @@ The recording includes the profile. To run the pilot through the restart drill, 
 
 ## Run the emergency-stop drill
 
-Build the live bundle as above, then start with the passenger braking profile.
+Use the packaged display, then start with the passenger braking profile.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -401,7 +403,7 @@ The latch applies to the running virtual session. If a detector checkpoint is ac
 
 ## Run the Up lift-out signal drill
 
-Build the live bundle as above, then start the signal pilot.
+Use the packaged display, then start the signal pilot.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -417,7 +419,7 @@ The pilot uses the example braking profile. Supply `--braking-profile <file>` to
 
 ## Run the XO2 Up point-proof drill
 
-Build the live bundle as above, then start the point-proof pilot. It uses the Up lift-out signal and example braking profile.
+Use the packaged display, then start the point-proof pilot. It uses the Up lift-out signal and example braking profile.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -433,7 +435,7 @@ Stock Engine Driver uses standard WiThrottle on port `12095`. For Android over U
 
 ## Run the wagon set-out
 
-Build the live bundle as above, then start the wagon set-out pilot.
+Use the packaged display, then start the wagon set-out pilot.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -454,7 +456,7 @@ Put a local `wagon_set_out.mp3` or `wagon_set_out.wav` in the directory supplied
 
 ## Run the false-clear drill
 
-Build the live bundle as above, then start the false-clear drill.
+Use the packaged display, then start the false-clear drill.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -470,7 +472,7 @@ Stock Engine Driver uses standard WiThrottle on port `12097`. For Android over U
 
 ## Run the occupied-siding restart drill
 
-Build the live bundle as above. Start the controller with a dedicated checkpoint file.
+Use the packaged display. Start the controller with a dedicated checkpoint file.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -487,7 +489,7 @@ Stock Engine Driver uses standard WiThrottle on port `12098`. For Android over U
 
 ## Run the wagon pickup
 
-Build the live bundle as above, then start the wagon pickup pilot.
+Use the packaged display, then start the wagon pickup pilot.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -503,7 +505,7 @@ Stock Engine Driver uses standard WiThrottle on port `12099`. For Android over U
 
 ## Run the train-separation drill
 
-Build the live bundle as above, then start the separation drill.
+Use the packaged display, then start the separation drill.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -519,7 +521,7 @@ Stock Engine Driver uses standard WiThrottle on port `12100`. For Android over U
 
 ## Run the separation recovery drill
 
-Build the live bundle as above, then start the separation recovery drill.
+Use the packaged display, then start the separation recovery drill.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -546,10 +548,9 @@ B10 scales four station profiles into connected rings. Two trains at each statio
 | 32 | 16 | 96 | 64 | 48 |
 | 64 | 32 | 192 | 128 | 96 |
 
-Build a release binary and run the [benchmark harness](tools/benchmark-timetable.py) with Python 3 and GNU time on Linux.
+Extended Actions runs use the [benchmark harness](tools/benchmark-timetable.py) with Python 3 and GNU time on Linux. The following command documents the shorter B10 series.
 
 ```sh
-cargo build --release --locked
 python3 tools/benchmark-timetable.py target/release/model-railway-control \
   --output target/b10-benchmark.json
 ```
@@ -563,8 +564,8 @@ Pass `--trains 2 4 8 16 32 64` to the benchmark harness to measure the full virt
 ## Issue natural-language commands
 
 ```sh
-cargo run --locked --quiet -- simulate tests/fixtures/b07.json > b07-report.json
-cargo run --locked --quiet -- replay b07-report.json
+target/release/model-railway-control simulate tests/fixtures/b07.json > b07-report.json
+target/release/model-railway-control replay b07-report.json
 ```
 
 Enter one command per `command` event. For example, `Please send train A via route double-crossover-east.` requests a configured route, and `Reverse train A` asks to reverse a stopped train. For routes, use `send` or `move`. The words `please`, `train` and `route` and the final period are optional. Train and route IDs are single tokens made of ASCII letters, digits, hyphens or underscores. Matching ignores ASCII case. The interpreter refuses a name when more than one configured ID matches it.
@@ -576,7 +577,7 @@ The interpreter runs offline. An `interpretation_unavailable` event models a fai
 ## Take over with WiThrottle
 
 ```sh
-cargo run --locked --quiet -- serve-withrottle tests/fixtures/b04_live.json 127.0.0.1:12090 5000
+target/release/model-railway-control serve-withrottle tests/fixtures/b04_live.json 127.0.0.1:12090 5000
 ```
 
 Connect a WiThrottle 2.0 client on the same machine directly to the displayed loopback address. The example starts with the shunter (short DCC address 3) moving in reverse under a locked route. Acquire it, change speed within its route, and release it after the next observation tick to return it to automation. Acquisition and release leave the active route and speed unchanged. Automation continues from the observed position and current speed. A dropped connection or missed heartbeat stops the leased locomotive, retains its route while active, and requires a new lease after the stop is observed.
@@ -602,7 +603,7 @@ The Rust `dcc_ex::Adapter` uses the DCC-EX native TCP protocol. `probe-dcc-ex` o
 ```
 
 ```sh
-cargo run --locked --quiet -- probe-dcc-ex monitor.json
+target/release/model-railway-control probe-dcc-ex monitor.json
 ```
 
 The control API requires a configured TrackManager output, per-cab step limits and explicit arming. A nonzero step also requires a recent power-on report for that output. A point command disarms the session and discards that point's previous end-position samples. Reconcile fresh reports before rearming. The railway controller owns route locks. The adapter's command set covers movement, points and stopping. Power remains under physical operator control.
@@ -613,7 +614,7 @@ The protocol implementation was checked against the published 5.6.6 production s
 
 ### Supervised bench authority
 
-For an authorised session, `bench-dcc-ex <bench.json> --enable-control` accepts one JSON intent per line on standard input and emits newline-delimited audit records. The controller supports one held route at a time. It locks the origin, point zone, destination and turnout before sending a point command. A bad or stale observation blocks starting. An occupied destination detector triggers a service stop. The controller keeps the route locked until independent operator confirmation and detector evidence show the consist stopped and contained. The movement deadline remains active while awaiting that confirmation. A fault withdraws authority, retains the hold and attempts a protective stop on an available connection.
+For an authorised session, `bench-dcc-ex <bench.json> --enable-control` accepts one JSON intent per line on standard input and emits newline-delimited audit records. The controller supports one held route at a time. It locks the origin, point zone, destination and turnout before sending a point command. A bad or stale observation blocks starting. An occupied destination detector triggers a service stop. The controller keeps the route locked until independent operator confirmation and detector evidence show the consist stopped and contained. The movement deadline remains active while awaiting that confirmation. A fault withdraws authority and retains the hold. After a receive failure while moving or stopping, the writer attempts one emergency stop before dropping the connection. The audit records the write outcome. A successful write cannot prove delivery or physical standstill. Both feedback profiles reject incomplete frames for new authority and release.
 
 The configuration adds `track`, `poll_ms`, `max_run_ms`, `cabs` and `routes` to the monitor's fields. Each cab has `id`, `address` and `max_step`. Each route has `id`, ordered `blocks` from origin through the point zone to destination, `turnout`, `position` and `direction`. Record those bindings against the approved rig. Set the destination detector so that its actual trigger, braking distance and train length allow the entire consist to stop within the protected track.
 
@@ -629,24 +630,31 @@ Use a dedicated command station for the isolated test district. The configured o
 
 ## Verify
 
-From a committed checkout run `./scripts/verify.sh` for the repository checks, Rust formatting, Clippy, tests, release build and TV replay generation. This uses Python 3 to build the local HTML from verified Rust reports. GitHub Actions uses the same command. Once dependencies are cached, run `cargo test --locked --offline` to exercise B00–B07, B09–B11 and the offline B08 loopback checks for broken detector leads and loss of independent track-power proof.
+All formal builds, checks, tests and qualification run in [GitHub Actions](.github/workflows/bootstrap.yml). The protected **Bootstrap checks** job requires all applicable jobs to pass. Each run records the triggering revision, tested commit and tree. A pull request tests GitHub's merge candidate.
+
+| Profile | Trigger | Required evidence |
+| --- | --- | --- |
+| Routine | Pull request, push to main and extended runs | [Committed checkout checks](scripts/verify.sh), Cargo formatting, check, Clippy, documentation and tests, 60 generated conflict cases, C monitor logic, RustSec and npm audits, locked release build and Chromium on the same package |
+| Extended | Weekly, manual workflow dispatch, or PR changing workflows, scripts, qualification tests or the benchmark harness | Routine checks plus 10,000 conflicts, eight simulated hours, all six fleet sizes and instrumented Rust coverage |
+| Physical | Parked pending approval | Separate qualified self-hosted runner and rig. Public workflows have no connection to the layout. |
+
+The workflow retains reports for 30 days and the simulator package for seven. Download evidence from the run summary. The Rust report rejects missing or empty targets, unexpected deferrals and filtered tests. The browser report rejects empty or skipped cases. [Review and evidence map](docs/control-review.md)
 
 ### Qualify the virtual release
 
-Run the opt-in qualification from the committed checkout. The generated corpus varies train profiles, request order and contention. The endurance workload runs two continuously dispatched virtual trains on the R12 track through 28,800 one-second simulation ticks, including holds and recovery. An independent check reconstructs expected block and point locks from the track plan. The ordinary test suite challenges that check with a forged grant and a missing point lock.
+The generated corpus varies train profiles, request order and contention. The endurance workload runs two continuously dispatched virtual trains on the R12 track through 28,800 one-second simulation ticks, including holds and recovery. An independent check reconstructs expected block and point locks from the track plan. The ordinary test suite challenges that check with a forged grant and a missing point lock.
 
 ```sh
 cargo test --release --locked --test maryport_qualification -- --include-ignored --nocapture --test-threads=1
-cargo build --release --locked
 python3 tools/benchmark-timetable.py target/release/model-railway-control \
-  --trains 2 4 8 16 32 64 --output target/virtual-benchmark.json
+  --trains 2 4 8 16 32 64 --output target/evidence/benchmark.json
 ```
 
 For the compatibility check, stage the two executable and HTML packages in separate directories. Start an isolated signalled session using `--session-recovery --checkpoint <file>`. Stop while the wagon is parked and a moving train holds a route. Start the next package with the same simulator options and checkpoint. Compare wagon occupancy, train positions, timetable progress and locks. Verify standstill, read fresh feedback and acknowledge from the cab before moving. Repeat in reverse using a checkpoint written by the newer package. Finish the timetable and compare both packages’ replay output with the downloaded report. [Qualification harness](tests/maryport_qualification.rs) · [Session recovery](#recover-a-live-maryport-session)
 
 ### Verify browser GUIs
 
-Build the binary and standalone display with `./scripts/verify.sh`. With Node.js 20 or newer, install the locked test dependencies and their Chromium build.
+The browser job checks the package hashes and runs Playwright against the same executable and display. The runner uses Node.js 20 or newer, the locked test dependencies and Chromium. The commands below document the test entry points.
 
 ```sh
 npm --prefix tools/gui-checks ci --ignore-scripts
@@ -658,7 +666,7 @@ The checks cover offline replay, fullscreen TV, narrow display geometry, connect
 
 ## Rehearse the reference sequences
 
-Build from a clean checkout. Install the release executable and standalone HTML in a fresh directory. Keep their hashes, the source commit, screen recordings and completed session reports together.
+Use a clean Actions checkout and install the verified package in a fresh directory. Keep the package hashes, the source commit, screen recordings and completed session reports together.
 
 1. Run the [signalled timetable with layout effects](#run-maryport-with-layout-effects). Watch on a fullscreen TV with the paired phone available. Let automation finish all nine movements. Check the passenger run, wagon set-out and pickup, lighting changes and the brake-test cue.
 2. Run the [phone operator station](#run-the-tv-and-phone-operator-station) with `--locomotive-cab distributed-freight`. Take the moving train, exercise distributed power and braking, and hand it back while moving. Verify the same route locks at both ownership changes and watch the other service continue. Repeat moving handover with [stock Engine Driver](#rehearse-moving-takeover-with-engine-driver) using an Android emulator or phone.

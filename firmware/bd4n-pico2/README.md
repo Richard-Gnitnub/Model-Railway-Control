@@ -27,13 +27,13 @@ A high drive turns on the external transistor and pulls the station-side input l
 
 ## Offline tests and build
 
-Run the deterministic host tests with a local C compiler.
+GitHub Actions runs the deterministic monitor tests with its host C compiler. These tests exercise the portable logic. The job does not build an image, flash a board or qualify physical inputs.
 
 ```sh
 sh firmware/bd4n-pico2/test.sh
 ```
 
-The tested cross-build uses [Pico SDK 2.2.0](https://github.com/raspberrypi/pico-sdk/releases/tag/2.2.0) at commit `a1438dff1d38bd9c65dbd693f0e5db4b9ae91779`, Arm GNU Toolchain 13.2.Rel1 and [picotool 2.2.0-a4](https://github.com/raspberrypi/pico-sdk-tools/releases/tag/v2.2.0-4). Point CMake at local copies. No USB or UART runtime interface is enabled.
+The tested cross-build uses [Pico SDK 2.2.0](https://github.com/raspberrypi/pico-sdk/releases/tag/2.2.0) at commit `a1438dff1d38bd9c65dbd693f0e5db4b9ae91779`, Arm GNU Toolchain 13.2.Rel1 and [picotool 2.2.0-a4](https://github.com/raspberrypi/pico-sdk-tools/releases/tag/v2.2.0-4). For a separate firmware build, provision those tools on an approved Actions runner. The following commands document the existing cross-build recipe. No USB or UART runtime interface is enabled.
 
 ```sh
 cmake -S firmware/bd4n-pico2 -B target/bd4n-pico2 \

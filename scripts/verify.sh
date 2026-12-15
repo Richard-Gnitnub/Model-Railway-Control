@@ -24,8 +24,10 @@ printf 'Bootstrap checks passed for %s\n' "$(git rev-parse HEAD)"
 rustc --version
 cargo --version
 cargo fmt --all -- --check
+cargo check --locked --all-targets --all-features
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
+cargo test --locked --no-fail-fast
 sh firmware/bd4n-pico2/test.sh
 cargo build --release --locked
 

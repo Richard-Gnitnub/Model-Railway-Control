@@ -4,15 +4,16 @@ use std::{
     net::{IpAddr, SocketAddr, TcpListener},
     sync::mpsc::{self, Receiver, SyncSender},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use qrcode::{Color, QrCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Rejection, Request, Response, listen, read_request};
+use super::{CabRequest, Rejection, Request, Response, listen, read_request};
 
+pub(super) const CLIENT_PREFIX: &str = "phone-";
 const PHONE_LIMIT: usize = 16;
 const CONNECTION_LIMIT: usize = 8;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -33,6 +34,7 @@ pub(super) struct PhoneStation {
 pub(super) struct PendingRequest {
     pub(super) request: Request,
     pub(super) reply: SyncSender<Response>,
+    deadline: Instant,
 }
 
 struct Phone {
@@ -95,11 +97,17 @@ impl PhoneStation {
                                 return;
                             };
                             let (reply, response) = mpsc::sync_channel(1);
-                            if request_queue
-                                .try_send(PendingRequest { request, reply })
-                                .is_ok()
-                                && let Ok(response) = response.recv_timeout(RESPONSE_TIMEOUT)
-                            {
+                            let deadline = Instant::now() + RESPONSE_TIMEOUT;
+                            let pending = PendingRequest {
+                                request,
+                                reply,
+                                deadline,
+                            };
+                            if request_queue.try_send(pending).is_err() {
+                                return;
+                            }
+                            let remaining = deadline.saturating_duration_since(Instant::now());
+                            if let Ok(response) = response.recv_timeout(remaining) {
                                 response.write(&mut stream);
                             }
                         })?;
@@ -114,7 +122,24 @@ impl PhoneStation {
                 Err(error) => return Err(error),
             }
         }
-        Ok(self.responses.try_recv().ok())
+        Ok(self.next_request(Instant::now()))
+    }
+
+    fn next_request(&self, now: Instant) -> Option<PendingRequest> {
+        self.responses.try_iter().find(|pending| {
+            if now < pending.deadline {
+                return true;
+            }
+            // A worker timeout must not leave a cab command waiting to run.
+            // Late emergency stops still go through normal pairing and run checks.
+            let request = &pending.request;
+            request.post
+                && request.path == "/api/cab"
+                && matches!(
+                    serde_json::from_slice(&request.body),
+                    Ok(CabRequest::EmergencyStop { .. })
+                )
+        })
     }
 
     pub(super) fn metadata(&self, local: bool, paired: bool, trains: &[&str]) -> Value {
@@ -154,7 +179,7 @@ impl PhoneStation {
             )
         })?;
         // The identity is recorded in replay. The credential remains in the transport.
-        let client = format!("phone-{}", self.phones.len() + 1);
+        let client = format!("{CLIENT_PREFIX}{}", self.phones.len() + 1);
         let result = json!({"client": client, "credential": credential});
         self.phones.push(Phone { credential, client });
         Ok(result)
@@ -245,6 +270,43 @@ mod tests {
             station.metadata(false, false, &trains),
             json!({"enabled":true, "authorized":false, "trains":trains})
         );
+    }
+
+    #[test]
+    fn queued_requests_expire_at_deadline_except_for_emergency_stop() {
+        let station =
+            PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
+        let now = Instant::now();
+        for (action, deadline) in [
+            ("start", now),
+            ("emergency_stop", now),
+            ("start", now + RESPONSE_TIMEOUT),
+        ] {
+            let request = Request {
+                post: true,
+                path: "/api/cab".into(),
+                client: None,
+                credential: None,
+                locomotive: None,
+                body: json!({"action":action, "run_id":1, "client":"phone-1"})
+                    .to_string()
+                    .into_bytes(),
+            };
+            let (reply, _) = mpsc::sync_channel(1);
+            let pending = PendingRequest {
+                request,
+                reply,
+                deadline,
+            };
+            station.request_queue.try_send(pending).unwrap();
+        }
+        let next = || {
+            let pending = station.next_request(now).unwrap();
+            serde_json::from_slice::<CabRequest>(&pending.request.body).unwrap()
+        };
+        assert!(matches!(next(), CabRequest::EmergencyStop { .. }));
+        assert!(matches!(next(), CabRequest::Start { .. }));
+        assert!(station.next_request(now).is_none());
     }
 
     #[test]

@@ -959,11 +959,14 @@ impl Session<'_> {
             let entrance = self.simulation.approaching_point(owner, &proof.point)?;
             Some((owner, entrance))
         });
-        let release_arrivals = self.emergency_stop.is_none()
-            && self.siding_recovery.is_none()
-            && self.session_recovery.hold.is_none();
+        let release_arrivals = self.emergency_stop.is_none() && !self.recovery_required();
         let route_signals = self.route_signal_barriers();
-        if protected.is_some() || unproved.is_some() || !route_signals.is_empty() {
+        let held_block = self.detector_hold.as_ref().map(|hold| hold.block.as_str());
+        if protected.is_some()
+            || unproved.is_some()
+            || held_block.is_some()
+            || !route_signals.is_empty()
+        {
             let unproved = unproved.map(|(owner, entrance)| (owner.to_owned(), entrance));
             let mut barriers = vec![
                 protected,
@@ -977,7 +980,7 @@ impl Session<'_> {
                     .map(|(owner, entrance)| Some((owner.as_str(), *entrance))),
             );
             self.simulation
-                .advance_tick_protecting_entrances(&barriers, release_arrivals);
+                .advance_movements(release_arrivals, &barriers, held_block);
         } else if !release_arrivals {
             self.simulation.advance_tick_holding_routes();
         } else {
@@ -1168,6 +1171,9 @@ impl Session<'_> {
             tick: self.simulation.tick(),
         });
         proof.status = PointProofStatus::Disagreement;
+        if let Some(hold) = &mut self.session_recovery.hold {
+            hold.points_ready = false;
+        }
         Outcome::Applied
     }
 
@@ -1812,6 +1818,9 @@ impl Session<'_> {
 
         // The tracked wagon remains authoritative for route occupancy. A fresh detector
         // sample can flag disagreement or confirm its presence without moving the wagon.
+        if reported == SidingDetectorOccupancy::Clear {
+            self.invalidate_session_detector_proof();
+        }
         self.siding_detector = Some(SidingDetectorObservation {
             block: block.to_owned(),
             reported,
@@ -1836,6 +1845,14 @@ impl Session<'_> {
         })
     }
 
+    // Device recovery cannot restore a previous whole-session observation.
+    // Only the next accepted station poll can establish that proof again.
+    fn invalidate_session_detector_proof(&mut self) {
+        if let Some(hold) = &mut self.session_recovery.hold {
+            hold.detectors_ready = false;
+        }
+    }
+
     fn lose_detector(&mut self, block: &str, effects: &mut Effects) -> Outcome {
         if self.simulation.block_is_clear(block).is_none()
             || self
@@ -1845,6 +1862,7 @@ impl Session<'_> {
         {
             return Outcome::NoAuthority;
         }
+        self.invalidate_session_detector_proof();
         self.detector_hold = Some(DetectorHold {
             block: block.to_owned(),
             status: DetectorStatus::Unknown,
@@ -2905,6 +2923,211 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn device_faults_after_a_session_poll_require_new_proof_before_acknowledgement() {
+        use Outcome::{Applied, Unreconciled};
+        use SidingDetectorOccupancy::{Clear, Occupied};
+
+        let mut scenario = wagon_scenario(80);
+        let point = "xo2-up".to_owned();
+        let block = "up-ne-liftout".to_owned();
+        scenario.point_proof = Some(PointProofConfig {
+            point: point.clone(),
+        });
+        for route in [
+            "shunt-to-headshunt",
+            "shunt-to-siding",
+            "siding-to-headshunt",
+        ] {
+            scenario.events.push(shunt(route));
+            for _ in 0..16 {
+                scenario.events.push(HandoverEvent::Tick {});
+            }
+            if route == "shunt-to-siding" {
+                scenario.events.push(HandoverEvent::UncoupleWagon {
+                    locomotive: "shunter".to_owned(),
+                });
+            }
+            scenario.events.push(HandoverEvent::Reverse {
+                locomotive: "shunter".to_owned(),
+            });
+        }
+        scenario.events.push(HandoverEvent::ReserveRoutes {
+            requests: vec![RouteRequest {
+                locomotive: "passenger".to_owned(),
+                route: "passenger-via-up".to_owned(),
+            }],
+        });
+        let hold_id = scenario.events.len() + 1;
+        scenario.events.push(HandoverEvent::HoldSession {
+            reason: SessionRecoveryReason::CommandStation,
+        });
+        scenario.events.push(HandoverEvent::Tick {});
+
+        let poll = |sample_id| HandoverEvent::SampleSessionRecovery { hold_id, sample_id };
+        let acknowledge = HandoverEvent::AcknowledgeSessionRecovery { hold_id };
+        let siding = |reported, sample_id| HandoverEvent::SidingDetectorSample {
+            block: "goods-siding".to_owned(),
+            reported,
+            sample_id,
+        };
+        let lost = HandoverEvent::DetectorLost {
+            block: block.clone(),
+        };
+        let fresh = HandoverEvent::DetectorFresh {
+            block: block.clone(),
+        };
+        let failed = HandoverEvent::PointFeedbackFailed {
+            point: point.clone(),
+        };
+        let restored = HandoverEvent::RestorePointFeedback {
+            point: point.clone(),
+        };
+        let checks = [
+            (poll(1), Applied),
+            (lost, Applied),
+            (acknowledge.clone(), Unreconciled),
+            (fresh, Applied),
+            (HandoverEvent::AcknowledgeDetector { block }, Applied),
+            (acknowledge.clone(), Unreconciled),
+            (poll(1), Unreconciled),
+            (poll(2), Applied),
+            (failed, Applied),
+            (acknowledge.clone(), Unreconciled),
+            (restored, Applied),
+            (HandoverEvent::AcknowledgePointProof { point }, Applied),
+            (acknowledge.clone(), Unreconciled),
+            (poll(3), Applied),
+            (siding(Clear, 1), Applied),
+            (acknowledge.clone(), Unreconciled),
+            (siding(Occupied, 1), Unreconciled),
+            (siding(Occupied, 2), Applied),
+            (acknowledge.clone(), Unreconciled),
+            (poll(4), Applied),
+            (siding(Clear, 1), Unreconciled),
+            (acknowledge, Applied),
+        ];
+        let start = scenario.events.len();
+        for (event, _) in &checks {
+            scenario.events.push(event.clone());
+        }
+        let report = simulate_handover(scenario).unwrap();
+        let locks = &report.steps[start - 1].state.railway.locks;
+        assert!(locks.contains_key("point:xo2-up"));
+        for (step, (event, expected)) in report.steps[start..].iter().zip(checks) {
+            assert_eq!(step.outcome, Some(expected), "{event:?}");
+            assert_eq!(&step.state.railway.locks, locks);
+        }
+        assert_eq!(replay_handover(&report).unwrap(), report);
+    }
+
+    #[test]
+    fn arrival_under_detector_hold_or_restart_keeps_locks_until_acknowledged() {
+        let mut scenario = maryport_signal_scenario();
+        let entrance = scenario.signal.take().unwrap();
+        for (block, restart) in [("up-ne-liftout", false), ("goods-siding", true)] {
+            with_session(&scenario, |session| {
+                let reserved = session.apply(&HandoverEvent::ReserveRoutes {
+                    requests: vec![RouteRequest {
+                        locomotive: entrance.locomotive.clone(),
+                        route: entrance.route.clone(),
+                    }],
+                });
+                let locks = reserved.state.railway.locks;
+                assert!(!locks.is_empty());
+                let tick = HandoverEvent::Tick {};
+                let arrival = (0..40)
+                    .map(|_| session.apply(&tick))
+                    .find(|step| {
+                        let train = &step.state.railway.locomotives[1];
+                        train.block == "down-west" && train.position_mm == 0
+                    })
+                    .expect("passenger reaches the berth");
+                assert!(arrival.state.railway.locomotives[1].speed_mm_per_tick > 0);
+                let block = block.to_owned();
+                session.apply(&HandoverEvent::DetectorLost {
+                    block: block.clone(),
+                });
+                if restart {
+                    session.apply(&HandoverEvent::RestartRecovery {
+                        block: block.clone(),
+                    });
+                }
+                let stopped = session.apply(&tick);
+                assert_eq!(stopped.state.railway.locomotives[1].speed_mm_per_tick, 0);
+                assert_eq!(stopped.state.railway.locks, locks);
+                let fresh = session.apply(&HandoverEvent::DetectorFresh {
+                    block: block.clone(),
+                });
+                assert_eq!(fresh.outcome, Some(Outcome::Applied));
+                assert_eq!(session.apply(&tick).state.railway.locks, locks);
+                let acknowledged = session.apply(&HandoverEvent::AcknowledgeDetector { block });
+                assert_eq!(acknowledged.outcome, Some(Outcome::Applied));
+                assert!(session.apply(&tick).state.railway.locks.is_empty());
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn late_detector_loss_stops_short_even_without_a_signal() {
+        let mut scenario = maryport_signal_scenario();
+        let entrance = scenario.signal.take().unwrap();
+        let reserve = HandoverEvent::ReserveRoutes {
+            requests: vec![RouteRequest {
+                locomotive: entrance.locomotive.clone(),
+                route: entrance.route,
+            }],
+        };
+        // The passenger covers 4,840 mm in 12 ticks. The lift-out is 329 mm
+        // ahead, closer than the 360 mm of travel on the next braking tick.
+        scenario.events.push(reserve);
+        for _ in 0..12 {
+            scenario.events.push(HandoverEvent::Tick {});
+        }
+        scenario.events.push(HandoverEvent::DetectorLost {
+            block: entrance.protected_block.clone(),
+        });
+        for _ in 0..4 {
+            scenario.events.push(HandoverEvent::Tick {});
+        }
+        scenario.events.extend([
+            HandoverEvent::DetectorFresh {
+                block: entrance.protected_block.clone(),
+            },
+            HandoverEvent::AcknowledgeDetector {
+                block: entrance.protected_block.clone(),
+            },
+            HandoverEvent::AutoSpeed {
+                locomotive: entrance.locomotive,
+                epoch: 0,
+                speed_mm_per_tick: 480,
+            },
+            HandoverEvent::Tick {},
+        ]);
+        let report = simulate_handover(scenario).unwrap();
+        let approach = &report.steps[12].state.railway;
+        assert_eq!(approach.locomotives[1].position_mm, 329);
+        assert_eq!(approach.locomotives[1].speed_mm_per_tick, 480);
+        assert!(!approach.locks.is_empty());
+        for step in &report.steps[13..=17] {
+            let railway = &step.state.railway;
+            assert_eq!(railway.locks, approach.locks);
+            assert_eq!(railway.occupancy[&entrance.protected_block], None);
+            assert_eq!(railway.locomotives[1].block, entrance.approach_block);
+            assert!(railway.locomotives[1].position_mm > 0);
+        }
+        let stopped = &report.steps[17].state.railway.locomotives[1];
+        assert_eq!(stopped.speed_mm_per_tick, 0);
+        for step in &report.steps[18..=20] {
+            assert_eq!(step.outcome, Some(Outcome::Applied));
+        }
+        let resumed = &report.steps[21].state.railway.locomotives[1];
+        assert_eq!(resumed.block, entrance.protected_block);
+        assert_eq!(replay_handover(&report).unwrap(), report);
     }
 
     #[test]

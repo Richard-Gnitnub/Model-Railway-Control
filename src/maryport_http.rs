@@ -252,8 +252,12 @@ impl Server {
                     .paired_client(request.credential.as_deref()?)
             })
             .flatten();
+        // Reserve the phone namespace even before the first pairing. A local
+        // lease must never collide with the next identity issued to a phone.
+        let reserved =
+            |client: &str| self.phone.is_some() && client.starts_with(phone::CLIENT_PREFIX);
         let view_client = if local {
-            request.client.as_deref()
+            request.client.as_deref().filter(|client| !reserved(client))
         } else {
             paired_client
         };
@@ -345,6 +349,10 @@ impl Server {
                 };
                 let reset = matches!(command, CabRequest::Reset { .. });
                 let client = command.client().to_owned();
+                if local && reserved(&client) {
+                    responder.reject(PHONE_AUTH_REQUIRED);
+                    return Ok(None);
+                }
                 if !local && paired_client != Some(client.as_str()) {
                     responder.reject((
                         "403 Forbidden",
@@ -677,19 +685,12 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
-    #[test]
-    fn phone_commands_require_pairing_and_the_authenticated_identity() {
+    fn test_server() -> Server {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let phone =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
-        let invitation = phone.metadata(true, false, &[]);
-        let (_, code) = invitation["join_url"]
-            .as_str()
-            .unwrap()
-            .split_once("#join=")
-            .unwrap();
         let host = listener.local_addr().unwrap().to_string();
-        let mut server = Server {
+        Server {
             listener,
             display: Arc::from([]),
             phone: Some(phone),
@@ -697,7 +698,102 @@ mod tests {
             host,
             interval: Duration::from_millis(100),
             checkpoint: None,
-        };
+        }
+    }
+
+    #[test]
+    fn local_cab_cannot_use_a_paired_phone_identity() {
+        let mut server = test_server();
+        let phone = server.phone.as_mut().unwrap();
+        let invitation = phone.metadata(true, false, &[]);
+        let (_, code) = invitation["join_url"]
+            .as_str()
+            .unwrap()
+            .split_once("#join=")
+            .unwrap();
+        let join = json!({"code":code}).to_string();
+        let joined = phone.join(join.as_bytes()).unwrap();
+        let client = joined["client"].as_str().unwrap();
+        with_maryport_live_features(
+            12,
+            None,
+            Some(MaryportPilot::SignalledTimetable),
+            LiveFeatures::default(),
+            |live| {
+                let now = Instant::now();
+                let start = CabRequest::Start {
+                    run_id: 12,
+                    client: "local".into(),
+                };
+                assert_eq!(live.command(start, now)?, Outcome::Applied);
+                live.tick(now);
+                let acquire = CabRequest::Acquire {
+                    run_id: 12,
+                    client: client.into(),
+                };
+                assert_eq!(
+                    live.operator_command("shunter", acquire, now)?,
+                    Outcome::Acquired
+                );
+                let before = live.snapshot();
+                assert!(!before.state.railway.locks.is_empty());
+                let request = Request {
+                    post: true,
+                    path: "/api/cab".into(),
+                    client: None,
+                    credential: None,
+                    locomotive: Some("shunter".into()),
+                    body: serde_json::to_vec(&json!({
+                        "action": "release", "run_id": 12,
+                        "client": client, "epoch": before.state.leases["shunter"].epoch
+                    }))
+                    .unwrap(),
+                };
+                let mut local_reply = |request| -> Result<String, String> {
+                    let address = server.listener.local_addr().unwrap();
+                    let mut socket = TcpStream::connect(address).unwrap();
+                    let (connection, _) = server.listener.accept().unwrap();
+                    assert!(
+                        server
+                            .serve_request(request, Responder::Local(connection), live)?
+                            .is_none()
+                    );
+                    let mut reply = String::new();
+                    socket.read_to_string(&mut reply).unwrap();
+                    Ok(reply)
+                };
+                let denied = local_reply(request)?;
+                assert!(denied.starts_with("HTTP/1.1 403 Forbidden"));
+                let view = local_reply(Request {
+                    post: false,
+                    path: "/api/state".into(),
+                    client: Some(client.into()),
+                    credential: None,
+                    locomotive: None,
+                    body: Vec::new(),
+                })?;
+                let (_, body) = view.split_once("\r\n\r\n").unwrap();
+                let snapshot: Value = serde_json::from_str(body).unwrap();
+                let lease = &snapshot["state"]["leases"]["shunter"];
+                assert_eq!(lease["owner"], "manual");
+                assert!(lease["client"].is_null());
+                assert_eq!(live.snapshot().state, before.state);
+                assert_eq!(live.snapshot().revision, before.revision);
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn phone_commands_require_pairing_and_the_authenticated_identity() {
+        let mut server = test_server();
+        let invitation = server.phone.as_ref().unwrap().metadata(true, false, &[]);
+        let (_, code) = invitation["join_url"]
+            .as_str()
+            .unwrap()
+            .split_once("#join=")
+            .unwrap();
         with_maryport_live_features(12, None, Some(MaryportPilot::SignalledTimetable), LiveFeatures {
             live_language: true,
             ..LiveFeatures::default()
