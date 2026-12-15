@@ -372,6 +372,76 @@ fn power_loss_and_reconnect_preserve_authority_until_physical_reconciliation() {
 }
 
 #[test]
+fn receive_failure_attempts_one_emergency_stop_before_closing_the_writable_socket() {
+    for stopping in [false, true] {
+        let mut bench = Bench::start(8000);
+        let mut station = bench.accept();
+        station.report(REVERSE_AT_ORIGIN);
+        wait_for_position(&bench, "reverse");
+        bench.decided(json!({"type":"reconcile"}), true);
+        reserve_a(&mut bench, true);
+        start_a(&mut bench, 2, true);
+        station.expect_control("<t 3 2 1>");
+
+        if stopping {
+            bench.decided(json!({"type":"stop"}), true);
+            station.expect_control("<t 3 0 1>");
+            // A half-close ends feedback but still permits a stop request.
+            station.peer.shutdown(Shutdown::Write).unwrap();
+        } else {
+            station.report(b"<Q invalid>");
+        }
+        let fault = bench.until("receive failure", |value| {
+            value["state"]["connected"] == false && phase(value) == Some("faulted")
+        });
+        assert_a_holds_route(&fault);
+        assert_eq!(fault["state"]["authority"]["reconciled"], false);
+        assert!(fault["state"]["feedback"].is_null());
+        let stop = json!({"command":{"type":"emergency_stop"},"error":null});
+        assert!(fault["writes"].as_array().unwrap().contains(&stop));
+        station.expect_control("<!>");
+        station.assert_queries_only_until_closed();
+        assert_a_holds_route(&bench.decided(json!({"type":"release_stopped"}), false));
+        bench.quit();
+    }
+}
+
+#[test]
+fn incomplete_detector_report_prevents_release_from_cached_clearance() {
+    let mut bench = Bench::start(8000);
+    let mut station = bench.accept();
+    station.report(REVERSE_AT_ORIGIN);
+    wait_for_position(&bench, "reverse");
+    bench.decided(json!({"type":"reconcile"}), true);
+    reserve_a(&mut bench, true);
+    start_a(&mut bench, 2, true);
+    station.expect_control("<t 3 2 1>");
+
+    // Cached readings suggest containment. A later report is still incomplete.
+    station.report(b"<Q 13><q 12><Q 14><q 13><Q 1");
+    station.expect_control("<t 3 0 1>");
+    bench.until("apparent containment", |value| {
+        phase(value) == Some("stopping")
+            && value["state"]["feedback"]["occupancy"]["point-zone"] == "clear"
+    });
+    assert_a_holds_route(&bench.decided(json!({"type":"release_stopped"}), false));
+    station.report(b"3>");
+    bench.until("point zone occupied", |value| {
+        value["state"]["feedback"]["occupancy"]["point-zone"] == "occupied"
+    });
+    assert_a_holds_route(&bench.decided(json!({"type":"release_stopped"}), false));
+
+    station.report(b"<q 13>");
+    bench.until("point zone clear", |value| {
+        value["state"]["feedback"]["occupancy"]["point-zone"] == "clear"
+    });
+    let release = bench.decided(json!({"type":"release_stopped"}), true);
+    assert_eq!(release["state"]["authority"]["locks"], json!({}));
+    bench.quit();
+    station.assert_queries_only_until_closed();
+}
+
+#[test]
 fn reaching_the_run_limit_trips_the_controller_without_an_operator_input() {
     let mut bench = Bench::start(250);
     let mut station = bench.accept();

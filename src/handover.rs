@@ -2908,6 +2908,64 @@ mod tests {
     }
 
     #[test]
+    fn late_detector_loss_stops_short_even_without_a_signal() {
+        let mut scenario = maryport_signal_scenario();
+        let entrance = scenario.signal.take().unwrap();
+        let reserve = HandoverEvent::ReserveRoutes {
+            requests: vec![RouteRequest {
+                locomotive: entrance.locomotive.clone(),
+                route: entrance.route,
+            }],
+        };
+        // The passenger covers 4,840 mm in 12 ticks. The lift-out is 329 mm
+        // ahead, closer than the 360 mm of travel on the next braking tick.
+        scenario.events.push(reserve);
+        for _ in 0..12 {
+            scenario.events.push(HandoverEvent::Tick {});
+        }
+        scenario.events.push(HandoverEvent::DetectorLost {
+            block: entrance.protected_block.clone(),
+        });
+        for _ in 0..4 {
+            scenario.events.push(HandoverEvent::Tick {});
+        }
+        scenario.events.extend([
+            HandoverEvent::DetectorFresh {
+                block: entrance.protected_block.clone(),
+            },
+            HandoverEvent::AcknowledgeDetector {
+                block: entrance.protected_block.clone(),
+            },
+            HandoverEvent::AutoSpeed {
+                locomotive: entrance.locomotive,
+                epoch: 0,
+                speed_mm_per_tick: 480,
+            },
+            HandoverEvent::Tick {},
+        ]);
+        let report = simulate_handover(scenario).unwrap();
+        let approach = &report.steps[12].state.railway;
+        assert_eq!(approach.locomotives[1].position_mm, 329);
+        assert_eq!(approach.locomotives[1].speed_mm_per_tick, 480);
+        assert!(!approach.locks.is_empty());
+        for step in &report.steps[13..=17] {
+            let railway = &step.state.railway;
+            assert_eq!(railway.locks, approach.locks);
+            assert_eq!(railway.occupancy[&entrance.protected_block], None);
+            assert_eq!(railway.locomotives[1].block, entrance.approach_block);
+            assert!(railway.locomotives[1].position_mm > 0);
+        }
+        let stopped = &report.steps[17].state.railway.locomotives[1];
+        assert_eq!(stopped.speed_mm_per_tick, 0);
+        for step in &report.steps[18..=20] {
+            assert_eq!(step.outcome, Some(Outcome::Applied));
+        }
+        let resumed = &report.steps[21].state.railway.locomotives[1];
+        assert_eq!(resumed.block, entrance.protected_block);
+        assert_eq!(replay_handover(&report).unwrap(), report);
+    }
+
+    #[test]
     fn red_signal_waits_for_fresh_proof_and_protects_the_boundary_even_after_late_loss() {
         let scenario = maryport_signal_scenario();
         let signal = scenario.signal.as_ref().unwrap();
