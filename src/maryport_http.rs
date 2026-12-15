@@ -252,8 +252,12 @@ impl Server {
                     .paired_client(request.credential.as_deref()?)
             })
             .flatten();
+        // Reserve the phone namespace even before the first pairing. A local
+        // lease must never collide with the next identity issued to a phone.
+        let reserved =
+            |client: &str| self.phone.is_some() && client.starts_with(phone::CLIENT_PREFIX);
         let view_client = if local {
-            request.client.as_deref()
+            request.client.as_deref().filter(|client| !reserved(client))
         } else {
             paired_client
         };
@@ -345,6 +349,10 @@ impl Server {
                 };
                 let reset = matches!(command, CabRequest::Reset { .. });
                 let client = command.client().to_owned();
+                if local && reserved(&client) {
+                    responder.reject(PHONE_AUTH_REQUIRED);
+                    return Ok(None);
+                }
                 if !local && paired_client != Some(client.as_str()) {
                     responder.reject((
                         "403 Forbidden",
@@ -741,17 +749,34 @@ mod tests {
                     }))
                     .unwrap(),
                 };
-                let address = server.listener.local_addr().unwrap();
-                let mut socket = TcpStream::connect(address).unwrap();
-                let (connection, _) = server.listener.accept().unwrap();
-                assert!(
-                    server
-                        .serve_request(request, Responder::Local(connection), live)?
-                        .is_none()
-                );
-                let mut reply = String::new();
-                socket.read_to_string(&mut reply).unwrap();
-                assert!(reply.starts_with("HTTP/1.1 403 Forbidden"));
+                let mut local_reply = |request| -> Result<String, String> {
+                    let address = server.listener.local_addr().unwrap();
+                    let mut socket = TcpStream::connect(address).unwrap();
+                    let (connection, _) = server.listener.accept().unwrap();
+                    assert!(
+                        server
+                            .serve_request(request, Responder::Local(connection), live)?
+                            .is_none()
+                    );
+                    let mut reply = String::new();
+                    socket.read_to_string(&mut reply).unwrap();
+                    Ok(reply)
+                };
+                let denied = local_reply(request)?;
+                assert!(denied.starts_with("HTTP/1.1 403 Forbidden"));
+                let view = local_reply(Request {
+                    post: false,
+                    path: "/api/state".into(),
+                    client: Some(client.into()),
+                    credential: None,
+                    locomotive: None,
+                    body: Vec::new(),
+                })?;
+                let (_, body) = view.split_once("\r\n\r\n").unwrap();
+                let snapshot: Value = serde_json::from_str(body).unwrap();
+                let lease = &snapshot["state"]["leases"]["shunter"];
+                assert_eq!(lease["owner"], "manual");
+                assert!(lease["client"].is_null());
                 assert_eq!(live.snapshot().state, before.state);
                 assert_eq!(live.snapshot().revision, before.revision);
                 Ok(())
