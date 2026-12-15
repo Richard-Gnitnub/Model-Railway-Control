@@ -7,6 +7,7 @@ use crate::{handover::Owner, shunting::ShuntingResult, timetable::MovementStatus
 pub(super) const SHUNTER: &str = "shunter";
 pub(super) const PASSENGER: &str = "passenger";
 pub(super) const TO_HEADSHUNT: &str = "shunt-to-headshunt";
+pub(super) const UP_TO_SIDING: &str = "up-to-siding";
 pub(super) const TO_SIDING: &str = "shunt-to-siding";
 pub(super) const SIDING_TO_HEADSHUNT: &str = "siding-to-headshunt";
 pub(super) const HEADSHUNT: &str = "headshunt";
@@ -162,11 +163,11 @@ const MOVEMENTS: [Movement; 9] = [
 ];
 
 pub(super) struct OperatingTimetable {
-    movements: [Movement; MOVEMENTS.len()],
-    progress: [MovementProgress; MOVEMENTS.len()],
+    movements: Vec<Movement>,
+    progress: Vec<MovementProgress>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct MovementProgress {
     status: MovementStatus,
     departed_tick: Option<u64>,
@@ -175,13 +176,34 @@ struct MovementProgress {
 }
 
 impl OperatingTimetable {
-    pub(super) fn new(engine_driver_demo: bool, distributed_freight: bool) -> Self {
-        let mut movements = MOVEMENTS;
+    pub(super) fn new(engine_driver_demo: bool, distributed_freight: bool, r13: bool) -> Self {
+        let mut movements = MOVEMENTS.to_vec();
         if distributed_freight {
             movements[1].label = "Freight via Up main";
             movements[3].label = "Freight booked stop via Down main";
             movements[5].label = "Freight onward via Up main";
             movements[7].label = "Freight completes circuit";
+        }
+        if r13 {
+            // The common leg of XO3 yard is the siding. Propel from the Up
+            // directly, then reverse for the first trip to the headshunt.
+            movements[0] = Movement {
+                label: "Propel wagon via XO3",
+                route: UP_TO_SIDING,
+                due_tick: 0,
+                due_arrival_tick: 26,
+                ..movements.remove(2)
+            };
+            for movement in &mut movements[1..] {
+                let delay = if movement.locomotive == PASSENGER {
+                    26
+                } else {
+                    7
+                };
+                movement.due_tick += delay;
+                movement.due_arrival_tick += delay;
+            }
+            movements.sort_by_key(|movement| movement.due_tick);
         }
         if engine_driver_demo {
             // Give the phone cab time to acquire the moving shunter before the passenger leaves.
@@ -194,13 +216,13 @@ impl OperatingTimetable {
             movements.sort_by_key(|movement| movement.due_tick);
         }
         Self {
+            progress: vec![MovementProgress::default(); movements.len()],
             movements,
-            progress: Default::default(),
         }
     }
 
-    pub(super) fn movements(&self) -> [Movement; MOVEMENTS.len()] {
-        self.movements
+    pub(super) fn movements(&self) -> &[Movement] {
+        &self.movements
     }
 
     pub(super) fn snapshot(&self, tick: u64) -> OperatingTimetableSnapshot {

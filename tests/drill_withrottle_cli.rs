@@ -14,8 +14,10 @@ use model_railway_control::{
         DetectorHold, DetectorStatus, EmergencyStopState, HandoverEvent, HandoverReport,
         HandoverState, Outcome, Owner, PointProofStatus, SidingDetectorOccupancy, SignalAspect,
     },
+    maryport_live::OperatingSessionReport,
     passing_loop::{PointPosition, RouteLock},
     shunting::{ShuntingCommand, ShuntingObservation, ShuntingResult},
+    timetable::MovementStatus,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -57,12 +59,16 @@ impl Drop for ScratchDirectory {
 }
 
 fn server_command(checkpoint: Option<&Path>) -> Command {
+    server_command_at(checkpoint, "90")
+}
+
+fn server_command_at(checkpoint: Option<&Path>, tick_ms: &str) -> Command {
     let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
     let mut command = Command::new(BINARY);
     command
         .arg("serve-maryport")
         .arg(display)
-        .args(["127.0.0.1:0", "90", "127.0.0.1:0"])
+        .args(["127.0.0.1:0", tick_ms, "127.0.0.1:0"])
         .stdout(Stdio::piped());
     if let Some(path) = checkpoint {
         command.arg("--checkpoint").arg(path);
@@ -81,6 +87,9 @@ struct Snapshot {
     run_id: u64,
     status: String,
     state: HandoverState,
+    #[serde(default)]
+    maryport_r13: bool,
+    pickup_call: Option<Value>,
     separation_call: Option<Value>,
     #[serde(default)]
     siding_feedback_ready: bool,
@@ -303,6 +312,7 @@ fn assert_separation_call(snapshot: &Snapshot, report: &HandoverReport, split: u
         .expect("observed stop after separation");
     assert!(stop.state.railway.train_separation.is_some());
     assert_eq!(shunter(&stop.state).block, "headshunt");
+    assert!(snapshot.pickup_call.is_none());
     assert_eq!(
         snapshot.separation_call,
         Some(json!({
@@ -398,6 +408,7 @@ fn maryport_separation_recovery_keeps_locks_until_the_recoupled_tail_clears() {
     );
     assert!(coupled.state.railway.train_separation.is_some());
     assert!(coupled.separation_call.is_none());
+    assert!(coupled.pickup_call.is_none());
     assert_eq!(
         coupled
             .state
@@ -434,6 +445,7 @@ fn maryport_separation_recovery_keeps_locks_until_the_recoupled_tail_clears() {
     assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Applied);
     let finished = server.wait_for(|snapshot| snapshot.status == "complete");
     assert!(finished.separation_call.is_none());
+    assert!(finished.pickup_call.is_none());
     assert_eq!(shunter(&finished.state).block, "headshunt");
     assert_eq!(passenger(&finished.state).block, "down-platform");
     assert!(finished.state.railway.locks.is_empty());
@@ -522,8 +534,12 @@ fn maryport_train_separation_retains_the_route_and_rejects_stale_clear() {
     let server = Server::start(command);
     let run = server.state().run_id;
     assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
-    server.wait_for(|snapshot| snapshot.state.railway.wagon_pickup.is_some());
+    server.wait_for(|snapshot| {
+        assert!(snapshot.pickup_call.is_none());
+        snapshot.state.railway.wagon_pickup.is_some()
+    });
     let separated = server.wait_for(|snapshot| {
+        assert!(snapshot.pickup_call.is_none());
         let split = snapshot.state.railway.train_separation.is_some();
         if !split || shunter(&snapshot.state).speed_mm_per_tick != 0 {
             assert!(snapshot.separation_call.is_none());
@@ -534,8 +550,12 @@ fn maryport_train_separation_retains_the_route_and_rejects_stale_clear() {
         separated.state.railway.occupancy[SIDING].as_deref(),
         Some("wagon")
     );
-    let stopped = server.wait_for(|snapshot| shunter(&snapshot.state).speed_mm_per_tick == 0);
+    let stopped = server.wait_for(|snapshot| {
+        assert!(snapshot.pickup_call.is_none());
+        shunter(&snapshot.state).speed_mm_per_tick == 0
+    });
     let finished = server.wait_for(|snapshot| {
+        assert!(snapshot.pickup_call.is_none());
         assert_eq!(snapshot.separation_call, stopped.separation_call);
         snapshot.status == "complete"
     });
@@ -694,6 +714,104 @@ fn maryport_train_separation_retains_the_route_and_rejects_stale_clear() {
     assert!(String::from_utf8_lossy(&forged.stderr).contains("replay mismatch"));
 }
 
+fn assert_r13_delivery(report: &HandoverReport) {
+    assert_eq!(shunter(&report.initial).block, "up-east");
+    let first = report
+        .steps
+        .iter()
+        .find(|step| shunter(&step.state).active_route.is_some())
+        .expect("shunter receives its first route");
+    let train = shunter(&first.state);
+    assert_eq!(train.active_route.as_deref(), Some("up-to-siding"));
+    assert!(first.state.railway.wagon.as_ref().unwrap().leading);
+    for point in ["xo3-main", "xo3-yard"] {
+        let lock = &first.state.railway.locks[&format!("point:{point}")];
+        assert_eq!(lock.locomotive, SHUNTER);
+        assert_eq!(lock.route, "up-to-siding");
+        assert_eq!(first.state.railway.points[point], PointPosition::Reverse);
+    }
+    let delivery = report
+        .scenario
+        .handover
+        .routes
+        .iter()
+        .find(|route| route.id == "up-to-siding")
+        .expect("R13 delivery route");
+    assert_eq!(delivery.blocks, ["up-east", "xo3-lead", "goods-siding"]);
+}
+
+fn assert_pickup_call(snapshot: &Snapshot, report: &HandoverReport) {
+    // Locate the first stop after the pickup independently of HTTP polling.
+    let drawing = report
+        .scenario
+        .events
+        .iter()
+        .position(|event| matches!(event, HandoverEvent::WithdrawWagonPickup { .. }))
+        .expect("pickup withdrawal");
+    let stop = report.steps[drawing..]
+        .iter()
+        .find(|step| {
+            let train = shunter(&step.state);
+            train.block == "headshunt" && train.speed_mm_per_tick == 0
+        })
+        .expect("observed pickup stop");
+    let wagon = stop.state.railway.wagon.as_ref().expect("collected wagon");
+    assert_eq!(wagon.attached_to.as_deref(), Some(SHUNTER));
+    assert!(!wagon.leading);
+    assert_eq!(shunter(&stop.state).active_route, None);
+    assert_eq!(stop.state.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+    assert_eq!(stop.state.railway.occupancy["goods-siding"], None);
+    assert_eq!(
+        snapshot.pickup_call,
+        Some(json!({
+            "id": stop.sequence,
+            "sequence": stop.sequence,
+            "tick": stop.state.railway.tick,
+            "kind": "wagon_pickup",
+            "locomotive": SHUNTER,
+            "block": "headshunt"
+        }))
+    );
+}
+
+#[test]
+fn maryport_r13_signalled_timetable_replays_the_pickup_and_eight_movements() {
+    let mut command = server_command_at(None, "20");
+    command.args(["--maryport-r13", "--layout-effects"]);
+    let server = Server::start(command);
+    let ready = server.state();
+    assert!(ready.maryport_r13);
+    assert!(ready.pickup_call.is_none());
+    assert_eq!(server.command(ready.run_id, "start"), Outcome::Applied);
+    let finished = server.wait_for(|snapshot| snapshot.status == "complete");
+    let recording = server.request("/api/replay", None);
+    let mut report: OperatingSessionReport =
+        serde_json::from_slice(&recording).expect("decode R13 timetable");
+    assert!(report.maryport_r13);
+    assert!(report.layout_effects.is_some());
+    assert!(!report.handover.scenario.route_signals.is_empty());
+    assert_r13_delivery(&report.handover);
+    assert_pickup_call(&finished, &report.handover);
+    let movements = &report.operating_session.movements;
+    assert_eq!(movements.len(), 8);
+    for movement in movements {
+        assert_eq!(movement.status, MovementStatus::Completed);
+    }
+    assert_eq!(passenger(&finished.state).block, "down-platform");
+    assert!(finished.state.railway.locks.is_empty());
+
+    let replayed = replay(&recording);
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(replayed.stdout, recording);
+    report.maryport_r13 = false;
+    let wrong_plan = replay(&serde_json::to_vec(&report).unwrap());
+    assert!(!wrong_plan.status.success());
+}
+
 #[test]
 fn maryport_wagon_pickup_holds_authority_from_crawl_through_tail_clearance() {
     const SIDING: &str = "goods-siding";
@@ -706,14 +824,40 @@ fn maryport_wagon_pickup_holds_authority_from_crawl_through_tail_clearance() {
     let server = Server::start(command);
     let mut cab = Cab::connect(server.withrottle);
     cab.expect("VN2.0");
-    let run = server.state().run_id;
-    assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
-    let approach = server.wait_for(|snapshot| snapshot.state.railway.wagon_pickup.is_some());
+    let ready = server.state();
+    assert!(ready.maryport_r13);
+    assert!(ready.pickup_call.is_none());
+    assert_eq!(
+        server.command(ready.run_id, "start_drill"),
+        Outcome::Applied
+    );
+    let approach = server.wait_for(|snapshot| {
+        assert!(snapshot.pickup_call.is_none());
+        snapshot.state.railway.wagon_pickup.is_some()
+    });
     assert_eq!(
         approach.state.leases[SHUNTER].speed_limit_mm_per_tick,
         Some(CRAWL)
     );
-    let finished = server.wait_for(|snapshot| snapshot.status == "complete");
+    let arrival = server.wait_for(|snapshot| {
+        let state = &snapshot.state;
+        let train = shunter(state);
+        let wagon = state.railway.wagon.as_ref().expect("pickup wagon");
+        let stopped_clear = train.block == "headshunt"
+            && train.active_route.is_none()
+            && train.speed_mm_per_tick == 0
+            && state.leases[SHUNTER].requested_speed_mm_per_tick == 0
+            && wagon.attached_to.as_deref() == Some(SHUNTER)
+            && !wagon.leading
+            && state.railway.occupancy[SIDING].is_none();
+        assert!(snapshot.separation_call.is_none());
+        assert_eq!(snapshot.pickup_call.is_some(), stopped_clear);
+        stopped_clear
+    });
+    let finished = server.wait_for(|snapshot| {
+        assert_eq!(snapshot.pickup_call, arrival.pickup_call);
+        snapshot.status == "complete"
+    });
 
     let recording = server.request("/api/replay", None);
     let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
@@ -729,6 +873,7 @@ fn maryport_wagon_pickup_holds_authority_from_crawl_through_tail_clearance() {
     let coupled = find(|event| matches!(event, HandoverEvent::CoupleWagon { .. }));
     let drawing = find(|event| matches!(event, HandoverEvent::WithdrawWagonPickup { .. }));
     assert!(reserved < coupled && coupled < drawing);
+    assert_r13_delivery(&report);
     assert_eq!(
         report.steps[reserved - 1].route_decisions[0].result,
         ShuntingResult::BlockOccupied
@@ -748,12 +893,9 @@ fn maryport_wagon_pickup_holds_authority_from_crawl_through_tail_clearance() {
             .collect::<Vec<_>>()
     };
     let locks = shunter_resources(first);
-    assert!(
-        locks
-            .iter()
-            .any(|resource| resource == "block:goods-siding")
-    );
-    assert!(locks.iter().any(|resource| resource == "point:xo3-yard"));
+    for resource in ["block:goods-siding", "point:xo3-yard", "block:headshunt"] {
+        assert!(locks.iter().any(|key| key == resource));
+    }
     let approaching = &report.steps[reserved..coupled];
     assert!(
         approaching
@@ -827,6 +969,9 @@ fn maryport_wagon_pickup_holds_authority_from_crawl_through_tail_clearance() {
         );
     }
     assert!(shunter(&drawing_steps[clear].state).position_mm > 260);
+    // R13 has room to keep rolling after the tail clears the turnout.
+    assert!(shunter(&drawing_steps[clear].state).speed_mm_per_tick > 0);
+    assert_pickup_call(&arrival, &report);
     assert!(
         drawing_steps[clear..]
             .iter()
@@ -884,6 +1029,7 @@ fn maryport_wagon_set_out_blocks_another_entry_after_the_shunter_clears() {
     );
     let complete = server.wait_for(|snapshot| {
         assert!(snapshot.separation_call.is_none());
+        assert!(snapshot.pickup_call.is_none());
         snapshot.status == "complete"
     });
 

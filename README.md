@@ -33,6 +33,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport occupied-siding restart drill | Passing | The parked wagon and passenger route locks survive a simulator restart. Recovery requires verified standstill, fresh occupied feedback and cab acknowledgement. | [Drill and TV](#run-the-occupied-siding-restart-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport R13 and pickup call | Virtual | 08317 propels the wagon through XO3 into the siding. After collection, the crew report the whole train clear once stopped in the headshunt. | [R13](tests/fixtures/maryport-r13.json) · [Route tests](tests/maryport_r13.rs) · [Radio and replay](src/maryport_live/pickup_radio.rs) · [Run](#run-the-wagon-pickup) |
 | Maryport separation call | Virtual | Shunter 08317 reports a split to Maryport box once it has stopped under lock. TV highlights the speaker when a local recording plays. | [Playback](#hear-the-separation-call) · [Cue and replay](src/maryport_live/separation_radio.rs) · [Browser checks](tools/gui-checks/tv.spec.mjs) |
 | Maryport separation recovery | Passing | Fresh occupied feedback, verified standstill and confirmed contact allow recoupling. Cab acknowledgement allows withdrawal under the same locks. | [Recovery and TV](#run-the-separation-recovery-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Live Maryport operating session | Passing | Passenger services and wagon set-out and pickup share one timetable. The passenger advances during a moving shunter takeover, with route authority retained on handback. | [Live timetable and TV](#run-the-live-maryport-timetable) · [Schedule](src/maryport_schedule.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
@@ -155,11 +156,15 @@ The shunter reaches the headshunt before a stopped reversal into the goods sidin
 
 Use the standalone display from the [Actions package](#run-the-headless-simulation). The workflow generates it with Python 3 from the release executable and replay fixtures.
 
-Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. Maryport R12 opens first. Use the scenario selector for the B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
+Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. Maryport R13 opens first. Use the scenario selector for the B11 Maryport R12 replay, B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
 
 ### Reading the Maryport diagram
 
-The B11 replay, TV and cab share one schematic. It turns the R12 plan 90° clockwise. **North points right**, towards Carlisle. Workington is on the left. The platform runs across the top. The siding follows the inside of the Workington bend and the two lift-out spans curve around the lower right. Track spacing is exaggerated for readability. The simulator still uses the original 19 blocks, eight points, six fixed joins and model distances.
+The TV and cab select the schematic for the running plan. Both diagrams turn the layout 90° clockwise. **North points right**, towards Carlisle. Workington is on the left. The platform runs across the top. The siding follows the inside of the Workington bend and the two lift-out spans curve around the lower right. Track spacing is exaggerated for readability. Each plan has 19 blocks, eight points and six fixed joins.
+
+On [R13](tests/fixtures/maryport-r13.json) the common legs of XO3 are the east section of the Up main and the deep goods siding. The shunter propels through the crossover into the siding, stops clear of the yard turnout and reverses to reach the headshunt. A direct crossover-to-headshunt move is impossible. The 1,126 mm simulated headshunt block includes the approach and shared track. The nominal stopping berth is only 280 mm for the 260 mm consist. All distances are rounded model inputs pending physical checks.
+
+Use `--wagon-pickup` for R13 or `--maryport-r13 --layout-effects` for its eight-movement signalled timetable with radio. Add `--maryport-r13` to the other wagon drills to use the revised route. Existing B11 and unflagged historical timetable and separation demonstrations retain R12 geometry and timings. Recorded sessions replay against their own plan.
 
 Pale lines show clear track, cyan marks a locked route, amber marks occupancy and purple dashes indicate unknown feedback. Where a train occupies a locked block, cyan edges remain visible. **Details** adds block names and point indications without changing the train positions or issuing a command. Smaller screens show fewer labels. Faults, signal aspects and the lock list remain available in both views.
 
@@ -313,7 +318,7 @@ Date and season changes replay and survive restart. Older recordings keep their 
 
 Movement sounds follow observed departures, block entries and arrivals. In the signal protection drill, the driver calls Maryport box after stopping under lock at the Up lift-out with proof lost. Routine signal changes stay visible on the TV. The crew requests a brake test after verified coupling at standstill. The TV keeps the track map in place as calls and timetable details change. Weather, cues and their evidence replay with the timetable. [RSSB Rule Book S4 on trains detained at signals](https://www.rssb.co.uk/standards-catalogue/CatalogueItem/GERT8000-S4-Iss-5)
 
-Use `--radio-voices /path/to/exports` when building the TV bundle to install your own dialogue recordings. Export each conversation from ElevenLabs Studio as one WAV or MP3. Use the base names `signal_at_danger`, `brake_test`, `wagon_set_out` and `train_separation`. Supply only one format per cue. The first two have bundled fallback voices. The set-out and separation calls need local recordings for speech. Keep named voice exports in your local voice directory. [ElevenLabs WAV and MP3 export](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-i-download-generated-files-from-text-to-speech)
+Use `--radio-voices /path/to/exports` when building the TV bundle to install your own dialogue recordings. Export each conversation from ElevenLabs Studio as one WAV or MP3. Use the base names `signal_at_danger`, `brake_test`, `wagon_set_out`, `train_separation` and `wagon_pickup`. Supply only one format per cue. The first two have bundled fallback voices. The set-out, separation and pickup calls need local recordings for speech. Keep named voice exports in your local voice directory. [ElevenLabs WAV and MP3 export](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-i-download-generated-files-from-text-to-speech)
 
 Add the optional [phone operator station](#run-the-tv-and-phone-operator-station) to drive from a paired phone during the same session.
 
@@ -528,7 +533,7 @@ Stock Engine Driver uses standard WiThrottle on port `12098`. For Android over U
 
 ## Run the wagon pickup
 
-Use the packaged display, then start the wagon pickup pilot.
+Use the packaged display and start the R13 pickup pilot. Choose **Layout sound** on TV before departure for locally installed speech.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -539,6 +544,15 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 2. The controller grants the shunter restricted pickup authority. TV shows the crawl limit of 60 simulated mm/tick, verified standstill at the wagon, and coupling under lock.
 3. Watch the shunter draw the coupled wagon into the headshunt. The siding stays occupied until the wagon's tail clears. The passenger completes its own run.
 4. Download the recording and run `replay <recording.json>` to verify the route refusal, contact, coupling and tail clearance.
+
+The [pickup call](src/maryport_live/pickup_radio.rs) uses the authorised coupling, locked withdrawal and a fresh movement tick showing the complete train clear at standstill. The earlier parked-wagon sample cannot prove clearance. A separation, missing occupancy, detector hold in the yard or contradictory feedback suppresses the call. The radio cannot grant authority.
+
+| Speaker | TV dialogue |
+| --- | --- |
+| Nick, driver of 08317 | Maryport yard, driver of zero eight three one seven. Wagon’s coupled. We’re stopped in the headshunt, clear of the goods siding. |
+| Derek, Maryport yard | Received. Shunter and wagon clear of the goods siding. |
+
+Use `wagon_pickup.mp3` or `wagon_pickup.wav` and an optional `wagon_pickup.reply_ms` containing the start of Derek’s reply in milliseconds. TV shows the dialogue even without a recording.
 
 Stock Engine Driver uses standard WiThrottle on port `12099`. For Android over USB, forward it with `adb reverse tcp:12099 tcp:12099`.
 
@@ -701,7 +715,7 @@ For the compatibility check, stage the two executable and HTML packages in separ
 
 ### Verify browser GUIs
 
-The [display suite](tools/gui-checks/displays.spec.mjs) captures the simulator viewport for replay, TV, desktop cab and a phone-sized cab. The browser artefact includes PNGs and the XML test report. It excludes pairing details. The checks compare the map background across weather and light changes, verify all four seasons and midnight rollover into BST on both screens, and reject offline replay positions during a live connection failure. They check R12 orientation and bend continuity, toggle Details on a paused frame and verify alerts and locks during signal failure.
+The [display suite](tools/gui-checks/displays.spec.mjs) captures the simulator viewport for replay, TV, desktop cab and a phone-sized cab. The browser artefact includes PNGs and the XML test report. It excludes pairing details. The checks compare the map background across weather and light changes, verify all four seasons and midnight rollover into BST on both screens, and reject offline replay positions during a live connection failure. They check R13 turnout direction and a live crossing under lock, preserve R12 orientation and bend continuity, toggle Details on a paused frame and verify alerts and locks during signal failure.
 
 The browser job checks the package hashes and runs Playwright against the same executable and display. The runner uses Node.js 20 or newer, the locked test dependencies and Chromium. The commands below document the test entry points.
 

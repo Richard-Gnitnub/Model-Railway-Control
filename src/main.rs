@@ -51,7 +51,7 @@ Usage:
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
-      [--operator-station <private-ip:port>] [--layout-effects] [--live-language] [--session-recovery]
+      [--operator-station <private-ip:port>] [--maryport-r13] [--layout-effects] [--live-language] [--session-recovery]
       [--operating-session | --signalled-timetable | --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
@@ -308,12 +308,16 @@ fn run() -> Result<(), String> {
             let mut braking_profile = None;
             let mut pilot = None;
             let mut operator_address = None;
+            let mut maryport_r13 = false;
             let mut layout_effects = false;
             let mut live_language = false;
             let mut session_recovery = false;
             let mut flags = flags.iter();
             while let Some(flag) = flags.next() {
                 match flag {
+                    flag if flag == "--maryport-r13" && !maryport_r13 => {
+                        maryport_r13 = true;
+                    }
                     flag if flag == "--layout-effects" && !layout_effects => {
                         layout_effects = true;
                     }
@@ -437,6 +441,9 @@ fn run() -> Result<(), String> {
                     }
                 }
             }
+            if maryport_r13 && pilot.is_none() {
+                pilot = Some(MaryportPilot::SignalledTimetable);
+            }
             if pilot == Some(MaryportPilot::SidingRestart) && checkpoint.is_none() {
                 return Err("--siding-restart-drill requires --checkpoint <file>".to_owned());
             }
@@ -493,6 +500,7 @@ fn run() -> Result<(), String> {
                 Duration::from_millis(tick_ms),
                 withrottle,
                 maryport_http::SessionOptions {
+                    maryport_r13,
                     checkpoint,
                     braking_profile,
                     pilot,

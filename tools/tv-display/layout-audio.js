@@ -2,7 +2,8 @@
   "use strict";
 
   const radioClips = /*__RADIO_CLIPS__*/ {};
-  const separationReplyMs = /*__SEPARATION_REPLY_MS__*/ null;
+  const replyTimes = /*__RADIO_REPLIES__*/ {};
+  const replySpeakers = { train_separation: "john", wagon_pickup: "derek" };
   const durations = { departure: 0.72, passing: 0.52, arrival: 0.76 };
 
   function noiseGenerator() {
@@ -51,7 +52,7 @@
     });
   }
 
-  function createMaryportLayoutAudio(onSeparationSpeaker) {
+  function createMaryportLayoutAudio(onSpeaker) {
     let context = null;
     let master = null;
     let enabled = false;
@@ -60,11 +61,12 @@
     let run = null;
     let online = false;
     let cueId = 0;
+    let yardId = 0;
     let weather = "clear";
     let audibleWeather = "clear";
     let ambience = null;
     let radio = null;
-    let pendingSetOut = null;
+    let pendingCrew = null;
     let weatherBuffer = null;
     const motionBuffers = new Map();
     const decodedClips = new Map();
@@ -74,7 +76,7 @@
       if (!active.delete(note)) return;
       if (note.replyTimer !== undefined) {
         clearTimeout(note.replyTimer);
-        onSeparationSpeaker(null);
+        onSpeaker(note.kind, null);
       }
       for (const node of note.nodes) node.disconnect();
       if (radio === note) radio = null;
@@ -89,7 +91,7 @@
 
     function silence() {
       if (master) master.gain.value = 0;
-      pendingSetOut = null;
+      pendingCrew = null;
       for (const note of active) stop(note);
       audibleWeather = "clear";
     }
@@ -165,25 +167,27 @@
       stop(radio);
       const note = play(buffer, 0.43, 0, [["highpass", 320], ["lowpass", 3700]]);
       radio = note;
-      if (cue.kind === "signal_at_danger") note.incidentId = cue.id;
-      if (cue.kind === "train_separation") {
-        note.incidentId = cue.id;
-        onSeparationSpeaker("nick");
+      note.kind = cue.kind;
+      const hasReply = Object.hasOwn(replySpeakers, cue.kind);
+      if (hasReply || cue.kind === "signal_at_danger") note.incidentId = cue.id;
+      if (hasReply) {
+        onSpeaker(cue.kind, "nick");
         const durationMs = buffer.duration * 1000;
-        const replyMs = separationReplyMs && separationReplyMs < durationMs
-          ? separationReplyMs : durationMs * 0.8;
-        note.replyTimer = setTimeout(() => onSeparationSpeaker("john"), replyMs);
+        const offset = replyTimes[cue.kind];
+        const replyMs = offset && offset < durationMs
+          ? offset : durationMs * (cue.kind === "wagon_pickup" ? 0.7 : 0.8);
+        note.replyTimer = setTimeout(() => onSpeaker(cue.kind, replySpeakers[cue.kind]), replyMs);
       }
       note.source.onended = () => {
         disconnect(note);
-        playPendingSetOut();
+        playPendingCrew();
       };
     }
 
-    function playPendingSetOut() {
-      if (!pendingSetOut || radio || !online || !enabled || context.state !== "running") return;
-      const cue = pendingSetOut;
-      pendingSetOut = null;
+    function playPendingCrew() {
+      if (!pendingCrew || radio || !online || !enabled || context.state !== "running") return;
+      const cue = pendingCrew;
+      pendingCrew = null;
       playRadio(cue);
     }
 
@@ -245,21 +249,26 @@
       const cues = Array.isArray(scene.cues) ? scene.cues : [];
       const latest = cues.reduce((max, cue) => Number.isSafeInteger(cue.id) ? Math.max(max, cue.id) : max, 0);
       // Consume even a cue whose current proof no longer permits playback.
-      const available = scene.cueIsCurrent ? cues.filter(scene.cueIsCurrent) : cues;
+      const available = scene.cueIsCurrent ? cues.filter(scene.cueIsCurrent) : cues.slice();
+      // The journal and layout effects each have their own sequence numbers.
+      const yard = scene.yardCall;
+      if (yard && scene.cueIsCurrent?.(yard)) available.push(yard);
       const fresh = online && run === scene.runId
-        ? available.filter((cue) => Number.isSafeInteger(cue.id) && cue.id > cueId && cue.tick <= scene.tick
-          && scene.tick - cue.tick <= 2)
+        ? available.filter((cue) => Number.isSafeInteger(cue.id) && cue.id > (cue === yard ? yardId : cueId)
+          && cue.tick <= scene.tick && scene.tick - cue.tick <= 2)
         : [];
       if (run !== scene.runId) silence();
       cueId = run === scene.runId ? Math.max(latest, cueId) : latest;
+      yardId = Math.max(run === scene.runId ? yardId : 0, Number.isSafeInteger(yard?.id) ? yard.id : 0);
       run = scene.runId;
       online = true;
       weather = ["rain", "fog"].includes(scene.weather) ? scene.weather : "clear";
       if (!enabled || context.state !== "running") return;
-      if (pendingSetOut && !available.some((cue) => cue.id === pendingSetOut.id)) pendingSetOut = null;
-      const setOut = fresh.find((cue) => cue.kind === "wagon_set_out");
-      if (setOut && decodedClips.has(setOut.kind)) pendingSetOut = setOut;
-      if (radio?.incidentId !== undefined && !available.some((cue) => cue.id === radio.incidentId)) stop(radio);
+      const current = (kind, id) => available.some((cue) => cue.kind === kind && cue.id === id);
+      if (pendingCrew && !current(pendingCrew.kind, pendingCrew.id)) pendingCrew = null;
+      const crew = fresh.find((cue) => cue.kind === "wagon_pickup" || cue.kind === "wagon_set_out");
+      if (crew && decodedClips.has(crew.kind)) pendingCrew = crew;
+      if (radio?.incidentId !== undefined && !current(radio.kind, radio.incidentId)) stop(radio);
       refreshWeather();
       for (const cue of fresh) {
         if (Object.hasOwn(durations, cue.kind)) playMotion(cue, scene.panForBlock);
@@ -268,10 +277,10 @@
         ?? fresh.find((cue) => cue.kind === "train_separation")
         ?? fresh.find((cue) => cue.kind === "brake_test");
       if (call) playRadio(call);
-      playPendingSetOut();
+      playPendingCrew();
     }
 
-    return { enable, mute, update, hasSeparationClip: Object.hasOwn(radioClips, "train_separation") };
+    return { enable, mute, update, hasClip: (kind) => Object.hasOwn(radioClips, kind) };
   }
 
   globalThis.createMaryportLayoutAudio = createMaryportLayoutAudio;

@@ -10,11 +10,13 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+use model_railway_control::maryport_live::with_maryport_live_features;
 use model_railway_control::{
     handover::Outcome,
     maryport_live::{
         BrakingRates, CabRequest, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
-        MaryportPilot, with_maryport_live_features,
+        MaryportPilot, with_maryport_plan,
     },
     withrottle::Gateway,
 };
@@ -46,6 +48,7 @@ pub struct ListenAddresses {
 }
 
 pub struct SessionOptions<'a> {
+    pub maryport_r13: bool,
     pub checkpoint: Option<&'a Path>,
     pub braking_profile: Option<BrakingRates>,
     pub pilot: Option<MaryportPilot>,
@@ -82,11 +85,12 @@ pub fn serve(
     let origin = format!("http://{host}");
     let mut gateway = withrottle
         .map(|address| {
-            with_maryport_live_features(
+            with_maryport_plan(
                 0,
                 options.braking_profile,
                 options.pilot,
                 options.features,
+                options.maryport_r13,
                 |live| Gateway::bind(address, live.roster(), live.locomotives()),
             )
         })
@@ -118,11 +122,12 @@ pub fn serve(
     };
     let mut pending_reset: Option<Responder> = None;
     loop {
-        pending_reset = Some(with_maryport_live_features(
+        pending_reset = Some(with_maryport_plan(
             run_id,
             options.braking_profile,
             options.pilot,
             options.features,
+            options.maryport_r13,
             |live| {
                 if let Some(responder) = pending_reset.take() {
                     if let Some(gateway) = &mut gateway {

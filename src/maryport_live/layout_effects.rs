@@ -113,6 +113,7 @@ pub enum LayoutCueKind {
     BrakeTest,
     WagonSetOut,
     TrainSeparation,
+    WagonPickup,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]

@@ -11,6 +11,8 @@ import wave
 from pathlib import Path
 
 RADIO_SLOTS = ("signal_at_danger", "brake_test")
+TIMED_CALLS = ("train_separation", "wagon_pickup")
+RADIO_CALLS = (*RADIO_SLOTS, "wagon_set_out", *TIMED_CALLS)
 MAX_RADIO_CLIP_BYTES = 4 * 1024 * 1024
 
 
@@ -85,21 +87,35 @@ def curve(start, control1, control2, end):
     return [*path, end]
 
 
-def maryport():
-    """Schematic of the R12 plan, turned clockwise so north is to the right."""
+def maryport(*, r13):
+    """Maryport turned clockwise so north is to the right."""
     # The platform bows out of the Down line. XO1 and XO2 follow the shoulder
     # of each bend. Open up the track spacing for signal and occupancy marks.
     t1, t2 = (164, 106), (836, 106)
     platform_south, platform_north = (330, 43), (670, 43)
     xo1_down, xo1_up = (102, 121), (75, 225)
     xo2_down, xo2_up = (898, 121), (925, 225)
-    xo3_main, xo3_yard = (75, 252), (123, 316)
+    if r13:
+        # R13: the common leg at the yard toe is the deep siding. From the
+        # Up east approach the branch curves into it. Reverse for the headshunt.
+        xo3_main, xo3_yard = (75, 304), (117, 246)
+        lead = curve(xo3_main, (75, 278), (91, 259), xo3_yard)
+        throat = curve((219, 225), (179, 226), (149, 230), xo3_yard)
+        headshunt = [*curve(xo3_yard, (103, 253), (100, 264), (100, 282)),
+                     *curve((100, 317), (100, 344), (120, 362), (148, 368))]
+    else:
+        # Historical B11 replays approach from the opposite end.
+        xo3_main, xo3_yard = (75, 252), (123, 316)
+        lead = curve(xo3_main, (75, 283), (123, 285), xo3_yard)
+        throat = curve((219, 225), (162, 227), (123, 257), xo3_yard)
+        headshunt = curve(xo3_yard, (123, 341), (132, 358), (158, 369))
     # The east joint cuts through both concentric bends of the lift-out.
     up_bend = curve((925, 312), (925, 364), (881, 406), (826, 406))
     down_bend = curve((966, 312), (966, 395), (903, 462), (826, 462))
     return (
-        "Maryport R12",
-        "Watch passenger traffic cross the lift-out while the shunter reverses into the goods siding.",
+        "Maryport R13" if r13 else "Maryport R12",
+        ("The shunter takes XO3 into the goods siding and reverses into the headshunt."
+         if r13 else "Watch passenger traffic cross the lift-out while the shunter reverses into the goods siding."),
         {
             "up-west": (
                 "Up west", [*curve(xo1_up, (75, 185), (115, 164), (170, 164)),
@@ -139,18 +155,18 @@ def maryport():
             ),
             "xo1-lead": ("XO1", curve(xo1_down, (74, 137), (75, 185), xo1_up), (160, 195)),
             "xo2-lead": ("XO2", curve(xo2_down, (926, 137), (925, 185), xo2_up), (968, 99)),
-            "xo3-lead": ("XO3 lead", curve(xo3_main, (75, 283), (123, 285), xo3_yard), (238, 306)),
+            "xo3-lead": ("XO3 lead", lead, (238, 306)),
             "goods-siding": (
                 "Goods siding", [*curve((744, 234), (595, 216), (383, 221), (219, 225)),
-                                 *curve((219, 225), (162, 227), (123, 257), xo3_yard)[1:]], (490, 259),
+                                 *throat[1:]], (490, 259),
             ),
-            "headshunt": ("Headshunt", curve(xo3_yard, (123, 341), (132, 358), (158, 369)), (252, 359)),
+            "headshunt": ("Headshunt", headshunt, (252, 359)),
         },
         {
             "t1": "T1", "t2": "T2",
             "xo1-up": "XO1 Up", "xo1-down": "XO1 Down",
             "xo2-up": "XO2 Up", "xo2-down": "XO2 Down",
-            "xo3-main": "XO3 main", "xo3-yard": "XO3 yard",
+            "xo3-main": "XO3 Up" if r13 else "XO3 main", "xo3-yard": "XO3 yard",
         },
         {"passenger": "Passenger", "shunter": "Shunter"},
     )
@@ -162,11 +178,16 @@ MARYPORT_POINT_LABELS = {
     "xo2-up": (754, 193), "xo2-down": (929, 73),
     "xo3-main": (262, 263), "xo3-yard": (253, 308),
 }
+R13_POINT_LABELS = {
+    **MARYPORT_POINT_LABELS,
+    "xo3-main": (212, 310), "xo3-yard": (217, 264),
+}
 
 
 # Every path runs from the fixture's end A to end B. Screen lengths are schematic.
 SCHEMATICS = {
-    "b11": maryport(),
+    "r13": maryport(r13=True),
+    "b11": maryport(r13=False),
     "b09": timetable_ring(),
     "b06": (
         "Double-track crossover",
@@ -419,7 +440,7 @@ def make_frame(report, step, previous, blocks, points, routes, train_metadata):
 
 def make_scenario(identifier, binary, fixtures, live_maryport):
     title, description, track, point_labels, train_labels = SCHEMATICS[identifier]
-    fixture = fixtures / f"{identifier}.json"
+    fixture = fixtures / ("maryport-r13.json" if identifier == "r13" else f"{identifier}.json")
     raw = subprocess.check_output([str(binary), "simulate", str(fixture)])
     replay = subprocess.check_output([str(binary), "replay", "-"], input=raw)
     assert replay == raw, f"{identifier} failed exact replay"
@@ -453,8 +474,9 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
         ends = [end_at(point[port]) for port in ("approach", "normal", "reverse")]
         assert ends[0] == ends[1] == ends[2], (point, ends)
         points[point["id"]] = {"id": point["id"], "label": point_labels[point["id"]], "at": ends[0]}
-        if identifier == "b11":
-            points[point["id"]]["labelAt"] = MARYPORT_POINT_LABELS[point["id"]]
+        if identifier in ("r13", "b11"):
+            labels = R13_POINT_LABELS if identifier == "r13" else MARYPORT_POINT_LABELS
+            points[point["id"]]["labelAt"] = labels[point["id"]]
     joins = []
     for join in fixture_track.get("joins", []):
         first, second = join["ends"]
@@ -481,7 +503,7 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
         "id": identifier.upper(),
         "title": title,
         "description": description,
-        "source": f"tests/fixtures/{identifier}.json",
+        "source": f"tests/fixtures/{fixture.name}",
         "reportSha256": hashlib.sha256(raw).hexdigest(),
         "blocks": list(blocks.values()),
         "points": list(points.values()),
@@ -491,12 +513,19 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
     }
     if joins:
         display["joins"] = joins
-    if identifier == "b11":
-        live_maryport["routes"] = {
-            identifier: {"blocks": route_blocks, "directions": directions}
-            for identifier, (route_blocks, directions) in routes.items()
+    if identifier in ("r13", "b11"):
+        metadata = live_maryport[display["id"]] = {}
+        metadata["routes"] = {
+            route_id: {"blocks": route_blocks, "directions": directions}
+            for route_id, (route_blocks, directions) in routes.items()
         }
-        live_maryport["cruiseSpeeds"] = {
+        if identifier == "b11":
+            # Only the historical live drills add a route outside their replay.
+            withdrawal = list(reversed(routes["shunt-to-siding"][0]))
+            metadata["routes"]["siding-to-headshunt"] = {
+                "blocks": withdrawal, "directions": route_facing(withdrawal, fixture_track),
+            }
+        metadata["cruiseSpeeds"] = {
             train["id"]: train["cruise_speed_mm_per_tick"]
             for train in report["scenario"]["locomotives"]
         }
@@ -554,11 +583,13 @@ def layout_audio_script(radio_voices=None):
     directory = Path(__file__).parent
     script = (directory / "layout-audio.js").read_text(encoding="utf-8")
     marker = "/*__RADIO_CLIPS__*/ {}"
-    if script.count(marker) != 1:
-        raise ValueError("Expected one voice clip marker in layout-audio.js")
+    timings = "/*__RADIO_REPLIES__*/ {}"
+    if script.count(marker) != 1 or script.count(timings) != 1:
+        raise ValueError("Expected one marker each for voice clips and reply timings in layout-audio.js")
     clips = {}
+    replies = {}
     imported = False
-    for cue in (*RADIO_SLOTS, "wagon_set_out", "train_separation"):
+    for cue in RADIO_CALLS:
         sources = [directory / "sound" / f"{cue}.wav"] if cue in RADIO_SLOTS else []
         if radio_voices is not None:
             candidates = [radio_voices / f"{cue}{extension}" for extension in (".wav", ".mp3")]
@@ -568,29 +599,29 @@ def layout_audio_script(radio_voices=None):
             if supplied:
                 sources.insert(0, supplied[0])
                 imported = True
+                # Store the reply offset alongside its take. Different crews and takes vary.
+                timing = radio_voices / f"{cue}.reply_ms"
+                if cue in TIMED_CALLS and timing.exists():
+                    value = timing.read_text(encoding="ascii").strip()
+                    if not value.isdecimal() or len(value) > 9 or int(value) <= 0:
+                        raise ValueError(f"{timing.name} must contain a positive whole number of milliseconds")
+                    replies[cue] = int(value)
         if sources:
             clips[cue] = [base64.b64encode(read_radio_clip(source)).decode("ascii") for source in sources]
     if radio_voices is not None and not imported:
-        raise ValueError("Supply a WAV or MP3 for signal_at_danger, brake_test, wagon_set_out or train_separation")
-    # The signalman's first word can vary between takes. Keep timing with the private export.
-    if "train_separation" in clips:
-        timing = radio_voices / "train_separation.reply_ms"
-        if timing.exists():
-            value = timing.read_text(encoding="ascii").strip()
-            if not value.isdecimal() or len(value) > 9 or int(value) <= 0:
-                raise ValueError(f"{timing.name} must contain a positive whole number of milliseconds")
-            script = script.replace("/*__SEPARATION_REPLY_MS__*/ null", str(int(value)))
+        raise ValueError(f"Supply a WAV or MP3 for one or more of {', '.join(RADIO_CALLS)}")
+    script = script.replace(timings, json.dumps(replies))
     return script.replace(marker, json.dumps(clips, separators=(",", ":")))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Built model-railway-control release binary")
-    parser.add_argument("fixtures", type=Path, help="Directory with the B03, B05, B06, B09 and B11 fixtures")
+    parser.add_argument("fixtures", type=Path, help="Directory with the B03, B05, B06, B09, B11 and Maryport R13 fixtures")
     parser.add_argument("--output", type=Path, help="Write the JSON data separately")
     parser.add_argument("--html", type=Path, help="Write a standalone HTML replay display")
     parser.add_argument("--radio-voices", type=Path, metavar="DIR",
-                        help="Use local signal_at_danger, brake_test, wagon_set_out or train_separation WAV or MP3 exports in the HTML")
+                        help=f"Embed local WAV or MP3 exports for {', '.join(RADIO_CALLS)} in the HTML")
     options = parser.parse_args()
     if options.radio_voices is not None and not options.html:
         parser.error("--radio-voices requires --html")
