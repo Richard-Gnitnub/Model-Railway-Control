@@ -121,7 +121,9 @@ jobs:
       - name: Verify TV and browser cabs
         env:
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: ${{ github.workspace }}/target/browser.xml
-        run: npm --prefix tools/gui-checks test -- --reporter=list,junit --forbid-only
+        run: |
+          npm --prefix tools/gui-checks test -- --reporter=list,junit --forbid-only
+          python3 scripts/regression_report.py target/browser.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

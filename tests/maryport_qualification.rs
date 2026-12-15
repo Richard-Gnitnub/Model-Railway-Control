@@ -425,6 +425,8 @@ fn run_case(
         ),
         _ => {
             checked.expect(HandoverEvent::HoldSession { reason }, Outcome::Applied);
+            let hold = checked.state.session_recovery.as_ref().expect("new hold");
+            assert_eq!(hold.reason, reason);
             expect(
                 checked.reserve(vec![first.clone(), second.clone()]),
                 &[RecoveryRequired, RecoveryRequired],
@@ -627,6 +629,7 @@ fn exercise_conflicts(cases: usize) {
     }
     assert!(modes.iter().all(|count| *count > 0));
     assert_eq!(replays, cases.div_ceil(101));
+    assert_eq!(counts.recovered_faults, modes[5] as u64);
     assert_eq!(counts.grants as usize, (cases - modes[4]) * 2);
     assert_eq!(counts.arrivals as usize, (cases - modes[4]) * 2);
     assert!(counts.conflict_refusals > 0 && counts.occupied_refusals > 0);

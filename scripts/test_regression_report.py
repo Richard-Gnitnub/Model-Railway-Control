@@ -2,7 +2,7 @@
 
 import unittest
 
-from regression_report import report
+from regression_report import browser_count, report
 
 
 LOG = """     Running tests/maryport_qualification.rs (target/test)
@@ -24,7 +24,15 @@ class RegressionReport(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(LOG.replace("1 passed", "0 passed"), {SUITE})
         with self.assertRaises(ValueError):
+            report(LOG.replace("0 filtered", "1 filtered"), {SUITE})
+        with self.assertRaises(ValueError):
             report(LOG.replace("qualification_generated_conflicts", "interlocking"), {SUITE})
+
+    def test_browser_report_requires_executed_cases(self):
+        self.assertEqual(browser_count("<testsuite><testcase/></testsuite>"), 1)
+        for body in ("", "<testcase><skipped/></testcase>", "<testcase><failure/></testcase>"):
+            with self.assertRaises(ValueError):
+                browser_count(f"<testsuite>{body}</testsuite>")
 
 
 if __name__ == "__main__":

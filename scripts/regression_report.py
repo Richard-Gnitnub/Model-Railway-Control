@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from xml.etree import ElementTree
 
 
 EXTENDED = {"qualification_generated_conflicts", "qualification_eight_hour_endurance"}
@@ -20,10 +21,18 @@ def report(log, required):
             current = start[1]
         if line.startswith("test ") and " ... ignored" in line:
             deferred.append(line.split()[1])
-        result = re.match(r"test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;", line)
-        if current and result:
-            suites[current] = {"passed": int(result[1]), "ignored": int(result[2])}
-            current = None
+        if not current or not line.startswith("test result:"):
+            continue
+        result = re.match(
+            r"test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; 0 measured; 0 filtered out",
+            line,
+        )
+        if not result:
+            raise ValueError(f"Partial or unsuccessful test target {current}: {line}")
+        if current in suites:
+            raise ValueError(f"Duplicate test target: {current}")
+        suites[current] = {"passed": int(result[1]), "ignored": int(result[2])}
+        current = None
 
     missing = sorted(name for name in required if not suites.get(name, {}).get("passed"))
     if missing:
@@ -33,8 +42,18 @@ def report(log, required):
     return {"suites": suites, "deferred": deferred, "passed": sum(s["passed"] for s in suites.values())}
 
 
+def browser_count(xml):
+    cases = ElementTree.fromstring(xml).findall(".//testcase")
+    if not cases or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
+        raise ValueError("Empty, skipped or failed browser tests")
+    return len(cases)
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[1])
+    if path.suffix == ".xml":
+        print(f"Browser tests passed: {browser_count(path.read_bytes())}")
+        sys.exit(0)
     required = {"src/lib.rs", "src/main.rs", *(str(file) for file in Path("tests").glob("*.rs"))}
     results = report(path.read_text(), required)
     results["commit"] = os.environ["GITHUB_SHA"]
