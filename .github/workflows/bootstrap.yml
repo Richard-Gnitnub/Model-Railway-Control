@@ -130,7 +130,9 @@ jobs:
         if: always()
         with:
           name: browser-${{ github.sha }}
-          path: target/browser.xml
+          path: |
+            target/browser.xml
+            target/displays/*.png
           if-no-files-found: error
           retention-days: 30
 
