@@ -959,11 +959,14 @@ impl Session<'_> {
             let entrance = self.simulation.approaching_point(owner, &proof.point)?;
             Some((owner, entrance))
         });
-        let release_arrivals = self.emergency_stop.is_none()
-            && self.siding_recovery.is_none()
-            && self.session_recovery.hold.is_none();
+        let release_arrivals = self.emergency_stop.is_none() && !self.recovery_required();
         let route_signals = self.route_signal_barriers();
-        if protected.is_some() || unproved.is_some() || !route_signals.is_empty() {
+        let held_block = self.detector_hold.as_ref().map(|hold| hold.block.as_str());
+        if protected.is_some()
+            || unproved.is_some()
+            || held_block.is_some()
+            || !route_signals.is_empty()
+        {
             let unproved = unproved.map(|(owner, entrance)| (owner.to_owned(), entrance));
             let mut barriers = vec![
                 protected,
@@ -977,7 +980,7 @@ impl Session<'_> {
                     .map(|(owner, entrance)| Some((owner.as_str(), *entrance))),
             );
             self.simulation
-                .advance_tick_protecting_entrances(&barriers, release_arrivals);
+                .advance_movements(release_arrivals, &barriers, held_block);
         } else if !release_arrivals {
             self.simulation.advance_tick_holding_routes();
         } else {
@@ -2905,6 +2908,55 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn arrival_under_detector_hold_or_restart_keeps_locks_until_acknowledged() {
+        let mut scenario = maryport_signal_scenario();
+        let entrance = scenario.signal.take().unwrap();
+        for (block, restart) in [("up-ne-liftout", false), ("goods-siding", true)] {
+            with_session(&scenario, |session| {
+                let reserved = session.apply(&HandoverEvent::ReserveRoutes {
+                    requests: vec![RouteRequest {
+                        locomotive: entrance.locomotive.clone(),
+                        route: entrance.route.clone(),
+                    }],
+                });
+                let locks = reserved.state.railway.locks;
+                assert!(!locks.is_empty());
+                let tick = HandoverEvent::Tick {};
+                let arrival = (0..40)
+                    .map(|_| session.apply(&tick))
+                    .find(|step| {
+                        let train = &step.state.railway.locomotives[1];
+                        train.block == "down-west" && train.position_mm == 0
+                    })
+                    .expect("passenger reaches the berth");
+                assert!(arrival.state.railway.locomotives[1].speed_mm_per_tick > 0);
+                let block = block.to_owned();
+                session.apply(&HandoverEvent::DetectorLost {
+                    block: block.clone(),
+                });
+                if restart {
+                    session.apply(&HandoverEvent::RestartRecovery {
+                        block: block.clone(),
+                    });
+                }
+                let stopped = session.apply(&tick);
+                assert_eq!(stopped.state.railway.locomotives[1].speed_mm_per_tick, 0);
+                assert_eq!(stopped.state.railway.locks, locks);
+                let fresh = session.apply(&HandoverEvent::DetectorFresh {
+                    block: block.clone(),
+                });
+                assert_eq!(fresh.outcome, Some(Outcome::Applied));
+                assert_eq!(session.apply(&tick).state.railway.locks, locks);
+                let acknowledged = session.apply(&HandoverEvent::AcknowledgeDetector { block });
+                assert_eq!(acknowledged.outcome, Some(Outcome::Applied));
+                assert!(session.apply(&tick).state.railway.locks.is_empty());
+                Ok(())
+            })
+            .unwrap();
+        }
     }
 
     #[test]
