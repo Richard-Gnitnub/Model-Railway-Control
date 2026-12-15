@@ -178,6 +178,45 @@
   #brake-caption[data-speaker="derek"] p:first-child, #brake-caption[data-speaker="nick"] p:last-child {
     border-color: var(--accent); color: var(--white); background: #193337;
   }
+  /* The live crossover occupies a separate strip below the R13 map on TV.
+     Fixed columns keep the diagram and signal heads still across reconnection. */
+  #xo3-proof {
+    --proof-state: var(--amber);
+    display: grid; flex: none; grid-template-columns: 23% 55% 22%; align-items: center;
+    min-width: 0; color: var(--white); background: var(--panel);
+    border-block: 1px solid var(--line); border-inline-start: .24em solid var(--proof-state);
+    font-size: clamp(.82rem, .97vw, 1.1rem); line-height: 1.2; padding-block: .5em;
+  }
+  #surface[data-mode="cab"] #xo3-proof { border-radius: 8px; border-inline-end: 1px solid var(--line); }
+  #xo3-proof:is([data-phase="held"], [data-phase="unavailable"]) { --proof-state: var(--signal-red); }
+  #xo3-proof[data-phase="released"] { --proof-state: var(--accent); }
+  #xo3-proof > div { display: grid; gap: .24em; padding-inline: 1em; }
+  #xo3-proof h3, #xo3-proof th, #xo3-proof small {
+    font-size: .81em; font-weight: 600; color: var(--muted); margin: 0;
+  }
+  #xo3-proof h3 { text-transform: uppercase; letter-spacing: .08em; }
+  #xo3-status { color: var(--proof-state); }
+  #xo3-proof table {
+    width: 100%; border-inline: 1px solid var(--line); border-spacing: 0; table-layout: fixed;
+  }
+  #xo3-proof td, #xo3-proof th { text-align: left; padding: .13em .4em .13em .85em; overflow-wrap: anywhere; }
+  #xo3-proof td { font-weight: 600; font-size: .92em; }
+  #xo3-proof tbody th { color: var(--white); font-size: .92em; }
+  #xo3-proof [data-proved="true"] { color: var(--accent); }
+  #xo3-proof [data-proved="false"] { color: var(--signal-red); }
+  #xo3-aspect { display: flex; align-items: center; gap: .5em; color: var(--muted); }
+  #xo3-aspect::before { content: ""; width: .7em; height: .7em; border-radius: 50%; background: currentColor; }
+  #xo3-aspect[data-aspect="red"] { color: var(--signal-red); }
+  #xo3-aspect[data-aspect="green"] { color: var(--signal-green); }
+  @media (min-width: 1200px) {
+    #xo3-proof > div { min-block-size: 4.4em; align-content: center; }
+  }
+  @media (max-width: 1199px) {
+    #xo3-proof { grid-template-columns: 1fr 1fr; row-gap: .55em; }
+    #xo3-proof table { grid-column: 1 / -1; grid-row: 2; border: 0; }
+    #xo3-proof td, #xo3-proof th { padding-inline: .42em; }
+    #xo3-proof > div { padding-inline: .55em; }
+  }
   /* Reserve the strip before coupling. Neither the proof nor radio turns resize the TV map. */
   #brake-test {
     --test: var(--amber); display: grid; align-items: center;
@@ -831,6 +870,25 @@
     <div id="radio-listening"><strong>Maryport box</strong> · Shunter 08317</div>
     <div id="radio-controls" class="layout-strip"><span id="captions-only">Captions only</span></div>
   </section>
+  <section id="xo3-proof" aria-label="XO3 turnout feedback" hidden>
+    <div>
+      <h3>XO3 · 08317</h3>
+      <strong id="xo3-status" role="status"></strong>
+      <small id="xo3-instruction"></small>
+    </div>
+    <table aria-label="Crossover positions">
+      <thead><tr><th scope="col">Point</th><th scope="col">Wi-Fi</th><th scope="col">Commanded</th><th scope="col">Observed</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">XO3 Up</th><td id="xo3-main-link"></td><td id="xo3-main-command"></td><td id="xo3-main-observed"></td></tr>
+        <tr><th scope="row">XO3 yard</th><td id="xo3-yard-link"></td><td id="xo3-yard-command"></td><td id="xo3-yard-observed"></td></tr>
+      </tbody>
+    </table>
+    <div>
+      <h3>Workington shunt</h3>
+      <strong id="xo3-aspect"></strong>
+      <small id="xo3-locks"></small>
+    </div>
+  </section>
   <section id="brake-test" aria-labelledby="brake-title" hidden>
     <h2 id="brake-title"><span>08317</span>Wagon brake test</h2>
     <ol id="brake-steps" aria-label="Brake test progress">
@@ -1004,6 +1062,10 @@
       <div class="cab-buttons">
         <button type="button" class="cab-primary" id="live-start" disabled>Start session</button>
         <button type="button" id="live-start-drill" disabled>Start detector-loss drill</button>
+        <button type="button" id="xo3-start" hidden disabled>Start XO3 drill</button>
+        <button type="button" id="xo3-stale" hidden disabled>Test stale XO3 feedback</button>
+        <button type="button" class="cab-primary" id="xo3-restore" hidden disabled>Restore yard Wi-Fi</button>
+        <button type="button" class="cab-primary" id="xo3-ack" hidden disabled>Acknowledge XO3</button>
         <button type="button" id="live-start-aws-drill" hidden disabled>Start AWS drill</button>
         <button type="button" class="cab-primary" id="live-restore-feedback" hidden disabled>Restore feedback</button>
         <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
@@ -1424,7 +1486,7 @@
     ]));
     const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
     return {
-      tick: railway.tick, activity: [snapshot.activity], blocks, points, trains,
+      tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, xo3: snapshot.state.xo3,
       detector, recoveryRequired, emergencyStop, signal, routeSignals, pointProof, sidingRecovery, sidingRestartReady,
       // The timetable's set-out reading proves the call. The detector comparison
       // panel belongs to the dedicated feedback drills.
@@ -1963,7 +2025,11 @@
       const [x, y] = fit(point.at);
       const radius = plan ? widthUnit : Math.max(3.25, widthUnit * 1.08);
       const state = frame.points?.[point.id];
-      const disagreement = (frame.pointProof?.point === point.id && frame.pointProof.status === "disagreement")
+      // Never label the last requested alignment as a confirmed position.
+      const end = point.id === "xo3-main" ? "main" : point.id === "xo3-yard" ? "yard" : null;
+      const observed = end && frame.xo3 ? xo3Observation(frame.xo3[end], frame.tick) : null;
+      const disagreement = observed === "unknown"
+        || (frame.pointProof?.point === point.id && frame.pointProof.status === "disagreement")
         || frame.routeSignals?.some((signal) => signal.holds_movement
           && signal.points.some((proof) => proof.id === point.id && proof.observed !== proof.commanded));
       context.save();
@@ -1988,9 +2054,9 @@
         context.font = "600 " + labelSize * .9 + "px " + diagramFont;
         context.textAlign = "center";
         context.textBaseline = "middle";
-        const position = state?.position;
+        const position = observed ?? state?.position;
         const pointName = compact && !disagreement ? point.label.split(" ")[0] : point.label;
-        const text = position ? pointName + " · " + (position === "normal" ? "N" : "R") : pointName;
+        const text = position ? pointName + " · " + (position === "normal" ? "N" : position === "reverse" ? "R" : "?") : pointName;
         captions.push(captionArea(labelX, labelY, context.measureText(point.label + " · N").width));
         context.strokeStyle = trackBed;
         context.lineWidth = 3;
@@ -2592,6 +2658,7 @@
     renderSessionRecovery(frame.sessionRecovery);
     renderSignal(scenario, frame.signal);
     renderRouteSignals(scenario, frame);
+    renderXo3(frame);
     renderPointProof(scenario, frame.pointProof);
     renderSidingFeedback(scenario, frame);
     renderWagonStatus(scenario, frame);
@@ -2758,6 +2825,58 @@
       if (detail.textContent !== summary) detail.textContent = summary;
       detail.title = disagreeing.length > 1 ? disagreeing.map(pointStatus).join(" · ") : "";
     });
+  }
+
+  function xo3Observation(node, tick) {
+    if (!node?.online || node.sample_tick !== tick) return "unknown";
+    const { observed, contacts } = node.servo;
+    if (observed === "reverse" && contacts[0] === false && contacts[1] === true) return observed;
+    if (observed === "normal" && contacts[0] === true && contacts[1] === false) return observed;
+    return "unknown";
+  }
+
+  function canAcknowledgeXo3(proof, tick) {
+    return proof?.phase === "awaiting_acknowledgement" && proof.standstill_verified
+      && [proof.main, proof.yard].every(node => node?.servo.commanded === "reverse"
+        && xo3Observation(node, tick) === "reverse");
+  }
+
+  function renderXo3(frame) {
+    const proof = frame.xo3;
+    const strip = byId("xo3-proof");
+    strip.hidden = !proof;
+    if (!proof) return;
+    const positions = { normal: "Normal", reverse: "Reverse" };
+    const phase = proof.phase;
+    strip.dataset.phase = phase;
+    for (const end of ["main", "yard"]) {
+      const node = proof[end];
+      const link = byId("xo3-" + end + "-link");
+      const observed = byId("xo3-" + end + "-observed");
+      const reading = xo3Observation(node, frame.tick);
+      link.textContent = !node ? "Unknown" : node.online ? "Online" : "Offline";
+      link.dataset.proved = String(Boolean(node?.online));
+      byId("xo3-" + end + "-command").textContent = positions[node?.servo.commanded] ?? "—";
+      observed.textContent = positions[reading] ?? "Unknown";
+      observed.dataset.proved = String(reading !== "unknown" && reading === node.servo.commanded);
+    }
+    const signal = frame.routeSignals?.find(item => item.id === "workington-shunt");
+    const aspect = byId("xo3-aspect");
+    aspect.dataset.aspect = signal?.aspect ?? "unavailable";
+    aspect.textContent = ({ red: "Danger", green: "Proceed" })[signal?.aspect] ?? "Unavailable";
+    const locks = frame.trains.shunter.reservedResources;
+    byId("xo3-locks").textContent = "08317 · " + (phase === "unavailable" ? "Locks unknown"
+      : locks + (locks === 1 ? " lock" : " locks"));
+    const [status, instruction] = {
+      setting: ["Setting crossover", "Waiting for both ends"],
+      held: ["Recovery required", proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
+      checking: ["Checking feedback", "Waiting for both ends"],
+      awaiting_acknowledgement: canAcknowledgeXo3(proof, frame.tick)
+        ? ["Both ends proved", "Acknowledge XO3 in the cab"] : ["Recovery required", "Check both end contacts"],
+      released: ["Recovery complete", "Follow timetable signals"],
+    }[phase] ?? ["Connection lost", "Waiting for live proof"];
+    if (byId("xo3-status").textContent !== status) byId("xo3-status").textContent = status;
+    byId("xo3-instruction").textContent = instruction;
   }
 
   function renderPointProof(scenario, proof) {
@@ -3038,7 +3157,7 @@
       board.tabIndex = 0;
       board.setAttribute("role", "region");
       board.setAttribute("aria-label", "Cab readings and timetable");
-      details.before(board);
+      details.before(byId("xo3-proof"), board);
       board.append(details, byId("operator-services"), elements["session-timetable"]);
     }
     byId("scenario-picker").hidden = true;
@@ -3498,6 +3617,8 @@
       const recoveryRequired = legacyRecovery || Boolean(sessionHold);
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
       const stopLatched = Boolean(emergencyStatus);
+      const xo3 = liveSnapshot?.state.xo3;
+      const xo3Hold = xo3 && xo3.phase !== "released";
       const brakeDrill = liveSnapshot?.brake_test_drill === true;
       const retest = liveSnapshot?.brake_retest_drill === true;
       const stage = brakeDrill || retest ? brakeStage(liveSnapshot) : null;
@@ -3569,6 +3690,13 @@
       start.disabled = !available || status !== "ready" || recoveryRequired;
       startDrill.hidden = brakeDrill || (operatingSession && !signalledTimetable) || status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
+      byId("xo3-start").hidden = !liveSnapshot?.xo3_available || start.hidden;
+      byId("xo3-start").disabled = start.disabled || byId("xo3-start").hidden;
+      const xo3Ready = available && running && !stopLatched && !recoveryRequired && xo3?.standstill_verified;
+      byId("xo3-restore").hidden = byId("xo3-stale").hidden = byId("xo3-ack").hidden = !xo3Hold;
+      byId("xo3-stale").disabled = !xo3Ready || !["held", "awaiting_acknowledgement"].includes(xo3.phase);
+      byId("xo3-restore").disabled = !xo3Ready || xo3.phase !== "held";
+      byId("xo3-ack").disabled = !xo3Ready || !canAcknowledgeXo3(xo3, liveSnapshot.state.railway.tick);
       startAwsDrill.hidden = !sessionCab || isFreightCab(sessionCab) || start.hidden;
       startAwsDrill.disabled = start.disabled || startAwsDrill.hidden;
       restore.hidden = acknowledge.hidden = !detector;
@@ -3620,6 +3748,7 @@
       byId("live-run-status").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Emergency stop active"
         : recoveryRequired ? "Recovery required"
+        : xo3Hold ? byId("xo3-instruction").textContent
         : liveFrame?.sidingRestartReady ? sidingRestartInstruction
         : ({ ready: "Ready to start", running: operatingSession ? "Timetable running" : "Simulation running",
           complete: "Session complete" }[status] ?? "Session unavailable");
@@ -3627,6 +3756,7 @@
         : station?.enabled && !station.authorized ? "Observer access"
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
+        : xo3Hold ? "08317 held at Workington shunt"
         : retest && separationRecovery?.recoupled ? (stage === "passed"
           ? "08317 held for cab acknowledgement" : "08317 held for the brake retest")
         : separated ? trainName + " held after train separation"
@@ -3690,6 +3820,7 @@
         || liveSnapshot?.status !== snapshot.status
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
         || emergencyChanged || sessionRecoveryChanged
+        || liveSnapshot?.state.xo3?.phase !== snapshot.state.xo3?.phase
         || liveSnapshot?.activity !== snapshot.activity;
       const previousEpoch = ownsCab() ? cabLease().epoch : null;
       if (runChanged || cabChanged) {
@@ -3817,6 +3948,7 @@
             ...signal, aspect: "unavailable", restricted: false, holds_movement: false,
             proof: null, effective_speed_limit_mm_per_tick: null,
           })),
+          xo3: liveFrame.xo3 && { phase: "unavailable" },
           pointProof: liveFrame.pointProof && { ...liveFrame.pointProof, status: "unavailable" },
           sidingDetector: liveFrame.sidingDetector && { ...liveFrame.sidingDetector, reported: null },
           sidingRestartReady: false,
@@ -3905,6 +4037,9 @@
               : liveSnapshot.state.point_proof ? "Point-proof drill started."
               : liveSnapshot.state.signal ? "Signal drill started."
               : liveSnapshot.braking_pilot ? "Braking pilot started." : "Detector-loss drill started.",
+            start_xo3_drill: "XO3 drill started. Watch the two end contacts.",
+            restore_xo3_feedback: "Yard link restored. Checking both ends.",
+            acknowledge_xo3: "XO3 recovery acknowledged.",
             start_aws_drill: "AWS drill started.",
             inject_session_fault: recoveryReason[parameters.fault] + " Movement held for recovery.",
             sample_session_recovery: "Fresh recovery feedback confirmed.",
@@ -3947,6 +4082,9 @@
             acknowledge_point_proof: "Point recovery requires matching feedback and a confirmed stop.",
             restore_signal_proof: "Signal recovery requires a confirmed stop and fresh proof.",
             acknowledge_signal_proof: "Acknowledge only after fresh proof and confirmed standstill.",
+            test_stale_xo3_feedback: "Stale XO3 feedback rejected.",
+            restore_xo3_feedback: "Wait for 08317 to stop under lock.",
+            acknowledge_xo3: "Check both point positions and standstill.",
             test_stale_siding_feedback: "Stale siding feedback rejected.",
             restore_siding_feedback: "Siding recovery requires fresh occupied feedback.",
             acknowledge_siding_recovery: "Siding recovery requires verified standstill and fresh occupied feedback.",
@@ -4082,6 +4220,15 @@
         if (!event.currentTarget.disabled) void command("set_weather", { weather: event.currentTarget.value });
       });
       startDrill.addEventListener("click", () => command("start_drill"));
+      byId("xo3-start").addEventListener("click", () => command("start_xo3_drill"));
+      byId("xo3-restore").addEventListener("click", () => command("restore_xo3_feedback"));
+      byId("xo3-stale").addEventListener("click", () => command("test_stale_xo3_feedback"));
+      byId("xo3-ack").addEventListener("click", () => {
+        const proof = liveSnapshot?.state.xo3;
+        if (canAcknowledgeXo3(proof, liveSnapshot?.state.railway.tick)) {
+          void command("acknowledge_xo3", { epoch: proof.yard.epoch, sample_tick: proof.yard.sample_tick });
+        }
+      });
       startAwsDrill.addEventListener("click", () => command("start_aws_drill"));
       injectSessionFault.addEventListener("click", () => command("inject_session_fault", { fault: sessionFault.value }));
       function sampleBrakeTest(feedback, stale = false) {

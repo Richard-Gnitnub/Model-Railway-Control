@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Effects, Outcome, Session, SignalAspect};
+use super::{Effects, Outcome, Session, SignalAspect, Xo3Phase, Xo3Snapshot};
 use crate::{
     passing_loop::{PointPosition, RouteRequest},
     shunting::{ShuntingResult, Simulation},
@@ -165,6 +165,7 @@ impl RouteSignal {
         simulation: &Simulation<'_>,
         detector_unavailable: bool,
         points_unavailable: bool,
+        xo3: Option<&Xo3Snapshot>,
     ) {
         self.sample = (self.proof != RouteSignalProof::FeedbackLost).then(|| Sample {
             tick: simulation.tick(),
@@ -176,9 +177,11 @@ impl RouteSignal {
                     .route_point_requirements(&self.config.route)
                     .into_iter()
                     .filter_map(|(id, _)| {
-                        simulation
-                            .point_position(id)
-                            .map(|observed| (id.to_owned(), observed))
+                        let observed = match xo3.and_then(|nodes| nodes.end(id)) {
+                            Some(node) => node.observed(simulation.tick()),
+                            None => simulation.point_position(id),
+                        };
+                        observed.map(|position| (id.to_owned(), position))
                     })
                     .collect()
             },
@@ -259,7 +262,12 @@ impl Session<'_> {
                 || self.siding_detector.as_ref().is_some_and(|detector| {
                     detector.block == signal.config.protected_block && detector.disagreement
                 });
-            signal.observe(&self.simulation, unavailable, points_unavailable);
+            signal.observe(
+                &self.simulation,
+                unavailable,
+                points_unavailable,
+                self.xo3.as_ref(),
+            );
         }
     }
 
@@ -277,10 +285,47 @@ impl Session<'_> {
             })
     }
 
+    fn workington_signal(&self) -> Option<&RouteSignal> {
+        self.route_signals.iter().find(|signal| {
+            let config = &signal.config;
+            config.id == "workington-shunt"
+                && config.route == "up-to-siding"
+                && config.locomotive == "shunter"
+                && config.approach_block == "up-east"
+                && config.protected_block == "xo3-lead"
+        })
+    }
+
+    pub(super) fn has_workington_signal(&self) -> bool {
+        self.workington_signal().is_some()
+    }
+
+    pub(super) fn workington_proved(&self) -> bool {
+        self.workington_signal().is_some_and(|signal| {
+            signal.proof == RouteSignalProof::Ready
+                && signal.boundary(&self.simulation).is_some()
+                && signal.fresh_proof(&self.simulation, self.route_entrance_unavailable(signal))
+                    == EntranceObservation::Clear
+        })
+    }
+
+    fn effective_proof(&self, signal: &RouteSignal) -> RouteSignalProof {
+        if signal.config.id != "workington-shunt" || signal.proof != RouteSignalProof::Ready {
+            return signal.proof;
+        }
+        match self.xo3.as_ref().map(|pair| pair.phase) {
+            Some(Xo3Phase::Setting | Xo3Phase::Held | Xo3Phase::Checking) => {
+                RouteSignalProof::FeedbackLost
+            }
+            Some(Xo3Phase::AwaitingAcknowledgement) => RouteSignalProof::AwaitingAcknowledgement,
+            _ => signal.proof,
+        }
+    }
+
     fn authorized_entrance(&self, signal: &RouteSignal) -> EntranceObservation {
         if self.emergency_stop.is_some()
             || self.recovery_required()
-            || signal.proof != RouteSignalProof::Ready
+            || self.effective_proof(signal) != RouteSignalProof::Ready
             || self.point_holds_movement(&signal.config.locomotive)
             || !self
                 .simulation
@@ -355,7 +400,7 @@ impl Session<'_> {
                     clear_sample_tick: signal.sample.as_ref().and_then(|sample| {
                         (sample.entrance == EntranceObservation::Clear).then_some(sample.tick)
                     }),
-                    proof: signal.proof,
+                    proof: self.effective_proof(signal),
                     points: self
                         .simulation
                         .route_point_requirements(&config.route)

@@ -1,0 +1,411 @@
+//! Independently check the R13 Workington crossover against its two turnout
+//! ends, three track circuits and the shunter's 260 mm coupled length.
+
+use std::time::Instant;
+
+use model_railway_control::{
+    accessory_node::Indication,
+    handover::{
+        HandoverEvent, HandoverState, Outcome, RouteSignalObservation, SignalAspect, Xo3Phase,
+        replay_handover,
+    },
+    maryport_live::{
+        CabRequest, LiveFeatures, LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport,
+        replay_operating_session, with_maryport_plan,
+    },
+    passing_loop::PointPosition,
+    shunting::{ShuntingCommand, ShuntingObservation, ShuntingResult},
+    timetable::MovementStatus,
+    withrottle::ThrottleSession,
+};
+
+const RUN: u64 = 57;
+const CAB: &str = "workington-desk";
+const OPENING: &str = "up-to-siding";
+const SHUNTER: &str = "shunter";
+const PASSENGER: &str = "passenger";
+
+fn train<'a>(state: &'a HandoverState, id: &str) -> &'a ShuntingObservation {
+    state
+        .railway
+        .locomotives
+        .iter()
+        .find(|train| train.id == id)
+        .unwrap()
+}
+
+fn signal(state: &HandoverState) -> &RouteSignalObservation {
+    state
+        .route_signals
+        .iter()
+        .find(|signal| signal.id == "workington-shunt")
+        .unwrap()
+}
+
+fn locked(state: &HandoverState) {
+    let locks = &state.railway.locks;
+    assert_eq!(locks.len(), 5);
+    for key in [
+        "block:up-east",
+        "point:xo3-main",
+        "block:xo3-lead",
+        "point:xo3-yard",
+        "block:goods-siding",
+    ] {
+        assert_eq!(locks[key].locomotive, SHUNTER);
+        assert_eq!(locks[key].route, OPENING);
+    }
+    assert_eq!(train(state, SHUNTER).active_route.as_deref(), Some(OPENING));
+    assert!(train(state, PASSENGER).active_route.is_none());
+}
+
+fn stopped(state: &HandoverState) {
+    locked(state);
+    let shunter = train(state, SHUNTER);
+    assert_eq!(shunter.block, "up-east");
+    assert!(shunter.position_mm < 3486);
+    assert_eq!(shunter.speed_mm_per_tick, 0);
+    assert_eq!(state.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+    assert_eq!(state.railway.occupancy["xo3-lead"], None);
+    assert_eq!(signal(state).aspect, SignalAspect::Red);
+    assert!(signal(state).holds_movement);
+    assert!(!signal(state).restricted);
+}
+
+fn send(live: &mut MaryportLive<'_, '_>, request: CabRequest) -> Outcome {
+    live.command(request, Instant::now()).unwrap()
+}
+
+fn start() -> CabRequest {
+    CabRequest::StartXo3Drill {
+        run_id: RUN,
+        client: CAB.into(),
+    }
+}
+
+fn ack(epoch: u64, sample_tick: u64) -> CabRequest {
+    CabRequest::AcknowledgeXo3 {
+        run_id: RUN,
+        client: CAB.into(),
+        epoch,
+        sample_tick,
+    }
+}
+
+fn stale() -> CabRequest {
+    CabRequest::TestStaleXo3Feedback {
+        run_id: RUN,
+        client: CAB.into(),
+    }
+}
+
+fn await_proof(live: &mut MaryportLive<'_, '_>, phase: Xo3Phase) -> HandoverState {
+    for _ in 0..16 {
+        let state = live.snapshot().state;
+        stopped(&state);
+        if state.xo3.as_ref().unwrap().phase == phase {
+            return state;
+        }
+        live.tick(Instant::now());
+    }
+    panic!("XO3 never reached {phase:?}");
+}
+
+fn recover(live: &mut MaryportLive<'_, '_>) {
+    assert_eq!(send(live, start()), Outcome::Applied);
+    let held = await_proof(live, Xo3Phase::Held);
+    let nodes = held.xo3.as_ref().unwrap();
+    assert!(nodes.main.online);
+    assert!(!nodes.yard.online);
+    assert_eq!(nodes.main.servo.observed, Indication::Reverse);
+    assert_eq!(nodes.main.servo.contacts, [Some(false), Some(true)]);
+    assert_eq!(nodes.yard.servo.commanded, Indication::Reverse);
+    assert_eq!(nodes.yard.servo.observed, Indication::Unknown);
+    assert_eq!(nodes.yard.servo.contacts, [None; 2]);
+    assert_eq!(nodes.yard.sample_tick, None);
+    let points = &signal(&held).points;
+    assert_eq!(points.len(), 2);
+    let main = points.iter().find(|point| point.id == "xo3-main").unwrap();
+    let yard = points.iter().find(|point| point.id == "xo3-yard").unwrap();
+    assert_eq!(main.observed, Some(PointPosition::Reverse));
+    assert_eq!(yard.observed, None);
+    let old_epoch = nodes.yard.epoch;
+    assert_ne!(send(live, ack(old_epoch, 0)), Outcome::Applied);
+    assert_eq!(send(live, stale()), Outcome::Unreconciled);
+    let reset = CabRequest::Reset {
+        run_id: RUN,
+        client: CAB.into(),
+    };
+    assert!(live.command(reset, Instant::now()).is_err());
+    for _ in 0..10 {
+        live.tick(Instant::now());
+        assert_eq!(live.snapshot().state, held);
+    }
+    let partial = live.operating_session_report().unwrap();
+    assert_eq!(replay_operating_session(&partial).unwrap(), partial);
+
+    let restore = CabRequest::RestoreXo3Feedback {
+        run_id: RUN,
+        client: CAB.into(),
+    };
+    assert_eq!(send(live, restore), Outcome::Applied);
+    let checking = live.snapshot().state;
+    stopped(&checking);
+    let nodes = checking.xo3.as_ref().unwrap();
+    assert_eq!(nodes.phase, Xo3Phase::Checking);
+    let epoch = nodes.yard.epoch;
+    assert!(epoch > old_epoch);
+    assert_eq!(nodes.main.sample_tick, None);
+    assert_eq!(nodes.yard.sample_tick, None);
+    assert_eq!(send(live, stale()), Outcome::Unreconciled);
+    assert_eq!(live.snapshot().state, checking);
+    assert_ne!(send(live, ack(epoch, 0)), Outcome::Applied);
+    for expected in 1..4 {
+        live.tick(Instant::now());
+        let partial = live.snapshot().state;
+        stopped(&partial);
+        let nodes = partial.xo3.as_ref().unwrap();
+        assert_eq!(nodes.matching_ticks, expected);
+        assert_eq!(nodes.phase, Xo3Phase::Checking);
+        let current = nodes.yard.sample_tick.unwrap();
+        assert_ne!(send(live, ack(epoch, current)), Outcome::Applied);
+    }
+    let proved = await_proof(live, Xo3Phase::AwaitingAcknowledgement);
+    let nodes = proved.xo3.as_ref().unwrap();
+    assert!(nodes.standstill_verified);
+    assert_eq!(nodes.matching_ticks, 4);
+    let sample = nodes.yard.sample_tick.unwrap();
+    assert!(sample > held.railway.tick);
+    assert_eq!(nodes.main.sample_tick, Some(sample));
+    // A throttle may request a speed. It cannot supply cab recovery evidence.
+    let denied = live.throttle_apply(HandoverEvent::AcknowledgeXo3 {
+        epoch,
+        sample_tick: sample,
+    });
+    assert_eq!(denied.outcome, Some(Outcome::NoAuthority));
+    assert_eq!(denied.state, proved);
+    for node in [&nodes.main, &nodes.yard] {
+        assert!(node.online);
+        assert_eq!(node.servo.observed, Indication::Reverse);
+        assert_eq!(node.servo.contacts, [Some(false), Some(true)]);
+    }
+    assert_eq!(send(live, stale()), Outcome::Unreconciled);
+    assert_ne!(send(live, ack(old_epoch, sample)), Outcome::Applied);
+    assert_ne!(send(live, ack(epoch, sample - 1)), Outcome::Applied);
+    live.tick(Instant::now());
+    assert_eq!(live.snapshot().state, proved);
+
+    assert_eq!(send(live, ack(epoch, sample)), Outcome::Applied);
+    let cleared = live.snapshot().state;
+    locked(&cleared);
+    assert_eq!(signal(&cleared).aspect, SignalAspect::Green);
+    let clear_tick = signal(&cleared).clear_sample_tick;
+    assert_eq!(clear_tick, Some(cleared.railway.tick));
+    assert_ne!(send(live, ack(epoch, sample)), Outcome::Applied);
+}
+
+fn run() -> OperatingSessionReport {
+    with_maryport_plan(
+        RUN,
+        None,
+        Some(MaryportPilot::SignalledTimetable),
+        LiveFeatures::default(),
+        true,
+        |live| {
+            recover(live);
+            for _ in 0..450 {
+                if live.snapshot().status == LiveStatus::Complete {
+                    return Ok(live.operating_session_report().unwrap());
+                }
+                live.tick(Instant::now());
+            }
+            panic!("R13 did not complete after XO3 recovery");
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn xo3_holds_five_resources_until_the_wagon_and_shunter_clear_the_crossover() {
+    let report = run();
+    assert!(report.maryport_r13);
+    let steps = &report.handover.steps;
+    let opening = steps
+        .iter()
+        .position(|step| {
+            step.route_decisions.iter().any(|decision| {
+                decision.route.as_deref() == Some(OPENING)
+                    && decision.result == ShuntingResult::Granted
+            })
+        })
+        .unwrap();
+    let release = steps
+        .iter()
+        .enumerate()
+        .skip(opening)
+        .find(|(_, step)| train(&step.state, SHUNTER).active_route.is_none())
+        .map(|(index, _)| index)
+        .unwrap();
+
+    let mut refused = false;
+    let mut setting = false;
+    let mut green = false;
+    let mut fouling = false;
+    for step in &steps[opening..release] {
+        let state = &step.state;
+        locked(state);
+        let protection = signal(state);
+        let head = train(state, SHUNTER);
+        for decision in &step.route_decisions {
+            if decision.locomotive == PASSENGER {
+                assert_eq!(decision.route.as_deref(), Some("passenger-via-up"));
+                assert_eq!(decision.result, ShuntingResult::RouteConflict);
+                refused |= state.xo3.as_ref().unwrap().phase == Xo3Phase::Held;
+            }
+        }
+        if protection.aspect == SignalAspect::Green {
+            let nodes = state.xo3.as_ref().unwrap();
+            assert_eq!(nodes.phase, Xo3Phase::Released);
+            assert_eq!(nodes.yard.sample_tick, Some(state.railway.tick));
+            assert_eq!(nodes.main.sample_tick, Some(state.railway.tick));
+            assert_eq!(protection.points.len(), 2);
+            for point in &protection.points {
+                assert_eq!(point.commanded, PointPosition::Reverse);
+                assert_eq!(point.observed, Some(PointPosition::Reverse));
+            }
+            assert_eq!(head.block, "up-east");
+            green = true;
+        } else if !green {
+            stopped(state);
+            let nodes = state.xo3.as_ref().unwrap();
+            setting |= (1..100).contains(&nodes.main.servo.position);
+            for command in &step.commands {
+                assert!(!matches!(
+                    command,
+                    ShuntingCommand::SetSpeed {
+                        speed_mm_per_tick: 1..,
+                        ..
+                    }
+                ));
+            }
+        }
+        // The wagon enters the 2,280 mm siding at end B. Until the head is
+        // more than 260 mm inside, the coupled train still fouls the lead.
+        if head.block == "goods-siding" && head.position_mm >= 2280 - 260 {
+            assert_eq!(state.railway.occupancy["xo3-lead"].as_deref(), Some(SHUNTER));
+            assert_eq!(protection.aspect, SignalAspect::Red);
+            fouling = true;
+        }
+    }
+    assert!(refused && setting && green && fouling);
+    let clear = &steps[release].state;
+    assert_eq!(train(clear, SHUNTER).block, "goods-siding");
+    assert!(train(clear, SHUNTER).position_mm < 2280 - 260);
+    assert_eq!(train(clear, SHUNTER).speed_mm_per_tick, 0);
+    assert_eq!(clear.railway.occupancy["xo3-lead"], None);
+    assert!(clear.railway.locks.is_empty());
+    let passenger = steps
+        .iter()
+        .position(|step| {
+            step.route_decisions.iter().any(|decision| {
+                decision.locomotive == PASSENGER && decision.result == ShuntingResult::Granted
+            })
+        })
+        .unwrap();
+    assert!(passenger > release);
+    let points = &steps[passenger].state.railway.points;
+    assert_eq!(points["xo3-main"], PointPosition::Normal);
+    let mut realigning = false;
+    let mut passenger_clear = false;
+    for step in &steps[passenger..] {
+        let state = &step.state;
+        let main = &state.xo3.as_ref().unwrap().main;
+        let platform = state
+            .route_signals
+            .iter()
+            .find(|route| route.id == "platform-up")
+            .unwrap();
+        if platform.aspect == SignalAspect::Green {
+            assert_eq!(main.servo.observed, Indication::Normal);
+            assert_eq!(main.sample_tick, Some(state.railway.tick));
+            passenger_clear = true;
+            break;
+        }
+        realigning |= (1..100).contains(&main.servo.position);
+        assert_eq!(train(state, PASSENGER).speed_mm_per_tick, 0);
+    }
+    assert!(realigning && passenger_clear);
+    let end = &steps.last().unwrap().state;
+    assert!(end.railway.locks.is_empty());
+    assert_eq!(train(end, PASSENGER).block, "down-platform");
+    assert_eq!(train(end, SHUNTER).block, "headshunt");
+    assert_eq!(report.operating_session.movements.len(), 8);
+    for movement in &report.operating_session.movements {
+        assert_eq!(movement.status, MovementStatus::Completed);
+    }
+}
+
+#[test]
+fn replay_rejects_a_forged_yard_proof_missing_lock_or_substituted_acknowledgement() {
+    let report = run();
+    assert_eq!(run(), report);
+    assert_eq!(replay_operating_session(&report).unwrap(), report);
+    assert_eq!(replay_handover(&report.handover).unwrap(), report.handover);
+    let held = report
+        .handover
+        .steps
+        .iter()
+        .position(|step| {
+            step.state
+                .xo3
+                .as_ref()
+                .is_some_and(|nodes| nodes.phase == Xo3Phase::Held)
+        })
+        .unwrap();
+    let mut forged = report.clone();
+    let state = &mut forged.handover.steps[held].state;
+    state.xo3.as_mut().unwrap().yard.servo.observed = Indication::Reverse;
+    assert!(replay_operating_session(&forged).is_err());
+    let mut unlocked = report.clone();
+    let state = &mut unlocked.handover.steps[held].state;
+    state.railway.locks.remove("point:xo3-yard").unwrap();
+    assert!(replay_operating_session(&unlocked).is_err());
+    let mut wrong_ack = report.clone();
+    let ack = wrong_ack
+        .handover
+        .scenario
+        .events
+        .iter_mut()
+        .zip(&report.handover.steps)
+        .filter(|(_, step)| step.outcome == Some(Outcome::Applied))
+        .find_map(|(event, _)| match event {
+            HandoverEvent::AcknowledgeXo3 { sample_tick, .. } => Some(sample_tick),
+            _ => None,
+        })
+        .unwrap();
+    *ack -= 1;
+    assert!(replay_handover(&wrong_ack.handover).is_err());
+    assert!(replay_operating_session(&wrong_ack).is_err());
+    let mut missing = report;
+    missing.handover.steps[held].state.xo3 = None;
+    assert!(replay_operating_session(&missing).is_err());
+}
+
+#[test]
+fn r12_cannot_start_the_r13_drill() {
+    with_maryport_plan(
+        RUN,
+        None,
+        Some(MaryportPilot::SignalledTimetable),
+        LiveFeatures::default(),
+        false,
+        |live| {
+            let before = live.snapshot().state;
+            assert_eq!(send(live, start()), Outcome::NoAuthority);
+            assert_eq!(live.snapshot().state, before);
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            Ok(())
+        },
+    )
+    .unwrap();
+}
