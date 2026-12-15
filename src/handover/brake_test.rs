@@ -1,15 +1,17 @@
-//! Coupled pickup brake proof. Both the simulator and the cab drill submit
+//! Pickup and recoupling brake proof. Both the simulator and the cab drill submit
 //! samples through this gate. Radio playback never supplies brake evidence.
 
 use serde::{Deserialize, Serialize};
 
-use super::{Outcome, Session};
+use super::{Outcome, SeparationStage, Session};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrakeTestMode {
     Automatic,
     Drill,
+    /// Automatic pickup, then a cab-operated retest after a separation.
+    Retest,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -34,7 +36,10 @@ pub enum BrakeTestStage {
 #[serde(deny_unknown_fields)]
 pub struct BrakeTestObservation {
     pub locomotive: String,
-    /// Sequence of the successful coupling or retry in this session.
+    /// A retest protects an existing withdrawal, not the original pickup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retest: bool,
+    /// Sequence of the successful coupling, recoupling or retry in this session.
     pub test_id: usize,
     pub started_tick: u64,
     pub stage: BrakeTestStage,
@@ -42,7 +47,7 @@ pub struct BrakeTestObservation {
     pub sample_id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passed_tick: Option<u64>,
-    /// A successful route transfer consumes the pass, retaining its history.
+    /// Route transfer or acknowledged resumption consumes the pass.
     pub withdrawn: bool,
 }
 
@@ -58,9 +63,10 @@ impl BrakeTestObservation {
 }
 
 impl Session<'_> {
-    pub(super) fn begin_brake_test(&mut self, locomotive: &str) {
+    pub(super) fn begin_brake_test(&mut self, locomotive: &str, retest: bool) {
         self.brake_test = Some(BrakeTestObservation {
             locomotive: locomotive.to_owned(),
+            retest,
             test_id: self.sequence,
             started_tick: self.simulation.tick(),
             stage: BrakeTestStage::AwaitingApplication,
@@ -102,6 +108,19 @@ impl Session<'_> {
             && !self.route_signal_holds(locomotive)
     }
 
+    fn test_still_proved(&self, test: &BrakeTestObservation) -> bool {
+        if test.retest {
+            // Recovery checks the stopped train, retained route, attached
+            // wagon footprint and post-split Occupied sample on every event.
+            self.brake_test_mode == Some(BrakeTestMode::Retest)
+                && self.separation_recovery_stage(&test.locomotive)
+                    == Ok(SeparationStage::Recoupled)
+                && !self.route_signal_holds(&test.locomotive)
+        } else {
+            self.pickup_still_proved(&test.locomotive)
+        }
+    }
+
     pub(super) fn sample_brake_test(
         &mut self,
         test_id: usize,
@@ -118,7 +137,7 @@ impl Session<'_> {
             return Outcome::NoAuthority;
         };
         if test.sample_id.checked_add(1) != Some(sample_id)
-            || !self.pickup_still_proved(&test.locomotive)
+            || !self.test_still_proved(test)
         {
             return Outcome::Unreconciled;
         }
@@ -143,11 +162,11 @@ impl Session<'_> {
             return Outcome::NoAuthority;
         };
         let retryable = matches!(test.stage, Failed | Interrupted);
-        if !retryable || !self.pickup_still_proved(&test.locomotive) {
+        if !retryable || !self.test_still_proved(test) {
             return Outcome::Unreconciled;
         }
         let locomotive = test.locomotive.clone();
-        self.begin_brake_test(&locomotive);
+        self.begin_brake_test(&locomotive, test.retest);
         Outcome::Applied
     }
 
@@ -158,19 +177,43 @@ impl Session<'_> {
         if test.withdrawn || test.stage == BrakeTestStage::Interrupted {
             return;
         }
-        if !self.pickup_still_proved(&test.locomotive)
-            || (test.stage == BrakeTestStage::Passed && !test.fresh_pass(self.simulation.tick()))
-        {
+        // Pickup transfers automatically on the next tick. A cab may need
+        // longer to acknowledge a retest while the passenger keeps running.
+        // Any loss of continuous proof invalidates both types of test.
+        let expired = !test.retest
+            && test.stage == BrakeTestStage::Passed
+            && !test.fresh_pass(self.simulation.tick());
+        if expired || !self.test_still_proved(test) {
             let test = self.brake_test.as_mut().expect("pending test");
             test.stage = BrakeTestStage::Interrupted;
             test.passed_tick = None;
         }
     }
 
+    pub(super) fn brake_retest_permits_acknowledgement(
+        &self,
+        locomotive: &str,
+        test_id: Option<usize>,
+    ) -> bool {
+        if self.brake_test_mode != Some(BrakeTestMode::Retest) {
+            return test_id.is_none();
+        }
+        self.brake_test.as_ref().is_some_and(|test| {
+            test.retest
+                && !test.withdrawn
+                && test.locomotive == locomotive
+                && Some(test.test_id) == test_id
+                && test.stage == BrakeTestStage::Passed
+                && test.passed_tick.is_some()
+                && self.test_still_proved(test)
+        })
+    }
+
     pub(super) fn brake_test_permits_withdrawal(&self, locomotive: &str) -> bool {
-        !self.brake_test_required
+        self.brake_test_mode.is_none()
             || self.brake_test.as_ref().is_some_and(|test| {
-                !test.withdrawn
+                !test.retest
+                    && !test.withdrawn
                     && test.locomotive == locomotive
                     && test.fresh_pass(self.simulation.tick())
                     && self.pickup_still_proved(locomotive)
