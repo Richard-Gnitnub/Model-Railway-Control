@@ -8,7 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use model_railway_control::{
-    handover::{HandoverEvent, HandoverReport, HandoverState, Outcome, Owner, Xo3Phase},
+    handover::{
+        HandoverEvent, HandoverReport, HandoverState, Outcome, Owner, SignalAspect, Xo3Phase,
+    },
     maryport_live::{
         CabRequest, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport,
         with_maryport_live_pilot,
@@ -88,13 +90,13 @@ impl Server {
         Self::spawn(RECOVERY_OPTIONS, Some(checkpoint))
     }
 
-    fn program(options: &[&str], checkpoint: Option<&Path>) -> Command {
+    fn program(options: &[&str], checkpoint: Option<&Path>, tick_ms: &str) -> Command {
         let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
         let mut command = Command::new(BINARY);
         command
             .arg("serve-maryport")
             .arg(display)
-            .args(["127.0.0.1:0", "120"])
+            .args(["127.0.0.1:0", tick_ms])
             .args(options);
         if let Some(checkpoint) = checkpoint {
             command.arg("--checkpoint").arg(checkpoint);
@@ -104,8 +106,12 @@ impl Server {
     }
 
     fn spawn(options: &[&str], checkpoint: Option<&Path>) -> Self {
+        Self::spawn_at(options, checkpoint, "120")
+    }
+
+    fn spawn_at(options: &[&str], checkpoint: Option<&Path>, tick_ms: &str) -> Self {
         let mut process = Process(
-            Self::program(options, checkpoint)
+            Self::program(options, checkpoint, tick_ms)
                 .spawn()
                 .expect("start live Maryport operating session"),
         );
@@ -235,7 +241,7 @@ impl Drop for TestCheckpoint {
 fn assert_recovery_refused(path: &Path, expected: &str) {
     let original = std::fs::read(path).unwrap();
     let mut child = Process(
-        Server::program(RECOVERY_OPTIONS, Some(path))
+        Server::program(RECOVERY_OPTIONS, Some(path), "120")
             .stderr(Stdio::piped())
             .spawn()
             .expect("attempt recovery"),
@@ -345,8 +351,8 @@ fn clear_session_hold(server: &Server, held: &Snapshot) -> Snapshot {
     resumed.snapshot
 }
 
-fn start_xo3_outage(path: &Path) -> (Server, Snapshot) {
-    let server = Server::spawn(XO3_OPTIONS, Some(path));
+fn start_xo3_outage(path: &Path, tick_ms: &str) -> (Server, Snapshot) {
+    let server = Server::spawn_at(XO3_OPTIONS, Some(path), tick_ms);
     let ready = server.state();
     let started = recovery_command(&server, &ready, "start_xo3_drill", json!({}));
     assert_eq!(started.outcome, Outcome::Applied);
@@ -371,7 +377,7 @@ fn start_xo3_outage(path: &Path) -> (Server, Snapshot) {
 fn xo3_process_restart_keeps_the_yard_offline_and_rejects_the_previous_cab() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
-    let (server, before) = start_xo3_outage(&path);
+    let (server, before) = start_xo3_outage(&path, "120");
     drop(server);
 
     let restarted = Server::spawn(XO3_OPTIONS, Some(&path));
@@ -395,11 +401,184 @@ fn xo3_process_restart_keeps_the_yard_offline_and_rejects_the_previous_cab() {
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
 
+fn prove_xo3(server: &Server, stopped: &Snapshot) -> Snapshot {
+    let restored = recovery_command(server, stopped, "restore_xo3_feedback", json!({}));
+    assert_eq!(restored.outcome, Outcome::Applied);
+    let checking = restored.snapshot.state.xo3.unwrap();
+    assert_eq!(checking.matching_ticks, 0);
+    assert_eq!(checking.main.sample_tick, None);
+    assert_eq!(checking.yard.sample_tick, None);
+    let proved = server.wait_for(|snapshot| {
+        snapshot.state.xo3.as_ref().unwrap().phase == Xo3Phase::AwaitingAcknowledgement
+    });
+    let pair = proved.state.xo3.as_ref().unwrap();
+    let tick = proved.state.railway.tick;
+    assert_eq!(tick, stopped.state.railway.tick + 4);
+    assert_eq!(pair.matching_ticks, 4);
+    assert_eq!(pair.main.sample_tick, Some(tick));
+    assert_eq!(pair.yard.sample_tick, Some(tick));
+    assert_eq!(proved.state.railway.locks, stopped.state.railway.locks);
+    proved
+}
+
+fn arm_xo3(path: &Path, tick_ms: &str, action: &str) -> (Server, Snapshot) {
+    let (server, held) = start_xo3_outage(path, tick_ms);
+    let proved = prove_xo3(&server, &held);
+    let epoch = proved.state.xo3.as_ref().unwrap().yard.epoch;
+    let armed = recovery_command(
+        &server,
+        &proved,
+        action,
+        json!({"epoch": epoch, "sample_tick": proved.state.railway.tick}),
+    );
+    assert_eq!(armed.outcome, Outcome::Applied);
+    (server, proved)
+}
+
+// Inspect every braking observation in the journal, independent of HTTP polling.
+fn check_braking_restart(report: &HandoverReport, proved: &Snapshot) -> usize {
+    let mut restarts = report
+        .scenario
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| matches!(event, HandoverEvent::HoldSession { .. }));
+    let (restart, _) = restarts.next().expect("controller restart");
+    assert!(restarts.next().is_none());
+    let steps = &report.steps;
+    let moving = &steps[restart - 1].state;
+    assert_eq!(moving.railway.tick, proved.state.railway.tick + 13);
+    assert_eq!(train(moving, SHUNTER).position_mm, 2520);
+    assert_eq!(train(moving, SHUNTER).speed_mm_per_tick, 100);
+    assert_eq!(moving.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+    for (offset, position, speed) in [(0, 2520, 100), (1, 2540, 20), (2, 2540, 0)] {
+        let tick = moving.railway.tick + offset;
+        let step = steps[restart..]
+            .iter()
+            .find(|step| step.state.railway.tick == tick)
+            .unwrap();
+        let state = &step.state;
+        let head = train(state, SHUNTER);
+        assert_eq!(head.block, "up-east");
+        assert_eq!(head.position_mm, position);
+        assert_eq!(head.speed_mm_per_tick, speed);
+        assert_eq!(state.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+        assert_eq!(state.railway.locks, proved.state.railway.locks);
+        assert!(state.recovery_required);
+        let nodes = state.xo3.as_ref().unwrap();
+        assert_eq!(nodes.standstill_verified, speed == 0);
+        assert!(!nodes.yard.online);
+        assert_eq!(nodes.yard.sample_tick, None);
+        let signal = state
+            .route_signals
+            .iter()
+            .find(|signal| signal.id == "workington-shunt")
+            .unwrap();
+        assert_eq!(signal.aspect, SignalAspect::Red);
+        assert!(signal.holds_movement);
+    }
+    restart
+}
+
+#[derive(Deserialize)]
+struct SessionCheckpoint {
+    run_id: u64,
+    recording: OperatingSessionReport,
+}
+
+#[test]
+fn xo3_cab_interrupts_once_on_the_first_braking_tick_and_expires_old_requests() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let (server, proved) = arm_xo3(&path, "70", "acknowledge_xo3_with_restart");
+    let held = server.wait_for(|snapshot| snapshot.run_id != proved.run_id);
+    assert_eq!(held.run_id, proved.run_id + 1);
+    assert_eq!(held.session_recovery["hold"]["reason"], "restart");
+    let stopped = wait_for_recovery_standstill(&server, &held);
+    let bytes = std::fs::read(&path).unwrap();
+    let saved: SessionCheckpoint = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved.run_id, held.run_id);
+    let report = saved.recording;
+    check_braking_restart(&report.handover, &proved);
+    assert_eq!(report.handover.steps.last().unwrap().state, stopped.state);
+
+    let stale = json!({"action":"restore_xo3_feedback", "client":CAB, "run_id":proved.run_id});
+    server.request_with_status("/api/cab", Some(stale), 409);
+    assert_eq!(server.state().state, stopped.state);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let (server, proved) = arm_xo3(&path, "500", "acknowledge_xo3_with_loss");
+    // The controller publishes by atomic rename. Pin the very bytes we
+    // inspect, even if the writer advances before the process is stopped.
+    let saved = path.with_extension("moving.json");
+    server.wait_for(|s| train(&s.state, SHUNTER).position_mm >= 2240);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let moving = loop {
+        let bytes = std::fs::read(&path).unwrap();
+        let snapshot: SessionCheckpoint = serde_json::from_slice(&bytes).unwrap();
+        let last = snapshot.recording.handover.steps.last().unwrap();
+        let head = train(&last.state, SHUNTER);
+        if head.position_mm == 2520 {
+            assert_eq!(head.speed_mm_per_tick, 100);
+            assert_eq!(snapshot.run_id, proved.run_id);
+            std::fs::write(&saved, bytes).unwrap();
+            break last.state.clone();
+        }
+        assert!(head.position_mm < 2520 && Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    };
+    drop(server);
+
+    let restarted = Server::spawn_at(XO3_OPTIONS, Some(&saved), "50");
+    let stopped = wait_for_recovery_standstill(&restarted, &restarted.state());
+    assert!(stopped.run_id > proved.run_id);
+    assert_eq!(stopped.session_recovery["hold"]["reason"], "restart");
+    assert_eq!(stopped.state.railway.tick, moving.railway.tick + 2);
+    assert_eq!(stopped.state.railway.locks, moving.railway.locks);
+    let fresh = prove_xo3(&restarted, &stopped);
+    assert_recovery_proof(&fresh, true);
+    let current = fresh.state.xo3.as_ref().unwrap().yard.epoch;
+    assert!(current > proved.state.xo3.as_ref().unwrap().yard.epoch);
+    // Every field except the run ID is valid. A delayed request cannot
+    // acknowledge even a fully proved recovery on the new controller.
+    let mut ack = json!({
+        "action": "acknowledge_xo3", "client": CAB, "run_id": proved.run_id,
+        "epoch": current, "sample_tick": fresh.state.railway.tick
+    });
+    restarted.request_with_status("/api/cab", Some(ack.clone()), 409);
+    assert_eq!(restarted.state().state, fresh.state);
+    ack["run_id"] = json!(fresh.run_id);
+    assert_eq!(restarted.command(ack).outcome, Outcome::Applied);
+    let completed = restarted.wait_for(|snapshot| snapshot.status == "complete");
+    assert_eq!(completed.operating_session.movements.len(), 8);
+    for row in &completed.operating_session.movements {
+        assert_eq!(row.status, MovementStatus::Completed);
+    }
+    let bytes = restarted.request("/api/replay", None);
+    let replayed = replay(&bytes);
+    assert!(replayed.status.success());
+    assert_eq!(replayed.stdout, bytes);
+
+    let mut report: OperatingSessionReport = serde_json::from_slice(&bytes).unwrap();
+    let restart = check_braking_restart(&report.handover, &proved);
+    assert_eq!(report.handover.steps[restart - 1].state, moving);
+    let locks = &mut report.handover.steps[restart].state.railway.locks;
+    locks.remove("point:xo3-yard").unwrap();
+    let rejected = replay(&serde_json::to_vec(&report).unwrap());
+    assert!(!rejected.status.success());
+    assert!(rejected.stdout.is_empty());
+}
+
 #[test]
 fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
-    let (server, held) = start_xo3_outage(&path);
+    let (server, held) = start_xo3_outage(&path, "120");
     let earlier = std::fs::read(&path).unwrap();
     // Preserve a valid earlier journal with the same run ID and locks.
     let stale = recovery_command(&server, &held, "test_stale_xo3_feedback", json!({}));

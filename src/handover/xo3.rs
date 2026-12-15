@@ -151,6 +151,10 @@ pub struct Xo3Snapshot {
 }
 
 impl Xo3Snapshot {
+    pub(crate) fn held_after_loss(&self) -> bool {
+        (self.phase, self.approach_loss) == (Xo3Phase::Held, Some(Xo3ApproachLoss::Tripped))
+    }
+
     fn end(&self, point: &str) -> Option<&Xo3End> {
         match point {
             MAIN => Some(&self.main),

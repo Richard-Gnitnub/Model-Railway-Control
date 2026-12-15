@@ -7,6 +7,7 @@ from the repository root.
 
 - [Prove both ends of XO3](#prove-both-ends-of-xo3)
 - [Lose XO3 proof after Proceed](#lose-xo3-proof-after-proceed)
+- [Restart while braking for XO3](#restart-while-braking-for-xo3)
 - [Reconnect with conflicting yard contacts](#reconnect-with-conflicting-yard-contacts)
 - [Reconnect with a jammed yard drive](#reconnect-with-a-jammed-yard-drive)
 - [Restart with the XO3 yard node offline](#restart-with-the-xo3-yard-node-offline)
@@ -71,6 +72,54 @@ These distances and speeds belong to the virtual R13 fixture. The
 [replay checks](../tests/maryport_xo3_nodes.rs) challenge a missing loss
 and a reused acknowledgement. The [browser checks](../tools/gui-checks/xo3.spec.mjs)
 cover the cab and the 1080p and 4K displays.
+
+## Restart while braking for XO3
+
+Start the [installed simulator](start.md) with a new private checkpoint path.
+Keep the file if you want to resume the same run.
+
+```sh
+mkdir -p target/maryport-recovery
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8892 550 --maryport-r13 --signalled-timetable --session-recovery \
+  --checkpoint target/maryport-recovery/xo3-braking.json
+```
+
+1. Open the [local cab](http://127.0.0.1:8892/cab) and [TV](http://127.0.0.1:8892/tv).
+   Select **Start XO3 drill**, then **Restore yard Wi-Fi**. Wait for four
+   matching pairs of Reverse readings.
+2. Choose **Acknowledge + restart while braking**. The controller grants
+   Proceed, then loses yard proof on approach. Workington shunt returns to
+   Danger. The controller restarts automatically one tick later. The separate
+   **Restart XO3** control still requires verified standstill.
+3. Check **Recovery required** on both screens. Yard proof is Unknown.
+   Up East, XO3 lead, goods siding, XO3 main and XO3 yard remain locked to
+   08317. The passenger cannot enter. Check the date and weather persist.
+4. Wait for 08317 to stop 946 mm short. **Test stale XO3 feedback** must
+   leave the count at zero. Select **Restore yard Wi-Fi**. Both ends must
+   report Reverse on four consecutive new ticks. The controller also checks
+   observed standstill, zero station demand, occupancy and point positions.
+5. At 4/4 the signal still shows Danger. Choose **Acknowledge XO3** in the
+   current cab. Watch the shunter clear the lead under the original locks.
+   The timetable can now finish all eight movements.
+
+| Virtual Up East observation | Head position | Station demand | Observed speed |
+| --- | ---: | ---: | ---: |
+| Loss of proof | 2,420 mm | 0 mm/tick | 180 mm/tick |
+| Checkpoint and restart | 2,520 mm | 0 mm/tick | 100 mm/tick |
+| First new observation | 2,540 mm | 0 mm/tick | 20 mm/tick |
+| Verified standstill | 2,540 mm | 0 mm/tick | 0 mm/tick |
+
+The cab exercise replaces the controller inside the running simulator.
+The [process regression](../tests/maryport_operating_session_cli.rs) also
+reopens a moving checkpoint in a new process. The
+[replay tests](../tests/maryport_xo3_nodes.rs) reject missing locks, false
+standstill and altered events. [Display checks](../tools/gui-checks/xo3.spec.mjs)
+cover the cab and both TV sizes.
+
+A moving checkpoint taken before the interruption can be restored. An older
+journal that already recorded an instant stop on restart during this approach
+will fail strict replay. Preserve that file for inspection.
 
 ## Reconnect with conflicting yard contacts
 

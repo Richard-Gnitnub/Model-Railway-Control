@@ -1164,6 +1164,7 @@
         <button type="button" class="cab-primary" id="xo3-correct-contacts" hidden disabled>Correct yard contacts</button>
         <button type="button" class="cab-primary" id="xo3-ack" hidden disabled>Acknowledge XO3</button>
         <button type="button" id="xo3-ack-loss" title="Simulate losing yard feedback as 08317 approaches XO3 after Proceed" hidden disabled>Acknowledge + lose proof</button>
+        <button type="button" id="xo3-ack-restart" title="Lose yard feedback after Proceed and restart the virtual controller while 08317 brakes" hidden disabled>Acknowledge + restart while braking</button>
         <button type="button" id="live-start-aws-drill" hidden disabled>Start AWS drill</button>
         <button type="button" class="cab-primary" id="live-restore-feedback" hidden disabled>Restore feedback</button>
         <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
@@ -2790,7 +2791,7 @@
     elements.surface.toggleAttribute("data-alerts", hasAlerts);
     renderEmergencyStatus(frame);
     renderTrainSeparation(scenario, frame);
-    renderSessionRecovery(frame.sessionRecovery, frame.xo3);
+    renderSessionRecovery(frame);
     renderSignal(scenario, frame.signal);
     renderRouteSignals(scenario, frame);
     renderXo3(frame);
@@ -2831,7 +2832,8 @@
     return frame?.xo3?.phase === "held" && frame.xo3.approach_loss === "tripped" && frame.trains.shunter.speed > 0;
   }
 
-  function renderSessionRecovery(hold, xo3) {
+  function renderSessionRecovery(frame) {
+    const { sessionRecovery: hold, xo3, xo3StopMarginMm } = frame;
     const alert = byId("session-recovery-alert");
     const crossover = hold && xo3Pending(xo3);
     alert.hidden = !hold;
@@ -2842,7 +2844,10 @@
     const next = missing.length ? `Awaiting ${missing.map((item) => item.toLowerCase()).join(", ")}.`
       : "Feedback proved. Awaiting cab acknowledgement.";
     const detail = !crossover ? `${reason} Route locks retained. ${next}`
-      : hold.reason === "restart" ? "XO3 restart · passenger route blocked." : reason;
+      : hold.reason !== "restart" ? reason
+      : xo3Braking(frame) ? "XO3 restart · 08317 braking."
+      : xo3StopMarginMm > 0 ? `XO3 restart · ${xo3StopMarginMm} mm short. Passenger held.`
+      : "XO3 restart · passenger route blocked.";
     const target = byId("session-recovery-detail");
     if (target.textContent !== detail) target.textContent = detail;
   }
@@ -3943,8 +3948,8 @@
       byId("xo3-start").disabled = start.disabled || byId("xo3-start").hidden;
       const xo3Ready = available && running && !stopLatched && (!recoveryRequired || sessionHold) && xo3?.standstill_verified;
       const restartXo3 = byId("xo3-restart");
-      restartXo3.hidden = Boolean(phone) || !authorized() || !sessionRecovery || recoveryRequired
-        || xo3?.phase !== "held" || xo3.yard.online;
+      const restartAvailable = !phone && authorized() && sessionRecovery && !recoveryRequired;
+      restartXo3.hidden = !restartAvailable || xo3?.phase !== "held" || xo3.yard.online;
       restartXo3.disabled = restartXo3.hidden || !xo3Ready;
       byId("xo3-restore").hidden = byId("xo3-stale").hidden = byId("xo3-ack").hidden = !xo3Hold;
       const offlineYard = online && xo3?.phase === "held" && !xo3.yard.online;
@@ -3967,6 +3972,9 @@
       const ackLoss = byId("xo3-ack-loss");
       ackLoss.hidden = xo3?.phase !== "awaiting_acknowledgement" || Boolean(xo3.approach_loss);
       ackLoss.disabled = ackLoss.hidden || byId("xo3-ack").disabled;
+      const ackRestart = byId("xo3-ack-restart");
+      ackRestart.hidden = !restartAvailable || ackLoss.hidden;
+      ackRestart.disabled = ackRestart.hidden || ackLoss.disabled;
       startAwsDrill.hidden = !sessionCab || isFreightCab(sessionCab) || start.hidden;
       startAwsDrill.disabled = start.disabled || startAwsDrill.hidden;
       restore.hidden = acknowledge.hidden = !detector;
@@ -4334,6 +4342,7 @@
             correct_xo3_contacts: "Yard contacts corrected. Checking both ends for four fresh pairs.",
             acknowledge_xo3: "XO3 recovery acknowledged.",
             acknowledge_xo3_with_loss: "Approach drill started. Watch Workington shunt.",
+            acknowledge_xo3_with_restart: "After proof loss the controller will restart while 08317 brakes.",
             start_aws_drill: "AWS drill started.",
             inject_session_fault: recoveryReason[parameters.fault] + " Movement held for recovery.",
             sample_session_recovery: "Fresh recovery feedback confirmed.",
@@ -4385,6 +4394,7 @@
             correct_xo3_contacts: "Check standstill and both current XO3 readings.",
             acknowledge_xo3: "Check both point positions and standstill.",
             acknowledge_xo3_with_loss: "Check both point positions and standstill before the approach drill.",
+            acknowledge_xo3_with_restart: "Check both point positions and standstill before the restart drill.",
             test_stale_siding_feedback: "Stale siding feedback rejected.",
             restore_siding_feedback: "Siding recovery requires fresh occupied feedback.",
             acknowledge_siding_recovery: "Siding recovery requires verified standstill and fresh occupied feedback.",
@@ -4570,16 +4580,15 @@
         }
       });
       byId("xo3-stale").addEventListener("click", () => command("test_stale_xo3_feedback"));
-      function acknowledgeXo3(withLoss) {
+      function acknowledgeXo3(action) {
         const proof = liveSnapshot?.state.xo3;
         if (!canAcknowledgeXo3(proof, liveSnapshot?.state.railway.tick, liveSnapshot?.session_recovery?.hold)) return;
-        if (withLoss && proof.approach_loss) return;
-        void command(withLoss ? "acknowledge_xo3_with_loss" : "acknowledge_xo3", {
-          epoch: proof.yard.epoch, sample_tick: proof.yard.sample_tick,
-        });
+        if (action !== "acknowledge_xo3" && proof.approach_loss) return;
+        void command(action, { epoch: proof.yard.epoch, sample_tick: proof.yard.sample_tick });
       }
-      byId("xo3-ack").addEventListener("click", () => acknowledgeXo3(false));
-      byId("xo3-ack-loss").addEventListener("click", () => acknowledgeXo3(true));
+      byId("xo3-ack").addEventListener("click", () => acknowledgeXo3("acknowledge_xo3"));
+      byId("xo3-ack-loss").addEventListener("click", () => acknowledgeXo3("acknowledge_xo3_with_loss"));
+      byId("xo3-ack-restart").addEventListener("click", () => acknowledgeXo3("acknowledge_xo3_with_restart"));
       startAwsDrill.addEventListener("click", () => command("start_aws_drill"));
       injectSessionFault.addEventListener("click", () => command("inject_session_fault", { fault: sessionFault.value }));
       function sampleBrakeTest(feedback, stale = false) {

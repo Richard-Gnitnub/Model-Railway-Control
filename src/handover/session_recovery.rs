@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Effects, EmergencyStopState, Outcome, Owner, PointProofStatus, Session};
+use crate::maryport_schedule::SHUNTER;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,7 +63,14 @@ impl Session<'_> {
         }
         self.stop_all_movements(effects);
         if reason == SessionRecoveryReason::Restart {
-            self.simulation.settle_restarted_trains();
+            // A controller interruption does not complete an XO3 approach stop.
+            // Keep the last observed speed under the signal's braking limit.
+            let braking = self
+                .xo3
+                .as_ref()
+                .filter(|pair| pair.held_after_loss())
+                .map(|_| SHUNTER);
+            self.simulation.settle_restarted_trains(braking);
         }
         for (locomotive, lease) in &mut self.leases {
             // Only a driver can acknowledge AWS. Keep the stopped train

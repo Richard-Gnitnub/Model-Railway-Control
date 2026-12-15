@@ -34,5 +34,11 @@
     "accept": "tests/maryport_xo3_nodes.rs | xo3_proof_loss_after_proceed_stops_short_then_replays_all_eight_moves",
     "reject": "tests/maryport_xo3_nodes.rs | xo3_replay_rejects_missing_approach_loss_and_reused_clearance",
     "replay": "tests/maryport_xo3_nodes.rs | xo3_proof_loss_after_proceed_stops_short_then_replays_all_eight_moves"
+  },
+  {
+    "requirement": "Restart during the XO3 approach stop must preserve braking under five locks at Danger until fresh standstill, station, occupancy, four matching pairs and a new cab acknowledgement.",
+    "accept": "tests/maryport_operating_session_cli.rs | xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves",
+    "reject": "tests/maryport_xo3_nodes.rs | xo3_braking_restart_rejects_damaged_locks_proof_and_journal",
+    "replay": "tests/maryport_xo3_nodes.rs | xo3_braking_restart_preserves_momentum_and_replays_all_eight_moves"
   }
 ]
