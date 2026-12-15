@@ -33,6 +33,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport occupied-siding restart drill | Passing | The parked wagon and passenger route locks survive a simulator restart. Recovery requires verified standstill, fresh occupied feedback and cab acknowledgement. | [Drill and TV](#run-the-occupied-siding-restart-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport separation call | Virtual | Shunter 08317 reports a split to Maryport box once it has stopped under lock. TV highlights the speaker when a local recording plays. | [Playback](#hear-the-separation-call) · [Cue and replay](src/maryport_live/separation_radio.rs) · [Browser checks](tools/gui-checks/tv.spec.mjs) |
 | Maryport separation recovery | Passing | Fresh occupied feedback, verified standstill and confirmed contact allow recoupling. Cab acknowledgement allows withdrawal under the same locks. | [Recovery and TV](#run-the-separation-recovery-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Live Maryport operating session | Passing | Passenger services and wagon set-out and pickup share one timetable. The passenger advances during a moving shunter takeover, with route authority retained on handback. | [Live timetable and TV](#run-the-live-maryport-timetable) · [Schedule](src/maryport_schedule.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
 | Maryport timetable signals | Passing | Signals protect each booked route entrance and both lift-outs. A virtual proof loss stops the passenger short under lock while the shunter continues. | [Signalled timetable](#run-the-signalled-maryport-timetable) · [Signal configuration](tests/fixtures/maryport-timetable-signals.json) · [Replay tests](tests/maryport_timetable_signals_cli.rs) |
@@ -312,7 +313,7 @@ Date and season changes replay and survive restart. Older recordings keep their 
 
 Movement sounds follow observed departures, block entries and arrivals. In the signal protection drill, the driver calls Maryport box after stopping under lock at the Up lift-out with proof lost. Routine signal changes stay visible on the TV. The crew requests a brake test after verified coupling at standstill. The TV keeps the track map in place as calls and timetable details change. Weather, cues and their evidence replay with the timetable. [RSSB Rule Book S4 on trains detained at signals](https://www.rssb.co.uk/standards-catalogue/CatalogueItem/GERT8000-S4-Iss-5)
 
-Use `--radio-voices /path/to/exports` when building the TV bundle to install your own dialogue recordings. Export each conversation from ElevenLabs Studio as one WAV or MP3. Use the base names `signal_at_danger`, `brake_test` and `wagon_set_out`. Supply only one format per cue. The first two have bundled fallback voices. The wagon call needs a local recording for speech. Keep named voice exports in your local voice directory. [ElevenLabs WAV and MP3 export](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-i-download-generated-files-from-text-to-speech)
+Use `--radio-voices /path/to/exports` when building the TV bundle to install your own dialogue recordings. Export each conversation from ElevenLabs Studio as one WAV or MP3. Use the base names `signal_at_danger`, `brake_test`, `wagon_set_out` and `train_separation`. Supply only one format per cue. The first two have bundled fallback voices. The set-out and separation calls need local recordings for speech. Keep named voice exports in your local voice directory. [ElevenLabs WAV and MP3 export](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-i-download-generated-files-from-text-to-speech)
 
 Add the optional [phone operator station](#run-the-tv-and-phone-operator-station) to drive from a paired phone during the same session.
 
@@ -556,6 +557,14 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 4. Download the recording. Run `replay <recording.json>` to verify the separation, stop, refusals and passenger arrival.
 
 Stock Engine Driver uses standard WiThrottle on port `12100`. For Android over USB, forward it with `adb reverse tcp:12100 tcp:12100`.
+
+### Hear the separation call
+
+The [separation drill](#run-the-train-separation-drill) and [recovery drill](#run-the-separation-recovery-drill) show both turns on TV. No extra flags are needed. For speech, [build the TV with a local recording](#generate-elevenlabs-crew-voices) named `train_separation.mp3` or `train_separation.wav`. Select **Layout sound** on TV before starting the drill. Without a recording, TV shows **Captions only**.
+
+Nick identifies shunter 08317 and reports the detached wagon. John North tells him to stay where he is. To time the speaker highlight, put the start of John's reply in `train_separation.reply_ms` beside the recording, as a whole number of milliseconds from the start of the file. Without a usable offset, the highlight switches at 80% of the recording.
+
+The call requires a confirmed split, a subsequent observation of zero actual and requested speed in the headshunt, the detached wagon occupying the goods siding and the original locks on both blocks and XO3. A planned set-out cannot trigger it. Repeated observations keep the same cue ID. Recoupling clears the call. The cue comes from the existing replay events and grants no authority to move.
 
 ## Run the separation recovery drill
 

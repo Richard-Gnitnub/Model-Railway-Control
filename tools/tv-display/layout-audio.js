@@ -2,6 +2,7 @@
   "use strict";
 
   const radioClips = /*__RADIO_CLIPS__*/ {};
+  const separationReplyMs = /*__SEPARATION_REPLY_MS__*/ null;
   const durations = { departure: 0.72, passing: 0.52, arrival: 0.76 };
 
   function noiseGenerator() {
@@ -50,7 +51,7 @@
     });
   }
 
-  function createMaryportLayoutAudio() {
+  function createMaryportLayoutAudio(onSeparationSpeaker) {
     let context = null;
     let master = null;
     let enabled = false;
@@ -71,6 +72,10 @@
 
     function disconnect(note) {
       if (!active.delete(note)) return;
+      if (note.replyTimer !== undefined) {
+        clearTimeout(note.replyTimer);
+        onSeparationSpeaker(null);
+      }
       for (const node of note.nodes) node.disconnect();
       if (radio === note) radio = null;
       if (ambience === note) ambience = null;
@@ -161,6 +166,14 @@
       const note = play(buffer, 0.43, 0, [["highpass", 320], ["lowpass", 3700]]);
       radio = note;
       if (cue.kind === "signal_at_danger") note.incidentId = cue.id;
+      if (cue.kind === "train_separation") {
+        note.incidentId = cue.id;
+        onSeparationSpeaker("nick");
+        const durationMs = buffer.duration * 1000;
+        const replyMs = separationReplyMs && separationReplyMs < durationMs
+          ? separationReplyMs : durationMs * 0.8;
+        note.replyTimer = setTimeout(() => onSeparationSpeaker("john"), replyMs);
+      }
       note.source.onended = () => {
         disconnect(note);
         playPendingSetOut();
@@ -238,7 +251,7 @@
           && scene.tick - cue.tick <= 2)
         : [];
       if (run !== scene.runId) silence();
-      cueId = run === scene.runId && online ? Math.max(latest, cueId) : latest;
+      cueId = run === scene.runId ? Math.max(latest, cueId) : latest;
       run = scene.runId;
       online = true;
       weather = ["rain", "fog"].includes(scene.weather) ? scene.weather : "clear";
@@ -252,12 +265,13 @@
         if (Object.hasOwn(durations, cue.kind)) playMotion(cue, scene.panForBlock);
       }
       const call = fresh.find((cue) => cue.kind === "signal_at_danger")
+        ?? fresh.find((cue) => cue.kind === "train_separation")
         ?? fresh.find((cue) => cue.kind === "brake_test");
       if (call) playRadio(call);
       playPendingSetOut();
     }
 
-    return { enable, mute, update };
+    return { enable, mute, update, hasSeparationClip: Object.hasOwn(radioClips, "train_separation") };
   }
 
   globalThis.createMaryportLayoutAudio = createMaryportLayoutAudio;

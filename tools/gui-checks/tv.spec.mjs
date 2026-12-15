@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -79,17 +79,22 @@ test('standalone replay changes scenarios and plays without network requests', a
   noErrors();
 });
 
+async function buildRadioTV(directory, kind, samples) {
+  const clip = join(directory, `${kind}.wav`);
+  const withVoice = join(directory, 'tv.html');
+  await run('python3', ['-c', `import sys, wave
+with wave.open(sys.argv[1], "wb") as clip:
+    clip.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+    clip.writeframes(bytes((1, 0)) * int(sys.argv[2]))`, clip, String(samples)]);
+  await run('python3', ['tools/tv-display/build-data.py', binaryPath, 'tests/fixtures', '--html',
+    withVoice, '--radio-voices', directory], { cwd: repository });
+  return { clip, withVoice };
+}
+
 test('TV plays a verified wagon set-out call once and drops it if proof changes while queued', async ({ page, context }) => {
   const directory = await mkdtemp(join(tmpdir(), 'maryport-set-out-'));
   try {
-    const clip = join(directory, 'wagon_set_out.wav');
-    const withVoice = join(directory, 'tv.html');
-    await run('python3', ['-c', `import sys, wave
-with wave.open(sys.argv[1], "wb") as clip:
-    clip.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
-    clip.writeframes(bytes((1, 0)))`, clip]);
-    await run('python3', ['tools/tv-display/build-data.py', binaryPath, 'tests/fixtures', '--html',
-      withVoice, '--radio-voices', directory], { cwd: repository });
+    const { clip, withVoice } = await buildRadioTV(directory, 'wagon_set_out', 1);
 
     const brake = join(repository, 'tools/tv-display/sound/brake_test.wav');
     await page.addInitScript(({ wagonSize, brakeSize }) => {
@@ -187,6 +192,114 @@ with wave.open(sys.argv[1], "wb") as clip:
       await live.close();
     }
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('TV reports separation once at standstill and follows the recorded reply time', async ({ page, context }) => {
+  const directory = await mkdtemp(join(tmpdir(), 'maryport-separation-'));
+  let live;
+  try {
+    // Private recordings stay outside CI. Decode a five-second PCM clip in Chromium
+    // with the reply deliberately earlier than the default four-second changeover.
+    await writeFile(join(directory, 'train_separation.reply_ms'), '2000\n');
+    const { withVoice } = await buildRadioTV(directory, 'train_separation', 5 * 8000);
+    live = await launchMaryport({ args: ['--train-separation-drill'], tickMs: 100 });
+    const noErrors = expectNoBrowserErrors(page);
+    await page.addInitScript(() => {
+      const start = AudioBufferSourceNode.prototype.start;
+      window.radioStarts = [];
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        const caption = document.querySelector('#separation-caption');
+        const began = this.context.currentTime;
+        const call = { duration: this.buffer.duration };
+        window.radioStarts.push(call);
+        const observer = new MutationObserver(() => {
+          if (caption.dataset.speaker === 'john') {
+            call.reply = this.context.currentTime - began;
+            observer.disconnect();
+          }
+        });
+        observer.observe(caption, { attributeFilter: ['data-speaker'] });
+        this.addEventListener('ended', () => {
+          observer.disconnect();
+          call.ended = this.context.currentTime - began;
+        });
+        return start.apply(this, args);
+      };
+    });
+    const heard = () => page.evaluate(() => window.radioStarts);
+    let frame = await live.state();
+    await page.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
+    await page.route('**/api/state', route => route.fulfill({ json: frame }));
+    const cab = await context.newPage();
+    await cab.goto(`${live.origin}/cab`);
+    await page.goto(`${live.origin}/tv`);
+    await page.bringToFront();
+    const sound = page.getByRole('button', { name: 'Layout sound' });
+    await sound.click();
+    await expect(sound).toHaveAttribute('aria-pressed', 'true');
+    const geometry = await trackGeometry(page);
+    const caption = page.locator('#separation-caption');
+    await cab.getByRole('button', { name: 'Start train-separation drill' }).click();
+
+    // Feed live snapshots through the planned set-out and pickup. Hold the first
+    // verified call so repeated TV polls see exactly the same event.
+    let held;
+    await expect.poll(async () => {
+      const next = await live.state();
+      if (next.separation_call) held = next;
+      else frame = next;
+      return Boolean(held);
+    }, { intervals: [60], timeout: 25000 }).toBe(true);
+    await expect(caption).toBeHidden();
+    expect(await heard()).toEqual([]);
+    expect(held.state.railway.locomotives.find(train => train.id === 'shunter')).toMatchObject({
+      block: 'headshunt', speed_mm_per_tick: 0, active_route: 'siding-to-headshunt',
+    });
+    expect(held.state.leases.shunter.requested_speed_mm_per_tick).toBe(0);
+    frame = held;
+    await expect(caption).toBeVisible();
+    await expect(caption).toHaveAttribute('data-speaker', 'nick');
+    await expect(caption).toContainText('08317');
+    await expect(caption).toContainText('We’ve come apart.');
+    await expect(caption).toContainText('John North');
+    await expect(caption).toContainText('Understood. Stay where you are.');
+    await expect(caption).toHaveAttribute('data-speaker', 'john');
+    expect(await trackGeometry(page)).toEqual(geometry);
+    await expect.poll(async () => (await heard())[0]?.ended ?? 0, { timeout: 8000 }).toBeGreaterThan(4.5);
+    await expect(caption).not.toHaveAttribute('data-speaker', /.+/);
+    const [call] = await heard();
+    expect(call.duration).toBeCloseTo(5);
+    expect(call.reply).toBeGreaterThan(1.7);
+    expect(call.reply).toBeLessThan(3.5);
+
+    await expect.poll(async () => (await live.state()).status).toBe('complete');
+    frame = await live.state();
+    expect(frame.separation_call).toEqual(held.separation_call);
+    await expect(page.locator('#tick')).toHaveText(String(frame.state.railway.tick));
+    await expect(caption).toBeVisible();
+    expect(await heard()).toHaveLength(1);
+
+    // A fresh-looking event without its point lock must not speak or show the call.
+    frame = structuredClone(frame);
+    frame.revision++;
+    frame.separation_call.id++;
+    frame.separation_call.sequence++;
+    frame.separation_call.tick = ++frame.state.railway.tick;
+    delete frame.state.railway.locks['point:xo3-yard'];
+    await expect(page.locator('#tick')).toHaveText(String(frame.state.railway.tick));
+    await expect(caption).toBeHidden();
+    expect(await heard()).toHaveLength(1);
+    noErrors();
+
+    const stock = await context.newPage();
+    await stock.goto(`${live.origin}/tv`);
+    await expect(stock.locator('#separation-caption')).toBeVisible();
+    await expect(stock.locator('#captions-only')).toBeVisible();
+    await expect(stock.locator('#layout-sound')).toBeHidden();
+  } finally {
+    await live?.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
