@@ -521,6 +521,15 @@ test('R13 recoupling needs a new brake pass and a separate cab acknowledgement',
     expect(split).toMatchObject({ maryport_r13: true, brake_retest_drill: true, separation_recovery_drill: true });
     expect(split.state.brake_test).toBeUndefined();
     expect(split.retest_call).toBeUndefined();
+    async function visibleInstruction(message) {
+      const detail = tv.locator('#separation-detail');
+      await expect(detail).toBeVisible();
+      await expect(detail).toHaveText(message);
+      const overflow = await tv.locator('.tv-status').evaluate(panel =>
+        Math.max(panel.scrollHeight - panel.clientHeight, panel.scrollWidth - panel.clientWidth));
+      expect(overflow, 'The TV must show the whole recovery alert without scrolling').toBeLessThanOrEqual(1);
+    }
+    await visibleInstruction('Restore siding feedback.');
     await expect(steps).toHaveCount(0);
     await expect(ack).toBeDisabled();
     await cab.locator('#live-restore-siding-feedback').click();
@@ -540,6 +549,12 @@ test('R13 recoupling needs a new brake pass and a separate cab acknowledgement',
 
     async function held(stage, label) {
       await expect(status).toHaveText(label);
+      await visibleInstruction({
+        awaiting_application: 'Apply the brakes.',
+        awaiting_release: 'Release the brakes.',
+        failed: 'Retry the brake test.',
+        passed: 'Acknowledge recovery in the cab.',
+      }[stage]);
       await expect(tv.locator('#brake-lock')).toContainText('XO3 locked');
       await expect(ack).toBeVisible();
       if (stage === 'passed') await expect(ack).toBeEnabled();

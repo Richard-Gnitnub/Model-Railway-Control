@@ -601,6 +601,9 @@
   #surface[data-mode="tv"] .operator-service dl { margin-block: 7px; }
   #surface[data-mode="tv"] .side .live-alert strong { font-size: clamp(.95rem, 1.2vw, 1.3rem); }
   #surface[data-mode="tv"] .side .live-alert p { font-size: .86rem; }
+  /* Keep the next recovery action visible without scrolling the TV status strip. */
+  .tv-status #separation-status[data-compact] { padding: 6px 10px; }
+  .tv-status:has(#separation-status[data-compact]) #activity { display: none; }
   .tv-status { display: grid; align-content: start; gap: 7px; block-size: 4.5rem; overflow-y: auto; scrollbar-gutter: stable; border-bottom: 1px solid var(--line); }
   .tv-status:not(:has(.live-alerts:not([hidden]), .signal-status:not([hidden]), .feedback-comparison:not([hidden])))::before {
     content: "Activity"; color: var(--muted); font-size: .72rem; letter-spacing: .1em; font-weight: 700; text-transform: uppercase;
@@ -2498,8 +2501,25 @@
     if (target.textContent !== detail) target.textContent = detail;
   }
 
+  function retestInstruction(recovery) {
+    if (!recovery?.standstill_verified) return "Verifying standstill.";
+    if (!recovery.fresh_occupied) return "Restore siding feedback.";
+    if (!recovery.contact_confirmed) return "Check coupler contact.";
+    if (!recovery.recoupled) return "Recouple the wagon.";
+    switch (brakeStage(liveSnapshot)) {
+      case "awaiting_application": return "Apply the brakes.";
+      case "awaiting_release": return "Release the brakes.";
+      case "failed":
+      case "interrupted": return "Retry the brake test.";
+      case "passed": return "Acknowledge recovery in the cab.";
+      default: return "Check live feedback.";
+    }
+  }
+
   function renderTrainSeparation(scenario, frame) {
     const { separation, separationRecovery: recovery } = frame;
+    const compact = isTv && liveSnapshot?.brake_retest_drill && !frame.emergencyStop && !frame.sessionRecovery;
+    elements["separation-status"].toggleAttribute("data-compact", Boolean(compact && separation));
     elements["separation-status"].hidden = !separation;
     if (!separation) return;
     const { locomotive, block, route } = separation;
@@ -2511,14 +2531,16 @@
     const speed = stopped ? `${trainName} stopped.` : `${trainName} stopping.`;
     const occupancy = displayLabel(block, scenario.blocks) + " · " + blockOccupancy(separatedBlock) + ".";
     const retest = liveSnapshot?.brake_retest_drill && recovery?.recoupled && brakeStage(liveSnapshot) !== "passed";
-    const headline = retest ? "Recoupled · Movement held" : recovery?.recoupled ? "Recoupled · Awaiting acknowledgement"
+    const headline = compact ? (recovery?.recoupled ? "Recoupled · 08317 held" : "Train separated")
+      : retest ? "Recoupled · Movement held" : recovery?.recoupled ? "Recoupled · Awaiting acknowledgement"
       : recovery ? "Train separated · Awaiting recovery" : "Train separated";
     const next = !recovery ? null : !recovery.standstill_verified ? "Verifying standstill."
       : !recovery.fresh_occupied ? "Fresh occupied siding feedback required."
       : !recovery.contact_confirmed ? "Check coupler contact."
       : !recovery.recoupled ? "Coupler contact confirmed. Recoupling required."
       : retest ? "Fresh brake proof required." : "Cab acknowledgement required.";
-    const detail = [speed, occupancy, held && "Route locks retained.", next].filter(Boolean).join(" ");
+    const detail = compact ? retestInstruction(recovery)
+      : [speed, occupancy, held && "Route locks retained.", next].filter(Boolean).join(" ");
     if (elements["separation-headline"].textContent !== headline) elements["separation-headline"].textContent = headline;
     if (elements["separation-detail"].textContent !== detail) elements["separation-detail"].textContent = detail;
   }
