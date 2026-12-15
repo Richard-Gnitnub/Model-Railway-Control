@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840" role="img"><title>B08 keeps one isolated track district</title><desc>The four blocks are electrical detection sections. Their lengths, insulating gaps and clearance limits still need a measured bench drawing.</desc>
+<rect x="0" y="0" width="1200" height="840" fill="#FFFFFF" stroke="none" stroke-width="1" rx="0"/>
+<rect x="0" y="0" width="1200" height="8" fill="#006F65" stroke="none" stroke-width="1" rx="0"/>
+<text x="46" y="42" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="700" fill="#006F65">MARYPORT   /   MODEL RAILWAY CONTROL</text>
+<text x="1154" y="42" text-anchor="end" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#435C69">DESIGN REVIEW     /     BENCH     /     03  OF  05</text>
+<text x="44" y="89" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="33" font-weight="700" fill="#142E40">B08 keeps one isolated track district</text>
+<text x="46" y="119" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="400" fill="#435C69">The four blocks are electrical detection sections. Their lengths, insulating gaps and clearance limits still need a measured bench drawing.</text>
+<polyline points="46,139 1154,139" fill="none" stroke="#C7D6DB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="171" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">TRACTION   /   FUNCTIONAL BLOCKS ONLY</text>
+<rect x="46" y="188" width="198" height="75" fill="#FEF2ED" stroke="#A4381E" stroke-width="1.3" rx="6"/>
+<text x="61" y="217" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="700" fill="#A4381E">DC supply</text>
+<text x="61" y="241" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Match gauge and stock</text>
+<rect x="291" y="188" width="226" height="75" fill="#FEF2ED" stroke="#A4381E" stroke-width="1.3" rx="6"/>
+<text x="306" y="217" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="700" fill="#A4381E">Physical cut-out</text>
+<text x="306" y="241" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Accessible without the PC</text>
+<rect x="564" y="188" width="220" height="75" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<rect x="743" y="201" width="20" height="21" fill="#FFFFFF" stroke="#155CA4" stroke-width="1.4" rx="2"/>
+<polyline points="737,205 743,205" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="763,205 769,205" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="737,209 743,209" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="763,209 769,209" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="737,213 743,213" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="763,213 769,213" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="737,217 743,217" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="763,217 769,217" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="748" cy="206" r="1.9" fill="#155CA4"/>
+<text x="579" y="217" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="700" fill="#155CA4">EX-CSB1</text>
+<text x="579" y="241" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Track A only • DCC Main</text>
+<rect x="831" y="188" width="323" height="75" fill="#FEF2ED" stroke="#A4381E" stroke-width="1.3" rx="6"/>
+<text x="846" y="217" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="700" fill="#A4381E">Four current-sensing channels</text>
+<text x="846" y="241" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">One feed per section • one district</text>
+<polyline points="251,226 284,226" fill="none" stroke="#A4381E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="276.017,221.844 284,226 276.017,230.156" fill="none" stroke="#A4381E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="524,226 557,226" fill="none" stroke="#A4381E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="549.017,221.844 557,226 549.017,230.156" fill="none" stroke="#A4381E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="791,226 824,226" fill="none" stroke="#A4381E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="816.017,221.844 824,226 816.017,230.156" fill="none" stroke="#A4381E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="303" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">TRACK   /   THREE PROTECTED ENDS</text>
+<rect x="46" y="318" width="1108" height="155" fill="#F0F5F6" stroke="none" stroke-width="0" rx="5"/>
+<polyline points="94,395 345,395" fill="none" stroke="#155CA4" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="345,395 462,395" fill="none" stroke="#865614" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="564,354 1097,354" fill="none" stroke="#006F65" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="564,436 1097,436" fill="none" stroke="#155CA4" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="462,395 523,354 564,354" fill="none" stroke="#865614" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="462,395 523,436 564,436" fill="none" stroke="#865614" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="94,380 94,410" fill="none" stroke="#142E40" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1097,339 1097,369" fill="none" stroke="#142E40" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1097,421 1097,451" fill="none" stroke="#142E40" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="339" y="385" width="12" height="20" fill="#F0F5F6" stroke="none" stroke-width="1" rx="0"/>
+<polyline points="345,385 345,405" fill="none" stroke="#142E40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="558" y="344" width="12" height="20" fill="#F0F5F6" stroke="none" stroke-width="1" rx="0"/>
+<polyline points="564,344 564,364" fill="none" stroke="#142E40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="558" y="426" width="12" height="20" fill="#F0F5F6" stroke="none" stroke-width="1" rx="0"/>
+<polyline points="564,426 564,446" fill="none" stroke="#142E40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="212" y="376" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="600" fill="#155CA4">01   Approach</text>
+<text x="445" y="441" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="600" fill="#865614">02   Point zone</text>
+<text x="830" y="380" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="15.5" font-weight="600" fill="#006F65">03   Normal hold</text>
+<text x="830" y="419" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="15.5" font-weight="600" fill="#155CA4">04   Reverse hold</text>
+<text x="450" y="367" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="600" fill="#865614">P01</text>
+<text x="1154" y="303" text-anchor="end" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#435C69">Four separate feeds   /   Layout schematic, not wiring</text>
+<text x="46" y="506" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">RECEIVER OPTIONS   /   CHOOSE ONE</text>
+<polyline points="432,497 484,497 484,518" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="488.156,510.017 484,518 479.844,510.017" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="432" cy="497" r="3" fill="#006F65"/>
+<text x="495" y="502" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#006F65">Isolated district feed proof</text>
+<polyline points="813,480 813,518" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="817.156,510.017 813,518 808.844,510.017" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="826" y="506" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#006F65">Two point contacts</text>
+<rect x="46" y="524" width="278" height="72" fill="#F2F6F7" stroke="#142E40" stroke-width="1.3" rx="6"/>
+<text x="61" y="553" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14.9" font-weight="700" fill="#142E40">A   BD4N and analogue front end</text>
+<text x="61" y="577" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">End resistors, ADS1115 and bridge</text>
+<rect x="46" y="618" width="278" height="72" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<text x="61" y="647" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="15.6" font-weight="700" fill="#155CA4">B   Four open ATOM units</text>
+<text x="61" y="671" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Proposed 3.3 V supervised inputs</text>
+<polyline points="331,560 382,560" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="374.017,555.844 382,560 374.017,564.156" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="331,654 382,654" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="374.017,649.844 382,654 374.017,658.156" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="389" y="524" width="222" height="166" fill="#E9F7F3" stroke="#006F65" stroke-width="1.3" rx="6"/>
+<text x="404" y="553" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16.5" font-weight="700" fill="#006F65">Pico 2 monitor</text>
+<text x="404" y="577" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">A   Existing firmware</text>
+<text x="404" y="596" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">B   New receiver required</text>
+<text x="404" y="615" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40"></text>
+<text x="404" y="634" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Check rail waveform</text>
+<text x="404" y="653" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">and monitor supply</text>
+<text x="404" y="672" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">for either option.</text>
+<rect x="721" y="524" width="220" height="166" fill="#E9F7F3" stroke="#006F65" stroke-width="1.3" rx="6"/>
+<rect x="900" y="537" width="20" height="21" fill="#FFFFFF" stroke="#006F65" stroke-width="1.4" rx="2"/>
+<polyline points="894,541 900,541" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="920,541 926,541" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="894,545 900,545" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="920,545 926,545" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="894,549 900,549" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="920,549 926,549" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="894,553 900,553" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="920,553 926,553" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="905" cy="542" r="1.9" fill="#006F65"/>
+<text x="736" y="553" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16.5" font-weight="700" fill="#006F65">MCP23017</text>
+<text x="736" y="577" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">8 block assertions</text>
+<text x="736" y="596" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">1 monitor validity</text>
+<text x="736" y="615" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">1 changing heartbeat</text>
+<text x="736" y="634" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">2 point end contacts</text>
+<text x="736" y="653" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40"></text>
+<text x="736" y="672" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">12 inputs used</text>
+<polyline points="618,601 714,601" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="706.017,596.844 714,601 706.017,605.156" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="666" y="586" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#006F65">10 lines</text>
+<rect x="1003" y="524" width="151" height="166" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<text x="1018" y="553" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="700" fill="#155CA4">EX-CSB1</text>
+<text x="1018" y="577" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Local I²C</text>
+<text x="1018" y="596" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Sensor reports</text>
+<text x="1018" y="615" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">over native TCP</text>
+<text x="1018" y="634" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40"></text>
+<text x="1018" y="653" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Rust holds</text>
+<text x="1018" y="672" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">route locks.</text>
+<polyline points="948,601 996,601" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="988.017,596.844 996,601 988.017,605.156" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="722" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="600" fill="#142E40">Independent waveform proof watches the protected detector feed. A broken branch still needs separate rail and known-load checks.</text>
+<text x="46" y="750" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="600" fill="#A4381E">B08-01 remains the approved BD4N procedure. No stock, no point movement, no second station. Changing the detector needs a revised case.</text>
+<polyline points="46,790 1154,790" fill="none" stroke="#C7D6DB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="815" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#A4381E">B08   /   PARKED     •     Concept only. No purchase, wiring or power approval.</text>
+<text x="1154" y="815" text-anchor="end" font-family="DejaVu Sans Mono,monospace" font-size="12.5" font-weight="400" fill="#435C69">MRC   /   03     •     R02     •     15 DEC 2026</text>
+</svg>

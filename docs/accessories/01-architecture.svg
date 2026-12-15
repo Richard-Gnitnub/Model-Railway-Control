@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840" role="img"><title>One command station, distributed accessory control</title><desc>The Rust controller decides who can move. The EX-CSB1 drives the rails. Local nodes move points and semaphore arms.</desc>
+<rect x="0" y="0" width="1200" height="840" fill="#FFFFFF" stroke="none" stroke-width="1" rx="0"/>
+<rect x="0" y="0" width="1200" height="8" fill="#006F65" stroke="none" stroke-width="1" rx="0"/>
+<text x="46" y="42" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="700" fill="#006F65">MARYPORT   /   MODEL RAILWAY CONTROL</text>
+<text x="1154" y="42" text-anchor="end" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#435C69">DESIGN REVIEW     /     SYSTEM     /     01  OF  05</text>
+<text x="44" y="89" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="33" font-weight="700" fill="#142E40">One command station, distributed accessory control</text>
+<text x="46" y="119" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="400" fill="#435C69">The Rust controller decides who can move. The EX-CSB1 drives the rails. Local nodes move points and semaphore arms.</text>
+<polyline points="46,139 1154,139" fill="none" stroke="#C7D6DB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="171" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">01   /   OPERATING POSITION</text>
+<text x="396" y="171" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">02   /   SINGLE WRITER</text>
+<text x="860" y="171" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">03   /   TRACTION</text>
+<rect x="46" y="189" width="245" height="113" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<rect x="245" y="203" width="29" height="17" fill="#FFFFFF" stroke="#155CA4" stroke-width="1.6" rx="2"/>
+<polyline points="259,220 259,223" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="253,224 265,224" fill="none" stroke="#155CA4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="249,215 256,215 260,210 270,210" fill="none" stroke="#155CA4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="61" y="218" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="18" font-weight="700" fill="#155CA4">Cab and TV</text>
+<text x="61" y="242" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Engine Driver or browser</text>
+<text x="61" y="261" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Timetable and role play</text>
+<text x="61" y="280" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">TV reads layout state</text>
+<rect x="396" y="189" width="348" height="113" fill="#F2F6F7" stroke="#142E40" stroke-width="1.3" rx="6"/>
+<rect x="703" y="202" width="20" height="21" fill="#FFFFFF" stroke="#142E40" stroke-width="1.4" rx="2"/>
+<polyline points="697,206 703,206" fill="none" stroke="#142E40" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="723,206 729,206" fill="none" stroke="#142E40" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="697,210 703,210" fill="none" stroke="#142E40" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="723,210 729,210" fill="none" stroke="#142E40" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="697,214 703,214" fill="none" stroke="#142E40" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="723,214 729,214" fill="none" stroke="#142E40" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="697,218 703,218" fill="none" stroke="#142E40" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="723,218 729,218" fill="none" stroke="#142E40" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="708" cy="207" r="1.9" fill="#142E40"/>
+<text x="411" y="218" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="18" font-weight="700" fill="#142E40">Rust on the host PC</text>
+<text x="411" y="242" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Validate requests and hold route locks.</text>
+<text x="411" y="261" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Match commands to observations.</text>
+<text x="411" y="280" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Record decisions for replay.</text>
+<rect x="860" y="189" width="294" height="113" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<polyline points="1111.69,212.686 1113.26,211.306 1115,210.144 1116.88,209.218 1118.86,208.545 1120.91,208.137 1123,208 1125.09,208.137 1127.14,208.545 1129.12,209.218 1131,210.144 1132.74,211.306 1134.31,212.686" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1115.93,216.929 1116.91,216.066 1118,215.34 1119.17,214.761 1120.41,214.341 1121.69,214.086 1123,214 1124.31,214.086 1125.59,214.341 1126.83,214.761 1128,215.34 1129.09,216.066 1130.07,216.929" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1123" cy="223" r="2.8" fill="#155CA4"/>
+<text x="875" y="218" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="18" font-weight="700" fill="#155CA4">EX-CSB1 master</text>
+<text x="875" y="242" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">One command station on the LAN</text>
+<text x="875" y="261" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">DCC-EX native TCP to the host</text>
+<text x="875" y="280" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Only Track A feeds B08.</text>
+<polyline points="297,223 390,223" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="382.017,218.844 390,223 382.017,227.156" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="390,267 297,267" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="304.983,271.156 297,267 304.983,262.844" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="343" y="215" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#155CA4">Requests</text>
+<text x="343" y="259" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#006F65">State</text>
+<polyline points="750,223 854,223" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="846.017,218.844 854,223 846.017,227.156" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="854,267 750,267" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="757.983,271.156 750,267 757.983,262.844" fill="none" stroke="#006F65" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="802" y="215" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#155CA4">Native TCP</text>
+<text x="802" y="259" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#006F65">Reports</text>
+<polyline points="898,310 898,351 199,351 199,394" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polyline points="203.156,386.017 199,394 194.844,386.017" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="893.844,317.983 898,310 902.156,317.983" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="600,351 600,394" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polyline points="604.156,386.017 600,394 595.844,386.017" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="595.844,358.983 600,351 604.156,358.983" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="600" cy="351" r="3.5" fill="#155CA4"/>
+<text x="46" y="337" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#155CA4">LAYOUT WI-FI    /    Shared device IDs over UDP multicast    /    Development firmware</text>
+<text x="399" y="383" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#435C69">Choose one node type per site</text>
+<rect x="46" y="401" width="306" height="106" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<polyline points="309.686,424.686 311.26,423.306 313,422.144 314.877,421.218 316.859,420.545 318.912,420.137 321,420 323.088,420.137 325.141,420.545 327.123,421.218 329,422.144 330.74,423.306 332.314,424.686" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="313.929,428.929 314.912,428.066 316,427.34 317.173,426.761 318.412,426.341 319.695,426.086 321,426 322.305,426.086 323.588,426.341 324.827,426.761 326,427.34 327.088,428.066 328.071,428.929" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="321" cy="435" r="2.8" fill="#155CA4"/>
+<text x="61" y="430" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16.6" font-weight="700" fill="#155CA4">A   Additional EX-CSB1</text>
+<text x="61" y="454" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Your preferred board at each site.</text>
+<text x="61" y="473" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Qualify its node firmware and I/O.</text>
+<text x="61" y="492" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Leave track outputs isolated.</text>
+<rect x="447" y="401" width="306" height="106" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<polyline points="710.686,424.686 712.26,423.306 714,422.144 715.877,421.218 717.859,420.545 719.912,420.137 722,420 724.088,420.137 726.141,420.545 728.123,421.218 730,422.144 731.74,423.306 733.314,424.686" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="714.929,428.929 715.912,428.066 717,427.34 718.173,426.761 719.412,426.341 720.695,426.086 722,426 723.305,426.086 724.588,426.341 725.827,426.761 727,427.34 728.088,428.066 729.071,428.929" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="722" cy="435" r="2.8" fill="#155CA4"/>
+<text x="462" y="430" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16.4" font-weight="700" fill="#155CA4">B   ESP32 accessory node</text>
+<text x="462" y="454" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Lower-cost option without a booster.</text>
+<text x="462" y="473" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Local PWM and end contacts.</text>
+<text x="462" y="492" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">No traction output.</text>
+<text x="399" y="463" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="15" font-weight="600" fill="#435C69">OR</text>
+<polyline points="169,514 169,560" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="173.156,552.017 169,560 164.844,552.017" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="229,560 229,514" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="224.844,521.983 229,514 233.156,521.983" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="108" y="542" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#155CA4">Command</text>
+<text x="277" y="542" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#006F65">Proof</text>
+<polyline points="570,514 570,560" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="574.156,552.017 570,560 565.844,552.017" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="630,560 630,514" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="625.844,521.983 630,514 634.156,521.983" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="509" y="542" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#155CA4">Command</text>
+<text x="678" y="542" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#006F65">Proof</text>
+<rect x="46" y="567" width="306" height="78" fill="#E9F7F3" stroke="#006F65" stroke-width="1.3" rx="6"/>
+<polyline points="305,587 335,587" fill="none" stroke="#006F65" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="312,587 322,587 332,598" fill="none" stroke="#006F65" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="305,591 335,591" fill="none" stroke="#006F65" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="312,591 322,591 332,602" fill="none" stroke="#006F65" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="61" y="596" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="18" font-weight="700" fill="#006F65">Points and signals</text>
+<text x="61" y="620" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Short local wiring to mechanisms</text>
+<rect x="447" y="567" width="306" height="78" fill="#E9F7F3" stroke="#006F65" stroke-width="1.3" rx="6"/>
+<polyline points="716,581 716,601 711,601 721,601" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="715" y="582" width="22" height="6" fill="#FFFFFF" stroke="#006F65" stroke-width="1.6" rx="0"/>
+<rect x="728" y="582" width="4" height="6" fill="#006F65" stroke="none" stroke-width="1" rx="0"/>
+<circle cx="716" cy="585" r="2" fill="#006F65"/>
+<text x="462" y="596" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="18" font-weight="700" fill="#006F65">Points and signals</text>
+<text x="462" y="620" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Same local job, fewer components</text>
+<polyline points="961,310 961,394" fill="none" stroke="#A4381E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="965.156,386.017 961,394 956.844,386.017" fill="none" stroke="#A4381E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="976" y="375" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#A4381E">Track A</text>
+<rect x="841" y="401" width="313" height="83" fill="#FEF2ED" stroke="#A4381E" stroke-width="1.3" rx="6"/>
+<polyline points="1107,421 1137,421" fill="none" stroke="#A4381E" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1114,421 1124,421 1134,432" fill="none" stroke="#A4381E" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1107,425 1137,425" fill="none" stroke="#A4381E" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1114,425 1124,425 1134,436" fill="none" stroke="#A4381E" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="856" y="430" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="17" font-weight="700" fill="#A4381E">Protected district A</text>
+<text x="856" y="454" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Track power and four detected blocks</text>
+<polyline points="1133,310 1133,386 1171,386 1171,533 1133,533 1133,560" fill="none" stroke="#435C69" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1137.16,552.017 1133,560 1128.84,552.017" fill="none" stroke="#435C69" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1119" y="528" text-anchor="end" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#435C69">Wired RailSync</text>
+<rect x="841" y="567" width="313" height="78" fill="#F5F7F8" stroke="#435C69" stroke-width="1.3" rx="6"/>
+<rect x="1113" y="580" width="20" height="21" fill="#FFFFFF" stroke="#435C69" stroke-width="1.4" rx="2"/>
+<polyline points="1107,584 1113,584" fill="none" stroke="#435C69" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1133,584 1139,584" fill="none" stroke="#435C69" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1107,588 1113,588" fill="none" stroke="#435C69" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1133,588 1139,588" fill="none" stroke="#435C69" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1107,592 1113,592" fill="none" stroke="#435C69" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1133,592 1139,592" fill="none" stroke="#435C69" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1107,596 1113,596" fill="none" stroke="#435C69" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1133,596 1139,596" fill="none" stroke="#435C69" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1118" cy="585" r="1.9" fill="#435C69"/>
+<text x="856" y="596" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="17" font-weight="700" fill="#435C69">Optional booster</text>
+<text x="856" y="620" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Separate district only, outside B08</text>
+<polyline points="46,675 389,675" fill="none" stroke="#142E40" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="700" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="700" fill="#142E40">Production reference</text>
+<text x="46" y="724" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">Keep one station and local I²C for B08.</text>
+<text x="46" y="743" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">The adapter targets DCC-EX 5.6.6.</text>
+<text x="46" y="762" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">No JMRI server is required.</text>
+<polyline points="426,675 769,675" fill="none" stroke="#155CA4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="426" y="700" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="700" fill="#155CA4">Wireless pilot</text>
+<text x="426" y="724" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">Test a compatible station and node build.</text>
+<text x="426" y="743" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">Prove fresh sensor reports end to end.</text>
+<text x="426" y="762" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">A shared turnout state cannot prove travel.</text>
+<polyline points="806,675 1154,675" fill="none" stroke="#A4381E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="806" y="700" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="700" fill="#A4381E">Power boundary</text>
+<text x="806" y="724" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">Wi-Fi carries data. RailSync is wired.</text>
+<text x="806" y="743" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">Review insulation, protection and cut-out</text>
+<text x="806" y="762" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#435C69">coverage before adding a district.</text>
+<polyline points="46,790 1154,790" fill="none" stroke="#C7D6DB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="815" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#A4381E">B08   /   PARKED     •     Concept only. No purchase, wiring or power approval.</text>
+<text x="1154" y="815" text-anchor="end" font-family="DejaVu Sans Mono,monospace" font-size="12.5" font-weight="400" fill="#435C69">MRC   /   01     •     R02     •     15 DEC 2026</text>
+</svg>
