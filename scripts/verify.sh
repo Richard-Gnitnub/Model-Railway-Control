@@ -25,7 +25,7 @@ rustc --version
 cargo --version
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo test --locked --no-fail-fast
 sh firmware/bd4n-pico2/test.sh
 cargo build --release --locked
 
