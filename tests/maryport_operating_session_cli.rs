@@ -996,3 +996,45 @@ fn live_tv_and_browser_cab_share_the_timetable_and_replay() {
         assert!(String::from_utf8_lossy(&refused.stderr).contains("diverges"));
     }
 }
+
+#[test]
+fn accessory_cab_replays_the_r13_request_and_rejections_without_other_session_controls() {
+    let server = Server::spawn(&["--accessory-node-drill"], None);
+    let read = || server.request("/api/state", None);
+    let initial: Value = serde_json::from_slice(&read()).unwrap();
+    let run = &initial["run_id"];
+    assert_eq!(initial["state"]["phase"], "idle");
+    server.request_with_status("/", None, 303);
+    server.request_with_status("/favicon.ico", None, 204);
+    server.request_with_status("/api/operator", None, 404);
+    for path in ["/cab", "/tv"] {
+        let html = String::from_utf8(server.request(path, None)).unwrap();
+        assert!(html.contains("Virtual accessory node"));
+    }
+    let cab = |revision: u64, action: &str, code: u16| {
+        let body = json!({"run_id":run, "revision":revision, "action":action});
+        server.request_with_status("/api/cab", Some(body), code);
+    };
+    let forged = json!({"run_id":run, "revision":0, "action":"reserve", "proof":"clear"});
+    server.request_with_status("/api/cab", Some(forged), 400);
+    cab(0, "tick", 400);
+    cab(0, "reserve", 200);
+    cab(0, "move", 409);
+    cab(1, "wifi_loss", 200);
+    cab(2, "conflict", 200);
+    cab(3, "move", 200);
+    cab(4, "reset", 409);
+    let held: Value = serde_json::from_slice(&read()).unwrap();
+    assert_eq!(held["state"]["request"]["route"], "up-to-siding");
+    assert_eq!(held["state"]["phase"], "held");
+    assert_eq!(held["state"]["locks"].as_object().unwrap().len(), 3);
+    assert_eq!(held["state"]["position"], 0);
+    let recorded = server.request("/api/replay", None);
+    let replayed = replay(&recorded);
+    assert!(replayed.status.success());
+    assert_eq!(replayed.stdout, recorded);
+    let mut altered: Value = serde_json::from_slice(&recorded).unwrap();
+    altered["steps"][0]["state"]["request"]["route"] = json!("passenger-via-up");
+    let tampered = serde_json::to_vec(&altered).unwrap();
+    assert!(!replay(&tampered).status.success());
+}

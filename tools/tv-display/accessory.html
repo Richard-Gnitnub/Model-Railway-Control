@@ -168,7 +168,7 @@
     <div class="monitor">
       <div class="yard">
         <div class="booking">
-          <h2>Reverse route</h2>
+          <h2 id="job">Reverse route</h2>
           <div id="locks">
             <strong id="lock-count">—</strong>
             <span>Approach</span><span>P01</span><span>Reverse hold</span>
@@ -400,6 +400,7 @@
       detail = 'Fresh feedback and standstill verified. Acknowledge recovery in the cab.';
     }
     text('detail', detail);
+    text('job', s?.request?.route === 'up-to-siding' ? 'R13 · Up to goods siding' : 'Reverse route');
     text('progress', s ? s.position + '%' : '—');
     text('feedback', reply?.message ?? 'Waiting for the controller.');
     byId('notice').toggleAttribute('data-ready', s?.phase === 'ready');

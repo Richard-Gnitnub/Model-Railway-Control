@@ -87,6 +87,7 @@ test('VA01/02 a jam holds 08317 on the phone and TV, then a fresh proof permits 
     const { state: { locks } } = await command(cab, 'reserve');
     expect(Object.keys(locks).sort()).toEqual(['block:approach', 'block:reverse-hold', 'point:P01']);
     await expect(tv.locator('#status')).toHaveText('Recovery required');
+    await expect(tv.locator('#job')).toHaveText('R13 · Up to goods siding');
     await expect(tv.locator('#point-command')).toHaveText('Reverse');
     await expect(tv.locator('#point-observed')).toHaveText('Unknown');
     await expect(tv.locator('#point-servo')).toHaveText('50%');

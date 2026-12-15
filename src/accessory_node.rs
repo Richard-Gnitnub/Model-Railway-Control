@@ -5,13 +5,31 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{passing_loop::RouteLock, route_locking};
+use crate::{
+    handover::Owner,
+    maryport_schedule::{OperatingTimetable, SHUNTER, UP_TO_SIDING},
+    passing_loop::{RouteLock, RouteRequest},
+    route_locking,
+};
 
 const TRAIN: &str = "08317";
 const ROUTE: &str = "approach-to-reverse";
 const RESOURCES: [&str; 3] = ["block:approach", "point:P01", "block:reverse-hold"];
 const TRAVEL_LIMIT: u64 = 6;
 const RECOVERY_TICKS: u64 = 3;
+
+// Take one request from the operating session. The local three-resource
+// route represents the drill site only, never an authority over the R13 plan.
+fn opening_request(session: &OperatingTimetable, owner: Owner) -> Option<RouteRequest> {
+    let (index, movement) = session.next_booked(SHUNTER)?;
+    if movement.route != UP_TO_SIDING || !session.ready_for_request(index, 0, owner) {
+        return None;
+    }
+    Some(RouteRequest {
+        locomotive: movement.locomotive.to_owned(),
+        route: movement.route.to_owned(),
+    })
+}
 
 pub fn validate_sites(sites: &[(&str, &str)]) -> Result<(), String> {
     let mut exports = BTreeSet::new();
@@ -131,6 +149,7 @@ pub struct State {
     pub phase: Phase,
     pub point: Servo,
     pub signal: Servo,
+    pub request: Option<RouteRequest>,
     pub locks: BTreeMap<String, RouteLock>,
     pub position: u8,
     pub tail_position: u8,
@@ -154,6 +173,7 @@ impl Default for State {
             phase: Phase::Idle,
             point: Servo::new(Normal),
             signal: Servo::new(Danger),
+            request: None,
             locks: BTreeMap::new(),
             position: 0,
             tail_position: 0,
@@ -276,10 +296,15 @@ impl Node {
         match action {
             Tick => self.advance(),
             Reserve if phase == Phase::Idle => {
+                let session = OperatingTimetable::new(false, false, true, false);
+                let Some(request) = opening_request(&session, Owner::Automation) else {
+                    return false;
+                };
                 let keys = RESOURCES.map(String::from);
                 if route_locking::conflicts(&s.locks, &keys) {
                     return false;
                 }
+                s.request = Some(request);
                 route_locking::acquire(&mut s.locks, &keys, TRAIN, ROUTE);
                 s.point.commanded = Reverse;
                 self.enter(Phase::SettingPoint);
@@ -456,6 +481,18 @@ pub fn replay_accessory(report: &Report) -> Result<Report, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accept_only_the_released_r13_goods_request() {
+        let old = OperatingTimetable::new(false, false, false, false);
+        let r13 = OperatingTimetable::new(false, false, true, false);
+        assert!(opening_request(&old, Owner::Automation).is_none());
+        assert!(opening_request(&r13, Owner::Manual).is_none());
+        assert!(opening_request(&r13, Owner::Suspended).is_none());
+        let request = opening_request(&r13, Owner::Automation).unwrap();
+        assert_eq!(request.locomotive, "shunter");
+        assert_eq!(request.route, "up-to-siding");
+    }
 
     #[test]
     fn reject_readings_and_writes_with_either_stale_field() {

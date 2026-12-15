@@ -111,6 +111,9 @@ fn va01_point_travel_precedes_semaphore_clear_and_locks_out_other_routes() {
     assert!(!node.step(Action::Move));
     assert!(node.step(Action::Reserve));
     assert_eq!(node.state().locks.len(), 3);
+    let request = node.state().request.as_ref().unwrap();
+    assert_eq!(request.locomotive, "shunter");
+    assert_eq!(request.route, "up-to-siding");
     assert!(!node.step(Action::Reserve));
     assert!(!node.step(Action::Conflict));
     for _ in 0..3 {
@@ -271,6 +274,9 @@ fn va06_duplicate_exports_and_altered_records_are_refused() {
     let mut report = run();
     assert_eq!(report, run());
     report.steps[0].state.locks.remove("point:P01").unwrap();
+    assert!(replay_accessory(&report).is_err());
+    let mut report = run();
+    report.steps[0].state.request = None;
     assert!(replay_accessory(&report).is_err());
     let mut report = run();
     report.steps[0].state.signal.contacts = SECOND;

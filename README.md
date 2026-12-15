@@ -127,7 +127,7 @@ flowchart LR
 
 ## Run the virtual accessory node
 
-This local exercise uses a single test site from the [control drawings and B08 options](docs/accessories/README.md). The Rust controller owns the locks. Two virtual servos move the blades and arm. Four separate end contacts report their positions. P01 and S01 are test identifiers. The R13 railway, Engine Driver and physical B08 remain separate.
+This local exercise uses a single test site from the [control drawings and B08 options](docs/accessories/README.md). The Rust controller owns the locks. Two virtual servos move the blades and arm. Four separate end contacts report their positions. The [R13 operating timetable](src/maryport_schedule.rs) supplies the opening shunter request from the Up to the goods siding. The drill maps that request onto P01 and S01, the two test identifiers. It never grants a route on the full layout. Engine Driver and physical B08 remain separate.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html 127.0.0.1:8890 250 --accessory-node-drill

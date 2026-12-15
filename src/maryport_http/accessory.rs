@@ -98,12 +98,17 @@ impl Drill {
             (false, "/cab" | "/tv") => Response::new("200 OK", HTML, "", Arc::clone(display)),
             (false, "/favicon.ico") => Response::new("204 No Content", HTML, "", Arc::from([])),
             (false, "/api/state") => self.snapshot(),
-            (false, "/api/replay") => Response::new(
-                "200 OK",
-                JSON,
-                "Content-Disposition: attachment; filename=\"maryport-accessory.json\"\r\n",
-                serde_json::to_vec(self.node.report()).unwrap().into(),
-            ),
+            (false, "/api/replay") => {
+                let mut bytes = serde_json::to_vec_pretty(self.node.report())
+                    .expect("serializable accessory report");
+                bytes.push(b'\n');
+                Response::new(
+                    "200 OK",
+                    JSON,
+                    "Content-Disposition: attachment; filename=\"maryport-accessory.json\"\r\n",
+                    bytes.into(),
+                )
+            }
             (true, "/api/cab") => self.command(&request.body),
             _ => Response::json("404 Not Found", json!({"error": "Unknown drill endpoint"})),
         }
