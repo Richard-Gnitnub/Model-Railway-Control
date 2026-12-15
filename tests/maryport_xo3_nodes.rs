@@ -1434,6 +1434,27 @@ fn xo3_braking_restart_preserves_momentum_and_replays_all_eight_moves() {
 }
 
 #[test]
+fn xo3_second_restart_drops_three_pairs_from_the_braking_recovery() {
+    let moving = braking_checkpoint();
+    let partial = checkpoint_session(RUN + 1, |live| {
+        live.restore_operating_checkpoint(&moving).unwrap();
+        let hold = live.snapshot().state.session_recovery.unwrap();
+        live.tick(Instant::now());
+        live.tick(Instant::now());
+        prove_after_restart(live, hold.id, 3);
+    });
+    let recovered = checkpoint_session(RUN + 2, |live| {
+        restart_and_sample(live, &partial, 4);
+        let state = live.snapshot().state;
+        stopped(&state);
+        assert_eq!(train(&state, SHUNTER).position_mm, 2540);
+        assert!(state.session_recovery.unwrap().ready());
+        assert!(!live.xo3_braking_restart_pending());
+    });
+    assert_eq!(replay_operating_session(&recovered).unwrap(), recovered);
+}
+
+#[test]
 fn xo3_braking_restart_rejects_damaged_locks_proof_and_journal() {
     let saved = braking_checkpoint();
     let mut missing = saved.clone();
@@ -1445,6 +1466,13 @@ fn xo3_braking_restart_rejects_damaged_locks_proof_and_journal() {
     let mut altered = checkpoint_session(RUN + 1, |live| {
         live.restore_operating_checkpoint(&saved).unwrap();
     });
+    // A zero station demand must not overwrite the retained speed observation.
+    let mut reset = altered.clone();
+    let last = &mut reset.handover.steps.last_mut().unwrap().state;
+    let trains = &mut last.railway.locomotives;
+    let shunter = trains.iter_mut().find(|train| train.id == SHUNTER).unwrap();
+    assert_eq!(shunter.speed_mm_per_tick, 100);
+    shunter.speed_mm_per_tick = 0;
     // Replace the restart with a command station fault in both event streams.
     // The recorded restart hold must still expose this alteration.
     let fault = SessionRecoveryReason::CommandStation;
@@ -1454,7 +1482,7 @@ fn xo3_braking_restart_rejects_damaged_locks_proof_and_journal() {
     let event = altered.handover.scenario.events.last_mut().unwrap();
     *event = HandoverEvent::HoldSession { reason: fault };
     checkpoint_session(RUN + 2, |live| {
-        for damaged in [missing, forged, altered] {
+        for damaged in [missing, forged, reset, altered] {
             assert!(replay_handover(&damaged.handover).is_err());
             assert!(replay_operating_session(&damaged).is_err());
             assert!(live.restore_operating_checkpoint(&damaged).is_err());

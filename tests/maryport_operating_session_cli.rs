@@ -480,6 +480,12 @@ fn check_braking_restart(report: &HandoverReport, proved: &Snapshot) -> usize {
     restart
 }
 
+#[derive(Deserialize)]
+struct SessionCheckpoint {
+    run_id: u64,
+    recording: OperatingSessionReport,
+}
+
 #[test]
 fn xo3_cab_interrupts_once_on_the_first_braking_tick_and_expires_old_requests() {
     let checkpoint = TestCheckpoint::new();
@@ -490,10 +496,9 @@ fn xo3_cab_interrupts_once_on_the_first_braking_tick_and_expires_old_requests() 
     assert_eq!(held.session_recovery["hold"]["reason"], "restart");
     let stopped = wait_for_recovery_standstill(&server, &held);
     let bytes = std::fs::read(&path).unwrap();
-    let mut saved: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(saved["run_id"], held.run_id);
-    let journal = saved["recording"].take();
-    let report: OperatingSessionReport = serde_json::from_value(journal).unwrap();
+    let saved: SessionCheckpoint = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved.run_id, held.run_id);
+    let report = saved.recording;
     check_braking_restart(&report.handover, &proved);
     assert_eq!(report.handover.steps.last().unwrap().state, stopped.state);
 
@@ -508,19 +513,33 @@ fn xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
     let (server, proved) = arm_xo3(&path, "500", "acknowledge_xo3_with_loss");
-    // Keep the committed file from this tick even if the writer publishes
-    // another checkpoint while the test is shutting the first process down.
+    // The controller publishes by atomic rename. Pin the very bytes we
+    // inspect, even if the writer advances before the process is stopped.
     let saved = path.with_extension("moving.json");
-    let moving = server.wait_for(|s| train(&s.state, SHUNTER).position_mm == 2520);
-    std::fs::copy(&path, &saved).unwrap();
+    server.wait_for(|s| train(&s.state, SHUNTER).position_mm >= 2240);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let moving = loop {
+        let bytes = std::fs::read(&path).unwrap();
+        let snapshot: SessionCheckpoint = serde_json::from_slice(&bytes).unwrap();
+        let last = snapshot.recording.handover.steps.last().unwrap();
+        let head = train(&last.state, SHUNTER);
+        if head.position_mm == 2520 {
+            assert_eq!(head.speed_mm_per_tick, 100);
+            assert_eq!(snapshot.run_id, proved.run_id);
+            std::fs::write(&saved, bytes).unwrap();
+            break last.state.clone();
+        }
+        assert!(head.position_mm < 2520 && Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    };
     drop(server);
 
     let restarted = Server::spawn_at(XO3_OPTIONS, Some(&saved), "50");
     let stopped = wait_for_recovery_standstill(&restarted, &restarted.state());
-    assert!(stopped.run_id > moving.run_id);
+    assert!(stopped.run_id > proved.run_id);
     assert_eq!(stopped.session_recovery["hold"]["reason"], "restart");
-    assert_eq!(stopped.state.railway.tick, moving.state.railway.tick + 2);
-    assert_eq!(stopped.state.railway.locks, moving.state.railway.locks);
+    assert_eq!(stopped.state.railway.tick, moving.railway.tick + 2);
+    assert_eq!(stopped.state.railway.locks, moving.railway.locks);
     let fresh = prove_xo3(&restarted, &stopped);
     assert_recovery_proof(&fresh, true);
     let current = fresh.state.xo3.as_ref().unwrap().yard.epoch;
@@ -528,7 +547,7 @@ fn xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves() {
     // Every field except the run ID is valid. A delayed request cannot
     // acknowledge even a fully proved recovery on the new controller.
     let mut ack = json!({
-        "action": "acknowledge_xo3", "client": CAB, "run_id": moving.run_id,
+        "action": "acknowledge_xo3", "client": CAB, "run_id": proved.run_id,
         "epoch": current, "sample_tick": fresh.state.railway.tick
     });
     restarted.request_with_status("/api/cab", Some(ack.clone()), 409);
@@ -547,7 +566,7 @@ fn xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves() {
 
     let mut report: OperatingSessionReport = serde_json::from_slice(&bytes).unwrap();
     let restart = check_braking_restart(&report.handover, &proved);
-    assert_eq!(report.handover.steps[restart - 1].state, moving.state);
+    assert_eq!(report.handover.steps[restart - 1].state, moving);
     let locks = &mut report.handover.steps[restart].state.railway.locks;
     locks.remove("point:xo3-yard").unwrap();
     let rejected = replay(&serde_json::to_vec(&report).unwrap());

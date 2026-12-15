@@ -117,6 +117,10 @@ reopens a moving checkpoint in a new process. The
 standstill and altered events. [Display checks](../tools/gui-checks/xo3.spec.mjs)
 cover the cab and both TV sizes.
 
+A moving checkpoint taken before the interruption can be restored. An older
+journal that already recorded an instant stop on restart during this approach
+will fail strict replay. Preserve that file for inspection.
+
 ## Reconnect with conflicting yard contacts
 
 1. Select **Start XO3 drill** in the [R13 cab](../README.md#run-maryport-r13).
