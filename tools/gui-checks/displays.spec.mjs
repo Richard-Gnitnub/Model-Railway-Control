@@ -13,15 +13,40 @@ async function capture(page, name) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
+async function checkNorth(page) {
+  const north = page.locator('#diagram-north');
+  await expect(north).toBeVisible();
+  await expect(north).toContainText('North');
+  await expect(north).toHaveAttribute('aria-label', 'North to the right');
+}
+
 test('offline Maryport and eight-train overviews fit the display', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(pathToFileURL(displayPath).href);
   await expect(page.locator('#scenario-title')).toHaveText('Maryport R12');
   await expect(page.locator('#diagram')).toBeInViewport();
   await page.getByRole('button', { name: 'Next frame' }).click();
+  await checkNorth(page);
+  const detail = page.locator('#diagram-detail');
+  await expect(detail).toHaveAttribute('aria-pressed', 'false');
   await capture(page, 'b11');
+  // Compare one paused frame. No clock, simulation or reference-image dependency.
+  const canvas = page.locator('#diagram');
+  const plain = await backdrop(page);
+  const simple = await canvas.evaluate(element => element.toDataURL());
+  const unchanged = () => canvas.evaluate((element, saved) => element.toDataURL() === saved, simple);
+  await detail.click();
+  await expect(detail).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(unchanged).toBe(false);
+  expect(await backdrop(page)).toEqual(plain);
+  await capture(page, 'b11-details');
+  await detail.click();
+  await expect(detail).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(unchanged).toBe(true);
   await page.getByRole('combobox', { name: 'Scenario' }).selectOption({ label: 'Eight-train timetable' });
   await expect(page.locator('#trains > li')).toHaveCount(8);
+  await expect(page.locator('#diagram-north')).toBeHidden();
+  await expect(detail).toBeHidden();
   await expect(page.locator('#diagram')).toBeInViewport();
   await capture(page, 'b09');
 });
@@ -137,10 +162,84 @@ test('one seasonal daylight profile and weather report serve cab and TV', async 
     await capture(tv, 'compact-tv');
     await cab.setViewportSize({ width: 390, height: 844 });
     await expect(cab.locator('#layout-season')).toBeVisible();
+    await expect(cab.locator('#layout-date')).toBeVisible();
     await capture(cab, 'winter-phone');
     await cab.locator('#layout-weather').selectOption('clear');
     await expect(tv.locator('#layout-conditions')).toHaveText('Dusk · Clear');
     await expect(tv.locator('#scene-icon .horizon')).toBeVisible();
+  } finally {
+    await live.close();
+  }
+});
+
+test('a cab date survives polling and advances on both screens across midnight and BST', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--layout-effects'], tickMs: 150 });
+  try {
+    const cab = await context.newPage();
+    await tv.setViewportSize({ width: 1920, height: 1080 });
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await checkNorth(tv);
+    await expect(tv.locator('#layout-date')).toBeHidden();
+    const input = cab.locator('#layout-date');
+    await expect(input).toHaveAttribute('type', 'date');
+    await expect(input).toHaveValue('2026-03-21');
+    await expect(tv.locator('#sunrise')).toHaveText('06:14');
+    const start = await backdrop(tv);
+    await capture(tv, 'tv-1080');
+
+    // Change the date without changing season, time or weather.
+    await input.fill('2026-03-28');
+    await input.blur();
+    for (const display of [tv, cab]) {
+      await expect(display.locator('#season-date')).toHaveAttribute('datetime', '2026-03-28');
+      await expect(display.locator('#season-date')).toHaveText('28 Mar · GMT');
+      await expect(display.locator('#season-name')).toHaveText('Spring');
+      await expect(display.locator('#layout-clock')).toHaveText('16:30');
+      await expect(display.locator('#sunrise')).not.toHaveText('06:14');
+    }
+    await expect(tv.locator('#daylight time')).toHaveText(await cab.locator('#daylight time').allTextContents());
+    expect(await backdrop(tv)).toEqual(start);
+    await capture(tv, 'tv-date');
+    await capture(cab, 'cab-date');
+
+    await cab.locator('#live-start').click();
+    await expect(tv.locator('#layout-clock')).not.toHaveText('16:30');
+    await expect(input).toHaveValue('2026-03-28');
+    // A screen may miss individual ticks. Both must display the next BST morning.
+    for (const display of [tv, cab]) {
+      await expect(display.locator('#season-date')).toHaveText('29 Mar · BST', { timeout: 20000 });
+      await expect(display.locator('#season-date')).toHaveAttribute('datetime', '2026-03-29');
+      await expect(display.locator('#layout-clock')).toHaveText(/^(0[2-9]|1[0-2]):[0-5]0$/);
+    }
+    await expect(input).toHaveValue('2026-03-29');
+    expect(await backdrop(tv)).toEqual(start);
+    await capture(tv, 'tv-bst');
+  } finally {
+    await live.close();
+  }
+});
+
+test('the Maryport detail switch preserves signal failures, emergency alerts and route locks', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--signalled-timetable'], tickMs: 200 });
+  try {
+    const cab = await context.newPage();
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await cab.locator('#live-start-drill').click();
+    const signal = tv.locator('[data-signal="up-lift-out"]');
+    await expect(signal).toContainText('Proof lost', { timeout: 15000 });
+    await cab.getByRole('button', { name: 'Emergency stop', exact: true }).click();
+    const alert = tv.getByRole('alert').filter({ hasText: 'Emergency stop active' });
+    await expect(alert).toContainText('Standstill verified');
+    const detail = tv.locator('#diagram-detail');
+    await expect(detail).toHaveAttribute('aria-pressed', 'false');
+    for (const pressed of ['true', 'false']) {
+      await detail.click();
+      await expect(detail).toHaveAttribute('aria-pressed', pressed);
+      await expect(alert).toBeVisible();
+      await expect(signal).toHaveAttribute('data-aspect', 'red');
+      await expect(signal).toContainText('Proof lost');
+      await expect(tv.locator('#locks')).toContainText('Up lift-out');
+    }
   } finally {
     await live.close();
   }
