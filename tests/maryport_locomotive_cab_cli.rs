@@ -10,8 +10,8 @@ use model_railway_control::{
         SignalAspect,
     },
     maryport_live::{
-        CabKind, CabRequest, CabReverser, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot,
-        OperatingSessionReport, with_maryport_live_pilot,
+        CabKind, CabRequest, CabReverser, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
+        MaryportPilot, OperatingSessionReport, with_maryport_live_features, with_maryport_live_pilot,
     },
     passing_loop::RouteLock,
     shunting::{BlockEnd, CabDriveDemand, CabForceObservation, ShuntingObservation},
@@ -499,6 +499,83 @@ fn aws_warning_acknowledgement_preserves_motion_and_a_missed_warning_stops_under
         });
         assert_replay(&report);
     }
+}
+
+#[test]
+fn session_recovery_preserves_aws_until_a_fresh_cab_acknowledges_it() -> Result<(), String> {
+    for trigger in ["warning", "brake_demand"] {
+        let report = with_maryport_live_features(
+            RUN_ID,
+            None,
+            Some(MaryportPilot::LocomotiveCab(CabKind::Class37)),
+            LiveFeatures {
+                session_recovery: true,
+                ..LiveFeatures::default()
+            },
+            |live| {
+                let mut trial = Trial {
+                    live,
+                    clock: Instant::now(),
+                };
+                trial.start("start_aws_drill");
+                trial.until(|snapshot| train(&snapshot.state).speed_mm_per_tick > 0);
+                let old_epoch = trial.acquire();
+                trial.set_drive(old_epoch, power(65));
+                let fault = trial.until(|snapshot| cab_status(snapshot)["aws"] == trigger);
+                let held = locks(&fault.state);
+                assert!(!held.is_empty());
+                assert_eq!(
+                    trial.command("inject_session_fault", json!({"fault": "command_station"})),
+                    Outcome::Applied
+                );
+                let hold = trial.live.snapshot().state.session_recovery.unwrap();
+                assert_eq!(trial.command("acquire", json!({})), Outcome::NoAuthority);
+                trial.until(|snapshot| {
+                    snapshot.state.railway.tick > hold.started_tick
+                        && snapshot
+                            .state
+                            .railway
+                            .locomotives
+                            .iter()
+                            .all(|train| train.speed_mm_per_tick == 0)
+                });
+                assert_eq!(
+                    trial.command(
+                        "sample_session_recovery",
+                        json!({"hold_id": hold.id, "sample_id": hold.feedback_floor + 1}),
+                    ),
+                    Outcome::Applied
+                );
+                assert_eq!(
+                    trial.command("acknowledge_session_recovery", json!({"hold_id": hold.id})),
+                    Outcome::Applied
+                );
+                for _ in 0..4 {
+                    let stopped = trial.advance();
+                    assert_eq!(train(&stopped.state).speed_mm_per_tick, 0);
+                    assert_eq!(locks(&stopped.state), held);
+                }
+                assert_eq!(trial.command("acquire", json!({})), Outcome::Acquired);
+                let fresh = trial.live.snapshot();
+                let epoch = fresh.state.leases[TRAIN].epoch;
+                assert_ne!(epoch, old_epoch);
+                assert_eq!(cab_status(&fresh)["aws"], "brake_demand");
+                assert_ne!(trial.drive(epoch, power(65)), Outcome::Applied);
+                assert_eq!(
+                    trial.command("cab_aws_acknowledge", json!({"epoch": old_epoch})),
+                    Outcome::StaleLease
+                );
+                assert_eq!(
+                    trial.command("cab_aws_acknowledge", json!({"epoch": epoch})),
+                    Outcome::Applied
+                );
+                trial.release(epoch);
+                Ok(trial.finish())
+            },
+        )?;
+        assert_replay(&report);
+    }
+    Ok(())
 }
 
 #[test]
