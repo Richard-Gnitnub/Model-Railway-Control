@@ -1,5 +1,10 @@
 //! Durable checkpoints for virtual Maryport holds and operating sessions.
 
+#[cfg(test)]
+mod corruption;
+#[cfg(test)]
+mod interruption;
+
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufReader, BufWriter, Write},
