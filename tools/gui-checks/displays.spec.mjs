@@ -39,6 +39,7 @@ function matchesMaryport(paths) {
 
 function smoothBend(path) {
   if (path.length < 3) return false;
+  if (path.some(([x, y], i) => i && path[i - 1][0] === x && path[i - 1][1] === y)) return false;
   const angles = path.slice(1).map(([x, y], i) => Math.atan2(y - path[i][1], x - path[i][0]));
   const cosine = (a, b) => Math.cos(a - b);
   return cosine(angles[0], angles.at(-1)) < .9
@@ -57,6 +58,7 @@ test('R12 keeps the rotated platform, yard and two curved lift-out spans', async
   for (const id of ['up-ne-liftout', 'down-ne-liftout', 'goods-siding', 'headshunt']) {
     const path = paths[id];
     expect(smoothBend(path), id).toBe(true);
+    expect(smoothBend([path[0], ...path]), id).toBe(false);
     expect(smoothBend([path[0], path.at(-1)]), id).toBe(false);
   }
   expect(smoothBend([[0, 0], [0, 40], [40, 40]])).toBe(false);

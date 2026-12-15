@@ -1388,7 +1388,7 @@
     const dy = (y - fromY) / span;
     const upstream = compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
       : Math.max(10, widthUnit * 2.6);
-    const offset = compact ? Math.max(12, widthUnit * 2.8) : Math.max(14, widthUnit * 3.7);
+    const offset = compact ? Math.max(14, widthUnit * 4.3) : Math.max(15, widthUnit * 4);
     const anchor = [x - dx * upstream, y - dy * upstream];
     const radius = compact ? Math.max(3, Math.min(5, widthUnit * .72)) : Math.max(3, Math.min(6, widthUnit * .95));
     const halfWidth = radius + 3;
@@ -1627,15 +1627,25 @@
       context.restore();
     }
 
+    // Reserve narrow rectangles along the actual curves. A train caption
+    // must never obscure the adjacent road, the wagon or a signal.
+    const rails = maryportPanel ? tracks.flatMap(({ screen }) =>
+      screen.slice(1).map(([x, y], i) => ({
+        left: Math.min(x, screen[i][0]) - widthUnit,
+        right: Math.max(x, screen[i][0]) + widthUnit,
+        top: Math.min(y, screen[i][1]) - widthUnit,
+        bottom: Math.max(y, screen[i][1]) + widthUnit,
+      }))) : [];
     for (const [index, train] of scenario.trains.entries()) {
       const state = frame.trains[train.id];
       if (!state || state.footprintUnknown) continue;
       const track = tracks.find((item) => item.id === state.block);
       if (!track) continue;
       const body = state.body.map(fit);
-      const [x, y] = pathLocation(body, .80).position;
+      const marker = pathLocation(body, .80);
+      const [x, y] = marker.position;
       const radians = state.angle * Math.PI / 180;
-      const angle = Math.atan2(Math.sin(radians) * sy, Math.cos(radians) * sx);
+      const angle = maryportPanel ? marker.angle : Math.atan2(Math.sin(radians) * sy, Math.cos(radians) * sx);
       const length = Math.max(11, Math.min(27, width * .022));
       const bodyHeight = Math.max(8, Math.min(17, width * .014));
       const color = trackColor(index);
@@ -1683,12 +1693,15 @@
         if (maryportPanel && (centerX < width * .18 || centerX > width * .82)) {
           const side = (centerX < width / 2 ? 1 : -1) * (textWidth / 2 + bodyHeight + 7);
           offsets.unshift([side, 0], [side, textOffset], [side, -textOffset]);
+          for (const reach of [1.5, 2, 2.5, 3]) {
+            offsets.push([side * reach, 0], [side * reach, textOffset], [side * reach, -textOffset]);
+          }
         }
         for (const [dx, dy] of offsets) {
           const x = fitTextX(centerX + dx);
           const y = fitTextY(centerY + dy);
           const area = captionArea(x, y, textWidth);
-          if (!captions.some((other) => overlaps(area, other))) {
+          if (!captions.some((other) => overlaps(area, other)) && !rails.some(rail => overlaps(area, rail))) {
             textX = x;
             textY = y;
             clear = true;

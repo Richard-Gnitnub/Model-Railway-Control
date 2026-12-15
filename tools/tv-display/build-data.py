@@ -111,7 +111,7 @@ def maryport():
                 "Up east", [*up_bend[16:], *curve((174, 406), (119, 406), (75, 364), (75, 312)),
                             xo3_main], (500, 374),
             ),
-            "up-xo1-xo3": ("Up throat", [xo1_up, xo3_main], (384, 307)),
+            "up-xo1-xo3": ("Up throat", [xo1_up, xo3_main], (295, 193)),
             "down-west": ("Down west", [t1, t2], (500, 133)),
             "down-platform-south": (
                 "S approach", curve(t1, (235, 106), (241, 43), platform_south), (272, 21),
@@ -123,14 +123,14 @@ def maryport():
                 "N approach", curve(platform_north, (759, 43), (765, 106), t2), (728, 21),
             ),
             "down-t1-xo1": (
-                "Down S", curve(t1, (140, 106), (120, 111), xo1_down), (153, 69),
+                "Down S", curve(t1, (140, 106), (120, 111), xo1_down), (175, 69),
             ),
             "down-t2-xo2": (
-                "Down N", curve(t2, (860, 106), (880, 111), xo2_down), (847, 69),
+                "Down N", curve(t2, (860, 106), (880, 111), xo2_down), (825, 69),
             ),
             "down-north": (
                 "Down north", [*curve(xo2_down, (940, 144), (966, 190), (966, 246)),
-                               (966, 282)], (697, 260),
+                               (966, 282)], (966, 121),
             ),
             "down-ne-liftout": ("Down deck", [(966, 282), *down_bend[:17]], (927, 459)),
             "down-east": (
@@ -142,9 +142,9 @@ def maryport():
             "xo3-lead": ("XO3 lead", curve(xo3_main, (75, 283), (123, 285), xo3_yard), (238, 306)),
             "goods-siding": (
                 "Goods siding", [*curve((744, 234), (595, 216), (383, 221), (219, 225)),
-                                 *curve((219, 225), (162, 227), (123, 257), xo3_yard)], (490, 259),
+                                 *curve((219, 225), (162, 227), (123, 257), xo3_yard)[1:]], (490, 259),
             ),
-            "headshunt": ("Headshunt", curve(xo3_yard, (123, 341), (132, 358), (158, 369)), (244, 352)),
+            "headshunt": ("Headshunt", curve(xo3_yard, (123, 341), (132, 358), (158, 369)), (252, 359)),
         },
         {
             "t1": "T1", "t2": "T2",
@@ -158,9 +158,9 @@ def maryport():
 
 MARYPORT_POINT_LABELS = {
     "t1": (187, 139), "t2": (813, 139),
-    "xo1-up": (175, 192), "xo1-down": (56, 83),
-    "xo2-up": (754, 193), "xo2-down": (944, 83),
-    "xo3-main": (262, 262), "xo3-yard": (253, 308),
+    "xo1-up": (175, 192), "xo1-down": (71, 73),
+    "xo2-up": (754, 193), "xo2-down": (929, 73),
+    "xo3-main": (262, 263), "xo3-yard": (253, 308),
 }
 
 
@@ -436,6 +436,9 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
         for block in fixture_track["blocks"]
     }
     assert set(blocks) == set(track)
+    for block in blocks.values():
+        path = block["path"]
+        assert len(path) > 1 and all(a != b for a, b in zip(path, path[1:])), block["id"]
     if identifier == "b09":
         for block in blocks.values():
             lane = block["id"].rsplit("-", 1)[-1]
