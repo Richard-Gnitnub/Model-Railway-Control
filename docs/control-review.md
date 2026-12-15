@@ -48,7 +48,7 @@ The first test assumed the passenger would stop within two ticks. The [Up signal
 
 | Check | Required outcome |
 | --- | --- |
-| [Damaged files](../src/maryport_checkpoint/corruption.rs) | Refuse empty or truncated JSON, incompatible versions, invalid run IDs, reordered inputs, a missing event or lock and an unstarted timetable. Keep the rejected bytes intact. Retry the original on the same fresh controller. |
+| [Damaged files](../src/maryport_checkpoint/corruption.rs) | Refuse a broken checkpoint link, empty or truncated JSON, incompatible versions, invalid run IDs, reordered inputs, a missing event or lock and an unstarted timetable. Keep the rejected bytes intact. Retry the original on the same fresh controller. |
 | [Restore integrity](../tests/maryport_recovery_integrity.rs) | Verify the detector journal and restart hold before applying any event. A rejected restore leaves the session unchanged. A timetable with existing pre-start inputs cannot receive another journal. |
 | [Interrupted writes](../src/maryport_checkpoint/interruption.rs) | A partial write or failed rename leaves the destination intact. Once rename or removal succeeds, retry a failed directory sync without repeating the file operation. Linux tests force the sync error using a file descriptor that rejects it. |
 | [Two process restarts](../tests/maryport_operating_session_cli.rs) | Exclude a second writer. Ignore abandoned temporary files. Preserve the parked wagon, occupancy and locks. Reject old cab requests without rewriting the checkpoint. Require new proof and acknowledgement, finish the timetable and reopen its exact replay. |

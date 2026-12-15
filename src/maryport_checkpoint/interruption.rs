@@ -106,6 +106,8 @@ fn retry_after_removal_must_sync_the_directory_without_deleting_again() -> Resul
 #[cfg(target_os = "linux")]
 #[test]
 fn reset_after_a_failed_directory_sync_removes_the_published_file() -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+
     use model_railway_control::maryport_live::with_maryport_live;
 
     with_session("publish", |store, live| {
@@ -113,6 +115,9 @@ fn reset_after_a_failed_directory_sync_removes_the_published_file() -> Result<()
         let directory = std::mem::replace(&mut store.directory, bad);
         assert!(store.sync(live).is_err());
         assert_eq!(store.load()?.unwrap().run_id, 10);
+        let published = store.path.metadata().unwrap().ino();
+        assert!(store.sync(live).is_err());
+        assert_eq!(store.path.metadata().unwrap().ino(), published);
         store.directory = directory;
         with_maryport_live(11, |ready| {
             store.sync(ready)?;

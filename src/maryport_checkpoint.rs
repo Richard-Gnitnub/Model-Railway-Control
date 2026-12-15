@@ -114,11 +114,13 @@ impl CheckpointStore {
 
     pub fn load(&self) -> Result<Option<SavedCheckpoint>, String> {
         let read = || -> io::Result<Option<SavedCheckpoint>> {
-            let file = match File::open(&self.path) {
-                Ok(file) => file,
+            // An existing link with a missing target must not start a new session.
+            match self.path.symlink_metadata() {
+                Ok(_) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(error) => return Err(error),
-            };
+            }
+            let file = File::open(&self.path)?;
             let saved: SavedCheckpoint = serde_json::from_reader(BufReader::new(file))?;
             if !matches!(saved.version, DETECTOR_VERSION | SESSION_VERSION) {
                 return Err(io::Error::other("unsupported checkpoint version"));

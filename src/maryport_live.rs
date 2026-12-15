@@ -1006,7 +1006,13 @@ impl MaryportLive<'_, '_> {
     }
 
     fn checkpoint_block_for(&self, state: &HandoverState) -> Option<&'static str> {
-        let train = |id: &str| state.railway.locomotives.iter().find(|train| train.id == id);
+        let train = |id: &str| {
+            state
+                .railway
+                .locomotives
+                .iter()
+                .find(|train| train.id == id)
+        };
         let passenger = train(PASSENGER)?;
         if self.siding_restart_drill {
             return (Self::arrived_at(train(SHUNTER)?, HEADSHUNT)

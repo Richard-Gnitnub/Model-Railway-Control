@@ -138,6 +138,20 @@ fn zero_run_id_is_refused_at_load() -> Result<(), String> {
     reject_run_id(0)
 }
 
+#[cfg(unix)]
+#[test]
+fn a_broken_checkpoint_link_cannot_start_a_fresh_run() -> Result<(), String> {
+    with_save("link", |store, _, _| {
+        fs::remove_file(&store.path).unwrap();
+        assert!(store.load()?.is_none());
+        std::os::unix::fs::symlink("missing.json", &store.path).unwrap();
+        assert!(store.load().is_err());
+        assert!(store.path.is_symlink());
+        fs::remove_file(&store.path).unwrap();
+        Ok(())
+    })
+}
+
 #[test]
 fn run_id_above_the_browser_safe_integer_limit_is_refused_at_load() -> Result<(), String> {
     reject_run_id(1 << 53)
