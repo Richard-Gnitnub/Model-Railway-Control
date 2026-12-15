@@ -52,18 +52,22 @@ class RegressionReport(unittest.TestCase):
                         + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
             hd, uhd = image(1920, 1080), image(3840, 2160)
-            for stage in ("hold", "restart", "jam", "conflict"):
+            for stage in ("hold", "restart", "jam", "conflict", "loss"):
                 for size, pixels in (("1080p", hd), ("4k", uhd)):
                     path = root / f"r13-xo3-{stage}-{size}.png"
                     path.write_bytes(pixels)
             require_displays(root)
-            for damaged in (hd, uhd[:24], uhd[:-12], uhd[:-1] + b"\0"):
-                path.write_bytes(damaged)
-                with self.assertRaises(ValueError):
+            for path in sorted(root.glob("*.png")):
+                correct = path.read_bytes()
+                swapped = hd if correct == uhd else uhd
+                for damaged in (swapped, correct[:24], correct[:-12], correct[:-1] + b"\0"):
+                    path.write_bytes(damaged)
+                    with self.assertRaises(ValueError):
+                        require_displays(root)
+                path.unlink()
+                with self.assertRaises(FileNotFoundError):
                     require_displays(root)
-            path.unlink()
-            with self.assertRaises(FileNotFoundError):
-                require_displays(root)
+                path.write_bytes(correct)
 
     def test_browser_report_requires_executed_cases(self):
         required = {"tv | weather", "cab | weather"}

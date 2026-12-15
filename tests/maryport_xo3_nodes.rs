@@ -6,13 +6,13 @@ use std::{collections::BTreeSet, time::Instant};
 use model_railway_control::{
     accessory_node::Indication,
     handover::{
-        HandoverEvent, HandoverState, Outcome, RouteSignalObservation, SignalAspect, Xo3Phase,
-        replay_handover,
+        HandoverEvent, HandoverState, Outcome, RouteSignalObservation, SignalAspect,
+        Xo3ApproachLoss, Xo3Phase, replay_handover,
     },
     maryport_live::{
         CabRequest, LayoutDaylight, LayoutRadioPolicy, LayoutSeason, LayoutWeather, LiveFeatures,
-        LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport, SessionRecoveryReason,
-        replay_operating_session, with_maryport_plan,
+        LiveStatus, MaryportLive, MaryportPilot, OperatingSessionInput, OperatingSessionReport,
+        SessionRecoveryReason, replay_operating_session, with_maryport_plan,
     },
     passing_loop::PointPosition,
     shunting::{ShuntingCommand, ShuntingObservation, ShuntingResult},
@@ -93,6 +93,15 @@ fn restart(run_id: u64) -> CabRequest {
 
 fn ack(epoch: u64, sample_tick: u64) -> CabRequest {
     CabRequest::AcknowledgeXo3 {
+        run_id: RUN,
+        client: CAB.into(),
+        epoch,
+        sample_tick,
+    }
+}
+
+fn ack_with_loss(epoch: u64, sample_tick: u64) -> CabRequest {
+    CabRequest::AcknowledgeXo3WithLoss {
         run_id: RUN,
         client: CAB.into(),
         epoch,
@@ -216,6 +225,11 @@ fn prove_and_acknowledge(live: &mut MaryportLive<'_, '_>, old_epoch: u64, after_
     assert_eq!(send(live, stale()), Outcome::Unreconciled);
     assert_ne!(send(live, ack(old_epoch, sample)), Outcome::Applied);
     assert_ne!(send(live, ack(epoch, sample - 1)), Outcome::Applied);
+    if nodes.approach_loss == Some(Xo3ApproachLoss::Tripped) {
+        // The second release needs an ordinary acknowledgement. It cannot
+        // arm a second outage, even with the new epoch and current sample.
+        assert_ne!(send(live, ack_with_loss(epoch, sample)), Outcome::Applied);
+    }
     live.tick(Instant::now());
     assert_eq!(live.snapshot().state, proved);
 
@@ -700,6 +714,189 @@ fn jammed_xo3_requires_four_new_pairs_then_acknowledgement_under_five_locks() {
 #[test]
 fn conflicting_xo3_contacts_require_four_new_pairs_then_acknowledgement_under_five_locks() {
     replay_yard_fault(YardFault::ConflictingContacts);
+}
+
+fn restore_yard() -> CabRequest {
+    CabRequest::RestoreXo3Feedback {
+        run_id: RUN,
+        client: CAB.into(),
+    }
+}
+
+fn arm_approach_loss(live: &mut MaryportLive<'_, '_>) -> (u64, u64) {
+    assert!(live.command(ack_with_loss(1, 0), Instant::now()).is_err());
+    assert_eq!(send(live, start()), Outcome::Applied);
+    let held = await_proof(live, Xo3Phase::Held);
+    let old = held.xo3.unwrap().yard.epoch;
+    let early = ack_with_loss(old, held.railway.tick);
+    assert_eq!(send(live, early), Outcome::Unreconciled);
+    assert_eq!(send(live, restore_yard()), Outcome::Applied);
+    let proved = await_proof(live, Xo3Phase::AwaitingAcknowledgement);
+    let nodes = proved.xo3.as_ref().unwrap();
+    assert_eq!(nodes.approach_loss, None);
+    let epoch = nodes.yard.epoch;
+    let sample_tick = proved.railway.tick;
+    let event = HandoverEvent::AcknowledgeXo3WithLoss { epoch, sample_tick };
+    let denied = live.throttle_apply(event);
+    assert_eq!(denied.outcome, Some(Outcome::NoAuthority));
+    for request in [
+        ack_with_loss(old, sample_tick),
+        ack_with_loss(epoch, sample_tick - 1),
+    ] {
+        assert_eq!(send(live, request), Outcome::Unreconciled);
+        assert_eq!(live.snapshot().state, proved);
+    }
+    let arm = ack_with_loss(epoch, sample_tick);
+    assert_eq!(send(live, arm), Outcome::Applied);
+    let cleared = live.snapshot().state;
+    locked(&cleared);
+    assert_eq!(signal(&cleared).aspect, SignalAspect::Green);
+    assert_eq!(train(&cleared, SHUNTER).position_mm, 260);
+    (epoch, sample_tick)
+}
+
+fn stop_on_approach(live: &mut MaryportLive<'_, '_>) -> HandoverState {
+    // The head starts 260 mm along Up East. At 180 mm per tick it first
+    // comes within 1,200 mm of the 3,486 mm boundary on the twelfth tick.
+    for tick in 1..12 {
+        live.tick(Instant::now());
+        let state = live.snapshot().state;
+        locked(&state);
+        let head = train(&state, SHUNTER);
+        assert_eq!(head.position_mm, 260 + tick * 180);
+        assert_eq!(head.speed_mm_per_tick, 180);
+        assert_eq!(signal(&state).aspect, SignalAspect::Green);
+        let nodes = state.xo3.unwrap();
+        assert_eq!(nodes.phase, Xo3Phase::Released);
+        assert_eq!(nodes.approach_loss, Some(Xo3ApproachLoss::Armed));
+    }
+    // The station receives zero immediately. The observed speed falls
+    // by the booked 80 mm per tick squared, leaving 946 mm clear.
+    for (position, speed) in [(2420, 180), (2520, 100), (2540, 20), (2540, 0)] {
+        live.tick(Instant::now());
+        let state = live.snapshot().state;
+        locked(&state);
+        let head = train(&state, SHUNTER);
+        assert_eq!(head.block, "up-east");
+        assert_eq!(head.position_mm, position);
+        assert_eq!(head.speed_mm_per_tick, speed);
+        assert_eq!(state.railway.occupancy["xo3-lead"], None);
+        assert_eq!(state.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+        assert_eq!(signal(&state).aspect, SignalAspect::Red);
+        assert!(signal(&state).holds_movement);
+        let nodes = state.xo3.as_ref().unwrap();
+        assert_eq!(nodes.phase, Xo3Phase::Held);
+        assert_eq!(nodes.approach_loss, Some(Xo3ApproachLoss::Tripped));
+        assert_eq!(nodes.standstill_verified, speed == 0);
+        assert_eq!(nodes.matching_ticks, 0);
+        assert_eq!(nodes.main.sample_tick, Some(state.railway.tick));
+        assert_eq!(nodes.main.servo.observed, Indication::Reverse);
+        assert!(!nodes.yard.online);
+        assert_eq!(nodes.yard.sample_tick, None);
+        assert_eq!(nodes.yard.servo.contacts, [None; 2]);
+        assert_eq!(nodes.yard.servo.observed, Indication::Unknown);
+        if speed != 0 {
+            assert_eq!(send(live, restore_yard()), Outcome::Unreconciled);
+            assert_eq!(live.snapshot().state, state);
+        }
+    }
+    live.snapshot().state
+}
+
+fn approach_loss_run() -> OperatingSessionReport {
+    checkpoint_session(RUN, |live| {
+        let (epoch, sample) = arm_approach_loss(live);
+        let held = stop_on_approach(live);
+        stopped(&held);
+        for request in [
+            ack(epoch, sample),
+            ack_with_loss(epoch, sample),
+            stale(),
+            YardFault::Jam.reconnect(),
+            YardFault::ConflictingContacts.reconnect(),
+        ] {
+            assert_eq!(send(live, request), Outcome::Unreconciled);
+            live.tick(Instant::now());
+            assert_eq!(live.snapshot().state, held);
+        }
+        assert_eq!(send(live, restore_yard()), Outcome::Applied);
+        prove_and_acknowledge(live, epoch, held.railway.tick);
+        finish(live);
+    })
+}
+
+#[test]
+fn xo3_proof_loss_after_proceed_stops_short_then_replays_all_eight_moves() {
+    let report = approach_loss_run();
+    check_opening_and_completion(&report, 0);
+    let steps = &report.handover.steps;
+    let loss = steps
+        .iter()
+        .find(|step| {
+            let nodes = step.state.xo3.as_ref();
+            nodes.is_some_and(|pair| pair.approach_loss == Some(Xo3ApproachLoss::Tripped))
+        })
+        .unwrap();
+    let stop = ShuntingCommand::SetSpeed {
+        locomotive: SHUNTER.into(),
+        speed_mm_per_tick: 0,
+    };
+    assert!(loss.commands.contains(&stop));
+    assert!(loss.acknowledgements.contains(&stop));
+    assert!(steps.iter().any(|step| {
+        step.state.railway.tick == loss.state.railway.tick
+            && step.route_decisions.iter().any(|decision| {
+                decision.locomotive == PASSENGER
+                    && decision.route.as_deref() == Some("passenger-via-up")
+                    && decision.result == ShuntingResult::RouteConflict
+            })
+    }));
+    assert_eq!(approach_loss_run(), report);
+    assert_eq!(replay_handover(&report.handover).unwrap(), report.handover);
+    assert_eq!(replay_operating_session(&report).unwrap(), report);
+}
+
+#[test]
+fn xo3_replay_rejects_missing_approach_loss_and_reused_clearance() {
+    let report = approach_loss_run();
+    let accepted = |armed| {
+        report
+            .handover
+            .scenario
+            .events
+            .iter()
+            .zip(&report.handover.steps)
+            .position(|(event, step)| {
+                step.outcome == Some(Outcome::Applied)
+                    && match event {
+                        HandoverEvent::AcknowledgeXo3WithLoss { .. } => armed,
+                        HandoverEvent::AcknowledgeXo3 { .. } => !armed,
+                        _ => false,
+                    }
+            })
+            .unwrap()
+    };
+    let first = accepted(true);
+    let second = accepted(false);
+    assert!(first < second);
+    let events = &report.handover.scenario.events;
+    let HandoverEvent::AcknowledgeXo3WithLoss { epoch, sample_tick } = events[first] else {
+        unreachable!();
+    };
+    let old = HandoverEvent::AcknowledgeXo3 { epoch, sample_tick };
+    // Alter the cab input and low-level event together. The first change
+    // removes the fault. The second reuses the pre-fault epoch and tick.
+    for index in [first, second] {
+        let mut forged = report.clone();
+        let original = OperatingSessionInput::Control {
+            event: events[index].clone(),
+        };
+        let input = forged.inputs.iter().position(|i| *i == original).unwrap();
+        forged.inputs[input] = OperatingSessionInput::Control { event: old.clone() };
+        forged.handover.scenario.events[index] = old.clone();
+        assert!(replay_handover(&forged.handover).is_err());
+        assert!(replay_operating_session(&forged).is_err());
+    }
 }
 
 fn restart_with_yard_fault(fault: YardFault) {

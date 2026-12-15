@@ -307,3 +307,87 @@ fn losing_standstill_or_the_point_command_interrupts_proof() {
     assert!(!pair.main.partway_to_reverse());
     assert!(!pair.both_reverse(6));
 }
+
+#[test]
+fn only_a_current_acknowledgement_can_arm_loss_and_standstill_cannot_trigger_it() {
+    exercise(&r13(), |s| {
+        assert!(!loss_due(&s.simulation));
+        hold_at_danger(s);
+        let locks = s.simulation.state().locks;
+        assert_eq!(s.restore_xo3_feedback(None), Outcome::Applied);
+        for _ in 0..4 {
+            s.apply(&HandoverEvent::Tick {});
+        }
+        let pair = s.xo3.clone().unwrap();
+        let epoch = pair.yard.epoch;
+        let tick = s.simulation.tick();
+        for (link, sample) in [(epoch - 1, tick), (epoch, tick - 1)] {
+            let result = s.acknowledge_xo3_with_loss(link, sample);
+            assert_eq!(result, Outcome::Unreconciled);
+            assert_eq!(s.xo3.as_ref(), Some(&pair));
+            assert!(s.route_signal_holds(SHUNTER));
+        }
+        assert_eq!(s.acknowledge_xo3_with_loss(epoch, tick), Outcome::Applied);
+        // A green aspect alone cannot trip the drill. Leave speed demand at zero.
+        for _ in 0..20 {
+            s.apply(&HandoverEvent::Tick {});
+            let pair = s.xo3.as_ref().unwrap();
+            assert_eq!(pair.approach_loss, Some(Xo3ApproachLoss::Armed));
+            assert!(pair.yard.online);
+            assert!(s.stopped_and_reconciled(SHUNTER));
+            assert!(!s.route_signal_holds(SHUNTER));
+            assert_eq!(s.simulation.state().locks, locks);
+        }
+    });
+}
+
+#[test]
+fn loss_trips_at_the_approach_boundary_even_after_a_pause_one_mm_outside() {
+    exercise(&r13(), |s| {
+        hold_at_danger(s);
+        let locks = s.simulation.state().locks;
+        assert_eq!(s.restore_xo3_feedback(None), Outcome::Applied);
+        for _ in 0..4 {
+            s.apply(&HandoverEvent::Tick {});
+        }
+        let epoch = s.xo3.as_ref().unwrap().yard.epoch;
+        let sample = s.simulation.tick();
+        assert_eq!(s.acknowledge_xo3_with_loss(epoch, sample), Outcome::Applied);
+        let drive = |speed| HandoverEvent::AutoSpeed {
+            locomotive: SHUNTER.into(),
+            epoch: 0,
+            speed_mm_per_tick: speed,
+        };
+        // The consist starts at 260 mm. Fifteen steps of 135 mm put its
+        // head 1,201 mm from the lead. Elapsed time must not fire the fault.
+        assert_eq!(s.apply(&drive(135)).outcome, Some(Outcome::Applied));
+        for _ in 0..15 {
+            s.apply(&HandoverEvent::Tick {});
+        }
+        assert_eq!(s.apply(&drive(0)).outcome, Some(Outcome::Applied));
+        s.apply(&HandoverEvent::Tick {});
+        let head = s.simulation.control_observation(SHUNTER).unwrap();
+        assert_eq!(head.observation.position_mm, 2285);
+        assert!(s.stopped_and_reconciled(SHUNTER));
+        assert!(!s.route_signal_holds(SHUNTER));
+
+        assert_eq!(s.apply(&drive(1)).outcome, Some(Outcome::Applied));
+        s.apply(&HandoverEvent::Tick {});
+        let head = s.simulation.control_observation(SHUNTER).unwrap();
+        assert_eq!(head.observation.position_mm, 2286);
+        assert_eq!(head.observation.speed_mm_per_tick, 1);
+        assert_eq!(head.requested_speed_mm_per_tick, 0);
+        let loss = s.xo3.clone().unwrap();
+        assert_eq!(loss.approach_loss, Some(Xo3ApproachLoss::Tripped));
+        assert!(!loss.standstill_verified);
+        assert!(s.route_signal_holds(SHUNTER));
+        assert_eq!(s.apply(&drive(1)).outcome, Some(Outcome::NoAuthority));
+        let duplicate = s.acknowledge_xo3_with_loss(epoch, sample);
+        assert_eq!(duplicate, Outcome::Unreconciled);
+        assert_eq!(s.xo3.as_ref(), Some(&loss));
+        s.apply(&HandoverEvent::Tick {});
+        assert!(s.stopped_and_reconciled(SHUNTER));
+        assert!(s.route_signal_holds(SHUNTER));
+        assert_eq!(s.simulation.state().locks, locks);
+    });
+}

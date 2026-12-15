@@ -110,6 +110,12 @@ pub enum CabRequest {
         client: String,
         epoch: u64,
     },
+    AcknowledgeXo3WithLoss {
+        run_id: u64,
+        client: String,
+        epoch: u64,
+        sample_tick: u64,
+    },
     AcknowledgeXo3 {
         run_id: u64,
         client: String,
@@ -309,6 +315,7 @@ impl CabRequest {
             | Self::ReconnectXo3Conflict { run_id, client }
             | Self::CorrectXo3Contacts { run_id, client, .. }
             | Self::ClearXo3Jam { run_id, client, .. }
+            | Self::AcknowledgeXo3WithLoss { run_id, client, .. }
             | Self::AcknowledgeXo3 { run_id, client, .. }
             | Self::SetWeather { run_id, client, .. }
             | Self::SetSeason { run_id, client, .. }
@@ -661,6 +668,7 @@ fn is_xo3_input(event: &HandoverEvent) -> bool {
             | HandoverEvent::CorrectXo3Contacts { .. }
             | HandoverEvent::ClearXo3Jam { .. }
             | HandoverEvent::TestStaleXo3Feedback {}
+            | HandoverEvent::AcknowledgeXo3WithLoss { .. }
             | HandoverEvent::AcknowledgeXo3 { .. }
     )
 }
@@ -1529,6 +1537,12 @@ impl MaryportLive<'_, '_> {
             CabRequest::ClearXo3Jam { epoch, .. } => {
                 return Ok(self.xo3_command(HandoverEvent::ClearXo3Jam { epoch }));
             }
+            CabRequest::AcknowledgeXo3WithLoss {
+                epoch, sample_tick, ..
+            } => {
+                let event = HandoverEvent::AcknowledgeXo3WithLoss { epoch, sample_tick };
+                return Ok(self.xo3_command(event));
+            }
             CabRequest::AcknowledgeXo3 {
                 epoch, sample_tick, ..
             } => {
@@ -1927,14 +1941,14 @@ impl MaryportLive<'_, '_> {
                 .session_recovery
                 .as_ref()
                 .is_some_and(|hold| hold.started_tick == state.railway.tick);
-            let setting = self.xo3_phase() == Some(Xo3Phase::Setting);
+            let yard_online = state.xo3.as_ref().is_some_and(|pair| pair.yard.online);
             let first_fault_sample = !recovering
                 && state.xo3.as_ref().is_some_and(|pair| {
                     pair.yard.has_fault() && pair.yard.online && pair.yard.sample_tick.is_none()
                 });
             self.record(HandoverEvent::Tick {});
             let offline = self.xo3_phase() == Some(Xo3Phase::Held);
-            if first_fault_sample || (offline && (setting || first_sample)) {
+            if first_fault_sample || (offline && (yard_online || first_sample)) {
                 // Exercise the actual conflicting Up route under the retained
                 // reservation without dispatching the passenger early.
                 self.record(HandoverEvent::ReserveRoutes {

@@ -526,3 +526,121 @@ for (const fault of [
     }
   });
 }
+
+test('R13 XO3 loses proof after Proceed and stops short under five locks until four new pairs and cab acknowledgement',
+  async ({ page: tv, context }) => {
+    const live = await launchMaryport({ args: ['--maryport-r13', '--signalled-timetable'] });
+    const cab = await context.newPage();
+    const errors = [];
+    for (const page of [cab, tv]) page.on('pageerror', error => errors.push(error.message));
+    const arm = cab.locator('#xo3-ack-loss');
+    const ack = cab.locator('#xo3-ack');
+    const shunter = snapshot => snapshot.state.railway.locomotives.find(train => train.id === 'shunter');
+    try {
+      await tv.setViewportSize(hd);
+      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await bothRibbons(tv, cab, spring, '16:30');
+      const ready = await geometry(tv);
+      await press(cab, '#xo3-start', 'start_xo3_drill');
+      await expect(cab.locator('#xo3-restore')).toBeEnabled();
+      await expect(arm).toBeHidden();
+      const initial = await press(cab, '#xo3-restore', 'restore_xo3_feedback');
+      checkHold(initial);
+      await expect(arm).toHaveText('Acknowledge + lose proof');
+      await expect(arm).toBeEnabled();
+      await expect(tv.locator('#xo3-ack-loss')).toBeHidden();
+      const before = await live.state();
+      checkHold(before);
+      const delayed = structuredClone(before);
+      delayed.revision++;
+      delayed.state.xo3.yard.sample_tick--;
+      await cab.route('**/api/state', r => r.fulfill({ json: delayed }));
+      await expect(arm).toBeDisabled();
+      await cab.unroute('**/api/state');
+      await expect(arm).toBeEnabled();
+
+      const armed = await press(cab, '#xo3-ack-loss', 'acknowledge_xo3_with_loss');
+      expect(armed.state.xo3).toMatchObject({ phase: 'released', approach_loss: 'armed' });
+      expect(armed.state.railway.locks).toEqual(initial.state.railway.locks);
+      await expect(tv.locator('#xo3-status')).toHaveText('Approaching XO3');
+      await expect(tv.locator('#xo3-aspect')).toHaveText('Proceed');
+      await expect(tv.locator(aspect)).toHaveAttribute('data-aspect', 'green');
+      // Read the brief braking indication, aspect and point feedback in the same frame.
+      await expect.poll(() => tv.evaluate(() => ({
+        proof: document.querySelector('#xo3-status').textContent,
+        aspect: document.querySelector('#xo3-aspect').textContent,
+        yard: document.querySelector('#xo3-yard-observed').textContent,
+        locks: document.querySelector('#xo3-locks').textContent,
+        movement: document.querySelector('#session-movements tr td:last-child').textContent,
+      })), { intervals: [100], timeout: 12000 }).toEqual({
+        proof: 'Proof lost · braking', aspect: 'Danger', yard: 'Unknown', locks: '08317 · 5 locks',
+        movement: expect.stringContaining('Braking'),
+      });
+
+      for (const page of [tv, cab]) {
+        await expect(page.locator('#xo3-status')).toHaveText('Stopped short of XO3');
+        await expect(page.locator('#xo3-instruction')).toHaveText('0/4 · Restore yard Wi-Fi');
+        await expect(page.locator('#xo3-main-observed')).toHaveText('Reverse');
+        await expect(page.locator('#xo3-yard-link')).toHaveText('Offline');
+        await expect(page.locator('#xo3-yard-command')).toHaveText('Reverse');
+        await expect(page.locator('#xo3-yard-observed')).toHaveText('Unknown');
+        await expect(page.locator('#xo3-aspect')).toHaveText('Danger');
+        await expect(page.locator('#xo3-locks')).toHaveText('08317 · 5 locks');
+      }
+      await expect(tv.locator(aspect)).toHaveAttribute('data-aspect', 'red');
+      await expect(tv.locator(aspect)).toContainText('Stopped under lock');
+      await expect(tv.locator('#session-movements tr').first()).toContainText('Held at XO3');
+      for (const id of ['#xo3-jam', '#xo3-conflict', '#xo3-ack-loss']) await expect(cab.locator(id)).toBeHidden();
+      await expect(ack).toBeDisabled();
+      const stopped = await live.state();
+      checkHold(stopped);
+      expect(stopped.state.xo3).toMatchObject({
+        phase: 'held', approach_loss: 'tripped', matching_ticks: 0, standstill_verified: true,
+        yard: { online: false, sample_tick: null },
+      });
+      expect(stopped.state.railway.locks).toEqual(initial.state.railway.locks);
+      expect(shunter(stopped).position_mm).toBeGreaterThan(shunter(initial).position_mm);
+      const margin = 3486 - shunter(stopped).position_mm; // R13 Up East boundary
+      expect(margin).toBeGreaterThan(0);
+      await expect(tv.locator('#activity')).toContainText(`Stopped ${margin} mm short. Passenger route blocked.`);
+      expect(stopped.state.railway.occupancy['xo3-lead']).toBeNull();
+      await expect(tv.locator('#layout-clock')).toHaveText(clockAt(stopped));
+      expect(await geometry(tv)).toEqual(ready);
+      await capture(tv, '1080p', hd, 'loss');
+      await tv.setViewportSize(uhd);
+      const held4k = await geometry(tv);
+      await capture(tv, '4k', uhd, 'loss');
+
+      const stale = await press(cab, '#xo3-stale', 'test_stale_xo3_feedback', 'unreconciled');
+      checkHold(stale);
+      expect(stale.state.xo3).toEqual(stopped.state.xo3);
+      const checking = await press(cab, '#xo3-restore', 'restore_xo3_feedback');
+      checkHold(checking);
+      expect(checking.state.xo3).toMatchObject({
+        phase: 'checking', matching_ticks: 0, main: { sample_tick: null }, yard: { sample_tick: null },
+      });
+      expect(checking.state.xo3.yard.epoch).toBeGreaterThan(armed.state.xo3.yard.epoch);
+      await expect(tv.locator('#xo3-instruction')).toHaveText('4/4 · Acknowledge again');
+      await expect(tv.locator('#xo3-aspect')).toHaveText('Danger');
+      await expect(arm).toBeHidden();
+      await expect(ack).toBeEnabled();
+      const proved = await live.state();
+      checkHold(proved);
+      expect(shunter(proved).position_mm).toBe(shunter(stopped).position_mm);
+      expect(proved.state.railway.tick).toBe(checking.state.railway.tick + 4);
+      expect(proved.state.xo3.matching_ticks).toBe(4);
+      for (const end of [proved.state.xo3.main, proved.state.xo3.yard]) {
+        expect(end.sample_tick).toBe(proved.state.railway.tick);
+        expect(end.servo).toMatchObject({ observed: 'reverse', contacts: [false, true] });
+      }
+      expect(await geometry(tv)).toEqual(held4k);
+      const resumed = await press(cab, '#xo3-ack', 'acknowledge_xo3');
+      expect(resumed.state.railway.locks).toEqual(initial.state.railway.locks);
+      await expect(tv.locator('#xo3-aspect')).toHaveText('Proceed');
+      await expect.poll(async () => (await live.state()).state.railway.occupancy['xo3-lead'],
+        { timeout: 12000 }).toBe('shunter');
+      expect(errors).toEqual([]);
+    } finally {
+      await live.close();
+    }
+  });
