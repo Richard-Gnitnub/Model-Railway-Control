@@ -212,7 +212,10 @@ fn audit(oracle: &Oracle, before: &HandoverState, step: &HandoverStep) -> Result
             continue;
         };
         if grant.is_some() || current.active_route.as_ref().is_some_and(|r| r != route) {
-            return Err(format!("authority replaced before release for {}", prior.id));
+            return Err(format!(
+                "authority replaced before release for {}",
+                prior.id
+            ));
         }
         if current.active_route.is_none() {
             let authority = &oracle[route];
