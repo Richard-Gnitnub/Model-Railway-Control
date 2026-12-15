@@ -1,0 +1,306 @@
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { expect, test } from '@playwright/test';
+import { displayPath, launchMaryport } from './support.mjs';
+
+test.use({ viewport: { width: 1600, height: 900 } });
+
+// Keep only the simulator viewport. Never capture a pairing dialogue or URL.
+async function capture(page, name) {
+  await expect(page.locator('#operator-qr')).toBeHidden();
+  await expect(page.locator('#operator-pair-link')).toBeHidden();
+  const path = fileURLToPath(new URL(`../../target/displays/${name}.png`, import.meta.url));
+  await page.screenshot({ path });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+
+async function checkNorth(page) {
+  const north = page.locator('#diagram-north');
+  await expect(north).toBeVisible();
+  await expect(north).toContainText('North');
+  await expect(north).toHaveAttribute('aria-label', 'North to the right');
+  await expect(north.locator('path')).toHaveAttribute('d', 'M3 12h18m-7-7 7 7-7 7');
+}
+
+// Check the plan independently of the view's compass label. T1 is at Workington,
+// T2 at Carlisle. The platform is west of both mains and the yard is inside them.
+function matchesMaryport(paths) {
+  const platform = paths['down-platform'];
+  const down = paths['down-west'];
+  const up = paths['up-west'];
+  const siding = paths['goods-siding'];
+  const yard = paths.headshunt;
+  const top = path => Math.min(...path.map(([, y]) => y));
+  return down[0][0] < down.at(-1)[0]
+    && top(platform) < top(down) && top(down) < top(up) && top(up) < top(siding)
+    && siding[0][0] > yard[0][0] && yard.at(-1)[1] > yard[0][1]
+    && ['up-ne-liftout', 'down-ne-liftout'].every(id => paths[id].every(([x, y]) =>
+      x > down.at(-1)[0] && y > top(siding)));
+}
+
+function smoothBend(path) {
+  if (path.length < 3) return false;
+  if (path.some(([x, y], i) => i && path[i - 1][0] === x && path[i - 1][1] === y)) return false;
+  const angles = path.slice(1).map(([x, y], i) => Math.atan2(y - path[i][1], x - path[i][0]));
+  const cosine = (a, b) => Math.cos(a - b);
+  return cosine(angles[0], angles.at(-1)) < .9
+    && angles.slice(1).every((angle, i) => cosine(angle, angles[i]) > .96);
+}
+
+test('R12 keeps the rotated platform, yard and two curved lift-out spans', async ({ page }) => {
+  await page.goto(pathToFileURL(displayPath).href);
+  const paths = await page.locator('#simulation-data').evaluate(element => {
+    const plan = JSON.parse(element.textContent).scenarios.find(s => s.id === 'B11');
+    return Object.fromEntries(plan.blocks.map(block => [block.id, block.path]));
+  });
+  expect(Object.keys(paths)).toHaveLength(19);
+  expect(matchesMaryport(paths)).toBe(true);
+  expect(matchesMaryport({ ...paths, 'down-west': [...paths['down-west']].reverse() })).toBe(false);
+  for (const id of ['up-ne-liftout', 'down-ne-liftout', 'goods-siding', 'headshunt']) {
+    const path = paths[id];
+    expect(smoothBend(path), id).toBe(true);
+    expect(smoothBend([path[0], ...path]), id).toBe(false);
+    expect(smoothBend([path[0], path.at(-1)]), id).toBe(false);
+  }
+  expect(smoothBend([[0, 0], [0, 40], [40, 40]])).toBe(false);
+});
+
+test('offline Maryport and eight-train overviews fit the display', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(pathToFileURL(displayPath).href);
+  await expect(page.locator('#scenario-title')).toHaveText('Maryport R12');
+  await expect(page.locator('#diagram')).toBeInViewport();
+  await page.getByRole('button', { name: 'Next frame' }).click();
+  await checkNorth(page);
+  const detail = page.locator('#diagram-detail');
+  await expect(detail).toHaveAttribute('aria-pressed', 'false');
+  await capture(page, 'b11');
+  // Compare one paused frame. No clock, simulation or reference-image dependency.
+  const canvas = page.locator('#diagram');
+  const plain = await backdrop(page);
+  const simple = await canvas.evaluate(element => element.toDataURL());
+  const unchanged = () => canvas.evaluate((element, saved) => element.toDataURL() === saved, simple);
+  await detail.click();
+  await expect(detail).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(unchanged).toBe(false);
+  expect(await backdrop(page)).toEqual(plain);
+  await capture(page, 'b11-details');
+  await detail.click();
+  await expect(detail).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(unchanged).toBe(true);
+  await page.getByRole('combobox', { name: 'Scenario' }).selectOption({ label: 'Eight-train timetable' });
+  await expect(page.locator('#trains > li')).toHaveCount(8);
+  await expect(page.locator('#diagram-north')).toBeHidden();
+  await expect(detail).toBeHidden();
+  await expect(page.locator('#diagram')).toBeInViewport();
+  await capture(page, 'b09');
+});
+
+test('live views never substitute a replay while waiting for a connection', async ({ page }) => {
+  const live = await launchMaryport();
+  try {
+    for (const view of ['tv', 'cab']) {
+      await page.route('**/api/state', route => route.abort());
+      await page.goto(live.origin + '/' + view);
+      await expect(page.locator('#mode-status')).toHaveText('Connection lost');
+      expect.soft(await page.locator('#diagram').isVisible(), view).toBe(false);
+      expect.soft(await page.locator('#trains li').count(), view).toBe(0);
+      await page.unroute('**/api/state');
+      await expect(page.locator('#mode-status')).toHaveText('Live simulation');
+      await expect(page.locator('#diagram')).toBeVisible();
+      await expect(page.locator('#trains li')).toHaveCount(2);
+    }
+  } finally {
+    await live.close();
+  }
+});
+
+async function backdrop(page) {
+  return page.locator('#layout-map').evaluate(map => {
+    const { x, y, width, height } = map.getBoundingClientRect();
+    const layers = [map, map.querySelector('#diagram')].flatMap(element =>
+      [null, '::before', '::after'].map(pseudo => {
+        const style = getComputedStyle(element, pseudo);
+        return [style.backgroundColor, style.backgroundImage, style.animationName];
+      }));
+    return { x, y, width, height, layers };
+  });
+}
+
+test('lighting and weather update on TV without moving or recolouring the map', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--layout-effects'], tickMs: 300 });
+  try {
+    const cab = await context.newPage();
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    const conditions = tv.locator('#layout-conditions');
+    const clock = tv.locator('#layout-clock');
+    await expect(clock).toBeVisible();
+    await expect(clock).toHaveText('16:30');
+    await expect(conditions).toBeVisible();
+    await expect(conditions).toHaveText('Day · Clear');
+    const start = await backdrop(tv);
+    await cab.locator('#live-start').click();
+    await expect(clock).not.toHaveText('16:30');
+    await capture(tv, 'tv-clear');
+    await capture(cab, 'cab');
+    await cab.locator('#layout-weather').selectOption('rain');
+    await expect(conditions).toHaveText(/^(Dusk|Night) · Rain$/, { timeout: 12000 });
+    const rain = await backdrop(tv);
+    await capture(tv, 'tv-rain');
+    await cab.locator('#layout-weather').selectOption('fog');
+    await expect(conditions).toHaveText(/ · Fog$/);
+    const fog = await backdrop(tv);
+    await capture(tv, 'tv-fog');
+    for (const frame of [start, rain, fog]) {
+      expect.soft(frame.layers.every(([, , animation]) => animation === 'none')).toBe(true);
+      expect.soft(frame).toEqual(start);
+    }
+  } finally {
+    await live.close();
+  }
+});
+
+test('one seasonal daylight profile and weather report serve cab and TV', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--layout-effects'] });
+  try {
+    const cab = await context.newPage();
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await expect(tv.locator('#layout-weather-field')).toBeHidden();
+    await expect(cab.locator('#layout-season')).toHaveValue('spring');
+    await expect(tv.locator('#layout-clock')).toHaveText('16:30');
+    const start = await backdrop(tv);
+    await cab.locator('#layout-weather').selectOption('rain');
+    for (const [season, date, phase, times] of [
+      ['Spring', '21 Mar · GMT', 'Day', ['05:38', '06:14', '18:29', '19:05']],
+      ['Summer', '21 Jun · BST', 'Day', ['03:39', '04:37', '21:55', '22:52']],
+      ['Autumn', '21 Sep · BST', 'Day', ['06:21', '06:58', '19:15', '19:51']],
+      ['Winter', '21 Dec · GMT', 'Dusk', ['07:50', '08:35', '15:49', '16:34']],
+    ]) {
+      await cab.locator('#layout-season').selectOption(season.toLowerCase());
+      for (const display of [tv, cab]) {
+        await expect(display.getByRole('heading', { name: 'Maryport weather' })).toBeVisible();
+        await expect(display.locator('#season-name')).toHaveText(season);
+        await expect(display.locator('#season-date')).toHaveText(date);
+        await expect(display.locator('#layout-conditions')).toHaveText(phase + ' · Rain');
+        await expect(display.locator('#daylight time')).toHaveText(times);
+      }
+      expect(await backdrop(tv)).toEqual(start);
+    }
+    await capture(tv, 'winter');
+    const passenger = tv.locator('#trains .train-name').filter({ hasText: 'Passenger' });
+    await expect(passenger).toBeVisible();
+    expect(await passenger.evaluate(name => {
+      const text = document.createRange();
+      text.selectNodeContents(name);
+      return text.getClientRects().length;
+    })).toBe(1);
+    await tv.setViewportSize({ width: 918, height: 720 });
+    const board = tv.getByRole('region', { name: 'Cab readings and timetable' });
+    const lastMovement = board.locator('tbody tr').last();
+    await board.scrollIntoViewIfNeeded();
+    await board.focus();
+    await board.press('End');
+    await expect(lastMovement).toBeInViewport({ ratio: 0.95 });
+    await board.press('Home');
+    await expect(board.locator('tbody tr').first()).toBeInViewport();
+    await tv.evaluate(() => window.scrollTo(0, 0));
+    await capture(tv, 'compact-tv');
+    await cab.setViewportSize({ width: 390, height: 844 });
+    await expect(cab.locator('#layout-season')).toBeVisible();
+    await expect(cab.locator('#layout-date')).toBeVisible();
+    await capture(cab, 'winter-phone');
+    await cab.locator('#layout-weather').selectOption('clear');
+    await expect(tv.locator('#layout-conditions')).toHaveText('Dusk · Clear');
+    await expect(tv.locator('#scene-icon .horizon')).toBeVisible();
+  } finally {
+    await live.close();
+  }
+});
+
+test('a cab date survives polling and advances on both screens across midnight and BST', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--layout-effects'], tickMs: 150 });
+  try {
+    const cab = await context.newPage();
+    await tv.setViewportSize({ width: 1920, height: 1080 });
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await checkNorth(tv);
+    await expect(tv.locator('#layout-date')).toBeHidden();
+    const input = cab.locator('#layout-date');
+    await expect(input).toHaveAttribute('type', 'date');
+    await expect(input).toHaveValue('2026-03-21');
+    await expect(tv.locator('#sunrise')).toHaveText('06:14');
+    const start = await backdrop(tv);
+    await capture(tv, 'tv-1080');
+
+    // Change the date without changing season, time or weather.
+    await input.fill('2026-03-28');
+    await input.blur();
+    for (const display of [tv, cab]) {
+      await expect(display.locator('#season-date')).toHaveAttribute('datetime', '2026-03-28');
+      await expect(display.locator('#season-date')).toHaveText('28 Mar · GMT');
+      await expect(display.locator('#season-name')).toHaveText('Spring');
+      await expect(display.locator('#layout-clock')).toHaveText('16:30');
+      await expect(display.locator('#sunrise')).not.toHaveText('06:14');
+    }
+    await expect(tv.locator('#daylight time')).toHaveText(await cab.locator('#daylight time').allTextContents());
+    expect(await backdrop(tv)).toEqual(start);
+    await capture(tv, 'tv-date');
+    await capture(cab, 'cab-date');
+
+    await cab.locator('#live-start').click();
+    await expect(tv.locator('#layout-clock')).not.toHaveText('16:30');
+    await expect(input).toHaveValue('2026-03-28');
+    // A screen may miss individual ticks. Both must display the next BST morning.
+    for (const display of [tv, cab]) {
+      await expect(display.locator('#season-date')).toHaveText('29 Mar · BST', { timeout: 20000 });
+      await expect(display.locator('#season-date')).toHaveAttribute('datetime', '2026-03-29');
+      await expect(display.locator('#layout-clock')).toHaveText(/^(0[2-9]|1[0-2]):[0-5]0$/);
+    }
+    await expect(input).toHaveValue('2026-03-29');
+    expect(await backdrop(tv)).toEqual(start);
+    await capture(tv, 'tv-bst');
+  } finally {
+    await live.close();
+  }
+});
+
+test('the Maryport detail switch preserves signal failures, emergency alerts and route locks', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--signalled-timetable'], tickMs: 200 });
+  try {
+    const cab = await context.newPage();
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await cab.locator('#live-start-drill').click();
+    const signal = tv.locator('[data-signal="up-lift-out"]');
+    await expect(signal).toContainText('Proof lost', { timeout: 15000 });
+    await cab.getByRole('button', { name: 'Emergency stop', exact: true }).click();
+    const alert = tv.getByRole('alert').filter({ hasText: 'Emergency stop active' });
+    await expect(alert).toContainText('Standstill verified');
+    const detail = tv.locator('#diagram-detail');
+    await expect(detail).toHaveAttribute('aria-pressed', 'false');
+    for (const pressed of ['true', 'false']) {
+      await detail.click();
+      await expect(detail).toHaveAttribute('aria-pressed', pressed);
+      await expect(alert).toBeVisible();
+      await expect(signal).toHaveAttribute('data-aspect', 'red');
+      await expect(signal).toContainText('Proof lost');
+      await expect(tv.locator('#locks')).toContainText('Up lift-out');
+    }
+  } finally {
+    await live.close();
+  }
+});
+
+test('the Class 37 desk fits a phone viewport under cab control', async ({ page }) => {
+  const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'] });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(live.origin + '/cab');
+    await page.locator('#live-start').click();
+    await page.locator('#live-acquire').click();
+    await expect(page.locator('#desk-power')).toBeEnabled();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page.locator('#desk-service-stop')).toBeInViewport({ ratio: 1 });
+    await capture(page, 'phone');
+  } finally {
+    await live.close();
+  }
+});

@@ -171,7 +171,7 @@ impl MaryportLive<'_, '_> {
         if let (Some(effects), Some(radio_policy)) = (&mut self.layout_effects, recorded_radio) {
             effects.set_radio_policy(radio_policy);
         }
-        self.replay_operating_inputs(&recorded.inputs)?;
+        self.replay_operating_inputs(recorded)?;
         if self.status == LiveStatus::Running {
             self.restart_operating_session();
         }

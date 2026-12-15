@@ -228,13 +228,15 @@ test('live TV keeps track geometry through tick growth and connection loss', asy
     await expect(page.locator('#replay-controls')).toBeHidden();
     await expect(page.locator('#cab-panel')).toBeHidden();
 
-    for (const width of [526, 918, 282, 1280, 1920]) {
+    for (const width of [526, 918, 282, 390, 1131, 1280, 1920]) {
       await test.step(`${width} px with classic scrollbars`, async () => {
         await page.setViewportSize({ width, height: 720 });
         tick = 99;
         await expect(clock).toHaveText('99');
         await expect(conditions).toHaveText('Dawn · Fog');
         const before = await trackGeometry(page);
+        const diagram = page.locator('#diagram');
+        const dawn = await diagram.evaluate(canvas => canvas.toDataURL());
         expect(before.width).toBeGreaterThan(0);
         expect(before.height).toBeGreaterThan(0);
         expect(before.overflow).toBe(0);
@@ -243,6 +245,8 @@ test('live TV keeps track geometry through tick growth and connection loss', asy
         await expect(clock).toHaveText('100');
         await expect(conditions).toHaveText('Night · Clear');
         expect(await trackGeometry(page)).toEqual(before);
+        // Geometry, routes and trains are unchanged. Only the clock and conditions changed.
+        expect.soft(await diagram.evaluate((canvas, image) => canvas.toDataURL() === image, dawn)).toBe(true);
 
         online = false;
         await expect(connected).toHaveText('Connection lost');

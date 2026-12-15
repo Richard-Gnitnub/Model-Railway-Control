@@ -72,58 +72,79 @@ def timetable_ring():
     )
 
 
+def curve(start, control1, control2, end):
+    """Sample the same cubic for the rail, signal bearings and moving footprints."""
+    path = [start]
+    for step in range(1, 32):
+        t = step / 32
+        u = 1 - t
+        path.append(tuple(
+            round(a * u**3 + 3 * b * u**2 * t + 3 * c * u * t**2 + d * t**3, 3)
+            for a, b, c, d in zip(start, control1, control2, end)
+        ))
+    return [*path, end]
+
+
 def maryport():
-    """Lay out the R12 operating sections as an original TV schematic."""
-    t1, t2 = (166, 344), (166, 150)
-    platform_south, platform_north = (99, 313), (99, 182)
-    xo1_down, xo1_up = (232, 402), (385, 400)
-    xo2_down, xo2_up = (232, 88), (385, 98)
-    xo3_main, xo3_yard = (494, 400), (664, 326)
-    down_deck_west, down_deck_east = (662, 63), (845, 93)
-    up_deck_west, up_deck_east = (662, 98), (818, 128)
+    """Schematic of the R12 plan, turned clockwise so north is to the right."""
+    # The platform bows out of the Down line. XO1 and XO2 follow the shoulder
+    # of each bend. Open up the track spacing for signal and occupancy marks.
+    t1, t2 = (164, 106), (836, 106)
+    platform_south, platform_north = (330, 43), (670, 43)
+    xo1_down, xo1_up = (102, 121), (75, 225)
+    xo2_down, xo2_up = (898, 121), (925, 225)
+    xo3_main, xo3_yard = (75, 252), (123, 316)
+    # The east joint cuts through both concentric bends of the lift-out.
+    up_bend = curve((925, 312), (925, 364), (881, 406), (826, 406))
+    down_bend = curve((966, 312), (966, 395), (903, 462), (826, 462))
     return (
         "Maryport R12",
         "Watch passenger traffic cross the lift-out while the shunter reverses into the goods siding.",
         {
             "up-west": (
-                "Up west", [xo1_up, (312, 397), (248, 367), (211, 321), (211, 178),
-                            (248, 133), (312, 103), xo2_up], (260, 222),
+                "Up west", [*curve(xo1_up, (75, 185), (115, 164), (170, 164)),
+                            *curve((830, 164), (885, 164), (925, 185), xo2_up)], (500, 191),
             ),
-            "up-north": ("Up north", [xo2_up, up_deck_west], (519, 127)),
-            "up-ne-liftout": ("Up deck", [up_deck_west, (757, 98), up_deck_east], (735, 132)),
+            "up-north": ("Up north", [xo2_up, (925, 282)], (851, 248)),
+            "up-ne-liftout": ("Up deck", [(925, 282), *up_bend[:17]], (816, 348)),
             "up-east": (
-                "Up east", [up_deck_east, (888, 183), (888, 339), (822, 390),
-                            (755, 400), xo3_main], (827, 233),
+                "Up east", [*up_bend[16:], *curve((174, 406), (119, 406), (75, 364), (75, 312)),
+                            xo3_main], (500, 374),
             ),
-            "up-xo1-xo3": ("Up throat", [xo1_up, xo3_main], (443, 425)),
-            "down-west": ("Down west", [t1, (153, 313), (153, 183), t2], (153, 230)),
+            "up-xo1-xo3": ("Up throat", [xo1_up, xo3_main], (295, 193)),
+            "down-west": ("Down west", [t1, t2], (500, 133)),
             "down-platform-south": (
-                "S approach", [t1, platform_south], (66, 327),
+                "S approach", curve(t1, (235, 106), (241, 43), platform_south), (272, 21),
             ),
             "down-platform": (
-                "Platform", [platform_south, (81, 305), (81, 190), platform_north], (54, 251),
+                "Platform", curve(platform_south, (432, 35), (568, 35), platform_north), (500, 5),
             ),
             "down-platform-north": (
-                "N approach", [platform_north, t2], (72, 170),
+                "N approach", curve(platform_north, (759, 43), (765, 106), t2), (728, 21),
             ),
-            "down-t1-xo1": ("Down S", [t1, (193, 376), xo1_down], (142, 401)),
-            "down-t2-xo2": ("Down N", [t2, (194, 119), xo2_down], (141, 95)),
-            "down-north": ("Down north", [xo2_down, (284, 63), down_deck_west], (478, 41)),
-            "down-ne-liftout": (
-                "Down deck", [down_deck_west, (770, 63), down_deck_east], (743, 49),
+            "down-t1-xo1": (
+                "Down S", curve(t1, (140, 106), (120, 111), xo1_down), (175, 69),
             ),
+            "down-t2-xo2": (
+                "Down N", curve(t2, (860, 106), (880, 111), xo2_down), (825, 69),
+            ),
+            "down-north": (
+                "Down north", [*curve(xo2_down, (940, 144), (966, 190), (966, 246)),
+                               (966, 282)], (966, 121),
+            ),
+            "down-ne-liftout": ("Down deck", [(966, 282), *down_bend[:17]], (927, 459)),
             "down-east": (
-                "Down east", [down_deck_east, (936, 165), (936, 358), (871, 419),
-                              (782, 447), (331, 447), (272, 427), xo1_down], (949, 284),
+                "Down east", [*down_bend[16:], *curve((174, 462), (97, 462), (34, 395), (34, 312)),
+                              *curve((34, 246), (34, 190), (60, 144), xo1_down)], (500, 492),
             ),
-            "xo1-lead": ("XO1", [xo1_down, (280, 407), (328, 408), xo1_up], (299, 421)),
-            "xo2-lead": ("XO2", [xo2_down, (280, 91), (328, 97), xo2_up], (311, 81)),
-            "xo3-lead": ("XO3 lead", [xo3_main, (555, 398), (607, 357), xo3_yard], (613, 380)),
+            "xo1-lead": ("XO1", curve(xo1_down, (74, 137), (75, 185), xo1_up), (160, 195)),
+            "xo2-lead": ("XO2", curve(xo2_down, (926, 137), (925, 185), xo2_up), (968, 99)),
+            "xo3-lead": ("XO3 lead", curve(xo3_main, (75, 283), (123, 285), xo3_yard), (238, 306)),
             "goods-siding": (
-                "Goods siding", [(350, 170), (325, 209), (325, 265), (367, 300),
-                                 (434, 326), xo3_yard], (475, 300),
+                "Goods siding", [*curve((744, 234), (595, 216), (383, 221), (219, 225)),
+                                 *curve((219, 225), (162, 227), (123, 257), xo3_yard)[1:]], (490, 259),
             ),
-            "headshunt": ("Headshunt", [xo3_yard, (733, 326), (806, 304)], (747, 289)),
+            "headshunt": ("Headshunt", curve(xo3_yard, (123, 341), (132, 358), (158, 369)), (252, 359)),
         },
         {
             "t1": "T1", "t2": "T2",
@@ -136,10 +157,10 @@ def maryport():
 
 
 MARYPORT_POINT_LABELS = {
-    "t1": (119, 359), "t2": (119, 137),
-    "xo1-up": (387, 375), "xo1-down": (218, 438),
-    "xo2-up": (397, 126), "xo2-down": (219, 62),
-    "xo3-main": (485, 374), "xo3-yard": (676, 349),
+    "t1": (187, 139), "t2": (813, 139),
+    "xo1-up": (175, 192), "xo1-down": (71, 73),
+    "xo2-up": (754, 193), "xo2-down": (929, 73),
+    "xo3-main": (262, 263), "xo3-yard": (253, 308),
 }
 
 
@@ -415,6 +436,9 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
         for block in fixture_track["blocks"]
     }
     assert set(blocks) == set(track)
+    for block in blocks.values():
+        path = block["path"]
+        assert len(path) > 1 and all(a != b for a, b in zip(path, path[1:])), block["id"]
     if identifier == "b09":
         for block in blocks.values():
             lane = block["id"].rsplit("-", 1)[-1]
@@ -477,9 +501,9 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
             for train in report["scenario"]["locomotives"]
         }
         display["landmarks"] = [
-            {"label": "Carlisle end", "at": (96, 40)},
-            {"label": "Workington end", "at": (118, 461)},
-            {"label": "NE lift-out", "at": (802, 22)},
+            {"label": "Workington", "at": (107, 34)},
+            {"label": "Carlisle", "at": (893, 34)},
+            {"label": "NE lift-out", "at": (790, 308)},
         ]
     return display
 
