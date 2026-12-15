@@ -60,9 +60,20 @@ fn expired_body_budget_rejects_even_a_buffered_final_byte() {
     let (mut socket, _) = listener.accept().unwrap();
     client.write_all(b"}").unwrap();
     let mut body = b"{".to_vec();
-    let result = read_more(&mut socket, &mut body, 2, Instant::now());
+    let start = Instant::now();
+    let deadline = start + REQUEST_TIMEOUT;
+    let result = read_more(&mut socket, &mut body, 2, deadline, || deadline);
     assert_eq!(result, Err(("408 Request Timeout", "Request timed out.")));
     assert_eq!(body, b"{");
+
+    // The first refusal must leave the byte on the socket. Read it now,
+    // starting within budget but returning exactly at the deadline.
+    let mut times = [start, deadline].into_iter();
+    let clock = || times.next().unwrap();
+    let result = read_more(&mut socket, &mut body, 2, deadline, clock);
+    assert_eq!(result, Err(("408 Request Timeout", "Request timed out.")));
+    assert_eq!(body, b"{");
+    assert!(times.next().is_none());
 }
 
 #[test]

@@ -483,7 +483,7 @@ impl Request {
             if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                 break end;
             }
-            read_more(stream, &mut bytes, HEADER_LIMIT, deadline)?;
+            read_more(stream, &mut bytes, HEADER_LIMIT, deadline, Instant::now)?;
         };
         let headers = std::str::from_utf8(&bytes[..end])
             .map_err(|_| ("400 Bad Request", "Invalid HTTP headers."))?;
@@ -560,7 +560,7 @@ impl Request {
         }
         let body_end = body_start + length;
         while bytes.len() < body_end {
-            read_more(stream, &mut bytes, body_end, deadline)?;
+            read_more(stream, &mut bytes, body_end, deadline, Instant::now)?;
         }
         Ok(Self {
             post,
@@ -578,6 +578,7 @@ fn read_more(
     bytes: &mut Vec<u8>,
     limit: usize,
     deadline: Instant,
+    mut now: impl FnMut() -> Instant,
 ) -> Result<(), Rejection> {
     if bytes.len() >= limit {
         return Err((
@@ -585,7 +586,7 @@ fn read_more(
             "HTTP headers are too large.",
         ));
     }
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    let remaining = deadline.saturating_duration_since(now());
     if remaining.is_zero() {
         return Err(REQUEST_TIMED_OUT);
     }
@@ -598,7 +599,7 @@ fn read_more(
         Ok(0) => Err(("400 Bad Request", "Request ended early.")),
         // A socket timeout can round up. A late final fragment must not
         // complete a command after the shared header and body deadline.
-        Ok(_) if Instant::now() >= deadline => Err(REQUEST_TIMED_OUT),
+        Ok(_) if now() >= deadline => Err(REQUEST_TIMED_OUT),
         Ok(count) => {
             bytes.extend_from_slice(&buffer[..count]);
             Ok(())
