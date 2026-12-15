@@ -16,6 +16,19 @@ The baseline is [5c9d307](https://github.com/Richard-Gnitnub/Model-Railway-Contr
 | Medium · §§7, 13 | Session recovery revoked the only cab able to acknowledge AWS on a stopped train. Leave the affected locomotive suspended until a driver recovers it. | [Class 37 tests](../tests/maryport_locomotive_cab_cli.rs) require a new lease, reject stale acknowledgements and traction under brake demand, then finish and replay the timetable. |
 | Medium · §§13, 21 | Ordinary CI omitted generated conflicts and rebuilt the browser package. Run a deterministic sample, reuse the hashed release package and require applicable jobs in the protected check. | [Independent lock oracle](../tests/maryport_qualification.rs) rejects a forged grant and missing turnout lock. [Evidence controls](../scripts/test_regression_report.py) reject incomplete runs. |
 
+## Maryport protection regressions
+
+[Two tests failed on the unchanged controller and checker](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/49493662351). Restart lost a passenger grant. Separately, the simulator kept XO3 locked correctly, but the independent checker accepted a forged early release. [PR #44](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/44) retains the reproductions and corrections.
+
+| R02 area | Failure exercised | Required result |
+| --- | --- | --- |
+| [Signals](../tests/maryport_timetable_signals_cli.rs) · §§7, 13 | Invalid or duplicate protection, wrong train at a shared entrance, detector loss between proof and acknowledgement | Refuse invalid bookings. Hold red under lock until both detector and signal checks succeed. |
+| [Emergency stop](../tests/maryport_emergency_stop.rs) · §§7, 15 | Station failure after standstill, repeated stop, stale reset and manual traction on wet rail | Both holds need separate releases in either order. Cut sanding, refuse power, retain the manual lease after reset and replay all nine movements after handback. |
+| [Route locking](../tests/maryport_qualification.rs) · §§7, 21 | Shunter stops 40 mm inside the headshunt with the tail on the XO3 lead | Refuse the passenger until the consist clears. Check the grant, locks, destination end and occupied blocks independently. Reject forged reports even with zero speed. |
+| [Restart](../tests/maryport_recovery_integrity.rs) · §§13, 15, 21 | Replay a typed or voice grant under a new run ID. Try missing locks, invalid input order, old cab commands and stale polls. | [Replay](../src/maryport_live.rs) uses the receiving run ID. Keep the original journal and locks. Reject corrupt checkpoints without changing the fresh session. Require a new poll after standstill and cab acknowledgement. |
+
+Run these cases on every change. The extended suite applies the same lock checks to ordinary bookings across 10,000 conflicts and eight simulated hours. Restricted wagon pickup has [separate tests](../tests/drill_withrottle_cli.rs). Add a failing example for each new fault, then prove successful recovery and exact replay. Use branch coverage to locate untested decisions.
+
 ## Architecture and retained behaviour
 
 - [ADR-001](architecture/ADR-001.md) remains in force. The Rust writer owns route grants, occupancy, point proof, signal aspects, movement and lease epochs. [Text](../src/natural_language.rs) and [live transcripts](../src/maryport_live/live_language.rs) submit typed intents. No model or speech provider issues station commands. TV radio is a projection of verified events. Stock Engine Driver remains external.
