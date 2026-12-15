@@ -1,19 +1,16 @@
 use super::Outcome::{Applied, Unreconciled};
 use super::{Session, SessionRecoveryReason};
-use crate::handover::{HandoverEvent, HandoverScenario, PointProofConfig, with_session};
-use crate::shunting::ShuntingResult;
+use crate::handover::xo3::recovery_tests::{hold_at_danger, r13, reserve_opening};
+use crate::handover::{HandoverEvent, PointProofConfig, Xo3Phase, with_session};
 
 fn with_held_route(check: impl FnOnce(&mut Session<'_>, usize)) {
-    let mut scenario: HandoverScenario =
-        serde_json::from_str(include_str!("../../../tests/fixtures/b04_live.json")).unwrap();
+    let mut scenario = r13();
     scenario.point_proof = Some(PointProofConfig {
         point: "xo3-main".into(),
     });
     with_session(&scenario, |session| {
-        let booked = session.apply(&scenario.events[0]);
-        assert_eq!(booked.route_decisions[0].result, ShuntingResult::Granted);
-        let locks = booked.state.railway.locks;
-        assert_eq!(locks.len(), 5);
+        reserve_opening(session);
+        let locks = session.simulation.state().locks;
         let hold = session.apply(&HandoverEvent::HoldSession {
             reason: SessionRecoveryReason::CommandStation,
         });
@@ -21,6 +18,33 @@ fn with_held_route(check: impl FnOnce(&mut Session<'_>, usize)) {
         session.apply(&HandoverEvent::Tick {});
         check(session, hold.sequence);
         assert_eq!(session.state().railway.locks, locks);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn xo3_cannot_wrap_the_station_sample_counter_after_restart() {
+    with_session(&r13(), |s| {
+        hold_at_danger(s);
+        let locks = s.simulation.state().locks;
+        s.session_recovery.last_feedback_id = u64::MAX;
+        let restart = s.apply(&HandoverEvent::HoldSession {
+            reason: SessionRecoveryReason::Restart,
+        });
+        s.apply(&HandoverEvent::Tick {});
+        assert_eq!(s.restore_xo3_feedback(None), Applied);
+        for _ in 0..4 {
+            s.apply(&HandoverEvent::Tick {});
+        }
+        let pair = s.xo3.as_ref().unwrap();
+        assert_eq!(pair.phase, Xo3Phase::AwaitingAcknowledgement);
+        let epoch = pair.yard.epoch;
+        let tick = s.simulation.tick();
+        assert_eq!(s.acknowledge_xo3(epoch, tick), Unreconciled);
+        assert_eq!(s.session_recovery.hold, restart.state.session_recovery);
+        assert_eq!(s.session_recovery.last_feedback_id, u64::MAX);
+        assert_eq!(s.simulation.state().locks, locks);
         Ok(())
     })
     .unwrap();

@@ -19,8 +19,15 @@ const RECOVERY: LiveFeatures = LiveFeatures {
 fn running_session() -> Result<OperatingSessionReport, String> {
     with_maryport_live_features(1, None, None, RECOVERY, |live| {
         assert_eq!(live.start(false)?, Outcome::Applied);
+        Ok(live.operating_session_report().unwrap())
+    })
+}
+
+#[test]
+fn cab_cannot_inject_a_restart_or_a_disconnect() -> Result<(), String> {
+    with_maryport_live_features(1, None, None, RECOVERY, |live| {
+        live.start(false)?;
         let before = live.operating_session_report().unwrap();
-        // These reasons belong to the controller, never to the fault selector.
         for reason in [
             SessionRecoveryReason::Restart,
             SessionRecoveryReason::CabDisconnected,
@@ -28,7 +35,7 @@ fn running_session() -> Result<OperatingSessionReport, String> {
             assert_eq!(live.inject_session_fault(reason), Outcome::NoAuthority);
             assert_eq!(live.operating_session_report().unwrap(), before);
         }
-        Ok(before)
+        Ok(())
     })
 }
 
@@ -177,7 +184,8 @@ fn brake_reading_cannot_replace_an_unrelated_wait_reason() -> Result<(), String>
             passed_tick: None,
             withdrawn: false,
         });
-        assert_eq!(live.brake_test_activity(), Some("Waiting for brake release"));
+        let activity = live.brake_test_activity();
+        assert_eq!(activity, Some("Waiting for brake release"));
         assert_eq!(live.operating_timetable_snapshot().unwrap(), expected);
         Ok(())
     })

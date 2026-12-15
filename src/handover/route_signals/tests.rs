@@ -51,16 +51,15 @@ fn a_clear_entrance_needs_both_route_locks_and_independent_point_proof() {
     with_session(&scenario, |s| {
         let signal = s.workington_signal().unwrap();
         assert!(!s.workington_proved());
-        assert!(matches!(
-            s.authorized_entrance(signal),
-            EntranceObservation::Unproved
-        ));
+        let entrance = s.authorized_entrance(signal);
+        assert!(matches!(entrance, EntranceObservation::Unproved));
         reserve_opening(s);
         let locks = s.simulation.state().locks;
         assert!(s.workington_proved());
         assert_eq!(workington(s).aspect, SignalAspect::Green);
 
         assert_eq!(s.fail_point_feedback(point), Applied);
+        assert_eq!(workington(s).aspect, SignalAspect::Red);
         assert_eq!(s.restore_point_feedback(point), Applied);
         let held = workington(s);
         assert_eq!(held.clear_sample_tick, Some(s.simulation.tick()));

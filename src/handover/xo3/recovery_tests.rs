@@ -39,7 +39,7 @@ fn exercise(scenario: &HandoverScenario, check: impl FnOnce(&mut Session<'_>)) {
     .unwrap();
 }
 
-fn hold_at_danger(session: &mut Session<'_>) {
+pub(in crate::handover) fn hold_at_danger(session: &mut Session<'_>) {
     assert_eq!(session.start_xo3_drill(), Outcome::Applied);
     assert_eq!(session.start_xo3_drill(), Outcome::NoAuthority);
     reserve_opening(session);
