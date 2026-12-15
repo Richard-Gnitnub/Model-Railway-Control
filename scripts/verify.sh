@@ -21,6 +21,8 @@ git diff --check "$empty_tree" HEAD
 
 printf 'Bootstrap checks passed for %s\n' "$(git rev-parse HEAD)"
 
+python3 scripts/test_documentation.py
+
 rustc --version
 cargo --version
 cargo fmt --all -- --check
