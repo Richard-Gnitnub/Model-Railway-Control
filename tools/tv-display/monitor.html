@@ -2894,7 +2894,8 @@
       : locks + (locks === 1 ? " lock" : " locks"));
     const [status, instruction] = {
       setting: ["Setting crossover", "Waiting for both ends"],
-      held: ["Recovery required", proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
+      held: [frame.sessionRecovery ? "Yard offline" : "Recovery required",
+        proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
       checking: ["Checking feedback", `${proof.matching_ticks} of 4 fresh pairs`],
       awaiting_acknowledgement: canAcknowledgeXo3(proof, frame.tick, frame.sessionRecovery)
         ? ["Both ends proved", "Acknowledge XO3 in the cab"] : ["Recovery required", "Awaiting fresh feedback"],
@@ -2983,8 +2984,10 @@
   function renderDetectorStatus(scenario, frame) {
     const detector = frame.detector;
     const panel = elements["detector-status"];
-    // Restarted retests have their own recovery alert with the pending brake step.
-    panel.hidden = !detector && (!frame.recoveryRequired || restartedRetest(liveSnapshot));
+    // Session and retest holds already have an alert in the fixed status strip.
+    // A real detector hold must still identify its block during either recovery.
+    const dedicated = frame.sessionRecovery || restartedRetest(liveSnapshot);
+    panel.hidden = !detector && (!frame.recoveryRequired || Boolean(dedicated));
     panel.toggleAttribute("data-recovery", Boolean(frame.recoveryRequired));
     if (panel.hidden) return;
     if (frame.recoveryRequired) {

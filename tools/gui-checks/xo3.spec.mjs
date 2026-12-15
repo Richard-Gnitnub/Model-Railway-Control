@@ -175,6 +175,9 @@ test('R13 XO3 restart holds five locks at Danger until fresh proof and cab ackno
       });
       await expect(alert).toContainText('Recovery required');
       await expect(tv.locator('#session-recovery-detail')).toContainText('XO3 restart');
+      await expect(tv.locator('#detector-status')).toBeHidden();
+      await expect(cab.locator('#detector-status')).toBeHidden();
+      await expect(tv.locator('#xo3-status')).toHaveText('Yard offline');
       await expect(tv.locator('#xo3-main-observed')).toHaveText('Reverse');
       await expect(tv.locator('#xo3-yard-link')).toHaveText('Offline');
       await expect(tv.locator('#xo3-yard-observed')).toHaveText('Unknown');
