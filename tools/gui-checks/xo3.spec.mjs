@@ -386,13 +386,30 @@ test('R13 XO3 restart holds five locks at Danger until fresh proof and cab ackno
     }
   });
 
-test('R13 XO3 reconnects with a jammed yard drive and keeps five locks until fresh proof and cab acknowledgement',
-  async ({ page: tv, context }) => {
+for (const fault of [
+  {
+    title: 'R13 XO3 reconnects with a jammed yard drive and keeps five locks until fresh proof and cab acknowledgement',
+    stage: 'jam', flag: 'jammed',
+    reconnect: { id: '#xo3-jam', label: 'Reconnect with jam', action: 'reconnect_xo3_jammed' },
+    remedy: { id: '#xo3-clear-jam', label: 'Clear yard jam', action: 'clear_xo3_jam' },
+    servo: { position: 75, observed: 'unknown', contacts: [false, false] },
+    status: 'Yard drive jammed', observed: 'Unknown', instruction: '0/4 pairs · Clear yard jam',
+  },
+  {
+    title: 'R13 XO3 holds five locks at Danger for conflicting yard contacts until correction, fresh proof and cab acknowledgement',
+    stage: 'conflict', flag: 'contact_conflict',
+    reconnect: { id: '#xo3-conflict', label: 'Reconnect with conflict', action: 'reconnect_xo3_conflict' },
+    remedy: { id: '#xo3-correct-contacts', label: 'Correct yard contacts', action: 'correct_xo3_contacts' },
+    servo: { position: 100, observed: 'conflict', contacts: [true, true] },
+    status: 'Yard contact conflict', observed: 'Conflict', instruction: '0/4 · Correct yard contacts',
+  },
+]) {
+  test(fault.title, async ({ page: tv, context }) => {
     const live = await launchMaryport({ args: ['--maryport-r13', '--signalled-timetable'] });
     const cab = await context.newPage();
     const errors = [];
     for (const page of [cab, tv]) page.on('pageerror', error => errors.push(error.message));
-    const clear = cab.locator('#xo3-clear-jam');
+    const clear = cab.locator(fault.remedy.id);
     const ack = cab.locator('#xo3-ack');
     try {
       await tv.setViewportSize(hd);
@@ -401,67 +418,68 @@ test('R13 XO3 reconnects with a jammed yard drive and keeps five locks until fre
       const ready = await geometry(tv);
       await press(cab, '#xo3-start', 'start_xo3_drill');
       await expect(tv.locator('#xo3-yard-link')).toHaveText('Offline');
-      await expect(cab.locator('#xo3-jam')).toHaveText('Reconnect with jam');
-      await expect(tv.locator('#xo3-jam')).toBeHidden();
+      await expect(cab.locator(fault.reconnect.id)).toHaveText(fault.reconnect.label);
+      await expect(tv.locator(fault.reconnect.id)).toBeHidden();
       await expect(clear).toBeHidden();
       const offline = await live.state();
       checkHold(offline);
       const locks = await tv.locator('#locks').boundingBox();
 
-      checkHold(await press(cab, '#xo3-jam', 'reconnect_xo3_jammed'));
-      await expect(clear).toHaveText('Clear yard jam');
+      checkHold(await press(cab, fault.reconnect.id, fault.reconnect.action));
+      await expect(clear).toHaveText(fault.remedy.label);
       await expect(clear).toBeEnabled();
       await expect(ack).toBeDisabled();
-      await expect(tv.locator('#xo3-clear-jam')).toBeHidden();
-      const jam = await live.state();
-      checkHold(jam);
-      expect(jam.state.railway.locks).toEqual(offline.state.railway.locks);
-      expect(jam.state.xo3).toMatchObject({
+      await expect(tv.locator(fault.remedy.id)).toBeHidden();
+      const held = await live.state();
+      checkHold(held);
+      expect(held.state.railway.locks).toEqual(offline.state.railway.locks);
+      expect(held.state.xo3).toMatchObject({
         phase: 'checking', matching_ticks: 0, standstill_verified: true,
-        main: { online: true, sample_tick: jam.state.railway.tick, servo: { observed: 'reverse' } },
-        yard: { online: true, jammed: true, sample_tick: jam.state.railway.tick,
-          servo: { position: 75, commanded: 'reverse', observed: 'unknown', contacts: [false, false] } },
+        main: { online: true, sample_tick: held.state.railway.tick, servo: { observed: 'reverse' } },
+        yard: { online: true, [fault.flag]: true, sample_tick: held.state.railway.tick,
+          servo: { commanded: 'reverse', ...fault.servo } },
       });
       for (const page of [tv, cab]) {
-        await expect(page.locator('#xo3-status')).toHaveText('Yard drive jammed');
-        await expect(page.locator('#xo3-instruction')).toHaveText('0/4 pairs · Clear yard jam');
+        await expect(page.locator('#xo3-status')).toHaveText(fault.status);
+        await expect(page.locator('#xo3-instruction')).toHaveText(fault.instruction);
         await expect(page.locator('#xo3-yard-link')).toHaveText('Online');
         await expect(page.locator('#xo3-yard-command')).toHaveText('Reverse');
-        await expect(page.locator('#xo3-yard-observed')).toHaveText('Unknown');
+        await expect(page.locator('#xo3-yard-observed')).toHaveText(fault.observed);
         await expect(page.locator('#xo3-main-observed')).toHaveText('Reverse');
         await expect(page.locator('#xo3-locks')).toContainText('08317 · 5 locks');
         await expect(page.locator('#xo3-aspect')).toHaveText('Danger');
       }
       await expect(tv.locator(aspect)).toHaveAttribute('data-aspect', 'red');
       await expect(tv.locator('#session-movements tr').first()).toContainText('Held at XO3');
-      await bothRibbons(tv, cab, spring, clockAt(jam));
+      await bothRibbons(tv, cab, spring, clockAt(held));
       expect(await geometry(tv)).toEqual(ready);
       expect(await tv.locator('#locks').boundingBox()).toEqual(locks);
-      await capture(tv, '1080p', hd, 'jam');
+      await capture(tv, '1080p', hd, fault.stage);
       await tv.setViewportSize(uhd);
-      const jam4k = await geometry(tv);
-      await capture(tv, '4k', uhd, 'jam');
+      const held4k = await geometry(tv);
+      await capture(tv, '4k', uhd, fault.stage);
 
       const stale = await press(cab, '#xo3-stale', 'test_stale_xo3_feedback', 'unreconciled');
       checkHold(stale);
-      expect(stale.state.xo3).toEqual(jam.state.xo3);
-      // A stale poll must also disable the cab's jam clearance control.
+      expect(stale.state.xo3).toEqual(held.state.xo3);
+      // A stale poll must disable corrective action in the cab.
       const delayed = structuredClone(stale);
       delayed.revision++;
       delayed.state.xo3.yard.sample_tick--;
       await cab.route('**/api/state', r => r.fulfill({ json: delayed }));
       await expect(cab.locator('#xo3-instruction')).toHaveText('Awaiting fresh feedback');
+      await expect(cab.locator('#xo3-yard-observed')).toHaveText('Unknown');
       await expect(clear).toBeDisabled();
       await expect(ack).toBeDisabled();
       await cab.unroute('**/api/state');
       await expect(clear).toBeEnabled();
 
-      const checking = await press(cab, '#xo3-clear-jam', 'clear_xo3_jam');
+      const checking = await press(cab, fault.remedy.id, fault.remedy.action);
       checkHold(checking);
       expect(checking.state.xo3).toMatchObject({
         phase: 'checking', matching_ticks: 0, main: { sample_tick: null }, yard: { sample_tick: null },
       });
-      expect(checking.state.xo3.yard.epoch).toBeGreaterThan(jam.state.xo3.yard.epoch);
+      expect(checking.state.xo3.yard.epoch).toBeGreaterThan(held.state.xo3.yard.epoch);
       await expect(tv.locator('#xo3-status')).toHaveText('Both ends proved');
       await expect(tv.locator('#xo3-yard-observed')).toHaveText('Reverse');
       await expect(tv.locator('#xo3-aspect')).toHaveText('Danger');
@@ -473,15 +491,26 @@ test('R13 XO3 reconnects with a jammed yard drive and keeps five locks until fre
       checkHold(proved);
       expect(proved.state.xo3.matching_ticks).toBe(4);
       expect(proved.state.railway.tick).toBe(checking.state.railway.tick + 4);
-      expect(await geometry(tv)).toEqual(jam4k);
+      for (const end of [proved.state.xo3.main, proved.state.xo3.yard]) {
+        expect(end.sample_tick).toBe(proved.state.railway.tick);
+        expect(end.servo).toMatchObject({ observed: 'reverse', contacts: [false, true] });
+      }
+      expect(await geometry(tv)).toEqual(held4k);
 
       // Challenge the cab independently of the controller's acceptance checks.
-      for (const damage of [{ matching_ticks: 3 }, { yard: { ...proved.state.xo3.yard, jammed: true } }]) {
+      const yard = proved.state.xo3.yard;
+      for (const damage of [
+        { matching_ticks: 3 },
+        { yard: { ...yard, [fault.flag]: true } },
+        // The reported indication still says Reverse, but the contacts disagree.
+        { yard: { ...yard, servo: { ...yard.servo, contacts: fault.servo.contacts } } },
+      ]) {
         const damaged = structuredClone(proved);
         damaged.revision++;
         Object.assign(damaged.state.xo3, damage);
         await cab.route('**/api/state', r => r.fulfill({ json: damaged }));
         await expect(ack).toBeDisabled();
+        if (damage.yard) await expect(cab.locator('#xo3-yard-observed')).toHaveText('Unknown');
         await cab.unroute('**/api/state');
         await expect(ack).toBeEnabled();
       }
@@ -489,8 +518,11 @@ test('R13 XO3 reconnects with a jammed yard drive and keeps five locks until fre
       expect(released.state.xo3.phase).toBe('released');
       expect(released.state.railway.locks).toEqual(offline.state.railway.locks);
       await expect(tv.locator('#xo3-aspect')).toHaveText('Proceed');
+      await expect.poll(async () => (await live.state()).state.railway.occupancy['goods-siding'],
+        { timeout: 15000 }).toBe('shunter');
       expect(errors).toEqual([]);
     } finally {
       await live.close();
     }
   });
+}

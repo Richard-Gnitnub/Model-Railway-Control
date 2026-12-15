@@ -26,6 +26,12 @@ pub enum Xo3Phase {
     Released,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Xo3Fault {
+    Jam,
+    ContactConflict,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Xo3End {
@@ -33,6 +39,9 @@ pub struct Xo3End {
     /// Mechanical state survives loss of feedback and a controller restart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub jammed: bool,
+    /// A persistent contact fault is independent of actual drive travel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contact_conflict: bool,
     pub epoch: u64,
     pub sample_tick: Option<u64>,
     pub servo: Servo,
@@ -43,6 +52,7 @@ impl Xo3End {
         Self {
             online: true,
             jammed: false,
+            contact_conflict: false,
             epoch: 1,
             sample_tick: Some(0),
             servo: Servo::new(Indication::Normal),
@@ -83,6 +93,10 @@ impl Xo3End {
         true
     }
 
+    pub(crate) fn has_fault(&self) -> bool {
+        self.jammed || self.contact_conflict
+    }
+
     fn partway_to_reverse(&self) -> bool {
         self.servo.commanded == Indication::Reverse && (1..100).contains(&self.servo.position)
     }
@@ -94,17 +108,22 @@ impl Xo3End {
             if !self.jammed {
                 self.servo.travel(false);
             }
-            self.receive(tick, self.epoch, tick, self.servo.switches());
+            let contacts = if self.contact_conflict {
+                [Some(true); 2]
+            } else {
+                self.servo.switches()
+            };
+            self.receive(tick, self.epoch, tick, contacts);
         }
     }
 
     pub(super) fn observed(&self, tick: u64) -> Option<PointPosition> {
-        if !self.online || self.jammed || self.sample_tick != Some(tick) {
+        if !self.online || self.has_fault() || self.sample_tick != Some(tick) {
             return None;
         }
-        match self.servo.observed {
-            Indication::Normal => Some(PointPosition::Normal),
-            Indication::Reverse => Some(PointPosition::Reverse),
+        match (self.servo.observed, self.servo.contacts) {
+            (Indication::Normal, [Some(true), Some(false)]) => Some(PointPosition::Normal),
+            (Indication::Reverse, [Some(false), Some(true)]) => Some(PointPosition::Reverse),
             _ => None,
         }
     }
@@ -152,16 +171,34 @@ impl Xo3Snapshot {
         self.yard.invalidate();
     }
 
-    pub(crate) fn jam_observed(&self, tick: u64) -> bool {
-        self.phase == Xo3Phase::Checking
-            && self.yard.jammed
-            && self.yard.online
-            && self.yard.sample_tick == Some(tick)
-            && self.yard.partway_to_reverse()
-            && self.yard.servo.observed == Indication::Unknown
-            && self.yard.servo.contacts == [Some(false), Some(false)]
-            && self.main.servo.commanded == Indication::Reverse
-            && self.main.observed(tick) == Some(PointPosition::Reverse)
+    pub(crate) fn observed_fault(&self, tick: u64) -> Option<Xo3Fault> {
+        let yard = &self.yard;
+        if self.phase != Xo3Phase::Checking
+            || self.matching_ticks != 0
+            || !yard.online
+            || yard.sample_tick != Some(tick)
+            || yard.servo.commanded != Indication::Reverse
+            || self.main.servo.commanded != Indication::Reverse
+            || self.main.observed(tick) != Some(PointPosition::Reverse)
+        {
+            return None;
+        }
+        if yard.jammed
+            && !yard.contact_conflict
+            && yard.partway_to_reverse()
+            && yard.servo.observed == Indication::Unknown
+            && yard.servo.contacts == [Some(false); 2]
+        {
+            Some(Xo3Fault::Jam)
+        } else if yard.contact_conflict
+            && !yard.jammed
+            && yard.servo.observed == Indication::Conflict
+            && yard.servo.contacts == [Some(true); 2]
+        {
+            Some(Xo3Fault::ContactConflict)
+        } else {
+            None
+        }
     }
 
     fn both_reverse(&self, tick: u64) -> bool {
@@ -280,7 +317,7 @@ impl Session<'_> {
                 .is_some_and(|pair| pair.standstill_verified)
     }
 
-    pub(super) fn restore_xo3_feedback(&mut self, jam: bool) -> Outcome {
+    pub(super) fn restore_xo3_feedback(&mut self, fault: Option<Xo3Fault>) -> Outcome {
         if !self.xo3_recovery_ready() {
             return Outcome::Unreconciled;
         }
@@ -288,28 +325,35 @@ impl Session<'_> {
         if pair.phase != Xo3Phase::Held || pair.yard.online {
             return Outcome::Unreconciled;
         }
-        if jam {
-            if pair.yard.jammed || !pair.yard.partway_to_reverse() {
+        if let Some(fault) = fault {
+            if pair.yard.has_fault() || !pair.yard.partway_to_reverse() {
                 return Outcome::Unreconciled;
             }
-            pair.yard.jammed = true;
+            match fault {
+                Xo3Fault::Jam => pair.yard.jammed = true,
+                Xo3Fault::ContactConflict => pair.yard.contact_conflict = true,
+            }
         }
-        // Reconnecting after a restart cannot repair an existing jam.
+        // Reconnecting after a restart cannot repair or replace a fault.
         pair.yard.online = true;
         pair.begin_checking();
         Outcome::Applied
     }
 
-    pub(super) fn clear_xo3_jam(&mut self, epoch: u64) -> Outcome {
+    pub(super) fn repair_xo3(&mut self, epoch: u64, fault: Xo3Fault) -> Outcome {
         if !self.xo3_recovery_ready() {
             return Outcome::Unreconciled;
         }
         let pair = self.xo3.as_mut().expect("active XO3 exercise");
-        if pair.yard.epoch != epoch || !pair.jam_observed(self.simulation.tick()) {
+        let observed = pair.observed_fault(self.simulation.tick());
+        if pair.yard.epoch != epoch || observed != Some(fault) {
             return Outcome::Unreconciled;
         }
-        // Free the drive only. Its next tick must move it and sample both ends.
-        pair.yard.jammed = false;
+        // A repair supplies no proof. Both ends must report again on later ticks.
+        match fault {
+            Xo3Fault::Jam => pair.yard.jammed = false,
+            Xo3Fault::ContactConflict => pair.yard.contact_conflict = false,
+        }
         pair.begin_checking();
         Outcome::Applied
     }
@@ -353,8 +397,7 @@ impl Session<'_> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_interrupted_pair_count_must_start_again_from_zero() {
+    fn three_fresh_pairs() -> Xo3Snapshot {
         let mut pair = Xo3Snapshot {
             phase: Xo3Phase::Checking,
             main: Xo3End::normal(),
@@ -370,6 +413,32 @@ mod tests {
             pair.advance(tick, true);
         }
         assert_eq!(pair.matching_ticks, 3);
+        pair
+    }
+
+    #[test]
+    fn contradictory_contacts_on_pair_four_cannot_prove_reverse() {
+        let mut pair = three_fresh_pairs();
+        pair.yard.contact_conflict = true;
+        pair.advance(4, true);
+        assert_eq!(pair.matching_ticks, 0);
+        assert_eq!(pair.phase, Xo3Phase::Checking);
+        assert_eq!(pair.observed_fault(4), Some(Xo3Fault::ContactConflict));
+        assert_eq!(pair.observed_fault(5), None);
+        assert!(!pair.both_reverse(4));
+
+        // A plausible but corrupt Reverse label must not override two made contacts.
+        pair.yard.contact_conflict = false;
+        pair.yard.servo.observed = Indication::Reverse;
+        assert_eq!(pair.yard.servo.contacts, [Some(true); 2]);
+        assert!(!pair.both_reverse(4));
+        pair.advance(5, true);
+        assert_eq!(pair.matching_ticks, 1);
+    }
+
+    #[test]
+    fn an_interrupted_pair_count_must_start_again_from_zero() {
+        let mut pair = three_fresh_pairs();
         // A missed reading on the fourth tick must break the sequence.
         pair.yard.online = false;
         pair.advance(4, true);

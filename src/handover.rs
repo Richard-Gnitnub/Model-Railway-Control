@@ -19,6 +19,7 @@ pub use route_signals::{
 };
 use session_recovery::SessionRecovery;
 pub use session_recovery::{SessionRecoveryHold, SessionRecoveryReason};
+use xo3::Xo3Fault;
 pub use xo3::{Xo3End, Xo3Phase, Xo3Snapshot};
 
 use crate::{
@@ -224,6 +225,10 @@ pub enum HandoverEvent {
     StartXo3Drill {},
     RestoreXo3Feedback {},
     ReconnectXo3Jammed {},
+    ReconnectXo3Conflict {},
+    CorrectXo3Contacts {
+        epoch: u64,
+    },
     ClearXo3Jam {
         epoch: u64,
     },
@@ -983,9 +988,17 @@ impl Session<'_> {
                 Some(self.acknowledge_point_proof(point))
             }
             HandoverEvent::StartXo3Drill {} => Some(self.start_xo3_drill()),
-            HandoverEvent::RestoreXo3Feedback {} => Some(self.restore_xo3_feedback(false)),
-            HandoverEvent::ReconnectXo3Jammed {} => Some(self.restore_xo3_feedback(true)),
-            HandoverEvent::ClearXo3Jam { epoch } => Some(self.clear_xo3_jam(*epoch)),
+            HandoverEvent::RestoreXo3Feedback {} => Some(self.restore_xo3_feedback(None)),
+            HandoverEvent::ReconnectXo3Jammed {} => {
+                Some(self.restore_xo3_feedback(Some(Xo3Fault::Jam)))
+            }
+            HandoverEvent::ReconnectXo3Conflict {} => {
+                Some(self.restore_xo3_feedback(Some(Xo3Fault::ContactConflict)))
+            }
+            HandoverEvent::CorrectXo3Contacts { epoch } => {
+                Some(self.repair_xo3(*epoch, Xo3Fault::ContactConflict))
+            }
+            HandoverEvent::ClearXo3Jam { epoch } => Some(self.repair_xo3(*epoch, Xo3Fault::Jam)),
             HandoverEvent::TestStaleXo3Feedback {} => Some(self.test_stale_xo3_feedback()),
             HandoverEvent::AcknowledgeXo3 { epoch, sample_tick } => {
                 Some(self.acknowledge_xo3(*epoch, *sample_tick))
