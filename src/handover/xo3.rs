@@ -151,9 +151,11 @@ impl Xo3Snapshot {
 }
 
 fn opening_locked(simulation: &Simulation<'_>) -> bool {
-    simulation.control_observation(SHUNTER).is_some_and(|train| {
-        train.route_locked && train.observation.active_route.as_deref() == Some(UP_TO_SIDING)
-    })
+    simulation
+        .control_observation(SHUNTER)
+        .is_some_and(|train| {
+            train.route_locked && train.observation.active_route.as_deref() == Some(UP_TO_SIDING)
+        })
 }
 
 impl Session<'_> {

@@ -292,7 +292,10 @@ fn xo3_holds_five_resources_until_the_wagon_and_shunter_clear_the_crossover() {
         // The wagon enters the 2,280 mm siding at end B. Until the head is
         // more than 260 mm inside, the coupled train still fouls the lead.
         if head.block == "goods-siding" && head.position_mm >= 2280 - 260 {
-            assert_eq!(state.railway.occupancy["xo3-lead"].as_deref(), Some(SHUNTER));
+            assert_eq!(
+                state.railway.occupancy["xo3-lead"].as_deref(),
+                Some(SHUNTER)
+            );
             assert_eq!(protection.aspect, SignalAspect::Red);
             fouling = true;
         }
