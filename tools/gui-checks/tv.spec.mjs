@@ -52,6 +52,8 @@ test('standalone replay changes scenarios and plays without network requests', a
   });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(pathToFileURL(displayPath).href);
+  await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
+  await page.getByRole('combobox', { name: 'Scenario' }).selectOption({ label: 'Maryport R12' });
   await expect(page.locator('#scenario-title')).toHaveText('Maryport R12');
   await expect(page.locator('#replay-controls')).toBeVisible();
   await expect(page.locator('#cab-panel')).toBeHidden();
@@ -196,26 +198,27 @@ test('TV plays a verified wagon set-out call once and drops it if proof changes 
   }
 });
 
-test('TV reports separation once at standstill and follows the recorded reply time', async ({ page, context }) => {
-  const directory = await mkdtemp(join(tmpdir(), 'maryport-separation-'));
+async function checkYardCall(page, context, { clip, drill, startButton, cue, selector, reply }) {
+  const directory = await mkdtemp(join(tmpdir(), 'maryport-radio-'));
+  const pickup = clip === 'wagon_pickup';
   let live;
   try {
     // Private recordings stay outside CI. Decode a five-second PCM clip in Chromium
     // with the reply deliberately earlier than the default four-second changeover.
-    await writeFile(join(directory, 'train_separation.reply_ms'), '2000\n');
-    const { withVoice } = await buildRadioTV(directory, 'train_separation', 5 * 8000);
-    live = await launchMaryport({ args: ['--train-separation-drill'], tickMs: 100 });
+    await writeFile(join(directory, `${clip}.reply_ms`), '2000\n');
+    const { withVoice } = await buildRadioTV(directory, clip, 5 * 8000);
+    live = await launchMaryport({ args: [drill], tickMs: 100 });
     const noErrors = expectNoBrowserErrors(page);
-    await page.addInitScript(() => {
+    await page.addInitScript(({ selector, reply }) => {
       const start = AudioBufferSourceNode.prototype.start;
       window.radioStarts = [];
       AudioBufferSourceNode.prototype.start = function (...args) {
-        const caption = document.querySelector('#separation-caption');
+        const caption = document.querySelector(selector);
         const began = this.context.currentTime;
         const call = { duration: this.buffer.duration };
         window.radioStarts.push(call);
         const observer = new MutationObserver(() => {
-          if (caption.dataset.speaker === 'john') {
+          if (caption.dataset.speaker === reply) {
             call.reply = this.context.currentTime - began;
             observer.disconnect();
           }
@@ -227,7 +230,7 @@ test('TV reports separation once at standstill and follows the recorded reply ti
         });
         return start.apply(this, args);
       };
-    });
+    }, { selector, reply });
     const heard = () => page.evaluate(() => window.radioStarts);
     let frame = await live.state();
     await page.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
@@ -236,37 +239,62 @@ test('TV reports separation once at standstill and follows the recorded reply ti
     await cab.goto(`${live.origin}/cab`);
     await page.goto(`${live.origin}/tv`);
     await page.bringToFront();
+    if (pickup) {
+      expect(frame.maryport_r13).toBe(true);
+      await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
+      await expect(cab.locator('#scenario-title')).toHaveText('Maryport R13');
+    }
     const sound = page.getByRole('button', { name: 'Layout sound' });
     await sound.click();
     await expect(sound).toHaveAttribute('aria-pressed', 'true');
     const geometry = await trackGeometry(page);
-    const caption = page.locator('#separation-caption');
-    await cab.getByRole('button', { name: 'Start train-separation drill' }).click();
+    const caption = page.locator(selector);
+    await cab.getByRole('button', { name: startButton, exact: true }).click();
 
     // Feed live snapshots through the planned set-out and pickup. Hold the first
     // verified call so repeated TV polls see exactly the same event.
-    let held;
+    let held, crawl, drawing;
     await expect.poll(async () => {
       const next = await live.state();
-      if (next.separation_call) held = next;
-      else frame = next;
+      if (next[cue]) held = next;
+      else {
+        frame = next;
+        const { locomotives, wagon_pickup, wagon } = next.state.railway;
+        const shunter = locomotives.find(train => train.id === 'shunter');
+        if (wagon_pickup && !wagon_pickup.coupled && shunter.speed_mm_per_tick > 0) crawl ??= next;
+        if (wagon?.attached_to === 'shunter' && shunter.active_route === 'siding-to-headshunt'
+          && shunter.speed_mm_per_tick > 0) drawing ??= next;
+      }
       return Boolean(held);
     }, { intervals: [60], timeout: 25000 }).toBe(true);
     await expect(caption).toBeHidden();
     expect(await heard()).toEqual([]);
     expect(held.state.railway.locomotives.find(train => train.id === 'shunter')).toMatchObject({
-      block: 'headshunt', speed_mm_per_tick: 0, active_route: 'siding-to-headshunt',
+      block: 'headshunt', speed_mm_per_tick: 0, active_route: pickup ? null : 'siding-to-headshunt',
     });
     expect(held.state.leases.shunter.requested_speed_mm_per_tick).toBe(0);
+    if (pickup) {
+      expect(crawl).toBeDefined();
+      expect(drawing).toBeDefined();
+      expect(crawl.state.railway.occupancy['goods-siding']).toBe('wagon');
+      expect(drawing.state.railway.occupancy['goods-siding']).toBe('shunter');
+      expect(held.state.railway.wagon).toMatchObject({ attached_to: 'shunter', leading: false });
+      expect(held.state.railway.occupancy).toMatchObject({ 'goods-siding': null, headshunt: 'shunter' });
+      expect(held.pickup_call).toMatchObject({
+        kind: 'wagon_pickup', locomotive: 'shunter', block: 'headshunt', tick: held.state.railway.tick,
+      });
+    }
     frame = held;
     await expect(caption).toBeVisible();
     await expect(caption).toHaveAttribute('data-speaker', 'nick');
     await expect(caption).toContainText('08317');
-    await expect(caption).toContainText('We’ve come apart.');
-    await expect(caption).toContainText('John North');
-    await expect(caption).toContainText('Understood. Stay where you are.');
-    await expect(caption).toHaveAttribute('data-speaker', 'john');
+    await expect(caption).toContainText(pickup ? 'Wagon’s coupled.' : 'We’ve come apart.');
+    await expect(caption).toContainText(pickup ? 'Derek' : 'John North');
+    await expect(caption).toContainText(pickup
+      ? 'Received. Shunter and wagon clear of the goods siding.' : 'Understood. Stay where you are.');
+    await expect(caption).toHaveAttribute('data-speaker', reply);
     expect(await trackGeometry(page)).toEqual(geometry);
+    if (pickup) await page.screenshot({ path: join(repository, 'target/displays/maryport-r13-pickup.png') });
     await expect.poll(async () => (await heard())[0]?.ended ?? 0, { timeout: 8000 }).toBeGreaterThan(4.5);
     await expect(caption).not.toHaveAttribute('data-speaker', /.+/);
     const [call] = await heard();
@@ -276,32 +304,59 @@ test('TV reports separation once at standstill and follows the recorded reply ti
 
     await expect.poll(async () => (await live.state()).status).toBe('complete');
     frame = await live.state();
-    expect(frame.separation_call).toEqual(held.separation_call);
+    expect(frame[cue]).toEqual(held[cue]);
     await expect(page.locator('#tick')).toHaveText(String(frame.state.railway.tick));
     await expect(caption).toBeVisible();
     expect(await heard()).toHaveLength(1);
 
-    // A fresh-looking event without its point lock must not speak or show the call.
-    frame = structuredClone(frame);
-    frame.revision++;
-    frame.separation_call.id++;
-    frame.separation_call.sequence++;
-    frame.separation_call.tick = ++frame.state.railway.tick;
-    delete frame.state.railway.locks['point:xo3-yard'];
-    await expect(page.locator('#tick')).toHaveText(String(frame.state.railway.tick));
-    await expect(caption).toBeHidden();
-    expect(await heard()).toHaveLength(1);
+    // Each damaged snapshot announces a new ID, bypassing ordinary deduplication.
+    const finished = frame;
+    async function reject(damage, age = 0) {
+      const next = structuredClone(finished);
+      next.revision = frame.revision + 1;
+      next[cue].id = next[cue].sequence = frame[cue].id + 1;
+      next.state.railway.tick = frame.state.railway.tick + 1;
+      next[cue].tick = next.state.railway.tick - age;
+      damage?.(next.state);
+      frame = next;
+      await expect(page.locator('#tick')).toHaveText(String(frame.state.railway.tick));
+      if (!age) await expect(caption).toBeHidden();
+      expect(await heard()).toHaveLength(1);
+    }
+    if (pickup) {
+      await reject(null, 4);
+      await reject(({ railway }) => { railway.occupancy['goods-siding'] = 'shunter'; });
+      await reject(({ railway }) => { delete railway.occupancy['goods-siding']; });
+      await reject(({ railway }) => { railway.wagon = crawl.state.railway.wagon; });
+      await reject(state => { state.detector_hold = { block: 'goods-siding', status: 'unknown' }; });
+    } else {
+      await reject(({ railway }) => { delete railway.locks['point:xo3-yard']; });
+    }
     noErrors();
 
     const stock = await context.newPage();
     await stock.goto(`${live.origin}/tv`);
-    await expect(stock.locator('#separation-caption')).toBeVisible();
+    await expect(stock.locator(selector)).toBeVisible();
     await expect(stock.locator('#captions-only')).toBeVisible();
     await expect(stock.locator('#layout-sound')).toBeHidden();
   } finally {
     await live?.close();
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+test('TV reports separation once at standstill and follows the recorded reply time', async ({ page, context }) => {
+  await checkYardCall(page, context, {
+    clip: 'train_separation', drill: '--train-separation-drill', startButton: 'Start train-separation drill',
+    cue: 'separation_call', selector: '#separation-caption', reply: 'john',
+  });
+});
+
+test('R13 TV reports pickup once after the wagon clears the siding and the shunter stops', async ({ page, context }) => {
+  await checkYardCall(page, context, {
+    clip: 'wagon_pickup', drill: '--wagon-pickup', startButton: 'Start wagon pickup',
+    cue: 'pickup_call', selector: '#pickup-caption', reply: 'derek',
+  });
 });
 
 test('live TV keeps track geometry through tick growth and connection loss', async ({ page }) => {

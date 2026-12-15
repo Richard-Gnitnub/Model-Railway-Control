@@ -157,21 +157,21 @@
     background: var(--panel); color: var(--muted); font-size: clamp(.95rem, 1.05vw, 1.3rem);
   }
   /* Reserve both turns throughout the drill so the map never moves for a call. */
-  #separation-caption, #radio-listening { grid-area: 1 / 1; }
-  #separation-caption[aria-hidden="true"] { visibility: hidden; }
-  #separation-caption[aria-hidden="false"] + #radio-listening { display: none; }
-  #separation-caption p {
+  .yard-caption, #radio-listening { grid-area: 1 / 1; }
+  .yard-caption[aria-hidden="true"] { visibility: hidden; }
+  .yard-caption[aria-hidden="false"] ~ #radio-listening { display: none; }
+  .yard-caption p {
     margin: 0; padding: 3px 8px; line-height: 1.3; border-left: 3px solid transparent;
     display: grid; grid-template-columns: 8em minmax(0, 1fr); color: #c2d4de;
   }
-  #separation-caption strong, #radio-listening strong { color: #9ed6f4; }
-  #separation-caption p:last-child strong { color: #e9cb8f; }
-  #separation-caption[data-speaker="nick"] p:first-child, #separation-caption[data-speaker="john"] p:last-child {
+  .yard-caption strong, #radio-listening strong { color: #9ed6f4; }
+  .yard-caption p:last-child strong { color: #e9cb8f; }
+  .yard-caption[data-speaker="nick"] p:first-child, .yard-caption:is([data-speaker="john"], [data-speaker="derek"]) p:last-child {
     border-color: var(--accent); color: var(--white); background: #193337;
   }
   @media (max-width: 660px) {
     #separation-radio { grid-template-columns: minmax(0, 1fr); }
-    #separation-caption p { display: block; }
+    .yard-caption p { display: block; }
   }
   /* Keep simulation time and weather in the instrument strip. The track bed is fixed. */
   .scene-icon { width: 58px; height: 39px; stroke-width: 2.5; color: var(--amber); flex: none; }
@@ -740,10 +740,14 @@
       <button id="layout-effects" type="button" aria-pressed="true" title="Show weather icons and allow layout sound"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h14a4 4 0 1 0-1-8 6 6 0 0 0-11-1 4.6 4.6 0 0 0-2 9Z"/></svg>Scene effects</button>
     </div>
   </section>
-  <section id="separation-radio" aria-label="Maryport box radio" hidden>
-    <div id="separation-caption" aria-hidden="true" aria-live="polite">
+  <section id="separation-radio" aria-label="Maryport radio" hidden>
+    <div id="separation-caption" class="yard-caption" aria-hidden="true" aria-live="polite">
       <p><strong>Nick · 08317</strong> <span>Maryport box, driver of zero eight three one seven. We’ve come apart. I’m stopped in the headshunt and the wagon’s still in the siding.</span></p>
       <p><strong>John North</strong> <span>Understood. Stay where you are.</span></p>
+    </div>
+    <div id="pickup-caption" class="yard-caption layout-caption" aria-hidden="true" aria-live="polite" hidden>
+      <p><strong>Nick · 08317</strong> <span>Maryport yard, driver of zero eight three one seven. Wagon’s coupled. We’re stopped in the headshunt, clear of the goods siding.</span></p>
+      <p><strong>Derek</strong> <span>Received. Shunter and wagon clear of the goods siding.</span></p>
     </div>
     <div id="radio-listening"><strong>Maryport box</strong> · Shunter 08317</div>
     <div id="radio-controls" class="layout-strip"><span id="captions-only">Captions only</span></div>
@@ -1055,29 +1059,34 @@
   const isCab = location.pathname === "/cab";
   const isTv = location.pathname === "/tv";
   const isLive = isCab || isTv;
-  let scenarios, maryport, maryportFreight, liveMetadata;
+  const maryportIds = ["R13", "B11"];
+  const isMaryport = (scenario) => maryportIds.includes(scenario.id);
+  const liveLayouts = {};
+  let scenarios;
   try {
     const bundle = JSON.parse(byId("simulation-data").textContent);
     scenarios = bundle.scenarios;
     if (!Array.isArray(scenarios) || !scenarios.length || scenarios.some((item) => !item.frames?.length)) {
       throw new Error("No replay frames");
     }
-    if (isLive) {
-      const layout = scenarios.find((scenario) => scenario.id === "B11");
-      liveMetadata = bundle.liveMaryport;
-      if (!layout || !liveMetadata?.routes || !liveMetadata?.cruiseSpeeds) {
+    for (const id of isLive ? maryportIds : []) {
+      const layout = scenarios.find((scenario) => scenario.id === id);
+      const metadata = bundle.liveMaryport?.[id];
+      if (!layout || !metadata?.routes || !metadata?.cruiseSpeeds) {
         throw new Error("No Maryport geometry");
       }
-      maryport = {
+      const passenger = {
         ...layout,
-        description: "Live simulation of the Workington shunt and passenger circuit.",
+        metadata,
+        description: id === "R13" ? layout.description : "Live simulation of the Workington shunt and passenger circuit.",
         blocks: layout.blocks.map((block) => block.id === "up-ne-liftout"
           ? { ...block, label: "Up lift-out" } : block),
       };
-      maryportFreight = {
-        ...maryport,
-        trains: maryport.trains.map((train) => train.id === "passenger" ? { ...train, label: "Freight" } : train),
+      const freight = {
+        ...passenger,
+        trains: passenger.trains.map((train) => train.id === "passenger" ? { ...train, label: "Freight" } : train),
       };
+      liveLayouts[id] = { passenger, freight };
     }
   } catch {
     elements.surface.hidden = true;
@@ -1106,8 +1115,8 @@
   let layoutSoundError = false;
   let layoutSoundRequest = 0;
   const layoutAudio = isLive && typeof createMaryportLayoutAudio === "function"
-    ? createMaryportLayoutAudio((speaker) => {
-        const caption = byId("separation-caption");
+    ? createMaryportLayoutAudio((kind, speaker) => {
+        const caption = byId(kind === "train_separation" ? "separation-caption" : "pickup-caption");
         if (speaker) caption.dataset.speaker = speaker;
         else delete caption.dataset.speaker;
       }) : null;
@@ -1122,7 +1131,10 @@
   }
 
   const isFreightCab = (cab) => cab?.kind === "distributed_freight";
-  const liveScenario = (snapshot) => isFreightCab(snapshot?.locomotive_cab) ? maryportFreight : maryport;
+  const liveScenario = (snapshot) => {
+    const layout = liveLayouts[snapshot?.maryport_r13 === true ? "R13" : "B11"];
+    return isFreightCab(snapshot?.locomotive_cab) ? layout.freight : layout.passenger;
+  };
   const currentScenario = () => isLive ? liveScenario(liveSnapshot) : scenarios[scenarioIndex];
   const currentFrame = () => isLive ? liveFrame : currentScenario().frames[frameIndex];
   const cabLocomotive = (snapshot) => snapshot?.cab_locomotive ?? "shunter";
@@ -1176,17 +1188,10 @@
     return result;
   }
 
-  function liveHeadPosition(observation, tracks) {
-    let route = liveMetadata.routes[observation.active_route];
-    if (observation.active_route === null) {
-      route = { blocks: [observation.block], directions: [observation.facing] };
-    } else if (observation.active_route === "siding-to-headshunt") {
-      const inbound = liveMetadata.routes["shunt-to-siding"];
-      route = {
-        blocks: inbound.blocks.slice().reverse(),
-        directions: inbound.directions.slice().reverse().map((direction) => direction === "a" ? "b" : "a"),
-      };
-    }
+  function liveHeadPosition(observation, tracks, routes) {
+    const route = observation.active_route === null
+      ? { blocks: [observation.block], directions: [observation.facing] }
+      : routes[observation.active_route];
     if (!route) throw new Error("Unknown live train route");
     const headIndex = route.blocks.indexOf(observation.block);
     if (headIndex < 0 || route.directions[headIndex] !== observation.facing) {
@@ -1265,7 +1270,7 @@
       const train = scenario.trains.find((entry) => entry.id === id);
       const lease = leases[id];
       const occupied = Object.keys(railway.occupancy).filter((block) => railway.occupancy[block] === id);
-      const head = liveHeadPosition(observation, tracks);
+      const head = liveHeadPosition(observation, tracks, scenario.metadata.routes);
       const coupled = wagon?.attached_to === id;
       const approachingWagon = pickup?.locomotive === id;
       const withdrawingWagon = pickupDrill && coupled && observation.active_route === "siding-to-headshunt";
@@ -1308,12 +1313,12 @@
       wagon.body = pathSlice(track.path, wagon.start_mm / track.lengthMm, wagon.end_mm / track.lengthMm);
       wagon.footprintUnknown = wagon.block === unknownBlock;
     }
-    const blocks = Object.fromEntries(maryport.blocks.map(({ id }) => {
+    const blocks = Object.fromEntries(scenario.blocks.map(({ id }) => {
       const unknown = id === unknownBlock;
       const occupiedBy = unknown ? null : railway.occupancy[id];
       return [id, { occupants: occupiedBy ? [occupiedBy] : [], unknown, lock: railway.locks[`block:${id}`] }];
     }));
-    const points = Object.fromEntries(maryport.points.map(({ id }) => [
+    const points = Object.fromEntries(scenario.points.map(({ id }) => [
       id, { position: railway.points[id], lock: railway.locks[`point:${id}`] },
     ]));
     const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
@@ -1355,33 +1360,65 @@
       && leases[cue.locomotive]?.requested_speed_mm_per_tick === 0;
   }
 
-  function confirmedSeparation(snapshot, cue) {
-    const { railway, leases, separation_recovery: recovery, siding_detector: detector } = snapshot.state;
-    const { train_separation: split, wagon, locks, occupancy } = railway;
-    return cue.kind === "train_separation" && cue.locomotive === "shunter" && cue.block === "headshunt"
+  function yardDrill(snapshot) {
+    if (isTv && snapshot?.train_separation_drill === true) return "train_separation";
+    if (isTv && snapshot?.wagon_pickup_drill === true) return "wagon_pickup";
+    return null;
+  }
+
+  function confirmedYardStop(snapshot, cue, route) {
+    const { railway, leases } = snapshot.state;
+    return cue.locomotive === "shunter" && cue.block === "headshunt"
       && Number.isSafeInteger(cue.id) && cue.id > 0 && cue.id === cue.sequence
       && Number.isSafeInteger(cue.tick) && cue.tick > 0 && cue.tick <= railway.tick
+      && railway.occupancy[cue.block] === cue.locomotive
+      && railway.locomotives.some((train) => train.id === cue.locomotive && train.block === cue.block
+        && train.active_route === route && train.speed_mm_per_tick === 0)
+      && leases[cue.locomotive]?.requested_speed_mm_per_tick === 0;
+  }
+
+  function confirmedPickup(snapshot, cue) {
+    const { railway, siding_detector: detector, detector_hold: hold } = snapshot.state;
+    const { wagon, occupancy } = railway;
+    const shunter = railway.locomotives.find((train) => train.id === cue.locomotive);
+    const length = liveScenario(snapshot).trains.find((train) => train.id === cue.locomotive)?.lengthMm;
+    // The parked-wagon contact is historical once coupled. Check the whole consist's footprint.
+    return cue.kind === "wagon_pickup" && confirmedYardStop(snapshot, cue, null)
+      && !railway.train_separation && !railway.wagon_pickup
+      && wagon?.attached_to === cue.locomotive && wagon.leading === false && wagon.block === null
+      && shunter.facing === "b" && shunter.position_mm > length + wagon.length_mm
+      && occupancy["goods-siding"] === null && !detector?.disagreement
+      && ![cue.block, "goods-siding"].includes(hold?.block)
+      && !snapshot.state.emergency_stop && !snapshot.state.recovery_required && !snapshot.state.session_recovery;
+  }
+
+  function confirmedSeparation(snapshot, cue) {
+    const { railway, separation_recovery: recovery, siding_detector: detector } = snapshot.state;
+    const { train_separation: split, wagon, locks, occupancy } = railway;
+    return cue.kind === "train_separation" && confirmedYardStop(snapshot, cue, "siding-to-headshunt")
       && split?.locomotive === cue.locomotive && split.route === "siding-to-headshunt" && split.block === "goods-siding"
-      && occupancy[cue.block] === cue.locomotive && wagon?.block === split.block && wagon.attached_to === null
+      && wagon?.block === split.block && wagon.attached_to === null
       && occupancy[split.block] === wagon.id && detector?.block === split.block
       && detector.reported === "occupied" && detector.disagreement === false
       && ["block:goods-siding", "point:xo3-yard", "block:headshunt"].every((key) =>
         locks[key]?.locomotive === cue.locomotive && locks[key].route === split.route)
-      && railway.locomotives.some((train) => train.id === cue.locomotive && train.block === cue.block
-        && train.active_route === split.route && train.speed_mm_per_tick === 0)
-      && leases[cue.locomotive]?.requested_speed_mm_per_tick === 0
       && (!snapshot.separation_recovery_drill && !recovery
         || recovery?.locomotive === cue.locomotive && recovery.standstill_verified === true && recovery.recoupled === false);
   }
 
   function updateLayoutAudio(snapshot) {
     const effects = snapshot?.layout_effects;
-    const separationDrill = isTv && snapshot?.train_separation_drill === true;
-    const call = separationDrill && snapshot.separation_call;
-    const confirmed = Boolean(call && !layoutStale && confirmedSeparation(snapshot, call));
-    const caption = byId("separation-caption");
-    if (caption.ariaHidden !== String(!confirmed)) caption.ariaHidden = String(!confirmed);
-    if ((!effects && !separationDrill) || layoutStale) {
+    const drill = yardDrill(snapshot);
+    const split = drill === "train_separation";
+    const pickup = drill === "wagon_pickup" || (isTv && effects && snapshot.operating_session);
+    const yardCall = split ? snapshot.separation_call : pickup ? snapshot.pickup_call : null;
+    const confirmed = Boolean(yardCall && !layoutStale
+      && (split ? confirmedSeparation(snapshot, yardCall) : confirmedPickup(snapshot, yardCall)));
+    for (const [id, visible] of [["separation-caption", split && confirmed], ["pickup-caption", !split && confirmed]]) {
+      const caption = byId(id);
+      if (caption.ariaHidden !== String(!visible)) caption.ariaHidden = String(!visible);
+    }
+    if ((!effects && !drill) || layoutStale) {
       layoutAudio?.update({ online: false });
       return;
     }
@@ -1389,12 +1426,13 @@
       online: true,
       runId: snapshot.run_id,
       tick: snapshot.state.railway.tick,
-      cues: separationDrill ? (call ? [call] : []) : effects.cues,
+      cues: effects?.cues,
+      yardCall,
       cueIsCurrent(cue) {
-        if (separationDrill) return confirmed;
+        if (cue === yardCall) return confirmed;
         if (cue.kind === "signal_at_danger") return activeDangerSignal(snapshot, cue);
         if (cue.kind === "wagon_set_out") return confirmedWagonSetOut(snapshot, cue);
-        return cue.kind !== "signal_clearance" && cue.kind !== "train_separation";
+        return !["signal_clearance", "train_separation", "wagon_pickup"].includes(cue.kind);
       },
       weather: effects?.weather,
       panForBlock(id) {
@@ -1505,7 +1543,7 @@
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
 
-    const maryportPanel = scenario.id === "B11";
+    const maryportPanel = isMaryport(scenario);
     const detailed = !maryportPanel || byId("diagram-detail").getAttribute("aria-pressed") === "true";
     const trackBed = maryportPanel ? "#081e32" : defaultTrackBed;
     const padX = width > 550 ? 24 : 10;
@@ -1741,7 +1779,7 @@
       const preferredY = below ? textOffset : -textOffset;
       let textX = fitTextX(centerX);
       let textY = fitTextY(centerY + preferredY);
-      if (isLive || scenario.id === "B11" || scenario.id === "B09") {
+      if (isLive || maryportPanel || scenario.id === "B09") {
         // Keep moving train captions clear of labels for fixed track features.
         let clear = false;
         const offsets = [[0, preferredY], [0, -preferredY],
@@ -2098,14 +2136,23 @@
   function renderLayout(scenario, effects) {
     const panel = byId("layout-environment");
     panel.hidden = !effects;
-    const separationDrill = isTv && liveSnapshot?.train_separation_drill === true;
-    byId("separation-radio").hidden = !separationDrill;
+    const drill = yardDrill(liveSnapshot);
+    const radio = byId("separation-radio");
+    radio.hidden = !drill;
+    byId("separation-caption").hidden = drill !== "train_separation";
+    const pickup = byId("pickup-caption");
+    const listening = byId("radio-listening");
+    const rail = isTv && effects ? document.querySelector(".layout-callout") : radio;
+    if (pickup.parentElement !== rail) rail.insertBefore(pickup, rail === radio ? listening : null);
+    pickup.hidden = rail === radio ? drill !== "wagon_pickup" : pickup.ariaHidden !== "false";
+    const station = drill === "wagon_pickup" ? "Maryport yard" : "Maryport box";
+    if (listening.firstElementChild.textContent !== station) listening.firstElementChild.textContent = station;
     const sound = byId("layout-sound");
-    const controls = separationDrill ? byId("radio-controls") : panel.querySelector(".layout-strip");
-    if (sound.parentElement !== controls) controls.insertBefore(sound, separationDrill ? null : byId("layout-effects"));
-    sound.hidden = !layoutAudio || (separationDrill && !layoutAudio.hasSeparationClip);
+    const controls = drill ? byId("radio-controls") : panel.querySelector(".layout-strip");
+    if (sound.parentElement !== controls) controls.insertBefore(sound, drill ? null : byId("layout-effects"));
+    sound.hidden = !layoutAudio || Boolean(drill && !layoutAudio.hasClip(drill));
     byId("captions-only").hidden = !sound.hidden;
-    sound.disabled = (!separationDrill && !layoutVisual) || layoutStale || layoutSoundPending;
+    sound.disabled = (!drill && !layoutVisual) || layoutStale || layoutSoundPending;
     sound.querySelector("span").textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
     sound.setAttribute("aria-pressed", String(layoutSound));
     const map = byId("layout-map");
@@ -2166,7 +2213,7 @@
         item.kind === "brake_test" || item.kind === "wagon_set_out")],
     ]) {
       const caption = byId(selector);
-      caption.hidden = !cue || layoutStale;
+      caption.hidden = !cue || layoutStale || (selector === "layout-crew-caption" && !pickup.hidden);
       if (cue) {
         const signal = liveSnapshot?.state.route_signals?.find((entry) => entry.id === cue.signal);
         const label = cue.kind === "signal_at_danger"
@@ -2184,8 +2231,8 @@
     if (isLive && !liveFrame) return;
     const scenario = currentScenario();
     const frame = currentFrame();
-    byId("diagram-north").hidden = byId("diagram-detail").hidden = scenario.id !== "B11";
-    byId("layout-map").toggleAttribute("data-maryport", scenario.id === "B11");
+    byId("diagram-north").hidden = byId("diagram-detail").hidden = !isMaryport(scenario);
+    byId("layout-map").toggleAttribute("data-maryport", isMaryport(scenario));
     elements["scenario-title"].textContent = scenario.title;
     elements["scenario-description"].textContent = frame.engineDriverDemo
       ? "Take over the moving shunter in Engine Driver before the passenger departs."
@@ -2243,7 +2290,7 @@
     renderLayout(scenario, frame.layoutEffects);
     if (isTv) {
       byId("tv-rail-details").hidden = ["traction", "cab-tv", "layout-signaller-caption", "layout-crew-caption"]
-        .every((id) => byId(id).hidden);
+        .every((id) => byId(id).hidden) && (!frame.layoutEffects || byId("pickup-caption").hidden);
     }
     renderTrainList(scenario, frame);
     renderLocks(scenario, frame);
@@ -2656,7 +2703,8 @@
     cabPanel.hidden = !isCab;
     byId("live-views").hidden = false;
     byId(isCab ? "cab-link" : "tv-link").setAttribute("aria-current", "page");
-    document.title = isCab ? "Maryport R12 · Browser cab" : "Maryport R12 · Live TV";
+    const viewTitle = isCab ? "Browser cab" : "Live TV";
+    document.title = "Maryport · " + viewTitle;
     modeStatus.textContent = "Connecting";
 
     function message(text, error = false) {
@@ -2833,6 +2881,7 @@
       const route = {
         "passenger-via-up": "Up main",
         "passenger-via-down": "Down main",
+        "up-to-siding": "XO3 into the goods siding",
         "shunt-to-headshunt": "headshunt",
         "shunt-to-siding": "goods siding",
         "siding-to-headshunt": "siding withdrawal",
@@ -3256,7 +3305,9 @@
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const effects = snapshot.layout_effects;
       const previousEffects = liveSnapshot?.layout_effects;
+      const layoutChanged = !liveSnapshot || liveSnapshot.maryport_r13 !== snapshot.maryport_r13;
       const changed = runChanged
+        || layoutChanged
         || cabChanged
         || locomotiveModeChanged
         || liveSnapshot?.driving_physics !== snapshot.driving_physics
@@ -3314,6 +3365,7 @@
       }
       if (signallingModeChanged) elements.surface.toggleAttribute("data-signalled-timetable", signalledTimetable);
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
+      if (layoutChanged) document.title = liveScenario(snapshot).title + " · " + viewTitle;
       if (signallingModeChanged || Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill
         || Boolean(liveSnapshot?.state.railway.wagon) !== wagonDrill
         || Boolean(liveSnapshot?.wagon_pickup_drill) !== pickupDrill
@@ -3345,7 +3397,7 @@
       if (!wasOnline && feedback.hasAttribute("data-error")) message("");
       if (ownsCab() && (runChanged || cabChanged || cabLease().epoch !== previousEpoch)) {
         const requested = cabLease().requested_speed_mm_per_tick;
-        const speedScale = liveMetadata.cruiseSpeeds[selectedCab(snapshot)];
+        const speedScale = liveScenario(snapshot).metadata.cruiseSpeeds[selectedCab(snapshot)];
         setThrottle(Math.min(126, Math.ceil(requested * 126 / speedScale)));
         lastHeartbeat = performance.now();
       }
@@ -3368,7 +3420,7 @@
 
     function lostConnection() {
       online = false;
-      if (liveSnapshot?.layout_effects || liveSnapshot?.train_separation_drill) {
+      if (liveSnapshot?.layout_effects || yardDrill(liveSnapshot)) {
         layoutStale = true;
         muteLayoutSound();
         updateLayoutAudio();

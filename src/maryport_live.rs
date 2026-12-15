@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 mod layout_effects;
 mod live_language;
 mod locomotive_cab;
+mod pickup_radio;
 mod separation_radio;
 mod session_recovery;
 pub use crate::handover::{CabAws, CabReverser, SessionRecoveryReason};
@@ -20,6 +21,7 @@ pub use layout_effects::{
 };
 pub use live_language::{LanguageReply, LanguageSource, LiveLanguageOutcome, LiveLanguageRefusal};
 pub use locomotive_cab::{CabKind, LocomotiveCabSnapshot};
+use pickup_radio::PickupRadio;
 use separation_radio::SeparationRadio;
 pub use session_recovery::SessionRecoverySnapshot;
 
@@ -32,7 +34,7 @@ use crate::{
     maryport_schedule::{
         GOODS_SIDING, HEADSHUNT, Movement, MovementKind, OperatingTimetable,
         OperatingTimetableSnapshot, PASSENGER, PASSENGER_DOWN, PASSENGER_UP, SHUNTER,
-        SIDING_TO_HEADSHUNT, TO_HEADSHUNT, TO_SIDING,
+        SIDING_TO_HEADSHUNT, TO_HEADSHUNT, TO_SIDING, UP_TO_SIDING,
     },
     passing_loop::RouteRequest,
     shunting::{
@@ -301,6 +303,10 @@ pub struct LiveSnapshot {
     pub train_separation_drill: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub separation_call: Option<LayoutCue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pickup_call: Option<LayoutCue>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub maryport_r13: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separation_recovery_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -330,6 +336,8 @@ pub struct LiveSnapshot {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperatingSessionReport {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maryport_r13: bool,
     pub inputs: Vec<OperatingSessionInput>,
     pub handover: HandoverReport,
     pub operating_session: OperatingTimetableSnapshot,
@@ -415,7 +423,8 @@ fn verify_operating_session(
         live_language: recorded.live_language,
         session_recovery: recorded.session_recovery,
     };
-    with_maryport_live_features(1, None, Some(pilot), features, |live| {
+    let r13 = recorded.maryport_r13;
+    with_maryport_plan(1, None, Some(pilot), features, r13, |live| {
         if let (Some(effects), Some(recorded_effects)) =
             (&mut live.layout_effects, &recorded.layout_effects)
         {
@@ -638,6 +647,8 @@ pub struct MaryportLive<'track, 'run> {
     wagon_pickup_drill: bool,
     train_separation_drill: bool,
     separation_radio: SeparationRadio,
+    pickup_radio: PickupRadio,
+    maryport_r13: bool,
     separation_recovery_drill: bool,
     engine_driver_demo: bool,
     driving_physics: Option<PhysicsPreset>,
@@ -726,9 +737,20 @@ pub struct LiveFeatures {
 
 pub fn with_maryport_live_features<T>(
     run_id: u64,
+    rates: Option<BrakingRates>,
+    pilot: Option<MaryportPilot>,
+    features: LiveFeatures,
+    run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
+) -> Result<T, String> {
+    with_maryport_plan(run_id, rates, pilot, features, false, run)
+}
+
+pub fn with_maryport_plan<T>(
+    run_id: u64,
     mut rates: Option<BrakingRates>,
     pilot: Option<MaryportPilot>,
     features: LiveFeatures,
+    maryport_r13: bool,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let LiveFeatures {
@@ -791,7 +813,7 @@ pub fn with_maryport_live_features<T>(
     } else {
         None
     };
-    let route_signals: Vec<RouteSignalConfig> = if signalled_timetable {
+    let mut route_signals: Vec<RouteSignalConfig> = if signalled_timetable {
         serde_json::from_str(include_str!(
             "../tests/fixtures/maryport-timetable-signals.json"
         ))
@@ -799,9 +821,23 @@ pub fn with_maryport_live_features<T>(
     } else {
         Vec::new()
     };
+    let maryport_r13 = maryport_r13 || pilot == Some(MaryportPilot::WagonPickup);
+    let plan = if maryport_r13 {
+        if signalled_timetable {
+            let signal = route_signals
+                .iter_mut()
+                .find(|signal| signal.id == "workington-shunt")
+                .ok_or("Missing Maryport approach signal")?;
+            signal.route = UP_TO_SIDING.to_owned();
+            signal.approach_block = "up-east".to_owned();
+            signal.protected_block = "xo3-lead".to_owned();
+        }
+        include_str!("../tests/fixtures/maryport-r13.json")
+    } else {
+        include_str!("../tests/fixtures/b11.json")
+    };
     let mut fixture: ShuntingScenario =
-        serde_json::from_str(include_str!("../tests/fixtures/b11.json"))
-            .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
+        serde_json::from_str(plan).map_err(|error| format!("invalid Maryport fixture: {error}"))?;
     let siding_restart_drill = pilot == Some(MaryportPilot::SidingRestart);
     let false_clear_drill = siding_restart_drill || pilot == Some(MaryportPilot::FalseClear);
     let separation_recovery_drill = pilot == Some(MaryportPilot::SeparationRecovery);
@@ -810,7 +846,10 @@ pub fn with_maryport_live_features<T>(
     let wagon_pickup_drill = train_separation_drill || pilot == Some(MaryportPilot::WagonPickup);
     let wagon_set_out =
         wagon_pickup_drill || false_clear_drill || pilot == Some(MaryportPilot::WagonSetOut);
-    if wagon_set_out || operating_session {
+    if maryport_r13 && !(wagon_set_out || operating_session) {
+        return Err("Maryport R13 needs a wagon drill or operating timetable.".to_owned());
+    }
+    if !maryport_r13 && (wagon_set_out || operating_session) {
         let mut blocks = fixture
             .shunting
             .routes
@@ -883,6 +922,12 @@ pub fn with_maryport_live_features<T>(
         }),
         separation_recovery: separation_recovery_drill,
     };
+    let shunter_length = scenario
+        .locomotives
+        .iter()
+        .find(|train| train.id == SHUNTER)
+        .ok_or("Maryport is missing the shunter")?
+        .length_mm;
     with_session(&scenario, |session| {
         let initial = session.state();
         run(&mut MaryportLive {
@@ -902,6 +947,8 @@ pub fn with_maryport_live_features<T>(
             wagon_pickup_drill,
             train_separation_drill,
             separation_radio: SeparationRadio::default(),
+            pickup_radio: PickupRadio::new(shunter_length),
+            maryport_r13,
             separation_recovery_drill,
             engine_driver_demo,
             driving_physics,
@@ -912,6 +959,7 @@ pub fn with_maryport_live_features<T>(
                 OperatingTimetable::new(
                     engine_driver_demo,
                     locomotive_cab == Some(CabKind::DistributedFreight),
+                    maryport_r13,
                 )
             }),
             operating_inputs: Vec::new(),
@@ -976,6 +1024,8 @@ impl MaryportLive<'_, '_> {
             wagon_pickup_drill: self.wagon_pickup_drill,
             train_separation_drill: self.train_separation_drill,
             separation_call: self.separation_radio.cue().cloned(),
+            pickup_call: self.pickup_radio.cue().cloned(),
+            maryport_r13: self.maryport_r13,
             separation_recovery_drill: self.separation_recovery_drill,
             signalled_timetable: self.is_signalled_timetable(),
             engine_driver_demo: self.engine_driver_demo,
@@ -1009,6 +1059,7 @@ impl MaryportLive<'_, '_> {
     pub fn operating_session_report(&self) -> Option<OperatingSessionReport> {
         let timetable = self.operating_timetable_snapshot()?;
         Some(OperatingSessionReport {
+            maryport_r13: self.maryport_r13,
             inputs: self.operating_inputs.clone(),
             handover: self.report(),
             operating_session: timetable,
@@ -1124,7 +1175,7 @@ impl MaryportLive<'_, '_> {
         self.shunter_to_siding = self.steps.iter().any(|step| {
             step.route_decisions.iter().any(|decision| {
                 decision.locomotive == SHUNTER
-                    && decision.route.as_deref() == Some(TO_SIDING)
+                    && matches!(decision.route.as_deref(), Some(TO_SIDING | UP_TO_SIDING))
                     && decision.result == ShuntingResult::Granted
             })
         });
@@ -1609,11 +1660,16 @@ impl MaryportLive<'_, '_> {
             });
             return Ok(Outcome::Applied);
         }
+        let opening = if self.maryport_r13 {
+            self.record(HandoverEvent::Reverse {
+                locomotive: SHUNTER.to_owned(),
+            });
+            UP_TO_SIDING
+        } else {
+            TO_HEADSHUNT
+        };
         let step = self.record(HandoverEvent::ReserveRoutes {
-            requests: vec![
-                request(SHUNTER, TO_HEADSHUNT),
-                request(PASSENGER, PASSENGER_UP),
-            ],
+            requests: vec![request(SHUNTER, opening), request(PASSENGER, PASSENGER_UP)],
         });
         if step.route_decisions[0].result != ShuntingResult::Granted
             || step.route_decisions[1].result != ShuntingResult::RouteConflict
@@ -1622,7 +1678,12 @@ impl MaryportLive<'_, '_> {
         }
         self.status = LiveStatus::Running;
         self.approach_drill_armed = approach_drill_armed && self.wagon_set_out.is_none();
-        self.activity = "Shunter headed for the headshunt. Passenger waiting for XO1.";
+        self.shunter_to_siding = self.maryport_r13;
+        self.activity = if self.maryport_r13 {
+            "Shunter propelling into the goods siding via XO3. Passenger waiting for the Up main."
+        } else {
+            "Shunter headed for the headshunt. Passenger waiting for XO1."
+        };
         Ok(Outcome::Applied)
     }
 
@@ -1851,19 +1912,25 @@ impl MaryportLive<'_, '_> {
 
     fn advance_operating_timetable(&mut self) {
         let tick = self.state().railway.tick;
-        let movements = self
+        let count = self
             .operating_timetable
             .as_ref()
             .expect("configured timetable")
-            .movements();
-        for (index, movement) in movements.iter().enumerate() {
+            .movements()
+            .len();
+        for index in 0..count {
+            let movement = self
+                .operating_timetable
+                .as_ref()
+                .expect("configured timetable")
+                .movements()[index];
             let owner = self.state().leases[movement.locomotive].owner;
             let timetable = self
                 .operating_timetable
                 .as_mut()
                 .expect("configured timetable");
             if timetable.running(index) {
-                if self.operating_arrival(movement, owner) {
+                if self.operating_arrival(&movement, owner) {
                     self.operating_timetable
                         .as_mut()
                         .expect("configured timetable")
@@ -1878,7 +1945,7 @@ impl MaryportLive<'_, '_> {
                     timetable.wait(index, "Awaiting a passenger dispatch request");
                     continue;
                 }
-                let result = self.dispatch_operating_move(movement);
+                let result = self.dispatch_operating_move(&movement);
                 let timetable = self
                     .operating_timetable
                     .as_mut()
@@ -1977,6 +2044,9 @@ impl MaryportLive<'_, '_> {
                 .route_decisions[0]
                     .result
             }
+            MovementKind::Propel if route == UP_TO_SIDING => {
+                self.request_set_out_route(route, BlockEnd::B)
+            }
             MovementKind::Propel => self.request_set_out_route(route, BlockEnd::A),
             MovementKind::SetOutWithdrawal => {
                 if !self.wagon_parked_in_siding()
@@ -2037,6 +2107,7 @@ impl MaryportLive<'_, '_> {
                 )
             );
         if passenger_may_start
+            && self.train(SHUNTER).active_route.as_deref() != Some(UP_TO_SIDING)
             && self.passenger_leg == PassengerLeg::Waiting
             && (cleared_headshunt || self.shunter_to_siding)
         {
@@ -2463,6 +2534,8 @@ impl MaryportLive<'_, '_> {
         let step = self.session.apply(&event);
         if self.train_separation_drill {
             self.separation_radio.observe(&event, &step);
+        } else if self.wagon_pickup_drill || self.layout_effects.is_some() {
+            self.pickup_radio.observe(&event, &step);
         }
         if let Some(environment) = &mut self.layout_effects {
             let previous = self.steps.last().map_or(&self.initial, |step| &step.state);

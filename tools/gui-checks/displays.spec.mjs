@@ -46,6 +46,74 @@ function smoothBend(path) {
     && angles.slice(1).every((angle, i) => cosine(angle, angles[i]) > .96);
 }
 
+// Clockwise R13 plan. Follow the Up east approach into the deeper siding.
+// The headshunt continues from the siding after a reversal at the yard toe.
+function followsR13(paths) {
+  const lead = paths['xo3-lead'];
+  const siding = paths['goods-siding'];
+  if (!lead?.length || !siding?.length || !paths.headshunt?.length) return false;
+  const angles = lead.slice(1).map(([x, y], i) => Math.atan2(y - lead[i][1], x - lead[i][0]));
+  const tangent = (a, b) => {
+    const [x, y] = a.at(-1);
+    const [u, v] = a.at(-2);
+    const [p, q] = b[1];
+    return x === b[0][0] && y === b[0][1]
+      && Math.cos(Math.atan2(y - v, x - u) - Math.atan2(q - y, p - x)) > .995;
+  };
+  return lead[0][0] < lead.at(-1)[0] && lead[0][1] > lead.at(-1)[1]
+    && smoothBend(lead) && smoothBend(siding) && smoothBend(paths.headshunt)
+    && angles.every((angle, i) => angle >= -Math.PI / 2 && angle < 0 && (!i || angle >= angles[i - 1]))
+    && tangent(paths['up-east'], lead)
+    && tangent(lead, [...siding].reverse())
+    && tangent(siding, paths.headshunt);
+}
+
+test('R13 curves off Up east into the siding and reverses to reach the headshunt', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(pathToFileURL(displayPath).href);
+  await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
+  await checkNorth(page);
+  const { paths, previous, routes, crossing } = await page.locator('#simulation-data').evaluate(element => {
+    const { scenarios, liveMaryport } = JSON.parse(element.textContent);
+    const blocks = plan => Object.fromEntries(plan.blocks.map(block => [block.id, block.path]));
+    const plan = scenarios.find(s => s.id === 'R13');
+    return {
+      paths: blocks(plan), previous: blocks(scenarios.find(s => s.id === 'B11')),
+      routes: liveMaryport.R13.routes,
+      crossing: plan.frames.findIndex(({ trains }) => trains.shunter.block === 'xo3-lead'
+        && trains.shunter.occupied.length === 1),
+    };
+  });
+  expect(matchesMaryport(paths)).toBe(true);
+  expect(followsR13(paths)).toBe(true);
+  expect(followsR13(previous)).toBe(false);
+  const lead = paths['xo3-lead'];
+  const kink = lead.map(([x, y], i) => i === Math.floor(lead.length / 2) ? [x + 6, y] : [x, y]);
+  expect(followsR13({ ...paths, 'xo3-lead': undefined })).toBe(false);
+  expect(followsR13({ ...paths, 'xo3-lead': kink })).toBe(false);
+  expect(followsR13({ ...paths, 'xo3-lead': [...lead].reverse() })).toBe(false);
+  expect(routes['up-to-siding']).toEqual({
+    blocks: ['up-east', 'xo3-lead', 'goods-siding'], directions: ['b', 'b', 'a'],
+  });
+  expect(routes['siding-to-headshunt']).toEqual({
+    blocks: ['goods-siding', 'headshunt'], directions: ['b', 'b'],
+  });
+  for (const { blocks } of Object.values(routes)) {
+    const i = blocks.indexOf('xo3-lead');
+    if (i >= 0) expect([blocks[i - 1], blocks[i + 1]]).not.toContain('headshunt');
+  }
+  expect(crossing).toBeGreaterThan(0);
+  await page.locator('#scrub').evaluate((slider, index) => {
+    slider.value = String(index);
+    slider.dispatchEvent(new Event('input'));
+  }, crossing);
+  await expect(page.locator('#block-summary')).toContainText('XO3 lead: Shunter');
+  await capture(page, 'r13');
+  await page.locator('#diagram-detail').click();
+  await expect(page.locator('#diagram-detail')).toHaveAttribute('aria-pressed', 'true');
+  await capture(page, 'r13-details');
+});
+
 test('R12 keeps the rotated platform, yard and two curved lift-out spans', async ({ page }) => {
   await page.goto(pathToFileURL(displayPath).href);
   const paths = await page.locator('#simulation-data').evaluate(element => {
@@ -67,6 +135,7 @@ test('R12 keeps the rotated platform, yard and two curved lift-out spans', async
 test('offline Maryport and eight-train overviews fit the display', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(pathToFileURL(displayPath).href);
+  await page.getByRole('combobox', { name: 'Scenario' }).selectOption({ label: 'Maryport R12' });
   await expect(page.locator('#scenario-title')).toHaveText('Maryport R12');
   await expect(page.locator('#diagram')).toBeInViewport();
   await page.getByRole('button', { name: 'Next frame' }).click();
@@ -93,6 +162,39 @@ test('offline Maryport and eight-train overviews fit the display', async ({ page
   await expect(detail).toBeHidden();
   await expect(page.locator('#diagram')).toBeInViewport();
   await capture(page, 'b09');
+});
+
+test('live pickup draws the shunter on the R13 crossover under lock', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--wagon-pickup'], tickMs: 350 });
+  try {
+    // Freeze only the TV feed at an actual crossing, leaving the cab connected.
+    let frame = await live.state();
+    await tv.route('**/api/state', route => route.fulfill({ json: frame }));
+    const cab = await context.newPage();
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await expect(tv).toHaveTitle('Maryport R13 · Live TV');
+    await expect(cab).toHaveTitle('Maryport R13 · Browser cab');
+    await checkNorth(tv);
+    await cab.getByRole('button', { name: 'Start wagon pickup', exact: true }).click();
+    await expect.poll(async () => {
+      frame = await live.state();
+      const train = frame.state.railway.locomotives.find(loco => loco.id === 'shunter');
+      return train.active_route === 'up-to-siding' && train.block === 'xo3-lead'
+        && frame.state.railway.occupancy['up-east'] === null;
+    }, { intervals: [60], timeout: 15000 }).toBe(true);
+    await expect(tv.locator('#tick')).toHaveText(String(frame.state.railway.tick));
+    await expect(tv.locator('#block-summary')).toContainText('XO3 lead: Shunter, locked by Shunter');
+    await tv.locator('#diagram-detail').click();
+    await expect(tv.locator('#locks')).toContainText('XO3 Up');
+    await capture(tv, 'r13-xo3');
+    // A legacy route ID must never draw a direct path to the headshunt on R13.
+    frame.state.railway.locomotives.find(loco => loco.id === 'shunter').active_route = 'shunt-to-headshunt';
+    frame.revision++;
+    await expect(tv.locator('#mode-status')).toHaveText('Connection lost');
+    await expect(tv.locator('#scenario-title')).toHaveText('Maryport R13');
+  } finally {
+    await live.close();
+  }
 });
 
 test('live views never substitute a replay while waiting for a connection', async ({ page }) => {
