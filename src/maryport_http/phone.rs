@@ -310,6 +310,110 @@ mod tests {
     }
 
     #[test]
+    fn late_stop_still_needs_pairing_and_current_run() -> Result<(), String> {
+        use crate::maryport_http::{Responder, tests::test_server};
+        use model_railway_control::{
+            handover::{EmergencyStopState, Outcome, Owner},
+            maryport_live::{
+                MaryportLive, MaryportPilot, replay_operating_session, with_maryport_live_pilot,
+            },
+        };
+
+        let mut server = test_server();
+        let station = server.phone.as_mut().unwrap();
+        let invitation = json!({"code": station.invitation}).to_string();
+        let joined = station.join(invitation.as_bytes()).unwrap();
+        let client = joined["client"].as_str().unwrap();
+        let token = joined["credential"].as_str();
+        let queue = station.request_queue.clone();
+        let now = Instant::now();
+        let deadline = now + RESPONSE_TIMEOUT;
+        let enqueue = |credential: Option<&str>, train: Option<&str>, body: Value| {
+            let request = Request {
+                post: true,
+                path: "/api/cab".into(),
+                client: None,
+                credential: credential.map(str::to_owned),
+                locomotive: train.map(str::to_owned),
+                body: body.to_string().into_bytes(),
+            };
+            let (reply, response) = mpsc::sync_channel(1);
+            let pending = PendingRequest {
+                request,
+                reply,
+                deadline,
+            };
+            queue.try_send(pending).unwrap();
+            response
+        };
+        let mut deliver = |at, live: &mut MaryportLive<'_, '_>| {
+            let station = server.phone.as_ref().unwrap();
+            let pending = station.next_request(at).unwrap();
+            let responder = Responder::Phone(pending.reply);
+            let result = server.serve_request(pending.request, responder, live);
+            assert!(result.unwrap().is_none());
+        };
+
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let start = CabRequest::Start {
+                run_id: 12,
+                client: "local".into(),
+            };
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            live.tick(now);
+            let take = json!({"action":"acquire", "run_id":12, "client":client});
+            let taken = enqueue(token, Some("shunter"), take);
+            deliver(deadline - Duration::from_nanos(1), live);
+            assert_eq!(taken.try_recv().unwrap().status, "200 OK");
+            let before = live.snapshot();
+            let lease = &before.state.leases["shunter"];
+            assert_eq!(lease.owner, Owner::Manual);
+            assert_eq!(lease.client.as_deref(), Some(client));
+            assert!(lease.requested_speed_mm_per_tick > 0);
+            assert!(!before.state.railway.locks.is_empty());
+
+            let release = json!({
+                "action":"release", "run_id":12, "client":client, "epoch":lease.epoch
+            });
+            let expired = enqueue(token, Some("shunter"), release);
+            let stop = json!({"action":"emergency_stop", "run_id":12, "client":client});
+            let unpaired = enqueue(None, None, stop.clone());
+            let mut old = stop.clone();
+            old["run_id"] = json!(11);
+            let stale = enqueue(token, None, old);
+            // The worker has timed out. The valid stop must outlive its response channel.
+            drop(enqueue(token, None, stop));
+            for (reply, status) in [(unpaired, "403 Forbidden"), (stale, "409 Conflict")] {
+                deliver(deadline, live);
+                assert_eq!(reply.try_recv().unwrap().status, status);
+                assert_eq!(live.snapshot().revision, before.revision);
+                assert_eq!(live.snapshot().state, before.state);
+            }
+            assert!(matches!(
+                expired.try_recv(),
+                Err(mpsc::TryRecvError::Disconnected)
+            ));
+            deliver(deadline + Duration::from_millis(1), live);
+            let stopping = live.snapshot().state;
+            assert_eq!(stopping.emergency_stop, Some(EmergencyStopState::Stopping));
+            assert_eq!(stopping.leases["shunter"].requested_speed_mm_per_tick, 0);
+            live.tick(deadline + Duration::from_millis(2));
+            let stopped = live.snapshot().state;
+            assert_eq!(
+                stopped.emergency_stop,
+                Some(EmergencyStopState::StandstillVerified)
+            );
+            assert_eq!(stopped.leases["shunter"].owner, Owner::Manual);
+            assert_eq!(stopped.leases["shunter"].epoch, lease.epoch);
+            assert_eq!(stopped.railway.locks, before.state.railway.locks);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn operator_listener_allows_only_explicit_private_ipv4() {
         for rejected in [
             "0.0.0.0",

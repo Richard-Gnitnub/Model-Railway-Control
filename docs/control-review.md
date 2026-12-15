@@ -29,6 +29,19 @@ The baseline is [5c9d307](https://github.com/Richard-Gnitnub/Model-Railway-Contr
 
 Run these cases on every change. The extended suite applies the same lock checks to ordinary bookings across 10,000 conflicts and eight simulated hours. Restricted wagon pickup has [separate tests](../tests/drill_withrottle_cli.rs). Add a failing example for each new fault, then prove successful recovery and exact replay. Use branch coverage to locate untested decisions.
 
+## Cab timeouts and stale commands
+
+[PR #45](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/45) covers R02 §§7, 13, 15 and 21. [The original run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/49497092201) showed two consequences of the same fault. Between ticks the TV missed a cab loss and a language request using the old revision reached route control. The server now polls cab deadlines independently of movement, persists a disconnect when checkpointing is enabled and checks again after reading a request. WiThrottle polling precedes each due tick.
+
+| Condition | Regression contract |
+| --- | --- |
+| [HTTP reader, TV and dispatcher](../src/maryport_http/timeouts.rs) | An incomplete request times out or ends early without changing the railway. The next complete request works. Cab loss invalidates a previously valid dispatch revision, appears on the TV and survives checkpoint restore. |
+| [Phone queue](../src/maryport_http/phone.rs) | Discard a late release. A delayed emergency stop still needs pairing and the current run. A lost reply cannot cancel an accepted stop. |
+| [Browser leases](../tests/maryport_cab_disconnect.rs) | Renew just before expiry. Reject commands at expiry and stale commands after reacquisition. Preserve independent cabs in ordinary mode. Whole-session recovery stops both trains under lock and needs fresh proof and acknowledgement. |
+| [WiThrottle](../src/withrottle.rs) | A queued heartbeat, speed and handback cannot revive a connection at its ten-second deadline. Record one disconnect, stop under lock and replay. |
+
+The first test assumed the passenger would stop within two ticks. The [Up signal configuration](../tests/fixtures/maryport-timetable-signals.json) caps speed at 300 mm per tick and applies 120 mm per tick² of service braking. The regression checks 180, 60 and 0 mm per tick with the locks held. The live server polls cooperatively. A blocking read or checkpoint write can delay detection. These virtual tests establish no physical response bound.
+
 ## Architecture and retained behaviour
 
 - [ADR-001](architecture/ADR-001.md) remains in force. The Rust writer owns route grants, occupancy, point proof, signal aspects, movement and lease epochs. [Text](../src/natural_language.rs) and [live transcripts](../src/maryport_live/live_language.rs) submit typed intents. No model or speech provider issues station commands. TV radio is a projection of verified events. Stock Engine Driver remains external.

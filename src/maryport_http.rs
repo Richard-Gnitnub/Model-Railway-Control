@@ -23,12 +23,15 @@ use serde_json::{Value, json};
 use crate::maryport_checkpoint::CheckpointStore;
 
 mod phone;
+#[cfg(test)]
+mod timeouts;
 use phone::PhoneStation;
 
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
 const RUN_ID_LIMIT: u64 = 1 << 53; // Browser JSON parses integers as Number.
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
+const REQUEST_TIMED_OUT: Rejection = ("408 Request Timeout", "Request timed out.");
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json; charset=utf-8";
@@ -185,6 +188,17 @@ impl Server {
         Ok(())
     }
 
+    fn poll_cab_timeouts(
+        &mut self,
+        live: &mut MaryportLive<'_, '_>,
+        now: Instant,
+    ) -> Result<(), String> {
+        if live.poll_cab_timeouts(now) {
+            self.persist(live)?;
+        }
+        Ok(())
+    }
+
     fn run(
         &mut self,
         live: &mut MaryportLive<'_, '_>,
@@ -192,15 +206,18 @@ impl Server {
     ) -> Result<Responder, String> {
         let mut next_tick = Instant::now() + self.interval;
         loop {
+            // Loss of contact takes precedence over a due movement tick, even
+            // when the operator has selected a very slow simulation clock.
+            self.poll_cab_timeouts(live, Instant::now())?;
+            if let Some(gateway) = &mut gateway {
+                gateway.poll(live)?;
+                self.persist(live)?;
+            }
             let now = Instant::now();
             if now >= next_tick {
                 live.tick(now);
                 self.persist(live)?;
                 next_tick = now + self.interval;
-            }
-            if let Some(gateway) = &mut gateway {
-                gateway.poll(live)?;
-                self.persist(live)?;
             }
             let mut handled_request = false;
             match self.listener.accept() {
@@ -244,6 +261,10 @@ impl Server {
         responder: Responder,
         live: &mut MaryportLive<'_, '_>,
     ) -> Result<Option<Responder>, String> {
+        // Reading the request may have crossed a lease deadline. Apply the
+        // disconnect before exposing state or validating a route request.
+        let now = Instant::now();
+        self.poll_cab_timeouts(live, now)?;
         let local = matches!(responder, Responder::Local(_));
         let paired_client = (!local)
             .then(|| {
@@ -383,7 +404,6 @@ impl Server {
                     );
                     return Ok(None);
                 }
-                let now = Instant::now();
                 let outcome = match request.locomotive.as_deref() {
                     Some(locomotive) => live.operator_command(locomotive, command, now),
                     None => live.command(command, now),
@@ -463,7 +483,7 @@ impl Request {
             if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                 break end;
             }
-            read_more(stream, &mut bytes, HEADER_LIMIT, deadline)?;
+            read_more(stream, &mut bytes, HEADER_LIMIT, deadline, Instant::now)?;
         };
         let headers = std::str::from_utf8(&bytes[..end])
             .map_err(|_| ("400 Bad Request", "Invalid HTTP headers."))?;
@@ -540,7 +560,7 @@ impl Request {
         }
         let body_end = body_start + length;
         while bytes.len() < body_end {
-            read_more(stream, &mut bytes, body_end, deadline)?;
+            read_more(stream, &mut bytes, body_end, deadline, Instant::now)?;
         }
         Ok(Self {
             post,
@@ -558,6 +578,7 @@ fn read_more(
     bytes: &mut Vec<u8>,
     limit: usize,
     deadline: Instant,
+    mut now: impl FnMut() -> Instant,
 ) -> Result<(), Rejection> {
     if bytes.len() >= limit {
         return Err((
@@ -565,9 +586,9 @@ fn read_more(
             "HTTP headers are too large.",
         ));
     }
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    let remaining = deadline.saturating_duration_since(now());
     if remaining.is_zero() {
-        return Err(("408 Request Timeout", "Request timed out."));
+        return Err(REQUEST_TIMED_OUT);
     }
     stream
         .set_read_timeout(Some(remaining))
@@ -576,6 +597,9 @@ fn read_more(
     let capacity = buffer.len().min(limit - bytes.len());
     match stream.read(&mut buffer[..capacity]) {
         Ok(0) => Err(("400 Bad Request", "Request ended early.")),
+        // A socket timeout can round up. A late final fragment must not
+        // complete a command after the shared header and body deadline.
+        Ok(_) if now() >= deadline => Err(REQUEST_TIMED_OUT),
         Ok(count) => {
             bytes.extend_from_slice(&buffer[..count]);
             Ok(())
@@ -586,7 +610,7 @@ fn read_more(
                 io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
             ) =>
         {
-            Err(("408 Request Timeout", "Request timed out."))
+            Err(REQUEST_TIMED_OUT)
         }
         Err(_) => Err(("400 Bad Request", "Cannot read request.")),
     }
@@ -685,7 +709,7 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
-    fn test_server() -> Server {
+    pub(super) fn test_server() -> Server {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let phone =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
