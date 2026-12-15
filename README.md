@@ -32,6 +32,29 @@ You can also [restart with the yard offline](docs/protection.md#restart-with-the
 [lose proof after Proceed](docs/protection.md#lose-xo3-proof-after-proceed)
 or [restart while 08317 brakes](docs/protection.md#restart-while-braking-for-xo3).
 
+### Drive the R13 goods job
+
+On this experiment branch use the matching simulator and TV package from a
+successful branch run. Start the signalled R13 timetable with the command
+above. In the local cab select **Start manual goods**. The passenger follows
+the timetable. The signals and interlocking remain automatic. Each goods
+order needs an operator request. Use the local cab without the phone station,
+checkpoint recovery or a separate drill.
+
+| Goods leg | Orders at standstill | Throttle step for the comparison |
+| --- | --- | ---: |
+| Propel via XO3 | Reverse towards the siding and request the XO3 route. | 95 |
+| Withdraw | Uncouple, reverse towards the headshunt and request withdrawal. | 84 |
+| Collect | Reverse towards the wagon and request pickup. The occupied siding permits a restricted crawl only. | 32 |
+| Return | Couple at contact and request the brake test and return. Wait for both brake observations and the locked reversal. | 84 |
+
+For each locked route choose **Take cab**, select the step and press
+**Set throttle**. You can adjust the speed or stop during the movement.
+The simulator stops at the route end or wagon contact. Choose **Release cab**
+at standstill. This leaves the shunter stopped until you command it again.
+Wait for any booked dwell before giving the next order. Keep the cab open
+for its heartbeat. Download the replay once all eight movements finish.
+
 ## System architecture
 
 ```mermaid

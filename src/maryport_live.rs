@@ -11,6 +11,7 @@ mod brake_test;
 mod layout_effects;
 mod live_language;
 mod locomotive_cab;
+mod manual_goods;
 mod pickup_radio;
 mod separation_radio;
 mod session_recovery;
@@ -23,6 +24,8 @@ pub use layout_effects::{
 };
 pub use live_language::{LanguageReply, LanguageSource, LiveLanguageOutcome, LiveLanguageRefusal};
 pub use locomotive_cab::{CabKind, LocomotiveCabSnapshot};
+use manual_goods::GoodsMode;
+pub use manual_goods::{GoodsAction, GoodsDesk};
 use pickup_radio::PickupRadio;
 use separation_radio::SeparationRadio;
 pub use session_recovery::SessionRecoverySnapshot;
@@ -68,6 +71,11 @@ fn valid_cab_client(client: &str) -> bool {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CabRequest {
+    ManualGoods {
+        run_id: u64,
+        client: String,
+        operation: GoodsAction,
+    },
     Start {
         run_id: u64,
         client: String,
@@ -312,6 +320,7 @@ impl CabRequest {
     fn context(&self) -> (u64, &str) {
         match self {
             Self::Start { run_id, client }
+            | Self::ManualGoods { run_id, client, .. }
             | Self::StartDrill { run_id, client }
             | Self::StartXo3Drill { run_id, client }
             | Self::RestartXo3 { run_id, client }
@@ -380,6 +389,8 @@ pub enum LiveStatus {
 #[derive(Serialize)]
 pub struct LiveSnapshot {
     pub run_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual_goods: Option<GoodsDesk>,
     pub revision: usize,
     pub status: LiveStatus,
     pub state: HandoverState,
@@ -466,6 +477,9 @@ pub struct OperatingSessionReport {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OperatingSessionInput {
     Start,
+    ManualGoods {
+        operation: GoodsAction,
+    },
     StartSignalDrill,
     StartXo3Drill,
     StartAwsDrill,
@@ -579,6 +593,11 @@ impl MaryportLive<'_, '_> {
         }
         for input in &recorded.inputs {
             match input {
+                OperatingSessionInput::ManualGoods { operation } => {
+                    if self.goods_order(*operation) != Outcome::Applied {
+                        return Err("Invalid manual goods order.".to_owned());
+                    }
+                }
                 OperatingSessionInput::Start => {
                     self.start(false)?;
                 }
@@ -816,6 +835,7 @@ pub struct MaryportLive<'track, 'run> {
     aws_drill_armed: bool,
     physics_stop: Option<PhysicsStop>,
     operating_timetable: Option<OperatingTimetable>,
+    goods_mode: GoodsMode,
     operating_inputs: Vec<OperatingSessionInput>,
     layout_effects: Option<LayoutEffects>,
     live_language: bool,
@@ -1172,6 +1192,7 @@ fn with_plan<T>(
                 )
             }),
             operating_inputs: Vec::new(),
+            goods_mode: GoodsMode::Booked,
             layout_effects: layout_effects.then(LayoutEffects::default),
             live_language,
             session_recovery,
@@ -1184,7 +1205,9 @@ fn with_plan<T>(
 
 impl MaryportLive<'_, '_> {
     fn revision(&self) -> usize {
-        self.steps.len() + self.layout_effects.as_ref().map_or(0, |env| env.revision)
+        self.steps.len()
+            + self.goods_mode.orders_without_steps()
+            + self.layout_effects.as_ref().map_or(0, |env| env.revision)
     }
 
     pub fn roster(&self) -> &[RosterEntry] {
@@ -1214,6 +1237,7 @@ impl MaryportLive<'_, '_> {
         };
         LiveSnapshot {
             run_id: self.run_id,
+            manual_goods: self.goods_desk(),
             revision: self.revision(),
             status: self.status,
             xo3_available: self.xo3_available(),
@@ -1456,6 +1480,13 @@ impl MaryportLive<'_, '_> {
         }
 
         match request {
+            CabRequest::ManualGoods { operation, .. } => {
+                if locomotive != SHUNTER {
+                    return Ok(Outcome::NoAuthority);
+                }
+                self.poll_cab_timeouts(now);
+                return Ok(self.goods_order(operation));
+            }
             CabRequest::Start { .. } => return self.start(false),
             CabRequest::StartXo3Drill { .. } => return Ok(self.start_xo3_drill()),
             CabRequest::SetWeather { weather, .. } => return Ok(self.set_weather(weather)),
@@ -1745,6 +1776,7 @@ impl MaryportLive<'_, '_> {
                 if self.state().emergency_stop.is_none()
                     && self.state().leases[locomotive].owner == Owner::Automation
                     && self.train(locomotive).speed_mm_per_tick == 0
+                    && !self.can_take_goods(locomotive)
                 {
                     return Ok(Outcome::NoAuthority);
                 }
@@ -1858,7 +1890,9 @@ impl MaryportLive<'_, '_> {
                     epoch,
                 },
                 Outcome::Released,
-                if advanced_desk {
+                if self.goods_mode.manual_throttle(locomotive) {
+                    "Cab released at standstill. Goods operation remains manual."
+                } else if advanced_desk {
                     "Train returned to automation under its existing route authority."
                 } else if locomotive == PASSENGER {
                     "Passenger returned to automation with its existing route authority."
@@ -1879,6 +1913,9 @@ impl MaryportLive<'_, '_> {
             }
             _ => unreachable!("session and protective commands handled before cab commands"),
         };
+        if let Some(refusal) = self.goods_control_refusal(&event) {
+            return Ok(refusal);
+        }
         let speed_request = matches!(event, HandoverEvent::ManualSpeed { .. });
         let outcome = self
             .record_control(event)
@@ -1992,7 +2029,9 @@ impl MaryportLive<'_, '_> {
             self.activity = "Both trains at standstill. Emergency stop awaits cab reset.";
         }
         if !recovering && emergency_stop.is_none() {
-            self.sample_virtual_brakes();
+            if self.goods_mode != GoodsMode::Manual {
+                self.sample_virtual_brakes();
+            }
             if operating_session {
                 self.advance_operating_timetable();
             } else {
@@ -2124,6 +2163,9 @@ impl MaryportLive<'_, '_> {
 
     fn resume_automation(&mut self) {
         for id in [SHUNTER, PASSENGER] {
+            if self.goods_mode.manual_throttle(id) {
+                continue;
+            }
             if id == PASSENGER
                 && self.siding_restart_drill
                 && self.wagon_set_out == Some(WagonSetOut::AwaitingSidingFeedback)
@@ -2353,6 +2395,10 @@ impl MaryportLive<'_, '_> {
                         .complete_move(index, tick);
                 }
             } else if timetable.ready(index, tick, owner) {
+                if self.goods_mode.awaits_order(&movement) {
+                    timetable.wait(index, "Awaiting goods operator");
+                    continue;
+                }
                 if self.live_language
                     && movement.locomotive == PASSENGER
                     && movement.route == PASSENGER_UP
@@ -2393,6 +2439,9 @@ impl MaryportLive<'_, '_> {
 
     fn operating_arrival(&mut self, movement: &Movement, owner: Owner) -> bool {
         if movement.kind == MovementKind::Pickup {
+            if self.goods_mode != GoodsMode::Booked {
+                return false;
+            }
             return owner == Owner::Automation
                 && self.at_pickup_contact()
                 && self
@@ -3040,6 +3089,9 @@ impl MaryportLive<'_, '_> {
     }
 
     fn accepts_control_event(&self, event: &HandoverEvent) -> bool {
+        if self.goods_control_refusal(event).is_some() {
+            return false;
+        }
         if is_xo3_input(event) {
             return self.state().xo3.is_some();
         }

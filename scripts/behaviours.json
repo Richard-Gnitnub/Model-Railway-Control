@@ -40,5 +40,11 @@
     "accept": "tests/maryport_operating_session_cli.rs | xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves",
     "reject": "tests/maryport_xo3_nodes.rs | xo3_braking_restart_rejects_damaged_locks_proof_and_journal",
     "replay": "tests/maryport_xo3_nodes.rs | xo3_braking_restart_preserves_momentum_and_replays_all_eight_moves"
+  },
+  {
+    "requirement": "On the R13 manual goods timetable, require operator orders for every goods route, reversal and coupling change and manual traction on all four legs. Keep passenger dispatch, interlocking and brake proof automatic.",
+    "accept": "tests/maryport_manual_goods.rs | manual_goods_drives_all_four_legs_under_automatic_signals",
+    "reject": "tests/maryport_manual_goods.rs | manual_goods_rejects_stale_unproved_and_moving_commands",
+    "replay": "tests/maryport_manual_goods.rs | manual_goods_replay_rejects_missing_reordered_and_damaged_commands"
   }
 ]

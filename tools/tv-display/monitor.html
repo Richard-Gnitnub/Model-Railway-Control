@@ -1153,6 +1153,7 @@
       <p id="live-run-status">Connecting to Maryport</p>
       <div class="cab-buttons">
         <button type="button" class="cab-primary" id="live-start" disabled>Start session</button>
+        <button type="button" id="manual-goods" hidden disabled>Start manual goods</button>
         <button type="button" id="live-start-drill" disabled>Start detector-loss drill</button>
         <button type="button" id="xo3-start" hidden disabled>Start XO3 drill</button>
         <button type="button" id="xo3-restart" hidden disabled>Restart XO3</button>
@@ -3255,6 +3256,19 @@
     const modeStatus = byId("mode-status");
     const cabPanel = byId("cab-panel");
     const start = byId("live-start");
+    const goodsAction = byId("manual-goods");
+    const goodsLabels = {
+      start: "Start manual goods",
+      face_siding: "Reverse towards siding",
+      set_out: "Request route via XO3",
+      uncouple: "Uncouple wagon",
+      face_headshunt: "Reverse towards headshunt",
+      withdraw: "Request withdrawal route",
+      face_wagon: "Reverse towards wagon",
+      collect: "Request pickup route",
+      couple: "Couple wagon",
+      request_return: "Request brake test and return",
+    };
     const startDrill = byId("live-start-drill");
     const startAwsDrill = byId("live-start-aws-drill");
     const restore = byId("live-restore-feedback");
@@ -3863,6 +3877,8 @@
       const operatingSession = Boolean(liveSnapshot?.operating_session);
       const signalledTimetable = liveSnapshot?.signalled_timetable === true;
       const running = status === "running";
+      const goods = station?.enabled ? null : liveSnapshot?.manual_goods;
+      const manualGoods = running && Boolean(goods);
       const sessionRecovery = liveSnapshot?.session_recovery;
       const sessionHold = sessionRecovery?.hold;
       const legacyRecovery = Boolean(liveSnapshot?.state.recovery_required);
@@ -3909,7 +3925,8 @@
       const moving = Boolean(train?.active_route && observed > 0);
       const recoverable = lease?.owner === "suspended" && observed === 0 && reconciled;
       const mayAcquire = running && !recoveryRequired && !stopLatched && !separated
-        && (recoverable || (moving && lease?.owner === "automation"));
+        && (recoverable || (lease?.owner === "automation"
+          && (manualGoods ? train?.id === "shunter" && goods.can_take : moving)));
       const completed = status === "complete";
       const detector = liveSnapshot?.state.detector_hold;
       const heldBy = detector && owner(liveSnapshot.state.railway.locks[`block:${detector.block}`]);
@@ -3942,6 +3959,16 @@
       start.hidden = operatingSession ? status !== "ready" || recoveryRequired
         : wagonDrill || completed || Boolean(detector) || recoveryRequired || Boolean(pointHeld);
       start.disabled = !available || status !== "ready" || recoveryRequired;
+      // Each operation needs its own click. Only the controller can offer the next one.
+      const operation = goods?.next;
+      goodsAction.hidden = Boolean(phone) || !authorized() || train?.id !== "shunter"
+        || !operation || !Object.hasOwn(goodsLabels, operation)
+        || (operation === "start" ? status !== "ready" : !manualGoods) || stopLatched || recoveryRequired;
+      goodsAction.disabled = goodsAction.hidden || !available || own;
+      if (!goodsAction.hidden && goodsAction.dataset.operation !== operation) {
+        goodsAction.dataset.operation = operation;
+        goodsAction.textContent = goodsLabels[operation];
+      }
       startDrill.hidden = brakeDrill || (operatingSession && !signalledTimetable) || status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
       byId("xo3-start").hidden = !liveSnapshot?.xo3_available || start.hidden;
@@ -4008,12 +4035,22 @@
       byId("live-recording").hidden = !online || !completed || (station?.enabled && !station.authorized);
       byId("live-cab-title").textContent = trainName + " control";
       acquire.disabled = !available || !mayAcquire;
-      acquire.textContent = separated ? trainName + " held" : recoverable ? "Recover cab" : "Take over";
+      acquire.textContent = separated ? trainName + " held" : recoverable ? "Recover cab" : manualGoods ? "Take cab" : "Take over";
+      release.textContent = manualGoods ? "Release cab" : "Return to automation";
       const cabMayRelease = locomotiveCab
         ? (reconciled || Boolean(train?.traction?.cab_force))
           && !["warning", "brake_demand"].includes(locomotiveCab.aws) : reconciled;
-      release.disabled = !available || !own || !cabMayRelease || recoveryRequired || stopLatched || separated;
-      throttle.disabled = !available || !own || !train?.active_route || recoveryRequired || stopLatched || separated;
+      release.disabled = !available || !own || !cabMayRelease || recoveryRequired || stopLatched || separated
+        || (manualGoods && observed !== 0);
+      const pickup = liveSnapshot?.state.railway.wagon_pickup;
+      const atWagon = manualGoods && pickup && !pickup.coupled && train?.block === "goods-siding"
+        && train.position_mm === pickup.stop_mm && observed === 0 && reconciled;
+      // The controller rounds each throttle demand down to whole mm per tick.
+      const limit = lease?.speed_limit_mm_per_tick;
+      const maxStep = manualGoods && own && limit != null
+        ? Math.min(126, Math.ceil((limit + 1) * 126 / liveScenario(liveSnapshot).metadata.cruiseSpeeds.shunter) - 1)
+        : null;
+      throttle.disabled = !available || !own || !train?.active_route || recoveryRequired || stopLatched || separated || atWagon;
       byId("live-throttle").hidden = Boolean(locomotiveCab);
       byId("live-apply-speed").disabled = throttle.disabled;
       stop.disabled = throttle.disabled;
@@ -4026,6 +4063,7 @@
       byId("live-run-status").textContent = !online ? "Waiting for live data"
         : stopLatched ? "Emergency stop active"
         : recoveryRequired ? "Recovery required"
+        : manualGoods ? "Manual goods · automatic passenger"
         : xo3Hold ? byId("xo3-instruction").textContent
         : liveFrame?.sidingRestartReady ? sidingRestartInstruction
         : ({ ready: "Ready to start", running: operatingSession ? "Timetable running" : "Simulation running",
@@ -4041,9 +4079,19 @@
         : separated ? trainName + " held after train separation"
         : brakeDrill && train?.id === "shunter" && liveSnapshot.state.brake_test && !liveSnapshot.state.brake_test.withdrawn
           ? "08317 held for the brake test"
+        : manualGoods && own && atWagon ? "Wagon contact. Release cab to couple."
+        : manualGoods && own && !train.active_route ? "Stopped. Release cab to continue."
+        : manualGoods && own && observed === 0 && reconciled && maxStep !== null ? "Cab held. Maximum step " + maxStep + "."
+        : manualGoods && own ? "Manual control. Release cab at standstill."
         : own ? (locomotiveCab || reconciled ? "Manual control held here" : "Waiting for speed confirmation")
         : lease?.owner === "manual" ? "Cab held by another client"
         : recoverable ? "Stopped after cab disconnect"
+        : manualGoods && train?.id !== "shunter" ? "Passenger automatic. Select 08317 for goods."
+        : manualGoods && phone && operation ? "Waiting for the local goods order."
+        : manualGoods && liveSnapshot.operating_session.movements.some(m => m.id === "goods-return" && m.status === "completed")
+          ? "Goods complete. Passenger running."
+        : manualGoods ? (mayAcquire ? "Route locked. Take cab at rest." : operation
+          ? "Confirm the next goods action." : "Waiting for the timetable or brake proof.")
         : mayAcquire ? "Moving under automation"
         : running ? "Takeover available when moving"
         : "Automation";
@@ -4306,8 +4354,10 @@
           return;
         }
         const confirmation = {
-          acquired: cabName() + " cab acquired.", released: cabName() + " returned to automation.",
+          acquired: cabName() + " cab acquired.",
+          released: liveSnapshot.manual_goods ? "Cab released at standstill." : cabName() + " returned to automation.",
           applied: {
+            manual_goods: goodsLabels[parameters.operation] + " accepted.",
             speed: "Throttle command accepted.",
             sand: parameters.enabled ? "Sand applied." : "Sanding stopped.",
             cab_drive: "Driving controls applied.",
@@ -4376,6 +4426,7 @@
           no_authority: "The " + cabName().toLowerCase() + " has no movement authority for this command.",
           emergency_stop_active: "Movement held by emergency stop.",
           unreconciled: {
+            manual_goods: "Goods action refused. Check the current step and standstill.",
             sample_brake_test: "Stale brake feedback or unexpected response rejected. Check the current test step.",
             retry_brake_test: "Retry requires standstill and a protected route.",
             acknowledge_brake_retest: "Acknowledgement requires a fresh brake retest pass.",
@@ -4501,6 +4552,12 @@
         if (ownsCab()) void command(action, { epoch: cabLease().epoch, ...rest });
       };
       start.addEventListener("click", () => command("start"));
+      goodsAction.addEventListener("click", () => {
+        const operation = goodsAction.dataset.operation;
+        if (!goodsAction.disabled && operation === liveSnapshot?.manual_goods?.next) {
+          void command("manual_goods", { operation });
+        }
+      });
       languageMic.addEventListener("click", transcribeCommand);
       languageOffline.addEventListener("click", () => void installLocalSpeech());
       languageText.addEventListener("input", () => {

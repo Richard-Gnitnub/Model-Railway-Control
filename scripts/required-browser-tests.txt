@@ -39,3 +39,4 @@ xo3.spec.mjs | R13 XO3 reconnects with a jammed yard drive and keeps five locks 
 xo3.spec.mjs | R13 XO3 holds five locks at Danger for conflicting yard contacts until correction, fresh proof and cab acknowledgement
 xo3.spec.mjs | R13 XO3 loses proof after Proceed and stops short under five locks until four new pairs and cab acknowledgement
 xo3.spec.mjs | R13 XO3 restarts during braking and holds at Danger for fresh proof and a new cab acknowledgement
+r13-goods.spec.mjs | R13 local cab calls and drives all four goods moves while the passenger runs automatically
