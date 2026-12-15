@@ -548,6 +548,13 @@ impl MaryportLive<'_, '_> {
     }
 }
 
+fn is_brake_test_input(event: &HandoverEvent) -> bool {
+    matches!(
+        event,
+        HandoverEvent::SampleBrakeTest { .. } | HandoverEvent::RetryBrakeTest { .. }
+    )
+}
+
 fn is_control_event(event: &HandoverEvent) -> bool {
     matches!(
         event,
@@ -2698,10 +2705,7 @@ impl MaryportLive<'_, '_> {
     }
 
     fn accepts_control_event(&self, event: &HandoverEvent) -> bool {
-        if matches!(
-            event,
-            HandoverEvent::SampleBrakeTest { .. } | HandoverEvent::RetryBrakeTest { .. }
-        ) {
+        if is_brake_test_input(event) {
             return self.scenario.brake_test == Some(BrakeTestMode::Drill);
         }
         if self.locomotive_cab.is_none() {
@@ -2757,7 +2761,9 @@ impl ThrottleSession for MaryportLive<'_, '_> {
     }
 
     fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep {
+        // A throttle may drive a train, but cannot act as the wagon sensor.
         if self.status == LiveStatus::Running
+            && !is_brake_test_input(&event)
             && (self.operating_timetable.is_none() || self.accepts_control_event(&event))
         {
             return self.record_control(event).clone();

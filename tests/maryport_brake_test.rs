@@ -13,6 +13,7 @@ use model_railway_control::{
         with_maryport_live_features,
     },
     shunting::ShuntingResult,
+    withrottle::ThrottleSession,
 };
 
 const CLIENT: &str = "brake-test-cab";
@@ -220,6 +221,29 @@ fn fresh_brakes_are_required_even_when_the_passenger_and_radio_finish() {
 }
 
 #[test]
+fn a_throttle_cannot_supply_brake_feedback_or_retry_a_failed_test() {
+    drill(1, |live| {
+        let test_id = reach_coupling(live);
+        let forged = HandoverEvent::SampleBrakeTest {
+            test_id,
+            sample_id: 1,
+            feedback: BrakeFeedback::Applied,
+        };
+        let reply = live.throttle_apply(forged);
+        assert_eq!(reply.outcome, Some(Outcome::NoAuthority));
+        held(&reply.state, BrakeTestStage::AwaitingApplication);
+        assert_eq!(
+            sample(live, test_id, 1, BrakeFeedback::Failed),
+            Outcome::Applied
+        );
+        let reply = live.throttle_apply(HandoverEvent::RetryBrakeTest { test_id });
+        assert_eq!(reply.outcome, Some(Outcome::NoAuthority));
+        held(&reply.state, BrakeTestStage::Failed);
+        Ok(())
+    });
+}
+
+#[test]
 fn restart_before_lock_transfer_retires_even_a_passed_test() {
     let saved = drill(1, |live| {
         let id = reach_coupling(live);
@@ -279,7 +303,22 @@ fn automatic_pickup_observes_each_phase_on_a_separate_tick() {
                 },
                 Instant::now(),
             )?;
-            for _ in 0..180 {
+            for _ in 0..94 {
+                live.tick(Instant::now());
+            }
+            let test_id = held(&live.snapshot().state, BrakeTestStage::AwaitingApplication);
+            let forged = HandoverEvent::SampleBrakeTest {
+                test_id,
+                sample_id: 1,
+                feedback: BrakeFeedback::Failed,
+            };
+            let refused = live.throttle_apply(forged);
+            assert_eq!(refused.outcome, Some(Outcome::NoAuthority));
+            assert_eq!(
+                sample(live, test_id, 1, BrakeFeedback::Applied),
+                Outcome::NoAuthority
+            );
+            for _ in 0..60 {
                 live.tick(Instant::now());
             }
             let report = live.report();
