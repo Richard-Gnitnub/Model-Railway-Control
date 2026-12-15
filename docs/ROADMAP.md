@@ -4,9 +4,11 @@
 
 ## What comes next
 
+The [two-node XO3 drill](protection.md#prove-both-ends-of-xo3) covers a lost
+yard connection during a running session. The next proposal adds a restart.
+
 | Priority | Outcome | Acceptance |
 | --- | --- | --- |
-| Now | R13 XO3 interlocking | Prove both ends of XO3 independently. A lost node must hold 08317 and block the passenger route. |
 | Next proposal | Restart with one XO3 node unavailable | Keep the locks across restart and reject pre-restart feedback until fresh proof and cab acknowledgement. |
 | Parked | [B08 bench](bench.md) | Review the actual equipment and wiring. Obtain separate approval before procurement or power. |
 

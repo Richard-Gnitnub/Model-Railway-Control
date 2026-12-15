@@ -19,7 +19,8 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 Open the [cab](http://127.0.0.1:8814/cab) and [TV](http://127.0.0.1:8814/tv)
 on the same computer. Start the timetable in the cab. Watch 08317 propel
 the wagon through XO3 before the passenger takes the Up main.
-The simulation needs no physical equipment.
+Choose [Start XO3 drill](docs/protection.md#prove-both-ends-of-xo3) instead
+to practise a lost yard connection. No physical equipment is required.
 
 ## System architecture
 

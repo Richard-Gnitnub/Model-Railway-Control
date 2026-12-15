@@ -5,6 +5,7 @@
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
 from the repository root.
 
+- [Prove both ends of XO3](#prove-both-ends-of-xo3)
 - [Recover a live Maryport session](#recover-a-live-maryport-session)
 - [Run the detector-loss drill](#run-the-detector-loss-drill)
 - [Run the restart recovery drill](#run-the-restart-recovery-drill)
@@ -12,6 +13,33 @@ from the repository root.
 - [Run the emergency-stop drill](#run-the-emergency-stop-drill)
 - [Run the Up lift-out signal drill](#run-the-up-lift-out-signal-drill)
 - [Run the XO2 Up point-proof drill](#run-the-xo2-up-point-proof-drill)
+
+## Prove both ends of XO3
+
+Start the [R13 signalled timetable](../README.md#run-maryport-r13) with the
+two quick-start flags. Choose **Start XO3 drill** in the browser cab. This
+exercise uses the complete R13 route between Up East and the goods siding.
+The two turnout drives are simulated independently inside the controller.
+
+| Step | Expected on TV |
+| --- | --- |
+| Request the opening shunt | Both XO3 ends receive Reverse. Workington shunt stays at Danger. |
+| Watch the yard link fail | The main end proves Reverse. The yard node goes offline and its position becomes Unknown. 08317 stands on Up East. |
+| Select **Test stale XO3 feedback** | The cab rejects an old reading. Neither the signal nor the locks change. |
+| Select **Restore yard Wi-Fi** | The controller discards both readings. Four consecutive fresh pairs and verified standstill allow acknowledgement. The signal still shows Danger. |
+| Select **Acknowledge XO3** | The current proof lets 08317 proceed. The signal returns to Danger after entry. |
+| Watch the passenger | The goods train clears the crossover. The main end must prove Normal before the passenger proceeds. |
+
+The shunter holds five resources during the exercise. They are Up East, the
+XO3 lead, the goods siding and both turnout ends. The controller refuses a
+conflicting Up route. The train reaching the siding does not by itself prove
+that the trailing vehicle has cleared the lead.
+
+After all eight movements finish, download the recording and use
+[operating-session replay](operations.md#run-the-live-maryport-timetable).
+The [Rust tests](../tests/maryport_xo3_nodes.rs) challenge missing locks,
+altered readings and obsolete acknowledgements. [Browser checks](../tools/gui-checks/xo3.spec.mjs)
+cover the live cab and TV. The drill sends no physical Wi-Fi or DCC commands.
 
 ## Recover a live Maryport session
 
