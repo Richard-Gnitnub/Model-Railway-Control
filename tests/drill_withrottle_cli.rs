@@ -81,6 +81,7 @@ struct Snapshot {
     run_id: u64,
     status: String,
     state: HandoverState,
+    separation_call: Option<Value>,
     #[serde(default)]
     siding_feedback_ready: bool,
 }
@@ -288,6 +289,33 @@ fn replay(recording: &[u8]) -> Output {
     child.wait_with_output().expect("collect replay output")
 }
 
+fn assert_separation_call(snapshot: &Snapshot, report: &HandoverReport, split: usize) {
+    // The stop command at the split is not proof of standstill. Find the first
+    // later observation in the byte-verified replay, even if HTTP skipped it.
+    let split_tick = report.steps[split].state.railway.tick;
+    let stop = report.steps[split + 1..]
+        .iter()
+        .find(|step| {
+            step.state.railway.tick > split_tick
+                && shunter(&step.state).speed_mm_per_tick == 0
+                && step.state.leases[SHUNTER].requested_speed_mm_per_tick == 0
+        })
+        .expect("observed stop after separation");
+    assert!(stop.state.railway.train_separation.is_some());
+    assert_eq!(shunter(&stop.state).block, "headshunt");
+    assert_eq!(
+        snapshot.separation_call,
+        Some(json!({
+            "id": stop.sequence,
+            "sequence": stop.sequence,
+            "tick": stop.state.railway.tick,
+            "kind": "train_separation",
+            "locomotive": SHUNTER,
+            "block": "headshunt"
+        }))
+    );
+}
+
 #[test]
 fn maryport_separation_recovery_keeps_locks_until_the_recoupled_tail_clears() {
     const SIDING: &str = "goods-siding";
@@ -339,6 +367,7 @@ fn maryport_separation_recovery_keeps_locks_until_the_recoupled_tail_clears() {
         Outcome::Applied
     );
     let refreshed = server.state();
+    assert_eq!(refreshed.separation_call, held.separation_call);
     let feedback = refreshed
         .state
         .siding_detector
@@ -368,6 +397,7 @@ fn maryport_separation_recovery_keeps_locks_until_the_recoupled_tail_clears() {
             .recoupled
     );
     assert!(coupled.state.railway.train_separation.is_some());
+    assert!(coupled.separation_call.is_none());
     assert_eq!(
         coupled
             .state
@@ -403,6 +433,7 @@ fn maryport_separation_recovery_keeps_locks_until_the_recoupled_tail_clears() {
     assert_eq!(shunter_locks(&passenger_arrived.state), retained);
     assert_eq!(server.command(run, ACKNOWLEDGE), Outcome::Applied);
     let finished = server.wait_for(|snapshot| snapshot.status == "complete");
+    assert!(finished.separation_call.is_none());
     assert_eq!(shunter(&finished.state).block, "headshunt");
     assert_eq!(passenger(&finished.state).block, "down-platform");
     assert!(finished.state.railway.locks.is_empty());
@@ -468,6 +499,7 @@ fn maryport_separation_recovery_keeps_locks_until_the_recoupled_tail_clears() {
         String::from_utf8_lossy(&replayed.stderr)
     );
     assert_eq!(replayed.stdout, recording);
+    assert_separation_call(&held, &report, separated);
     report.steps[recoupled]
         .state
         .separation_recovery
@@ -491,12 +523,22 @@ fn maryport_train_separation_retains_the_route_and_rejects_stale_clear() {
     let run = server.state().run_id;
     assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
     server.wait_for(|snapshot| snapshot.state.railway.wagon_pickup.is_some());
-    let separated = server.wait_for(|snapshot| snapshot.state.railway.train_separation.is_some());
+    let separated = server.wait_for(|snapshot| {
+        let split = snapshot.state.railway.train_separation.is_some();
+        if !split || shunter(&snapshot.state).speed_mm_per_tick != 0 {
+            assert!(snapshot.separation_call.is_none());
+        }
+        split
+    });
     assert_eq!(
         separated.state.railway.occupancy[SIDING].as_deref(),
         Some("wagon")
     );
-    let finished = server.wait_for(|snapshot| snapshot.status == "complete");
+    let stopped = server.wait_for(|snapshot| shunter(&snapshot.state).speed_mm_per_tick == 0);
+    let finished = server.wait_for(|snapshot| {
+        assert_eq!(snapshot.separation_call, stopped.separation_call);
+        snapshot.status == "complete"
+    });
 
     let recording = server.request("/api/replay", None);
     let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");
@@ -641,6 +683,7 @@ fn maryport_train_separation_retains_the_route_and_rejects_stale_clear() {
         String::from_utf8_lossy(&replayed.stderr)
     );
     assert_eq!(replayed.stdout, recording);
+    assert_separation_call(&stopped, &report, separated_at);
     report.steps[stale_at]
         .state
         .railway
@@ -839,7 +882,10 @@ fn maryport_wagon_set_out_blocks_another_entry_after_the_shunter_clears() {
         server.command(ready.run_id, "start_drill"),
         Outcome::Applied
     );
-    let complete = server.wait_for(|snapshot| snapshot.status == "complete");
+    let complete = server.wait_for(|snapshot| {
+        assert!(snapshot.separation_call.is_none());
+        snapshot.status == "complete"
+    });
 
     let recording = server.request("/api/replay", None);
     let mut report: HandoverReport = serde_json::from_slice(&recording).expect("decode recording");

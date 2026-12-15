@@ -558,7 +558,7 @@ def layout_audio_script(radio_voices=None):
         raise ValueError("Expected one voice clip marker in layout-audio.js")
     clips = {}
     imported = False
-    for cue in (*RADIO_SLOTS, "wagon_set_out"):
+    for cue in (*RADIO_SLOTS, "wagon_set_out", "train_separation"):
         sources = [directory / "sound" / f"{cue}.wav"] if cue in RADIO_SLOTS else []
         if radio_voices is not None:
             candidates = [radio_voices / f"{cue}{extension}" for extension in (".wav", ".mp3")]
@@ -571,7 +571,15 @@ def layout_audio_script(radio_voices=None):
         if sources:
             clips[cue] = [base64.b64encode(read_radio_clip(source)).decode("ascii") for source in sources]
     if radio_voices is not None and not imported:
-        raise ValueError("Supply signal_at_danger.wav, brake_test.wav, wagon_set_out.wav or their MP3 equivalents")
+        raise ValueError("Supply a WAV or MP3 for signal_at_danger, brake_test, wagon_set_out or train_separation")
+    # The signalman's first word can vary between takes. Keep timing with the private export.
+    if "train_separation" in clips:
+        timing = radio_voices / "train_separation.reply_ms"
+        if timing.exists():
+            value = timing.read_text(encoding="ascii").strip()
+            if not value.isdecimal() or len(value) > 9 or int(value) <= 0:
+                raise ValueError(f"{timing.name} must contain a positive whole number of milliseconds")
+            script = script.replace("/*__SEPARATION_REPLY_MS__*/ null", str(int(value)))
     return script.replace(marker, json.dumps(clips, separators=(",", ":")))
 
 
@@ -582,7 +590,7 @@ def main():
     parser.add_argument("--output", type=Path, help="Write the JSON data separately")
     parser.add_argument("--html", type=Path, help="Write a standalone HTML replay display")
     parser.add_argument("--radio-voices", type=Path, metavar="DIR",
-                        help="Use local signal_at_danger, brake_test or wagon_set_out WAV or MP3 exports in the HTML")
+                        help="Use local signal_at_danger, brake_test, wagon_set_out or train_separation WAV or MP3 exports in the HTML")
     options = parser.parse_args()
     if options.radio_voices is not None and not options.html:
         parser.error("--radio-voices requires --html")

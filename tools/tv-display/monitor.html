@@ -151,6 +151,28 @@
   .layout-callout .layout-caption { margin: 0; color: #c2d4de; font-size: clamp(.79rem, .9vw, .98rem); }
   .layout-caption strong { margin-right: .42em; color: #e9cb8f; }
   .layout-caption[data-channel="crew"] strong { color: #9ed6f4; }
+  #separation-radio {
+    display: grid; grid-template-columns: minmax(0, 1fr) 10rem; align-items: center; gap: 10px;
+    padding: 9px var(--space); border: 1px solid var(--line); border-radius: 10px;
+    background: var(--panel); color: var(--muted); font-size: clamp(.95rem, 1.05vw, 1.3rem);
+  }
+  /* Reserve both turns throughout the drill so the map never moves for a call. */
+  #separation-caption, #radio-listening { grid-area: 1 / 1; }
+  #separation-caption[aria-hidden="true"] { visibility: hidden; }
+  #separation-caption[aria-hidden="false"] + #radio-listening { display: none; }
+  #separation-caption p {
+    margin: 0; padding: 3px 8px; line-height: 1.3; border-left: 3px solid transparent;
+    display: grid; grid-template-columns: 8em minmax(0, 1fr); color: #c2d4de;
+  }
+  #separation-caption strong, #radio-listening strong { color: #9ed6f4; }
+  #separation-caption p:last-child strong { color: #e9cb8f; }
+  #separation-caption[data-speaker="nick"] p:first-child, #separation-caption[data-speaker="john"] p:last-child {
+    border-color: var(--accent); color: var(--white); background: #193337;
+  }
+  @media (max-width: 660px) {
+    #separation-radio { grid-template-columns: minmax(0, 1fr); }
+    #separation-caption p { display: block; }
+  }
   /* Keep simulation time and weather in the instrument strip. The track bed is fixed. */
   .scene-icon { width: 58px; height: 39px; stroke-width: 2.5; color: var(--amber); flex: none; }
   .scene-icon g { display: none; }
@@ -718,6 +740,14 @@
       <button id="layout-effects" type="button" aria-pressed="true" title="Show weather icons and allow layout sound"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h14a4 4 0 1 0-1-8 6 6 0 0 0-11-1 4.6 4.6 0 0 0-2 9Z"/></svg>Scene effects</button>
     </div>
   </section>
+  <section id="separation-radio" aria-label="Maryport box radio" hidden>
+    <div id="separation-caption" aria-hidden="true" aria-live="polite">
+      <p><strong>Nick · 08317</strong> <span>Maryport box, driver of zero eight three one seven. We’ve come apart. I’m stopped in the headshunt and the wagon’s still in the siding.</span></p>
+      <p><strong>John North</strong> <span>Understood. Stay where you are.</span></p>
+    </div>
+    <div id="radio-listening"><strong>Maryport box</strong> · Shunter 08317</div>
+    <div id="radio-controls" class="layout-strip"><span id="captions-only">Captions only</span></div>
+  </section>
   </header>
   <div id="live-alerts" class="live-alerts" hidden>
     <section id="emergency-status" class="live-alert" hidden>
@@ -1076,7 +1106,11 @@
   let layoutSoundError = false;
   let layoutSoundRequest = 0;
   const layoutAudio = isLive && typeof createMaryportLayoutAudio === "function"
-    ? createMaryportLayoutAudio() : null;
+    ? createMaryportLayoutAudio((speaker) => {
+        const caption = byId("separation-caption");
+        if (speaker) caption.dataset.speaker = speaker;
+        else delete caption.dataset.speaker;
+      }) : null;
   const lightingLabels = { dawn: "Dawn", day: "Day", dusk: "Dusk", night: "Night" };
   const weatherLabels = { clear: "Clear", rain: "Rain", fog: "Fog" };
 
@@ -1321,9 +1355,33 @@
       && leases[cue.locomotive]?.requested_speed_mm_per_tick === 0;
   }
 
+  function confirmedSeparation(snapshot, cue) {
+    const { railway, leases, separation_recovery: recovery, siding_detector: detector } = snapshot.state;
+    const { train_separation: split, wagon, locks, occupancy } = railway;
+    return cue.kind === "train_separation" && cue.locomotive === "shunter" && cue.block === "headshunt"
+      && Number.isSafeInteger(cue.id) && cue.id > 0 && cue.id === cue.sequence
+      && Number.isSafeInteger(cue.tick) && cue.tick > 0 && cue.tick <= railway.tick
+      && split?.locomotive === cue.locomotive && split.route === "siding-to-headshunt" && split.block === "goods-siding"
+      && occupancy[cue.block] === cue.locomotive && wagon?.block === split.block && wagon.attached_to === null
+      && occupancy[split.block] === wagon.id && detector?.block === split.block
+      && detector.reported === "occupied" && detector.disagreement === false
+      && ["block:goods-siding", "point:xo3-yard", "block:headshunt"].every((key) =>
+        locks[key]?.locomotive === cue.locomotive && locks[key].route === split.route)
+      && railway.locomotives.some((train) => train.id === cue.locomotive && train.block === cue.block
+        && train.active_route === split.route && train.speed_mm_per_tick === 0)
+      && leases[cue.locomotive]?.requested_speed_mm_per_tick === 0
+      && (!snapshot.separation_recovery_drill && !recovery
+        || recovery?.locomotive === cue.locomotive && recovery.standstill_verified === true && recovery.recoupled === false);
+  }
+
   function updateLayoutAudio(snapshot) {
     const effects = snapshot?.layout_effects;
-    if (!effects || layoutStale) {
+    const separationDrill = isTv && snapshot?.train_separation_drill === true;
+    const call = separationDrill && snapshot.separation_call;
+    const confirmed = Boolean(call && !layoutStale && confirmedSeparation(snapshot, call));
+    const caption = byId("separation-caption");
+    if (caption.ariaHidden !== String(!confirmed)) caption.ariaHidden = String(!confirmed);
+    if ((!effects && !separationDrill) || layoutStale) {
       layoutAudio?.update({ online: false });
       return;
     }
@@ -1331,13 +1389,14 @@
       online: true,
       runId: snapshot.run_id,
       tick: snapshot.state.railway.tick,
-      cues: effects.cues,
+      cues: separationDrill ? (call ? [call] : []) : effects.cues,
       cueIsCurrent(cue) {
+        if (separationDrill) return confirmed;
         if (cue.kind === "signal_at_danger") return activeDangerSignal(snapshot, cue);
         if (cue.kind === "wagon_set_out") return confirmedWagonSetOut(snapshot, cue);
-        return cue.kind !== "signal_clearance";
+        return cue.kind !== "signal_clearance" && cue.kind !== "train_separation";
       },
-      weather: effects.weather,
+      weather: effects?.weather,
       panForBlock(id) {
         const path = currentScenario().blocks.find((block) => block.id === id)?.path;
         return path && Math.max(-1, Math.min(1, pathLocation(path, .5).position[0] / 500 - 1));
@@ -2039,6 +2098,16 @@
   function renderLayout(scenario, effects) {
     const panel = byId("layout-environment");
     panel.hidden = !effects;
+    const separationDrill = isTv && liveSnapshot?.train_separation_drill === true;
+    byId("separation-radio").hidden = !separationDrill;
+    const sound = byId("layout-sound");
+    const controls = separationDrill ? byId("radio-controls") : panel.querySelector(".layout-strip");
+    if (sound.parentElement !== controls) controls.insertBefore(sound, separationDrill ? null : byId("layout-effects"));
+    sound.hidden = !layoutAudio || (separationDrill && !layoutAudio.hasSeparationClip);
+    byId("captions-only").hidden = !sound.hidden;
+    sound.disabled = (!separationDrill && !layoutVisual) || layoutStale || layoutSoundPending;
+    sound.querySelector("span").textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
+    sound.setAttribute("aria-pressed", String(layoutSound));
     const map = byId("layout-map");
     map.toggleAttribute("data-layout-active", layoutVisual && Boolean(effects));
     map.toggleAttribute("data-layout-stale", layoutStale && Boolean(effects));
@@ -2089,11 +2158,6 @@
       lightingLabels[effects.lighting], weatherLabels[effects.weather],
       layoutStale ? "Last received" : "",
     ].filter(Boolean).join(" · ");
-    const sound = byId("layout-sound");
-    sound.hidden = !layoutAudio;
-    sound.disabled = !layoutVisual || layoutStale || layoutSoundPending;
-    sound.querySelector("span").textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
-    sound.setAttribute("aria-pressed", String(layoutSound));
     byId("layout-effects").setAttribute("aria-pressed", String(layoutVisual));
     for (const [selector, cue] of [
       ["layout-signaller-caption", effects.cues.findLast((item) =>
@@ -3304,7 +3368,7 @@
 
     function lostConnection() {
       online = false;
-      if (liveSnapshot?.layout_effects) {
+      if (liveSnapshot?.layout_effects || liveSnapshot?.train_separation_drill) {
         layoutStale = true;
         muteLayoutSound();
         updateLayoutAudio();
@@ -3524,7 +3588,7 @@
       paint();
     });
     byId("layout-sound").addEventListener("click", async () => {
-      if (!layoutAudio || !online || !layoutVisual || layoutSoundPending) return;
+      if (!layoutAudio || !online || byId("layout-sound").disabled) return;
       if (layoutSound) {
         muteLayoutSound();
         renderLayout(currentScenario(), liveFrame?.layoutEffects);
