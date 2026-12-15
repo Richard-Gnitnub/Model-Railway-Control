@@ -836,8 +836,8 @@ pub fn with_maryport_plan<T>(
     } else {
         include_str!("../tests/fixtures/b11.json")
     };
-    let mut fixture: ShuntingScenario = serde_json::from_str(plan)
-        .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
+    let mut fixture: ShuntingScenario =
+        serde_json::from_str(plan).map_err(|error| format!("invalid Maryport fixture: {error}"))?;
     let siding_restart_drill = pilot == Some(MaryportPilot::SidingRestart);
     let false_clear_drill = siding_restart_drill || pilot == Some(MaryportPilot::FalseClear);
     let separation_recovery_drill = pilot == Some(MaryportPilot::SeparationRecovery);

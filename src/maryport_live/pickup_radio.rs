@@ -82,7 +82,10 @@ impl PickupRadio {
             && !state.recovery_required
             && state.session_recovery.is_none()
             && state.emergency_stop.is_none()
-            && !state.siding_detector.as_ref().is_some_and(|d| d.disagreement)
+            && !state
+                .siding_detector
+                .as_ref()
+                .is_some_and(|d| d.disagreement)
             && !state
                 .detector_hold
                 .as_ref()
@@ -143,8 +146,8 @@ mod tests {
     use super::*;
     use crate::handover::{HandoverReport, replay_handover};
     use crate::maryport_live::{
-        LiveFeatures, LiveStatus, MaryportPilot, replay_operating_session, with_maryport_live_pilot,
-        with_maryport_plan,
+        LiveFeatures, LiveStatus, MaryportPilot, replay_operating_session,
+        with_maryport_live_pilot, with_maryport_plan,
     };
 
     fn pickup() -> HandoverReport {
@@ -209,13 +212,22 @@ mod tests {
         reject(|state| state.railway.tick -= 1);
         reject(|state| state.railway.locomotives[0].speed_mm_per_tick = 1);
         reject(|state| state.railway.locomotives[0].position_mm = 260);
-        reject(|state| state.leases.get_mut(SHUNTER).unwrap().requested_speed_mm_per_tick = 1);
+        reject(|state| {
+            state
+                .leases
+                .get_mut(SHUNTER)
+                .unwrap()
+                .requested_speed_mm_per_tick = 1
+        });
         reject(|state| state.railway.wagon.as_mut().unwrap().attached_to = None);
         reject(|state| {
             state.railway.occupancy.remove(GOODS_SIDING);
         });
         reject(|state| {
-            state.railway.occupancy.insert(GOODS_SIDING.to_owned(), Some("wagon".to_owned()));
+            state
+                .railway
+                .occupancy
+                .insert(GOODS_SIDING.to_owned(), Some("wagon".to_owned()));
         });
         reject(|state| state.recovery_required = true);
     }
