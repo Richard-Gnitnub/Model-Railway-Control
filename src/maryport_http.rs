@@ -222,6 +222,22 @@ impl Server {
         Ok(())
     }
 
+    fn tick(
+        &mut self,
+        live: &mut MaryportLive<'_, '_>,
+        now: Instant,
+    ) -> Result<Option<SavedCheckpoint>, String> {
+        // Interrupt one tick after proof loss, while the shunter is still
+        // braking. Reopen the journal before serving any more requests.
+        let braking = live.xo3_braking_restart_pending();
+        live.tick(now);
+        self.persist(live)?;
+        if braking && live.xo3_braking_restart_pending() {
+            return Ok(Some(self.xo3_checkpoint(live)?));
+        }
+        Ok(None)
+    }
+
     fn poll_cab_timeouts(
         &mut self,
         live: &mut MaryportLive<'_, '_>,
@@ -249,13 +265,7 @@ impl Server {
             }
             let now = Instant::now();
             if now >= next_tick {
-                // Interrupt one tick after proof loss, while the shunter is
-                // still braking. Reopen the journal before serving more requests.
-                let braking = live.xo3_braking_restart_pending();
-                live.tick(now);
-                self.persist(live)?;
-                if braking && live.xo3_braking_restart_pending() {
-                    let saved = self.xo3_checkpoint(live)?;
+                if let Some(saved) = self.tick(live, now)? {
                     return Ok(SessionChange::RestartXo3(None, saved));
                 }
                 next_tick = now + self.interval;
@@ -788,6 +798,69 @@ mod tests {
             interval: Duration::from_millis(100),
             checkpoint: None,
         }
+    }
+
+    #[test]
+    fn xo3_interrupt_reopens_only_the_tick_published_after_loss() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("maryport-xo3-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("session.json");
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        let features = LiveFeatures {
+            session_recovery: true,
+            ..LiveFeatures::default()
+        };
+        let result = with_maryport_plan(17, None, pilot, features, true, |live| {
+            let mut server = test_server();
+            server.checkpoint = Some(CheckpointStore::open(&path)?);
+            let now = Instant::now();
+            let start = CabRequest::StartXo3Drill {
+                run_id: 17,
+                client: "local".into(),
+            };
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            for _ in 0..4 {
+                assert!(server.tick(live, now)?.is_none());
+            }
+            let restore = CabRequest::RestoreXo3Feedback {
+                run_id: 17,
+                client: "local".into(),
+            };
+            assert_eq!(live.command(restore, now)?, Outcome::Applied);
+            for _ in 0..4 {
+                assert!(server.tick(live, now)?.is_none());
+            }
+            let proved = live.snapshot().state;
+            let arm = CabRequest::AcknowledgeXo3WithRestart {
+                run_id: 17,
+                client: "local".into(),
+                epoch: proved.xo3.unwrap().yard.epoch,
+                sample_tick: proved.railway.tick,
+            };
+            assert_eq!(live.command(arm, now)?, Outcome::Applied);
+            for _ in 0..12 {
+                assert!(server.tick(live, now)?.is_none());
+            }
+            let loss = fs::read(&path).unwrap();
+            let saved = server.tick(live, now)?.expect("first braking tick");
+            let moving = live.snapshot().state;
+            assert_eq!(moving.railway.tick, proved.railway.tick + 13);
+            // Even the immediately preceding valid journal is too old.
+            fs::write(&path, &loss).unwrap();
+            assert!(server.xo3_checkpoint(live).is_err());
+            assert_eq!(fs::read(&path).unwrap(), loss);
+            with_maryport_plan(18, None, pilot, features, true, |fresh| {
+                saved.restore(fresh)?;
+                let held = fresh.snapshot().state;
+                assert!(held.recovery_required);
+                assert_eq!(held.railway, moving.railway);
+                assert!(server.tick(fresh, now)?.is_none());
+                assert!(server.xo3_checkpoint(fresh).is_ok());
+                Ok(())
+            })
+        });
+        fs::remove_dir_all(dir).unwrap();
+        result
     }
 
     #[test]
