@@ -38,6 +38,7 @@ const SHUNT_CYCLE: [&str; 4] = [HEADSHUNT, SIDING, FROM_SIDING, FROM_HEADSHUNT];
 #[derive(Debug)]
 struct Authority {
     destination: String,
+    berth: (BlockEnd, u32),
     resources: BTreeMap<String, Option<PointPosition>>,
 }
 
@@ -45,6 +46,29 @@ type Oracle = BTreeMap<String, Authority>;
 
 fn connect(pair: &[String], first: &str, second: &str) -> bool {
     (pair[0] == first && pair[1] == second) || (pair[0] == second && pair[1] == first)
+}
+
+// The final connection determines which end the train enters. Do not infer
+// its stopping coordinate from the reported facing, which could also be wrong.
+fn berth(track: &ShuntingTrack, route: &ShuntingRoute) -> (BlockEnd, u32) {
+    let [.., from, to] = route.blocks.as_slice() else {
+        panic!("route without a final connection");
+    };
+    let joins = track.joins.iter().map(|j| (&j.ends[0], &j.ends[1]));
+    let branches = track
+        .points
+        .iter()
+        .flat_map(|p| [(&p.approach, &p.normal), (&p.approach, &p.reverse)]);
+    let (_, entry) = joins
+        .chain(branches)
+        .flat_map(|(a, b)| [(a, b), (b, a)])
+        .find(|(a, b)| a.block == *from && b.block == *to)
+        .expect("connected destination");
+    let block = track.blocks.iter().find(|b| b.id == *to).unwrap();
+    match entry.end {
+        BlockEnd::A => (BlockEnd::B, block.length_mm),
+        BlockEnd::B => (BlockEnd::A, 0),
+    }
 }
 
 // Derive the expected resources from adjacency and turnout branches in the
@@ -83,11 +107,8 @@ fn authority_oracle(track: &ShuntingTrack) -> Oracle {
             (
                 route.id.clone(),
                 Authority {
-                    destination: route
-                        .blocks
-                        .last()
-                        .expect("route has a destination")
-                        .clone(),
+                    destination: route.blocks.last().unwrap().clone(),
+                    berth: berth(track, route),
                     resources,
                 },
             )
@@ -95,27 +116,40 @@ fn authority_oracle(track: &ShuntingTrack) -> Oracle {
         .collect()
 }
 
-fn check_grants(
+fn check_grants<'a>(
     oracle: &Oracle,
     prior: &ShuntingState,
-    decisions: &[ShuntingDecision],
-) -> Result<(), String> {
+    decisions: &'a [ShuntingDecision],
+) -> Result<BTreeMap<&'a str, &'a str>, String> {
     let mut occupied: BTreeSet<_> = prior.locks.keys().collect();
+    let mut grants = BTreeMap::new();
     for decision in decisions
         .iter()
         .filter(|d| d.result == ShuntingResult::Granted)
     {
         let route = decision.route.as_ref().ok_or("grant omitted its route")?;
-        for resource in oracle[route].resources.keys() {
+        let authority = oracle.get(route).ok_or("grant for an unknown route")?;
+        for resource in authority.resources.keys() {
             if !occupied.insert(resource) {
                 return Err(format!(
                     "conflicting grant for {} on {route} shares {resource}",
                     decision.locomotive
                 ));
             }
+            if let Some(block) = resource.strip_prefix("block:")
+                && prior.occupancy[block]
+                    .as_ref()
+                    .is_some_and(|occupant| occupant != &decision.locomotive)
+            {
+                return Err(format!("grant into occupied block {block}"));
+            }
+        }
+        let train = decision.locomotive.as_str();
+        if grants.insert(train, route.as_str()).is_some() {
+            return Err(format!("multiple grants for {train}"));
         }
     }
-    Ok(())
+    Ok(grants)
 }
 
 fn check_lock_state(oracle: &Oracle, railway: &ShuntingState) -> Result<(), String> {
@@ -160,18 +194,43 @@ fn check_lock_state(oracle: &Oracle, railway: &ShuntingState) -> Result<(), Stri
 
 fn audit(oracle: &Oracle, before: &HandoverState, step: &HandoverStep) -> Result<u64, String> {
     let after = &step.state.railway;
-    check_grants(oracle, &before.railway, &step.route_decisions)?;
+    let mut grants = check_grants(oracle, &before.railway, &step.route_decisions)?;
     check_lock_state(oracle, after)?;
+    if before.railway.locomotives.len() != after.locomotives.len() {
+        return Err("roster changed during the movement".into());
+    }
     let mut arrivals = 0;
     for (prior, current) in before.railway.locomotives.iter().zip(&after.locomotives) {
-        if let Some(route) = &prior.active_route
-            && current.active_route.is_none()
-        {
-            if current.speed_mm_per_tick != 0 || current.block != oracle[route].destination {
+        if prior.id != current.id {
+            return Err("locomotive identity changed during the movement".into());
+        }
+        let grant = grants.remove(current.id.as_str());
+        let Some(route) = &prior.active_route else {
+            if current.active_route.as_deref() != grant {
+                return Err(format!("authority differs from grant for {}", current.id));
+            }
+            continue;
+        };
+        if grant.is_some() || current.active_route.as_ref().is_some_and(|r| r != route) {
+            return Err(format!("authority replaced before release for {}", prior.id));
+        }
+        if current.active_route.is_none() {
+            let authority = &oracle[route];
+            let footprint = after.occupancy.iter().filter_map(|(block, occupant)| {
+                (occupant.as_ref() == Some(&current.id)).then_some(block)
+            });
+            if current.speed_mm_per_tick != 0
+                || current.block != authority.destination
+                || (current.facing, current.position_mm) != authority.berth
+                || !footprint.eq([&authority.destination])
+            {
                 return Err(format!("route {route} released before a contained stop"));
             }
             arrivals += 1;
         }
+    }
+    if !grants.is_empty() {
+        return Err("grant for a train outside the roster".into());
     }
     if step.commands != step.acknowledgements {
         return Err("virtual actuator acknowledgement differs from the command".to_owned());
@@ -537,6 +596,16 @@ fn qualification_oracle_rejects_an_impossible_grant_and_missing_lock() {
             requests: vec![request(SHUNTER, HEADSHUNT), request(PASSENGER, UP)],
         });
         assert_eq!(audit(&oracle, &before, &step), Ok(0));
+        let mut unreported = step.clone();
+        unreported.route_decisions.clear();
+        assert!(audit(&oracle, &before, &unreported).is_err());
+        let mut missing = step.clone();
+        missing.state.railway.locomotives.pop();
+        assert!(audit(&oracle, &before, &missing).is_err());
+        let mut occupied = before.clone();
+        let blocks = &mut occupied.railway.occupancy;
+        blocks.insert("headshunt".into(), Some("parked-stock".into()));
+        assert!(audit(&oracle, &occupied, &step).is_err());
         step.route_decisions[1].result = ShuntingResult::Granted;
         assert!(
             audit(&oracle, &before, &step)
@@ -614,6 +683,14 @@ fn stopped_head_in_the_headshunt_does_not_clear_the_tail_or_release_xo3() {
     assert_eq!(audit(&oracle, &brake.state, stopped), Ok(0));
     assert_eq!(audit(&oracle, &moving.state, arrived), Ok(1));
     assert!(audit(&oracle, &brake.state, &premature).is_err());
+    let mut short = arrived.clone();
+    short.state.railway.locomotives[0].position_mm -= 1;
+    assert!(audit(&oracle, &moving.state, &short).is_err());
+    let mut wrong_end = arrived.clone();
+    let train = &mut wrong_end.state.railway.locomotives[0];
+    train.position_mm = 0;
+    train.facing = BlockEnd::A;
+    assert!(audit(&oracle, &moving.state, &wrong_end).is_err());
     let mut fouled = arrived.clone();
     fouled
         .state

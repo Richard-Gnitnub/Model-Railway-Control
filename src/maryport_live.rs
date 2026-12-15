@@ -435,7 +435,8 @@ impl MaryportLive<'_, '_> {
                     text,
                     ..
                 } if self.live_language => {
-                    self.language_command(1, client, *observed_revision, *source, text);
+                    // Replay runs both in the verifier and in the newly opened cab session.
+                    self.language_command(self.run_id, client, *observed_revision, *source, text);
                 }
                 OperatingSessionInput::InjectSessionFault { fault }
                     if self.session_recovery && self.status == LiveStatus::Running =>

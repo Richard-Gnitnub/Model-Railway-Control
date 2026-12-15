@@ -20,7 +20,7 @@ const CAB: &str = "recovery-desk";
 const COMMAND: &str = "Send passenger via Up main";
 const LIFT_OUT: &str = "block:up-ne-liftout";
 
-fn voice_dispatch_checkpoint() -> Result<OperatingSessionReport, String> {
+fn dispatch_checkpoint(source: LanguageSource) -> Result<OperatingSessionReport, String> {
     with_maryport_live_features(41, None, None, FEATURES, |live| {
         let mut now = Instant::now();
         let start = CabRequest::Start {
@@ -36,8 +36,7 @@ fn voice_dispatch_checkpoint() -> Result<OperatingSessionReport, String> {
                 .any(|train| train.active_route.as_deref() == Some("shunt-to-siding"))
             {
                 let revision = snapshot.revision;
-                let reply =
-                    live.language_command(41, CAB, revision, LanguageSource::Voice, COMMAND);
+                let reply = live.language_command(41, CAB, revision, source, COMMAND);
                 assert_eq!(
                     reply.outcome,
                     LiveLanguageOutcome::Validation(LanguageOutcome::Control {
@@ -59,7 +58,7 @@ fn voice_dispatch_checkpoint() -> Result<OperatingSessionReport, String> {
 
 #[test]
 fn invalid_checkpoints_leave_a_fresh_session_available_for_retry() -> Result<(), String> {
-    let saved = voice_dispatch_checkpoint()?;
+    let saved = dispatch_checkpoint(LanguageSource::Text)?;
     let incompatible = LiveFeatures {
         live_language: false,
         ..FEATURES
@@ -86,6 +85,11 @@ fn invalid_checkpoints_leave_a_fresh_session_available_for_retry() -> Result<(),
         }
         live.restore_operating_checkpoint(&saved)?;
         let held = live.operating_session_report().unwrap();
+        assert!(held.inputs.starts_with(&saved.inputs));
+        assert_eq!(
+            live.snapshot().state.railway.locks,
+            saved.handover.steps.last().unwrap().state.railway.locks
+        );
         assert!(live.restore_operating_checkpoint(&saved).is_err());
         assert_eq!(live.operating_session_report().unwrap(), held);
         assert_eq!(replay_operating_session(&held)?, held);
@@ -95,7 +99,7 @@ fn invalid_checkpoints_leave_a_fresh_session_available_for_retry() -> Result<(),
 
 #[test]
 fn restart_retains_voice_grant_and_requires_a_post_stop_poll() -> Result<(), String> {
-    let saved = voice_dispatch_checkpoint()?;
+    let saved = dispatch_checkpoint(LanguageSource::Voice)?;
     let locks = &saved.handover.steps.last().unwrap().state.railway.locks;
     with_maryport_live_features(42, None, None, FEATURES, |live| {
         live.restore_operating_checkpoint(&saved)?;
@@ -131,6 +135,7 @@ fn restart_retains_voice_grant_and_requires_a_post_stop_poll() -> Result<(), Str
         now += Duration::from_millis(100);
         live.tick(now);
         assert_eq!(live.command(poll(id + 1, 2), now)?, Outcome::NoAuthority);
+        assert_eq!(live.command(poll(id, 3), now)?, Outcome::Unreconciled);
         assert_eq!(live.command(poll(id, 1), now)?, Outcome::Unreconciled);
         assert_eq!(live.command(ack(), now)?, Outcome::Unreconciled);
         assert_eq!(live.snapshot().state.session_recovery.unwrap(), early);
