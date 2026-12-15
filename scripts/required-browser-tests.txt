@@ -34,3 +34,4 @@ xo3.spec.mjs | R13 quick start shows the same running weather and daylight on ca
 xo3.spec.mjs | R13 still offers XO3 with explicit layout effects
 scene.spec.mjs | R13 cab sliders change both displays and hold the clock while the shunter moves
 scene.spec.mjs | phone time slider preserves a drag through polling and rejects the missing spring hour
+scene.spec.mjs | a manual cab heartbeat preserves a weather drag under five route locks

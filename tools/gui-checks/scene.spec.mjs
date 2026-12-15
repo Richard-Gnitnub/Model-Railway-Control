@@ -141,3 +141,40 @@ test('phone time slider preserves a drag through polling and rejects the missing
     await live.close();
   }
 });
+
+test('a manual cab heartbeat preserves a weather drag under five route locks', async ({ page: cab }) => {
+  const live = await launchMaryport({ args, tickMs: 700 });
+  const reply = action => cab.waitForResponse(response => response.url().endsWith('/api/cab')
+    && response.request().postDataJSON().action === action, { timeout: 8000 });
+  try {
+    await cab.goto(live.origin + '/cab');
+    await cab.locator('#scene-sliders-toggle').click();
+    await cab.locator('#live-start').click();
+    const [takeover] = await Promise.all([reply('acquire'), cab.locator('#live-acquire').click()]);
+    const acquired = await takeover.json();
+    expect(acquired.outcome).toBe('acquired');
+    const locks = acquired.snapshot.state.railway.locks;
+    expect(Object.keys(locks)).toHaveLength(5);
+
+    const weather = cab.locator('#layout-weather-slider');
+    await expect(weather).toBeEnabled();
+    await weather.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await weather.boundingBox();
+    await cab.mouse.move(x + 9, y + height / 2);
+    await cab.mouse.down();
+    await cab.mouse.move(x + width / 2, y + height / 2, { steps: 4 });
+    await expect(weather).toHaveValue('1');
+    const heartbeat = await (await reply('heartbeat')).json();
+    expect(heartbeat.outcome).toBe('applied');
+    await cab.waitForResponse('**/api/state');
+    await expect(weather).toHaveValue('1');
+    expect((await live.state()).layout_effects.weather).toBe('clear');
+    const [change] = await Promise.all([reply('set_weather'), cab.mouse.up()]);
+    const { snapshot } = await change.json();
+    expect(snapshot.layout_effects.weather).toBe('rain');
+    expect(snapshot.state.leases.shunter.owner).toBe('manual');
+    expect(snapshot.state.railway.locks).toEqual(locks);
+  } finally {
+    await live.close();
+  }
+});

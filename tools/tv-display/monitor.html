@@ -3718,7 +3718,7 @@
         const { input, select, action } = slider;
         input.disabled = !available;
         // Keep a drag local through controller polls. Only release commits it.
-        if (input === dragging || pending?.action === action) continue;
+        if (input === dragging || pending?.action === action || queued?.action === action) continue;
         input.value = select ? select.selectedIndex : effects.minute_of_day;
         previewSlider(slider);
       }
@@ -3740,7 +3740,8 @@
       const sessionCab = liveSnapshot?.locomotive_cab;
       const trainName = cabName();
       const own = ownsCab();
-      const available = authorized() && online && !pending;
+      const connected = authorized() && online;
+      const available = connected && !pending;
       if (liveSnapshot?.live_language === true) checkLocalSpeech();
       updateLanguageControls(available);
       const effects = liveSnapshot?.layout_effects;
@@ -3759,7 +3760,9 @@
       if (effects?.daylight && pending?.action !== "set_season") season.value = effects.daylight.season;
       weather.disabled = !effects || !available;
       if (effects && pending?.action !== "set_weather") weather.value = effects.weather;
-      updateSceneSliders(effects, available);
+      // The command queue accepts one edit during a manual cab heartbeat.
+      // Its response must not interrupt a drag that spans several polls.
+      updateSceneSliders(effects, available || (connected && pending?.action === "heartbeat" && !queued));
       const pairing = byId("operator-pairing");
       pairing.hidden = station?.enabled !== true || station.authorized;
       pairing.textContent = "Scan the code on the operator TV to enable this phone cab.";
