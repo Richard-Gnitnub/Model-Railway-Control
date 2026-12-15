@@ -11,8 +11,8 @@ import wave
 from pathlib import Path
 
 RADIO_SLOTS = ("signal_at_danger", "brake_test")
-TIMED_CALLS = ("train_separation", "wagon_pickup")
-RADIO_CALLS = (*RADIO_SLOTS, "wagon_set_out", *TIMED_CALLS)
+TIMED_CALLS = ("brake_test", "train_separation", "wagon_pickup")
+RADIO_CALLS = ("signal_at_danger", "wagon_set_out", *TIMED_CALLS)
 MAX_RADIO_CLIP_BYTES = 4 * 1024 * 1024
 
 

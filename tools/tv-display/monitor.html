@@ -166,8 +166,49 @@
   }
   .yard-caption strong, #radio-listening strong { color: #9ed6f4; }
   .yard-caption p:last-child strong { color: #e9cb8f; }
-  .yard-caption[data-speaker="nick"] p:first-child, .yard-caption:is([data-speaker="john"], [data-speaker="derek"]) p:last-child {
+  .yard-caption:not(#brake-caption)[data-speaker="nick"] p:first-child,
+  .yard-caption:not(#brake-caption):is([data-speaker="john"], [data-speaker="derek"]) p:last-child,
+  #brake-caption[data-speaker="derek"] p:first-child, #brake-caption[data-speaker="nick"] p:last-child {
     border-color: var(--accent); color: var(--white); background: #193337;
+  }
+  /* Reserve the strip before coupling. Neither the proof nor radio turns resize the TV map. */
+  #brake-test {
+    --test: var(--amber); display: grid; align-items: center;
+    grid-template-columns: auto minmax(0, 1fr) 15em; gap: clamp(12px, 2.5vw, 48px);
+    padding: 8px var(--space); border-radius: 9px; background: var(--panel);
+    border: 1px solid var(--line); border-inline-start: 4px solid var(--test);
+    font-size: clamp(.93rem, 1.12vw, 1.3rem);
+  }
+  #brake-test[data-stage="ready"] { --test: var(--muted); }
+  #brake-test[data-stage="passed"] { --test: var(--accent); }
+  #brake-test:is([data-stage="failed"], [data-stage="interrupted"], [data-stage="unavailable"]) { --test: var(--signal-red); }
+  #brake-test h2 { margin: 0; font-size: 1em; }
+  #brake-test h2 span { color: var(--amber); margin-right: .7em; font: 700 1em var(--mono); }
+  #brake-status { color: var(--test); }
+  #brake-test [role="status"] { text-align: right; display: grid; gap: 2px; }
+  #brake-lock { font-size: .83em; color: var(--muted); }
+  #brake-steps { display: flex; align-items: center; justify-content: center; gap: 1em; list-style: none; padding: 0; margin: 0; }
+  #brake-steps li { color: var(--muted); display: flex; gap: .5em; align-items: center; font-weight: 600; }
+  #brake-steps li::before {
+    content: ""; width: 1.12em; height: 1.12em; border: 2px solid var(--clear); border-radius: 50%;
+    display: grid; place-content: center; font: 750 1em/1 var(--mono);
+  }
+  #brake-steps li[data-confirmed] { color: var(--white); }
+  #brake-steps li[data-confirmed]::before { content: "✓"; color: #0b2920; background: var(--accent); border-color: var(--accent); }
+  #brake-steps li[aria-current] { color: var(--test); }
+  #brake-steps li[aria-current]::before { border-color: currentColor; }
+  #brake-controls { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+  #brake-controls h2 { font-size: 1rem; margin: 0; }
+  #brake-controls .cab-buttons { margin: 0; }
+  #brake-controls .cab-primary:disabled { background: var(--raised); color: var(--muted); border-color: var(--line); }
+  @media (max-width: 900px) {
+    #brake-test { grid-template-columns: 1fr auto; gap: 8px; }
+    #brake-test h2 span { display: block; margin: 0 0 2px; }
+    #brake-test [role="status"] { grid-column: 2; grid-row: 1; }
+    #brake-steps { grid-column: 1 / -1; justify-content: space-between; gap: 4px; font-size: .9em; }
+  }
+  @media (max-width: 370px) {
+    #brake-test { font-size: .82rem; }
   }
   @media (max-width: 660px) {
     #separation-radio { grid-template-columns: minmax(0, 1fr); }
@@ -752,6 +793,13 @@
     <div id="radio-listening"><strong>Maryport box</strong> · Shunter 08317</div>
     <div id="radio-controls" class="layout-strip"><span id="captions-only">Captions only</span></div>
   </section>
+  <section id="brake-test" aria-labelledby="brake-title" hidden>
+    <h2 id="brake-title"><span>08317</span>Wagon brake test</h2>
+    <ol id="brake-steps" aria-label="Brake test progress">
+      <li>Coupled</li><li>Applied</li><li>Released</li>
+    </ol>
+    <div role="status" aria-atomic="true"><strong id="brake-status"></strong><span id="brake-lock"></span></div>
+  </section>
   </header>
   <div id="live-alerts" class="live-alerts" hidden>
     <section id="emergency-status" class="live-alert" hidden>
@@ -773,6 +821,10 @@
           <div class="layout-callout" aria-live="polite">
               <p id="layout-signaller-caption" class="layout-caption" hidden><strong>Driver at danger</strong><span></span></p>
               <p id="layout-crew-caption" class="layout-caption" data-channel="crew" hidden><strong>Last crew call</strong><span></span></p>
+              <div id="brake-caption" class="yard-caption layout-caption" hidden>
+                <p><strong>Derek</strong> <span>Maryport yard to the driver of zero eight three one seven. Coupling confirmed. Ready for the brake test?</span></p>
+                <p><strong>Nick · 08317</strong> <span>Driver of zero eight three one seven. Standing still. Ready for the test.</span></p>
+              </div>
             </div>
           <section id="traction" class="traction" aria-labelledby="traction-title" hidden>
             <div class="traction-heading">
@@ -972,6 +1024,16 @@
         <button type="button" id="live-sand" aria-pressed="false" hidden disabled>Sand</button>
       </div>
     </form>
+    <section id="brake-controls" aria-labelledby="brake-controls-title" hidden>
+      <h2 id="brake-controls-title">Simulated wagon feedback</h2>
+      <div class="cab-buttons">
+        <button type="button" class="cab-primary" id="brake-apply" disabled>Apply brakes</button>
+        <button type="button" class="cab-primary" id="brake-release" disabled>Release brakes</button>
+        <button type="button" id="brake-stale" disabled>Test stale feedback</button>
+        <button type="button" id="brake-fail" disabled>Simulate failure</button>
+        <button type="button" class="cab-primary" id="brake-retry" disabled>Retry brake test</button>
+      </div>
+    </section>
     <form id="locomotive-desk" class="driver-desk" aria-labelledby="desk-title" hidden>
       <div class="desk-instruments">
         <div class="desk-title">
@@ -1116,7 +1178,8 @@
   let layoutSoundRequest = 0;
   const layoutAudio = isLive && typeof createMaryportLayoutAudio === "function"
     ? createMaryportLayoutAudio((kind, speaker) => {
-        const caption = byId(kind === "train_separation" ? "separation-caption" : "pickup-caption");
+        const caption = byId(kind === "train_separation" ? "separation-caption"
+          : kind === "brake_test" ? "brake-caption" : "pickup-caption");
         if (speaker) caption.dataset.speaker = speaker;
         else delete caption.dataset.speaker;
       }) : null;
@@ -1384,6 +1447,7 @@
     const length = liveScenario(snapshot).trains.find((train) => train.id === cue.locomotive)?.lengthMm;
     // The parked-wagon contact is historical once coupled. Check the whole consist's footprint.
     return cue.kind === "wagon_pickup" && confirmedYardStop(snapshot, cue, null)
+      && (!snapshot.brake_test_drill || (snapshot.state.brake_test?.withdrawn && brakeStage(snapshot) === "passed"))
       && !railway.train_separation && !railway.wagon_pickup
       && wagon?.attached_to === cue.locomotive && wagon.leading === false && wagon.block === null
       && shunter.facing === "b" && shunter.position_mm > length + wagon.length_mm
@@ -1404,6 +1468,63 @@
         locks[key]?.locomotive === cue.locomotive && locks[key].route === split.route)
       && (!snapshot.separation_recovery_drill && !recovery
         || recovery?.locomotive === cue.locomotive && recovery.standstill_verified === true && recovery.recoupled === false);
+  }
+
+  const brakeLabels = {
+    ready: "Waiting for coupling", awaiting_application: "Awaiting application",
+    awaiting_release: "Awaiting release", failed: "Brake test failed",
+    interrupted: "Test interrupted", passed: "Brake test passed", unavailable: "Feedback unavailable",
+  };
+
+  function brakeStage(snapshot) {
+    if (layoutStale) return "unavailable";
+    const { brake_test: test, railway, leases } = snapshot.state;
+    if (!test) return railway.wagon_pickup?.coupled ? "unavailable" : "ready";
+    if (test.locomotive !== "shunter" || !Object.hasOwn(brakeLabels, test.stage)
+      || !Number.isSafeInteger(test.test_id) || !Number.isSafeInteger(test.sample_id)) return "unavailable";
+    if (test.stage === "passed" && (!Number.isSafeInteger(test.passed_tick)
+      || test.passed_tick < test.started_tick || test.passed_tick > railway.tick)) return "unavailable";
+    if (test.withdrawn) return test.stage === "passed" ? "passed" : "unavailable";
+    const train = railway.locomotives.find((item) => item.id === test.locomotive);
+    const held = train?.block === "goods-siding" && train.active_route === "shunt-to-siding"
+      && train.speed_mm_per_tick === 0 && leases.shunter?.requested_speed_mm_per_tick === 0
+      && railway.wagon_pickup?.coupled && railway.wagon_pickup.locomotive === train.id
+      && railway.wagon?.attached_to === train.id && !railway.train_separation
+      && ["block:goods-siding", "point:xo3-yard", "block:headshunt"].every((key) =>
+        railway.locks[key]?.locomotive === train.id && railway.locks[key].route === train.active_route);
+    return held ? test.stage : "unavailable";
+  }
+
+  function currentBrakeCall(snapshot, cue) {
+    const test = snapshot.state.brake_test;
+    return test && cue.locomotive === test.locomotive && cue.block === "goods-siding"
+      && cue.sequence === test.test_id && cue.tick === test.started_tick
+      && ["awaiting_application", "awaiting_release"].includes(brakeStage(snapshot))
+      && !snapshot.state.emergency_stop && !snapshot.state.recovery_required && !snapshot.state.session_recovery;
+  }
+
+  function renderBrakeTest(snapshot) {
+    const panel = byId("brake-test");
+    panel.hidden = snapshot?.brake_test_drill !== true;
+    const caption = byId("brake-caption");
+    caption.hidden = panel.hidden || !isTv || !snapshot.layout_effects?.cues.some((cue) =>
+      cue.kind === "brake_test" && currentBrakeCall(snapshot, cue));
+    if (panel.hidden) return;
+    const stage = brakeStage(snapshot);
+    const lock = stage === "unavailable" ? "Check live feedback" : stage === "ready" ? "Goods siding"
+      : !snapshot.state.brake_test.withdrawn ? "XO3 locked"
+      : snapshot.state.railway.occupancy["goods-siding"] === null ? "Siding clear" : "Drawing out";
+    if (panel.dataset.stage === stage && byId("brake-lock").textContent === lock) return;
+    panel.dataset.stage = stage;
+    byId("brake-status").textContent = brakeLabels[stage];
+    byId("brake-lock").textContent = lock;
+    const proved = stage === "passed" ? 3 : stage === "awaiting_release" ? 2
+      : stage === "ready" || stage === "unavailable" ? 0 : 1;
+    [...byId("brake-steps").children].forEach((step, index) => {
+      step.toggleAttribute("data-confirmed", index < proved);
+      if (index === proved && stage !== "unavailable") step.setAttribute("aria-current", "step");
+      else step.removeAttribute("aria-current");
+    });
   }
 
   function updateLayoutAudio(snapshot) {
@@ -1427,11 +1548,13 @@
       runId: snapshot.run_id,
       tick: snapshot.state.railway.tick,
       cues: effects?.cues,
+      brakeDrill: snapshot.brake_test_drill,
       yardCall,
       cueIsCurrent(cue) {
         if (cue === yardCall) return confirmed;
         if (cue.kind === "signal_at_danger") return activeDangerSignal(snapshot, cue);
         if (cue.kind === "wagon_set_out") return confirmedWagonSetOut(snapshot, cue);
+        if (cue.kind === "brake_test" && snapshot.brake_test_drill) return currentBrakeCall(snapshot, cue);
         return !["signal_clearance", "train_separation", "wagon_pickup"].includes(cue.kind);
       },
       weather: effects?.weather,
@@ -2134,6 +2257,7 @@
   }
 
   function renderLayout(scenario, effects) {
+    renderBrakeTest(liveSnapshot);
     const panel = byId("layout-environment");
     panel.hidden = !effects;
     const drill = yardDrill(liveSnapshot);
@@ -2213,7 +2337,8 @@
         item.kind === "brake_test" || item.kind === "wagon_set_out")],
     ]) {
       const caption = byId(selector);
-      caption.hidden = !cue || layoutStale || (selector === "layout-crew-caption" && !pickup.hidden);
+      caption.hidden = !cue || layoutStale || (selector === "layout-crew-caption" && !pickup.hidden)
+        || (liveSnapshot?.brake_test_drill && cue?.kind === "brake_test");
       if (cue) {
         const signal = liveSnapshot?.state.route_signals?.find((entry) => entry.id === cue.signal);
         const label = cue.kind === "signal_at_danger"
@@ -2289,7 +2414,7 @@
     renderTraction(scenario, frame);
     renderLayout(scenario, frame.layoutEffects);
     if (isTv) {
-      byId("tv-rail-details").hidden = ["traction", "cab-tv", "layout-signaller-caption", "layout-crew-caption"]
+      byId("tv-rail-details").hidden = ["traction", "cab-tv", "layout-signaller-caption", "layout-crew-caption", "brake-caption"]
         .every((id) => byId(id).hidden) && (!frame.layoutEffects || byId("pickup-caption").hidden);
     }
     renderTrainList(scenario, frame);
@@ -3155,6 +3280,17 @@
       const recoveryRequired = legacyRecovery || Boolean(sessionHold);
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
       const stopLatched = Boolean(emergencyStatus);
+      const brakeDrill = liveSnapshot?.brake_test_drill === true;
+      byId("brake-controls").hidden = !brakeDrill;
+      if (brakeDrill) {
+        const stage = brakeStage(liveSnapshot);
+        const enabled = available && running && !recoveryRequired && !stopLatched;
+        byId("brake-apply").disabled = !enabled || stage !== "awaiting_application";
+        byId("brake-release").disabled = !enabled || stage !== "awaiting_release";
+        byId("brake-stale").disabled = byId("brake-fail").disabled =
+          !enabled || !["awaiting_application", "awaiting_release"].includes(stage);
+        byId("brake-retry").disabled = !enabled || !["failed", "interrupted"].includes(stage);
+      }
       byId("session-recovery-controls").hidden = !sessionRecovery || (!running && !sessionHold);
       byId("session-fault-options").hidden = Boolean(sessionHold);
       byId("session-recovery-actions").hidden = !sessionHold;
@@ -3208,7 +3344,7 @@
       start.hidden = operatingSession ? status !== "ready" || recoveryRequired
         : wagonDrill || completed || Boolean(detector) || recoveryRequired || Boolean(pointHeld);
       start.disabled = !available || status !== "ready" || recoveryRequired;
-      startDrill.hidden = (operatingSession && !signalledTimetable) || status !== "ready" || recoveryRequired;
+      startDrill.hidden = brakeDrill || (operatingSession && !signalledTimetable) || status !== "ready" || recoveryRequired;
       startDrill.disabled = start.disabled;
       startAwsDrill.hidden = !sessionCab || isFreightCab(sessionCab) || start.hidden;
       startAwsDrill.disabled = start.disabled || startAwsDrill.hidden;
@@ -3267,6 +3403,8 @@
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
         : separated ? trainName + " held after train separation"
+        : brakeDrill && train?.id === "shunter" && liveSnapshot.state.brake_test && !liveSnapshot.state.brake_test.withdrawn
+          ? "08317 held for the brake test"
         : own ? (locomotiveCab || reconciled ? "Manual control held here" : "Waiting for speed confirmation")
         : lease?.owner === "manual" ? "Cab held by another client"
         : recoverable ? "Stopped after cab disconnect"
@@ -3357,8 +3495,9 @@
       if (locomotiveModeChanged) {
         elements.surface.toggleAttribute("data-locomotive-cab", Boolean(locomotiveCab));
       }
-      if (isCab && (operatingModeChanged || signallingModeChanged || engineDriverModeChanged || locomotiveModeChanged)) {
-        start.textContent = snapshot.locomotive_cab ? (isFreightCab(snapshot.locomotive_cab) ? "Start freight timetable" : "Start Class 37 timetable")
+      if (isCab && (runChanged || operatingModeChanged || signallingModeChanged || engineDriverModeChanged || locomotiveModeChanged)) {
+        start.textContent = snapshot.brake_test_drill ? "Start brake-test drill"
+          : snapshot.locomotive_cab ? (isFreightCab(snapshot.locomotive_cab) ? "Start freight timetable" : "Start Class 37 timetable")
           : engineDriverDemo ? "Start Engine Driver timetable"
           : signalledTimetable ? "Start signalled timetable"
           : operatingSession ? "Start operating session" : "Start session";
@@ -3522,7 +3661,8 @@
             set_weather: "Maryport weather updated.",
             set_season: "Maryport daylight times updated.",
             set_operating_date: "Maryport operating date updated.",
-            start: liveSnapshot.operating_session ? "Operating session started." : "Session started.",
+            start: liveSnapshot.brake_test_drill ? "Brake-test drill started. Wait for coupling."
+              : liveSnapshot.operating_session ? "Operating session started." : "Session started.",
             reset: "New session ready.",
             start_drill: liveSnapshot.signalled_timetable ? "Signal protection drill started."
               : liveSnapshot.separation_recovery_drill ? "Separation recovery drill started."
@@ -3538,6 +3678,12 @@
             inject_session_fault: recoveryReason[parameters.fault] + " Movement held for recovery.",
             sample_session_recovery: "Fresh recovery feedback confirmed.",
             acknowledge_session_recovery: "Session recovery acknowledged.",
+            sample_brake_test: {
+              applied: "Brake application confirmed. Check release next.",
+              released: "Release confirmed. Brake test passed.",
+              failed: "Brake test failed. Route held until a successful retry.",
+            }[parameters.feedback],
+            retry_brake_test: "Brake test restarted. Apply the brakes.",
             restore_feedback: "Fresh detector feedback received.",
             acknowledge_detector: "Recovery acknowledged.",
             restore_point_feedback: "Fresh point feedback received.",
@@ -3558,6 +3704,8 @@
           no_authority: "The " + cabName().toLowerCase() + " has no movement authority for this command.",
           emergency_stop_active: "Movement held by emergency stop.",
           unreconciled: {
+            sample_brake_test: "Stale brake feedback or unexpected response rejected. Check the current test step.",
+            retry_brake_test: "Retry requires standstill and a protected pickup route.",
             restore_feedback: "Fresh detector feedback did not confirm the lift-out clear.",
             acknowledge_detector: "Recovery requires fresh feedback and a confirmed stop.",
             restore_point_feedback: "Fresh feedback did not confirm the commanded point position.",
@@ -3701,6 +3849,22 @@
       startDrill.addEventListener("click", () => command("start_drill"));
       startAwsDrill.addEventListener("click", () => command("start_aws_drill"));
       injectSessionFault.addEventListener("click", () => command("inject_session_fault", { fault: sessionFault.value }));
+      function sampleBrakeTest(feedback, stale = false) {
+        const test = liveSnapshot.state.brake_test;
+        if (!test) return;
+        void command("sample_brake_test", {
+          test_id: test.test_id,
+          sample_id: stale ? test.sample_id : test.sample_id + 1,
+          feedback,
+        });
+      }
+      byId("brake-apply").addEventListener("click", () => sampleBrakeTest("applied"));
+      byId("brake-release").addEventListener("click", () => sampleBrakeTest("released"));
+      byId("brake-fail").addEventListener("click", () => sampleBrakeTest("failed"));
+      byId("brake-stale").addEventListener("click", () =>
+        sampleBrakeTest(brakeStage(liveSnapshot) === "awaiting_release" ? "released" : "applied", true));
+      byId("brake-retry").addEventListener("click", () =>
+        command("retry_brake_test", { test_id: liveSnapshot.state.brake_test.test_id }));
       sampleSessionRecovery.addEventListener("click", () => {
         const hold = liveSnapshot.session_recovery.hold;
         void command("sample_session_recovery", { hold_id: hold.id, sample_id: hold.feedback_floor + 1 });

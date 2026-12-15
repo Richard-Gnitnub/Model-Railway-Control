@@ -55,7 +55,7 @@ Usage:
       [--operating-session | --signalled-timetable | --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
-       --false-clear-drill | --siding-restart-drill | --wagon-pickup | --train-separation-drill |
+       --false-clear-drill | --siding-restart-drill | --wagon-pickup | --brake-test-drill | --train-separation-drill |
        --separation-recovery-drill]
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
@@ -397,6 +397,9 @@ fn run() -> Result<(), String> {
                     flag if flag == "--siding-restart-drill" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::SidingRestart);
                     }
+                    flag if flag == "--brake-test-drill" && pilot.is_none() => {
+                        pilot = Some(MaryportPilot::BrakeTest);
+                    }
                     flag if flag == "--wagon-pickup" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::WagonPickup);
                     }
@@ -414,6 +417,7 @@ fn run() -> Result<(), String> {
                     None => pilot = Some(MaryportPilot::SignalledTimetable),
                     Some(
                         MaryportPilot::SignalledTimetable
+                        | MaryportPilot::BrakeTest
                         | MaryportPilot::EngineDriverDemo
                         | MaryportPilot::DrivingPhysics(_)
                         | MaryportPilot::LocomotiveCab(_),
@@ -454,6 +458,7 @@ fn run() -> Result<(), String> {
                 pilot,
                 Some(
                     MaryportPilot::OperatingSession
+                        | MaryportPilot::BrakeTest
                         | MaryportPilot::SignalledTimetable
                         | MaryportPilot::EngineDriverDemo
                         | MaryportPilot::DrivingPhysics(_)

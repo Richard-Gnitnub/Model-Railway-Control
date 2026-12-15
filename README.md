@@ -33,6 +33,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport occupied-siding restart drill | Passing | The parked wagon and passenger route locks survive a simulator restart. Recovery requires verified standstill, fresh occupied feedback and cab acknowledgement. | [Drill and TV](#run-the-occupied-siding-restart-drill) · [Checkpoint](src/maryport_checkpoint.rs) · [Process and replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
+| Maryport R13 brake test | Virtual | Shunter 08317 waits under lock for fresh brake application and release after coupling. TV shows progress and the cab can inject stale or failed feedback. | [Drill](#run-the-r13-brake-test-drill) · [Withdrawal check](src/handover/brake_test.rs) · [Replay](tests/maryport_brake_test.rs) |
 | Maryport R13 and pickup call | Virtual | 08317 propels the wagon through XO3 into the siding. After collection, the crew report the whole train clear once stopped in the headshunt. | [R13](tests/fixtures/maryport-r13.json) · [Route tests](tests/maryport_r13.rs) · [Radio and replay](src/maryport_live/pickup_radio.rs) · [Run](#run-the-wagon-pickup) |
 | Maryport separation call | Virtual | Shunter 08317 reports a split to Maryport box once it has stopped under lock. TV highlights the speaker when a local recording plays. | [Playback](#hear-the-separation-call) · [Cue and replay](src/maryport_live/separation_radio.rs) · [Browser checks](tools/gui-checks/tv.spec.mjs) |
 | Maryport separation recovery | Passing | Fresh occupied feedback, verified standstill and confirmed contact allow recoupling. Cab acknowledgement allows withdrawal under the same locks. | [Recovery and TV](#run-the-separation-recovery-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
@@ -555,6 +556,24 @@ The [pickup call](src/maryport_live/pickup_radio.rs) uses the authorised couplin
 Use `wagon_pickup.mp3` or `wagon_pickup.wav` and an optional `wagon_pickup.reply_ms` containing the start of Derek’s reply in milliseconds. TV shows the dialogue even without a recording.
 
 Stock Engine Driver uses standard WiThrottle on port `12099`. For Android over USB, forward it with `adb reverse tcp:12099 tcp:12099`.
+
+## Run the R13 brake-test drill
+
+Start the eight-movement signalled timetable with virtual brake feedback controlled from the cab. The drill selects Maryport R13 and enables layout effects. It needs no hardware.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8886 250 --brake-test-drill
+```
+
+1. Open the [TV](http://127.0.0.1:8886/tv) and enable **Layout sound**. Choose **Start brake-test drill** in the [cab](http://127.0.0.1:8886/cab). Derek asks Nick for a brake test once 08317 couples at verified standstill. The cab buttons simulate wagon feedback. Neither the recording nor its duration grants movement.
+2. At **Awaiting application**, check that the siding, XO3 yard and headshunt remain locked. Choose **Apply brakes**, then **Test stale feedback**. The test must stay at **Awaiting release**. The passenger can complete its own booked movements.
+3. Choose **Simulate failure**. The test stays failed with both requested and observed speed at zero. Choose **Retry brake test**, then **Apply brakes** and **Release brakes**. Only a fresh application and release for that attempt can pass. The locks transfer directly to the return route. The siding-clear report waits for the whole train to stop clear.
+4. Download the replay and run `target/release/model-railway-control replay <recording.json>`. Replay includes refused samples, the test result and the lock transfer.
+
+To practise a restart, add `--session-recovery --checkpoint target/r13-brakes.json` from the start. Restart the same command while the test is held. Complete session recovery and retry with a new pair of readings. A pass can be used only once, on the current or next simulation tick. A restart before transfer invalidates it. A retry has a new test ID and starts with sample 1 again.
+
+New automatic R13 pickups simulate application and release on successive ticks through the same [authority check](src/handover/brake_test.rs). Older journals retain their original replay rules. Start a fresh checkpoint for the new R13 session. The private Studio recording uses the existing `brake_test.mp3` slot. An optional `brake_test.reply_ms` gives Nick’s start in milliseconds. Captions work with sound off.
 
 ## Run the train-separation drill
 
