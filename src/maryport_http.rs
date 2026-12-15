@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::maryport_checkpoint::{CheckpointStore, RUN_ID_LIMIT};
 
+mod accessory;
 mod phone;
 #[cfg(test)]
 mod timeouts;
@@ -48,6 +49,7 @@ pub struct ListenAddresses {
 }
 
 pub struct SessionOptions<'a> {
+    pub accessory_node: bool,
     pub maryport_r13: bool,
     pub checkpoint: Option<&'a Path>,
     pub braking_profile: Option<BrakingRates>,
@@ -71,12 +73,16 @@ pub fn serve(
         .map(CheckpointStore::load)
         .transpose()?
         .flatten();
-    let display = fs::read(display).map_err(|error| {
-        format!(
-            "cannot read Maryport display {}: {error}",
-            display.display()
-        )
-    })?;
+    let display = if options.accessory_node {
+        include_bytes!("../tools/tv-display/accessory.html").to_vec()
+    } else {
+        fs::read(display).map_err(|error| {
+            format!(
+                "cannot read Maryport display {}: {error}",
+                display.display()
+            )
+        })?
+    };
     let listener = listen(addresses.local)?;
     let host = listener
         .local_addr()
@@ -120,6 +126,9 @@ pub fn serve(
         interval,
         checkpoint,
     };
+    if options.accessory_node {
+        return server.run_accessory(run_id);
+    }
     let mut pending_reset: Option<Responder> = None;
     loop {
         pending_reset = Some(with_maryport_plan(

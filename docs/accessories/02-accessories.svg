@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840" role="img"><title>What the two 9 g servos need</title><desc>One example site uses two timed outputs and four physical position contacts. The same pattern can repeat under each baseboard.</desc>
+<rect x="0" y="0" width="1200" height="840" fill="#FFFFFF" stroke="none" stroke-width="1" rx="0"/>
+<rect x="0" y="0" width="1200" height="8" fill="#006F65" stroke="none" stroke-width="1" rx="0"/>
+<text x="46" y="42" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="700" fill="#006F65">MARYPORT   /   MODEL RAILWAY CONTROL</text>
+<text x="1154" y="42" text-anchor="end" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#435C69">DESIGN REVIEW     /     ACCESSORIES     /     02  OF  05</text>
+<text x="44" y="89" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="33" font-weight="700" fill="#142E40">What the two 9 g servos need</text>
+<text x="46" y="119" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16" font-weight="400" fill="#435C69">One example site uses two timed outputs and four physical position contacts. The same pattern can repeat under each baseboard.</text>
+<polyline points="46,139 1154,139" fill="none" stroke="#C7D6DB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="171" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">HOST REQUEST VIA STATION</text>
+<text x="428" y="171" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">LOCAL SERVO DRIVE</text>
+<text x="849" y="171" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">PHYSICAL OBSERVATION</text>
+<rect x="46" y="200" width="275" height="104" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<rect x="280" y="213" width="20" height="21" fill="#FFFFFF" stroke="#155CA4" stroke-width="1.4" rx="2"/>
+<polyline points="274,217 280,217" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="300,217 306,217" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="274,221 280,221" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="300,221 306,221" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="274,225 280,225" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="300,225 306,225" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="274,229 280,229" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="300,229 306,229" fill="none" stroke="#155CA4" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="285" cy="218" r="1.9" fill="#155CA4"/>
+<text x="61" y="229" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16.5" font-weight="700" fill="#155CA4">Accessory controller</text>
+<text x="61" y="253" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">B08 uses the central CSB1.</text>
+<text x="61" y="272" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">A later layout can use a node.</text>
+<text x="61" y="291" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Keep device IDs unique.</text>
+<rect x="428" y="200" width="286" height="104" fill="#EFF6FD" stroke="#155CA4" stroke-width="1.3" rx="6"/>
+<polyline points="667,230 672,230 672,215 677,215 677,230 686,230 686,215 695,215 695,230 699,230" fill="none" stroke="#155CA4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="443" y="229" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="16.7" font-weight="700" fill="#155CA4">Local pulse generator</text>
+<text x="443" y="253" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">PCA9685 via short I²C, or</text>
+<text x="443" y="272" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">direct ServoESP on a qualified</text>
+<text x="443" y="291" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">motorless ESP32 node.</text>
+<polyline points="328,251 421,251" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="413.017,246.844 421,251 413.017,255.156" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="375" y="240" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#155CA4">Target</text>
+<rect x="849" y="189" width="305" height="88" fill="#E9F7F3" stroke="#006F65" stroke-width="1.3" rx="6"/>
+<polyline points="1107,209 1137,209" fill="none" stroke="#006F65" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1114,209 1124,209 1134,220" fill="none" stroke="#006F65" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1107,213 1137,213" fill="none" stroke="#006F65" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1114,213 1124,213 1134,224" fill="none" stroke="#006F65" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="864" y="218" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="17.5" font-weight="700" fill="#006F65">P01   Point blades</text>
+<text x="864" y="242" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Servo 1 moves the throwbar.</text>
+<text x="864" y="261" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Sense Normal and Reverse.</text>
+<rect x="849" y="343" width="305" height="88" fill="#E9F7F3" stroke="#006F65" stroke-width="1.3" rx="6"/>
+<polyline points="1117,357 1117,377 1112,377 1122,377" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1116" y="358" width="22" height="6" fill="#FFFFFF" stroke="#006F65" stroke-width="1.6" rx="0"/>
+<rect x="1129" y="358" width="4" height="6" fill="#006F65" stroke="none" stroke-width="1" rx="0"/>
+<circle cx="1117" cy="361" r="2" fill="#006F65"/>
+<text x="864" y="372" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="17.5" font-weight="700" fill="#006F65">S01   Semaphore arm</text>
+<text x="864" y="396" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Servo 2 moves the arm.</text>
+<text x="864" y="415" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Sense Danger and Clear.</text>
+<polyline points="721,218 842,218" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="834.017,213.844 842,218 834.017,222.156" fill="none" stroke="#155CA4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="781" y="207" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#155CA4">PWM 1</text>
+<polyline points="752,218 752,370 842,370" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="834.017,365.844 842,370 834.017,374.156" fill="none" stroke="#155CA4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="752" cy="218" r="3.2" fill="#155CA4"/>
+<text x="818" y="360" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="11.6" font-weight="600" fill="#155CA4">PWM 2</text>
+<rect x="46" y="358" width="275" height="94" fill="#E9F7F3" stroke="#006F65" stroke-width="1.3" rx="6"/>
+<rect x="280" y="371" width="20" height="21" fill="#FFFFFF" stroke="#006F65" stroke-width="1.4" rx="2"/>
+<polyline points="274,375 280,375" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="300,375 306,375" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="274,379 280,379" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="300,379 306,379" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="274,383 280,383" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="300,383 306,383" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="274,387 280,387" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="300,387 306,387" fill="none" stroke="#006F65" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="285" cy="376" r="1.9" fill="#006F65"/>
+<text x="61" y="387" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="17" font-weight="700" fill="#006F65">Local input bank</text>
+<text x="61" y="411" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Read both ends independently.</text>
+<text x="61" y="430" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Report freshness and faults.</text>
+<polyline points="183,351 183,311" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="178.844,318.983 183,311 187.156,318.983" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="196" y="334" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#006F65">Actual positions</text>
+<polyline points="1109,284 1109,308 1171,308 1171,492 183,492 183,459" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="178.844,466.983 183,459 187.156,466.983" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1001,438 1001,492" fill="none" stroke="#006F65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1001" cy="492" r="3.5" fill="#006F65"/>
+<text x="632" y="483" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#006F65">Four contact inputs  /  two per mechanism  /  fresh return path to Rust</text>
+<rect x="428" y="358" width="286" height="94" fill="#FEF2ED" stroke="#A4381E" stroke-width="1.3" rx="6"/>
+<text x="443" y="387" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="17.5" font-weight="700" fill="#A4381E">Servo power</text>
+<text x="443" y="411" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Regulated and protected locally.</text>
+<text x="443" y="430" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="400" fill="#142E40">Size for simultaneous loads.</text>
+<polyline points="721,411 842,411" fill="none" stroke="#A4381E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="834.017,406.844 842,411 834.017,415.156" fill="none" stroke="#A4381E" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="790,362 790,378" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="790,411 790,261 842,261" fill="none" stroke="#A4381E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="834.017,256.844 842,261 834.017,265.156" fill="none" stroke="#A4381E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="790" cy="411" r="3.2" fill="#A4381E"/>
+<text x="818" y="250" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#A4381E">V+</text>
+<text x="818" y="401" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#A4381E">V+</text>
+<text x="570" y="340" text-anchor="middle" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#A4381E">V+ feeds the servo motors only</text>
+<text x="46" y="535" text-anchor="start" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="400" fill="#006F65">POSITION PROOF   /   EACH MECHANISM HAS ITS OWN PAIR OF CONTACTS</text>
+<rect x="46" y="550" width="1108" height="33" fill="#142E40" stroke="none" stroke-width="1" rx="0"/>
+<text x="58" y="572" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">End A</text>
+<text x="166" y="572" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">End B</text>
+<text x="274" y="572" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">Point P01</text>
+<text x="538" y="572" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">Signal S01</text>
+<text x="753" y="572" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">Interlocking response</text>
+<rect x="46" y="583" width="1108" height="36" fill="#F1F6F7" stroke="none" stroke-width="1" rx="0"/>
+<text x="58" y="605.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="600" fill="#142E40">Made</text>
+<text x="166" y="605.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Open</text>
+<text x="274" y="605.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Normal</text>
+<text x="538" y="605.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Danger</text>
+<text x="753" y="605.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Accept only if fresh and expected.</text>
+<text x="58" y="641.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="600" fill="#142E40">Open</text>
+<text x="166" y="641.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Made</text>
+<text x="274" y="641.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Reverse</text>
+<text x="538" y="641.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Clear</text>
+<text x="753" y="641.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Accept only if fresh, expected and authorised.</text>
+<rect x="46" y="655" width="1108" height="36" fill="#F1F6F7" stroke="none" stroke-width="1" rx="0"/>
+<text x="58" y="677.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="600" fill="#142E40">Open</text>
+<text x="166" y="677.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Open</text>
+<text x="274" y="677.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Between ends or failed</text>
+<text x="538" y="677.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Unproved</text>
+<text x="753" y="677.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Withhold movement. Check travel timeout.</text>
+<text x="58" y="713.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="600" fill="#142E40">Made</text>
+<text x="166" y="713.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Made</text>
+<text x="274" y="713.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Contradictory</text>
+<text x="538" y="713.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Contradictory</text>
+<text x="753" y="713.488" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13.6" font-weight="400" fill="#142E40">Latch a fault and retain affected locks.</text>
+<text x="46" y="755" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="14" font-weight="600" fill="#A4381E">Never use an output echo as proof. On boot, inhibit drive until reconciled. Loss of power may leave a semaphore arm in its last position.</text>
+<polyline points="46,790 1154,790" fill="none" stroke="#C7D6DB" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="815" text-anchor="start" font-family="Noto Sans,Arial,sans-serif" font-size="13" font-weight="600" fill="#A4381E">B08   /   PARKED     •     Concept only. No purchase, wiring or power approval.</text>
+<text x="1154" y="815" text-anchor="end" font-family="DejaVu Sans Mono,monospace" font-size="12.5" font-weight="400" fill="#435C69">MRC   /   02     •     R02     •     15 DEC 2026</text>
+</svg>
