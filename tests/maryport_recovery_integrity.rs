@@ -36,7 +36,8 @@ fn voice_dispatch_checkpoint() -> Result<OperatingSessionReport, String> {
                 .any(|train| train.active_route.as_deref() == Some("shunt-to-siding"))
             {
                 let revision = snapshot.revision;
-                let reply = live.language_command(41, CAB, revision, LanguageSource::Voice, COMMAND);
+                let reply =
+                    live.language_command(41, CAB, revision, LanguageSource::Voice, COMMAND);
                 assert_eq!(
                     reply.outcome,
                     LiveLanguageOutcome::Validation(LanguageOutcome::Control {
@@ -101,7 +102,8 @@ fn restart_retains_voice_grant_and_requires_a_post_stop_poll() -> Result<(), Str
         let restart = live.snapshot();
         assert_eq!(&restart.state.railway.locks, locks);
         let id = restart.state.session_recovery.unwrap().id;
-        let stale = live.language_command(41, CAB, restart.revision, LanguageSource::Voice, COMMAND);
+        let stale =
+            live.language_command(41, CAB, restart.revision, LanguageSource::Voice, COMMAND);
         assert_eq!(
             stale.outcome,
             LiveLanguageOutcome::Validation(LanguageOutcome::StaleContext)
