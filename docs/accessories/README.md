@@ -1,5 +1,7 @@
 # Maryport accessory control and B08 options
 
+[Home](../../README.md) · [Control paths](../architecture/README.md) · [Virtual drill](../accessory-drill.md)
+
 [Control drawings and parts review](Maryport-Control-and-B08-R02.pdf) · [Editable bill of materials](B08-BOM-R02.xlsx)
 
 These drawings document the design proposed on 15 December 2026. The bench stays parked. The prices are planning figures. Hardware selection, wiring, purchasing and powering require separate review.
@@ -10,7 +12,7 @@ These drawings document the design proposed on 15 December 2026. The bench stays
 
 [ADR-001](../architecture/ADR-001.md) gives the Rust controller sole authority to reserve routes and reconcile commands with observations. The cab, timetable and dialogue can request a move. An accessory node executes a target and returns evidence. A radio line, command echo or shared turnout state cannot grant movement.
 
-The [current bench adapter](../../README.md#b08-dcc-ex-adapter) targets [DCC-EX 5.6.6](https://github.com/DCC-EX/CommandStation-EX/releases/tag/v5.6.6-Prod). It uses one station and local I²C. The distributed diagram shows a possible expansion. [Development firmware](https://github.com/DCC-EX/CommandStation-EX/blob/f5106c5aa350ccea3c4a3bba11616d7519c69f73/Release_Notes/Nodes/nodes.md) describes [multicast between nodes](https://github.com/DCC-EX/CommandStation-EX/blob/f5106c5aa350ccea3c4a3bba11616d7519c69f73/Release_Notes/Nodes/implementation-notes.md). [Remote sensor sharing](https://github.com/DCC-EX/CommandStation-EX/blob/f5106c5aa350ccea3c4a3bba11616d7519c69f73/Release_Notes/Nodes/nodes_cookbook_sensors.md) is evolving. Check the exact station and node builds for reboot behaviour, unique exported identifiers and end-to-end freshness. Keep a separate observation path if they cannot provide independent proof.
+The [current bench adapter](../bench.md#b08-dcc-ex-adapter) targets [DCC-EX 5.6.6](https://github.com/DCC-EX/CommandStation-EX/releases/tag/v5.6.6-Prod). It uses one station and local I²C. The distributed diagram shows a possible expansion. [Development firmware](https://github.com/DCC-EX/CommandStation-EX/blob/f5106c5aa350ccea3c4a3bba11616d7519c69f73/Release_Notes/Nodes/nodes.md) describes [multicast between nodes](https://github.com/DCC-EX/CommandStation-EX/blob/f5106c5aa350ccea3c4a3bba11616d7519c69f73/Release_Notes/Nodes/implementation-notes.md). [Remote sensor sharing](https://github.com/DCC-EX/CommandStation-EX/blob/f5106c5aa350ccea3c4a3bba11616d7519c69f73/Release_Notes/Nodes/nodes_cookbook_sensors.md) is evolving. Check the exact station and node builds for reboot behaviour, unique exported identifiers and end-to-end freshness. Keep a separate observation path if they cannot provide independent proof.
 
 Compare an extra CSB1 with a motorless [open ESP32 board](https://www.olimex.com/Products/IoT/ESP32/ESP32-DevKit-Lipo/open-source-hardware) per site. Keep accessory track outputs isolated. A booster needs [wired RailSync](https://dcc-ex.com/ex-commandstation/rtr-booster.html) and a separately protected district. Never parallel independent DCC outputs.
 
