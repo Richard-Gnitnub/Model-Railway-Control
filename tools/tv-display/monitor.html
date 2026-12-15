@@ -1614,8 +1614,10 @@
       },
       weather: effects?.weather,
       panForBlock(id) {
-        const path = currentScenario().blocks.find((block) => block.id === id)?.path;
-        return path && Math.max(-1, Math.min(1, pathLocation(path, .5).position[0] / 500 - 1));
+        const scenario = currentScenario();
+        const path = scenario.blocks.find((block) => block.id === id)?.path;
+        const halfWidth = (scenario.plan?.width ?? 1000) / 2;
+        return path && Math.max(-1, Math.min(1, pathLocation(path, .5).position[0] / halfWidth - 1));
       },
     });
   }
@@ -1712,6 +1714,26 @@
     return area;
   }
 
+  function paintPlanFeatures(plan, fit) {
+    for (const [name, outline] of Object.entries(plan.features)) {
+      context.beginPath();
+      outline.map(fit).forEach(([x, y], i) => i ? context.lineTo(x, y) : context.moveTo(x, y));
+      context.closePath();
+      context.fillStyle = name === "platform" ? "#27526b" : "#16415a";
+      context.fill();
+      context.strokeStyle = "#497991";
+      context.lineWidth = 1;
+      context.stroke();
+    }
+  }
+
+  function paintBuffer(end, previous, unit) {
+    const angle = Math.atan2(end[1] - previous[1], end[0] - previous[0]);
+    const dx = Math.sin(angle) * unit * 1.8;
+    const dy = Math.cos(angle) * unit * 1.8;
+    strokePath([[end[0] + dx, end[1] - dy], [end[0] - dx, end[1] + dy]], "#d5e9fa", unit);
+  }
+
   function paint() {
     if (isLive && !liveFrame) return;
     const scenario = currentScenario();
@@ -1726,14 +1748,20 @@
     const trackBed = maryportPanel ? "#081e32" : defaultTrackBed;
     const padX = width > 550 ? 24 : 10;
     const padY = height > 350 ? 16 : 10;
-    const sx = (width - padX * 2) / 1000;
-    const sy = Math.min((height - padY * 2) / 500, sx * 1.8);
-    const yOffset = (height - sy * 500) / 2;
-    const fit = (point) => fitPoint(point, sx, sy, padX, yOffset);
-    const labelSize = Math.max(10, Math.min(18, width * .014, height * .043));
-    const widthUnit = maryportPanel ? Math.max(2, Math.min(4.4, width * .0032, height * .0095))
+    // The R13 SVG and every overlay use one centred, undistorted millimetre frame.
+    const plan = scenario.plan;
+    const scale = plan && Math.min((width - padX * 2) / plan.width, (height - padY * 2) / plan.height);
+    const sx = scale ?? (width - padX * 2) / 1000;
+    const sy = scale ?? Math.min((height - padY * 2) / 500, sx * 1.8);
+    const xOffset = plan ? (width - sx * plan.width) / 2 : padX;
+    const yOffset = (height - sy * (plan?.height ?? 500)) / 2;
+    const fit = (point) => fitPoint(point, sx, sy, xOffset, yOffset);
+    const labelSize = plan ? Math.max(10, Math.min(18, scale * 87))
+      : Math.max(10, Math.min(18, width * .014, height * .043));
+    const widthUnit = plan ? Math.max(1, Math.min(4, scale * 14))
+      : maryportPanel ? Math.max(2, Math.min(4.4, width * .0032, height * .0095))
       : Math.max(2.25, Math.min(5.6, width * .0046, height * .014));
-    const compact = width < 770;
+    const compact = plan ? scale < .135 || xOffset < labelSize * 6 : width < 770;
     const tracks = scenario.blocks.map((block) => ({ ...block, screen: block.path.map(fit) }));
     const captions = [];
     const captionArea = (x, y, textWidth) => ({
@@ -1741,6 +1769,7 @@
       top: y - labelSize / 2 - 3, bottom: y + labelSize / 2 + 3,
     });
 
+    if (plan) paintPlanFeatures(plan, fit);
     if (!maryportPanel) {
       context.fillStyle = "#233145";
       for (let y = 18; y < height; y += 24) {
@@ -1769,22 +1798,32 @@
       if (maryportPanel) {
         // A single cyan route, with room for independent occupancy or unknown markings.
         if (owner(state?.lock)) {
-          const rail = widthUnit + (occupied || unknown ? 8 : 2);
+          // Keep the adjacent road visible at R13's 50 mm track spacing.
+          const rail = plan ? widthUnit * (occupied || unknown ? 2.85 : 1.45)
+            : widthUnit + (occupied || unknown ? 8 : 2);
           strokePath(track.screen, "#228290", rail);
           context.lineCap = "butt";
-          strokePath(track.screen, "#32dded", rail, [18, 4]);
+          strokePath(track.screen, "#32dded", rail, plan ? [5 * widthUnit, 1.5 * widthUnit] : [18, 4]);
           context.lineCap = "round";
         } else {
           strokePath(track.screen, "#d5e9fa", widthUnit);
         }
         if (occupied || unknown) {
-          strokePath(track.screen, trackBed, widthUnit + 5);
-          strokePath(track.screen, unknown ? "#392b42" : "#ffcc70", widthUnit + 2);
+          strokePath(track.screen, trackBed, plan ? widthUnit * 2.05 : widthUnit + 5);
+          strokePath(track.screen, unknown ? "#392b42" : "#ffcc70", plan ? widthUnit * 1.5 : widthUnit + 2);
         }
         if (track.id === "goods-siding" || track.id === "headshunt") {
-          const [x, y] = track.id === "goods-siding" ? track.screen[0] : track.screen.at(-1);
-          const extent = widthUnit * 2;
-          strokePath([[x, y - extent], [x, y + extent]], "#d5e9fa", widthUnit);
+          if (!plan) {
+            const [x, y] = track.id === "goods-siding" ? track.screen[0] : track.screen.at(-1);
+            const extent = widthUnit * 2;
+            strokePath([[x, y - extent], [x, y + extent]], "#d5e9fa", widthUnit);
+          } else if (track.id === "goods-siding") {
+            paintBuffer(track.screen[0], track.screen[1], widthUnit);
+          } else {
+            const buffer = fit(plan.headshuntBuffer);
+            strokePath([track.screen.at(-1), buffer], "#d5e9fa", widthUnit);
+            paintBuffer(buffer, track.screen.at(-1), widthUnit);
+          }
         }
       } else {
         strokePath(track.screen, trackBed, widthUnit + 2.5);
@@ -1807,7 +1846,7 @@
       const name = (!detailed && !unknown ? primary[track.id] : null) ?? track.label ?? track.id;
       const label = unknown ? name + " · Unknown" : name;
       const [x, y] = track.labelAt ? fit(track.labelAt) : pathLocation(track.screen, .5).position;
-      const labelY = track.labelAt ? y : y + labelSize * 1.5;
+      const labelY = plan ? Math.max(labelSize * .7, y) : track.labelAt ? y : y + labelSize * 1.5;
       context.font = "600 " + labelSize + "px " + diagramFont;
       context.textAlign = "center";
       context.textBaseline = "middle";
@@ -1815,6 +1854,15 @@
       const reservedWidth = (frame.signal?.protected_block === track.id || routeProtected.has(track.id))
         ? context.measureText(name + " · Unknown").width : textWidth;
       const labelX = Math.max(textWidth / 2 + 3, Math.min(width - textWidth / 2 - 3, x));
+      if (plan && (track.id === "goods-siding" || track.id === "headshunt" || track.id === "up-east")) {
+        // Short leaders distinguish the two yard roads from the parallel main lines.
+        const anchor = pathLocation(track.screen, track.id === "headshunt" ? .8 : .32).position;
+        const from = track.id === "headshunt" ? [labelX - textWidth / 2 - 4, labelY]
+          : [labelX, labelY + (track.id === "up-east" ? 1 : -1) * labelSize * .8];
+        const to = track.id === "headshunt" ? [anchor[0] + widthUnit * 2, labelY]
+          : [labelX, anchor[1] + (track.id === "up-east" ? -1 : 1) * widthUnit * 2];
+        strokePath([from, to], "#6891a8", 1);
+      }
       context.strokeStyle = trackBed;
       context.lineWidth = 4;
       context.fillStyle = unknown ? "#efacf0" : maryportPanel ? (occupied ? "#ffda98" : "#bcdbeb")
@@ -1827,6 +1875,9 @@
     for (const landmark of scenario.landmarks ?? []) {
       if (compact && width < 480 && landmark.label === "NE lift-out") continue;
       const [x, y] = fit(landmark.at);
+      if (plan && landmark.label === "NE lift-out") {
+        strokePath([[x + labelSize * 3, y], fit([3020, 1950])], "#6891a8", 1);
+      }
       context.fillStyle = "#82cee7";
       context.font = "600 " + labelSize * .91 + "px " + diagramFont;
       context.textAlign = "center";
@@ -1837,18 +1888,18 @@
     for (const join of scenario.joins ?? []) {
       const [x, y] = fit(join.at);
       const [innerX, innerY] = fit(join.toward);
-      const extent = Math.max(5, widthUnit * 1.2);
+      const extent = plan ? widthUnit * 1.38 : Math.max(5, widthUnit * 1.2);
       const span = Math.hypot(innerX - x, innerY - y);
       const dx = (y - innerY) * extent / span;
       const dy = (innerX - x) * extent / span;
       const mark = [[x - dx, y - dy], [x + dx, y + dy]];
-      strokePath(mark, "#071117", 5);
-      strokePath(mark, "#dbeff5", 2);
+      strokePath(mark, "#071117", plan ? widthUnit * 1.5 : 5);
+      strokePath(mark, "#dbeff5", plan ? Math.max(1, widthUnit * .7) : 2);
     }
 
     for (const point of scenario.points ?? []) {
       const [x, y] = fit(point.at);
-      const radius = Math.max(3.25, widthUnit * 1.08);
+      const radius = plan ? widthUnit : Math.max(3.25, widthUnit * 1.08);
       const state = frame.points?.[point.id];
       const disagreement = (frame.pointProof?.point === point.id && frame.pointProof.status === "disagreement")
         || frame.routeSignals?.some((signal) => signal.holds_movement
@@ -1870,6 +1921,7 @@
       context.restore();
       if (point.labelAt && ((detailed && (!compact || ["t1", "t2", "xo3-yard"].includes(point.id))) || disagreement)) {
         const [labelX, labelY] = fit(point.labelAt);
+        if (plan) strokePath([[labelX, labelY], [x, y]], "#6891a8", 1);
         context.fillStyle = owner(state?.lock) ? "#ffdc9e" : "#cbdce5";
         context.font = "600 " + labelSize * .9 + "px " + diagramFont;
         context.textAlign = "center";
@@ -1896,8 +1948,8 @@
       const body = frame.wagon.body.map(fit);
       context.save();
       context.lineCap = "butt";
-      strokePath(body, "#08161c", widthUnit + 8);
-      strokePath(body, wagonColor, widthUnit + 4);
+      strokePath(body, "#08161c", plan ? widthUnit * 3.1 : widthUnit + 8);
+      strokePath(body, wagonColor, plan ? widthUnit * 2.35 : widthUnit + 4);
       strokePath(pathSlice(body, .18, .82), "#78639c", widthUnit);
       context.restore();
     }
@@ -1921,11 +1973,11 @@
       const [x, y] = marker.position;
       const radians = state.angle * Math.PI / 180;
       const angle = maryportPanel ? marker.angle : Math.atan2(Math.sin(radians) * sy, Math.cos(radians) * sx);
-      const length = Math.max(11, Math.min(27, width * .022));
-      const bodyHeight = Math.max(8, Math.min(17, width * .014));
+      const length = plan ? widthUnit * 6 : Math.max(11, Math.min(27, width * .022));
+      const bodyHeight = plan ? widthUnit * 3 : Math.max(8, Math.min(17, width * .014));
       const color = trackColor(index);
-      strokePath(body, "#08161c", widthUnit + 7);
-      strokePath(body, color, widthUnit + 3);
+      strokePath(body, "#08161c", plan ? widthUnit * 3.1 : widthUnit + 7);
+      strokePath(body, color, plan ? widthUnit * 2.25 : widthUnit + 3);
       context.save();
       context.translate(x, y);
       context.rotate(angle);
@@ -1933,7 +1985,7 @@
       context.beginPath();
       context.roundRect(-length / 2, -bodyHeight / 2, length, bodyHeight, 3);
       context.strokeStyle = "#080f17";
-      context.lineWidth = 3;
+      context.lineWidth = plan ? widthUnit * .75 : 3;
       context.stroke();
       context.fill();
       context.fillStyle = "#192c41";
@@ -1965,7 +2017,8 @@
           [-textWidth, preferredY], [textWidth, preferredY],
           [0, preferredY * 2.35], [0, -preferredY * 2.35]];
         // On the curved ends place captions beside, rather than on top of, the train.
-        if (maryportPanel && (centerX < width * .18 || centerX > width * .82)) {
+        const margin = plan ? xOffset + plan.width * scale * .18 : width * .18;
+        if (maryportPanel && (centerX < margin || centerX > width - margin)) {
           const side = (centerX < width / 2 ? 1 : -1) * (textWidth / 2 + bodyHeight + 7);
           offsets.unshift([side, 0], [side, textOffset], [side, -textOffset]);
           for (const reach of [1.5, 2, 2.5, 3]) {

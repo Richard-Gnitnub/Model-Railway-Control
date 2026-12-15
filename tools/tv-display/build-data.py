@@ -8,6 +8,7 @@ import json
 import math
 import subprocess
 import wave
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 RADIO_SLOTS = ("signal_at_danger", "brake_test")
@@ -87,7 +88,7 @@ def curve(start, control1, control2, end):
     return [*path, end]
 
 
-def maryport(*, r13):
+def maryport_r12():
     """Maryport turned clockwise so north is to the right."""
     # The platform bows out of the Down line. XO1 and XO2 follow the shoulder
     # of each bend. Open up the track spacing for signal and occupancy marks.
@@ -95,27 +96,17 @@ def maryport(*, r13):
     platform_south, platform_north = (330, 43), (670, 43)
     xo1_down, xo1_up = (102, 121), (75, 225)
     xo2_down, xo2_up = (898, 121), (925, 225)
-    if r13:
-        # R13: the common leg at the yard toe is the deep siding. From the
-        # Up east approach the branch curves into it. Reverse for the headshunt.
-        xo3_main, xo3_yard = (75, 304), (117, 246)
-        lead = curve(xo3_main, (75, 278), (91, 259), xo3_yard)
-        throat = curve((219, 225), (179, 226), (149, 230), xo3_yard)
-        headshunt = [*curve(xo3_yard, (103, 253), (100, 264), (100, 282)),
-                     *curve((100, 317), (100, 344), (120, 362), (148, 368))]
-    else:
-        # Historical B11 replays approach from the opposite end.
-        xo3_main, xo3_yard = (75, 252), (123, 316)
-        lead = curve(xo3_main, (75, 283), (123, 285), xo3_yard)
-        throat = curve((219, 225), (162, 227), (123, 257), xo3_yard)
-        headshunt = curve(xo3_yard, (123, 341), (132, 358), (158, 369))
+    # Historical B11 replays approach from the opposite end.
+    xo3_main, xo3_yard = (75, 252), (123, 316)
+    lead = curve(xo3_main, (75, 283), (123, 285), xo3_yard)
+    throat = curve((219, 225), (162, 227), (123, 257), xo3_yard)
+    headshunt = curve(xo3_yard, (123, 341), (132, 358), (158, 369))
     # The east joint cuts through both concentric bends of the lift-out.
     up_bend = curve((925, 312), (925, 364), (881, 406), (826, 406))
     down_bend = curve((966, 312), (966, 395), (903, 462), (826, 462))
     return (
-        "Maryport R13" if r13 else "Maryport R12",
-        ("The shunter takes XO3 into the goods siding and reverses into the headshunt."
-         if r13 else "Watch passenger traffic cross the lift-out while the shunter reverses into the goods siding."),
+        "Maryport R12",
+        "Watch passenger traffic cross the lift-out while the shunter reverses into the goods siding.",
         {
             "up-west": (
                 "Up west", [*curve(xo1_up, (75, 185), (115, 164), (170, 164)),
@@ -166,7 +157,7 @@ def maryport(*, r13):
             "t1": "T1", "t2": "T2",
             "xo1-up": "XO1 Up", "xo1-down": "XO1 Down",
             "xo2-up": "XO2 Up", "xo2-down": "XO2 Down",
-            "xo3-main": "XO3 Up" if r13 else "XO3 main", "xo3-yard": "XO3 yard",
+            "xo3-main": "XO3 main", "xo3-yard": "XO3 yard",
         },
         {"passenger": "Passenger", "shunter": "Shunter"},
     )
@@ -179,15 +170,79 @@ MARYPORT_POINT_LABELS = {
     "xo3-main": (262, 263), "xo3-yard": (253, 308),
 }
 R13_POINT_LABELS = {
-    **MARYPORT_POINT_LABELS,
-    "xo3-main": (212, 310), "xo3-yard": (217, 264),
+    "t1": (580, 170), "t2": (2760, 170),
+    "xo1-down": (45, 520), "xo2-down": (3295, 520),
+    "xo1-up": (-125, 1030), "xo2-up": (3465, 1030),
+    "xo3-main": (-125, 1450), "xo3-yard": (850, 1030),
 }
 
 
-# Every path runs from the fixture's end A to end B. Screen lengths are schematic.
+def read_r13_plan():
+    """Read the display SVG once. Each polyline is a directed controller block."""
+    root = ET.parse(Path(__file__).with_name("maryport-r13.svg")).getroot()
+    x, y, width, height = map(int, root.attrib["viewBox"].split())
+    assert (x, y) == (0, 0)
+
+    def paths(tag):
+        return {
+            node.attrib["id"]: [
+                tuple(map(float, xy.split(","))) for xy in node.attrib["points"].split()
+            ]
+            for node in root.iter("{http://www.w3.org/2000/svg}" + tag)
+        }
+
+    tracks = paths("polyline")
+    overrun = root.find(".//{http://www.w3.org/2000/svg}line[@id='overrun']")
+    start, buffer = [tuple(float(overrun.attrib[axis + i]) for axis in "xy") for i in "12"]
+    assert start == tracks["headshunt"][-1]
+    return tracks, {
+        "width": width, "height": height,
+        "features": paths("polygon"), "headshuntBuffer": buffer,
+    }
+
+
+def maryport_r13(paths):
+    # Caption anchors in the SVG frame. No controller distance comes from the display.
+    labels = {
+        "down-platform-south": ("S approach", (865, 30)),
+        "down-platform": ("Platform", (1670, -12)),
+        "down-platform-north": ("N approach", (2475, 30)),
+        "down-t1-xo1": ("Down S", (80, 300)),
+        "down-west": ("Down west", (1030, 605)),
+        "down-t2-xo2": ("Down N", (3260, 300)),
+        "down-north": ("Down north", (3510, 1340)),
+        "down-ne-liftout": ("Down deck", (3460, 1970)),
+        "down-east": ("Down east", (1670, 2740)),
+        "up-west": ("Up west", (2270, 605)),
+        "up-north": ("Up north", (2690, 1340)),
+        "up-ne-liftout": ("Up deck", (2470, 1650)),
+        "up-east": ("Up east", (1670, 2320)),
+        "up-xo1-xo3": ("Up throat", (-150, 1230)),
+        "xo1-lead": ("XO1", (845, 815)),
+        "xo2-lead": ("XO2", (2495, 815)),
+        "xo3-lead": ("XO3 lead", (810, 1260)),
+        "goods-siding": ("Goods siding", (1670, 605)),
+        "headshunt": ("Headshunt", (845, 1790)),
+    }
+    return (
+        "Maryport R13",
+        "The shunter takes XO3 into the goods siding and reverses into the headshunt.",
+        {key: (labels[key][0], path, labels[key][1]) for key, path in paths.items()},
+        {
+            "t1": "T1", "t2": "T2",
+            "xo1-up": "XO1 Up", "xo1-down": "XO1 Down",
+            "xo2-up": "XO2 Up", "xo2-down": "XO2 Down",
+            "xo3-main": "XO3 Up", "xo3-yard": "XO3 yard",
+        },
+        {"passenger": "Passenger", "shunter": "Shunter"},
+    )
+
+
+# Every path runs from the fixture's end A to end B.
+R13_TRACKS, R13_PLAN = read_r13_plan()
 SCHEMATICS = {
-    "r13": maryport(r13=True),
-    "b11": maryport(r13=False),
+    "r13": maryport_r13(R13_TRACKS),
+    "b11": maryport_r12(),
     "b09": timetable_ring(),
     "b06": (
         "Double-track crossover",
@@ -529,11 +584,19 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
             train["id"]: train["cruise_speed_mm_per_tick"]
             for train in report["scenario"]["locomotives"]
         }
-        display["landmarks"] = [
-            {"label": "Workington", "at": (107, 34)},
-            {"label": "Carlisle", "at": (893, 34)},
-            {"label": "NE lift-out", "at": (790, 308)},
-        ]
+        if identifier == "r13":
+            display["plan"] = R13_PLAN
+            display["landmarks"] = [
+                {"label": "Workington", "at": (205, 30)},
+                {"label": "Carlisle", "at": (3135, 30)},
+                {"label": "NE lift-out", "at": (2470, 1950)},
+            ]
+        else:
+            display["landmarks"] = [
+                {"label": "Workington", "at": (107, 34)},
+                {"label": "Carlisle", "at": (893, 34)},
+                {"label": "NE lift-out", "at": (790, 308)},
+            ]
     return display
 
 
