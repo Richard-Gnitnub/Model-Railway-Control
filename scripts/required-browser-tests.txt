@@ -36,3 +36,4 @@ scene.spec.mjs | R13 cab sliders change both displays and hold the clock while t
 scene.spec.mjs | phone time slider preserves a drag through polling and rejects the missing spring hour
 scene.spec.mjs | a manual cab heartbeat preserves a weather drag under five route locks
 xo3.spec.mjs | R13 XO3 reconnects with a jammed yard drive and keeps five locks until fresh proof and cab acknowledgement
+xo3.spec.mjs | R13 XO3 holds five locks at Danger for conflicting yard contacts until correction, fresh proof and cab acknowledgement

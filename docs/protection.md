@@ -6,6 +6,7 @@ Use the [Actions package](start.md#run-the-headless-simulation). Run commands
 from the repository root.
 
 - [Prove both ends of XO3](#prove-both-ends-of-xo3)
+- [Reconnect with conflicting yard contacts](#reconnect-with-conflicting-yard-contacts)
 - [Reconnect with a jammed yard drive](#reconnect-with-a-jammed-yard-drive)
 - [Restart with the XO3 yard node offline](#restart-with-the-xo3-yard-node-offline)
 - [Recover a live Maryport session](#recover-a-live-maryport-session)
@@ -42,6 +43,28 @@ After all eight movements finish, download the recording and use
 The [Rust tests](../tests/maryport_xo3_nodes.rs) challenge missing locks,
 altered readings and obsolete acknowledgements. [Browser checks](../tools/gui-checks/xo3.spec.mjs)
 cover the live cab and TV. The drill sends no physical Wi-Fi or DCC commands.
+
+## Reconnect with conflicting yard contacts
+
+1. Select **Start XO3 drill** in the [R13 cab](../README.md#run-maryport-r13).
+   Wait for the yard node to go offline and 08317 to stop on Up East.
+2. Select **Reconnect with conflict**. The simulated drive completes its
+   travel. The yard node reports both Normal and Reverse contacts closed.
+   Check that the TV and cab show **Online**, Reverse commanded and
+   **Conflict** observed. The main end proves Reverse.
+3. Check Workington shunt at Danger, 08317 stopped and all five locks held.
+   The controller refuses the passenger route. **Test stale XO3 feedback**
+   leaves the count at 0/4. Acknowledgement remains disabled.
+4. Select **Correct yard contacts**. This removes the simulated fault and
+   discards both readings. Each new pair must prove Reverse at both ends
+   on the same tick. A gap or contradiction resets the count.
+5. At 4/4, check that Workington shunt still shows Danger. Select
+   **Acknowledge XO3**. The signal can now clear. The route stays locked
+   until the tail clears the crossover. All eight movements can finish.
+
+If the server restarts from a [checkpoint](#restart-with-the-xo3-yard-node-offline)
+during the fault, select **Restore yard Wi-Fi**. Fresh feedback shows the
+same conflict. Correct it and repeat the four checks and acknowledgement.
 
 ## Reconnect with a jammed yard drive
 
