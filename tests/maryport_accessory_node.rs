@@ -276,3 +276,45 @@ fn va06_duplicate_exports_and_altered_records_are_refused() {
     report.steps[0].state.signal.contacts = SECOND;
     assert!(replay_accessory(&report).is_err());
 }
+
+#[test]
+fn fault_at_each_route_tick_requires_fresh_proof_and_preserves_the_same_locks() {
+    // Eight actuator ticks, Ready, twenty movement ticks and four return ticks.
+    // Challenge both boundaries of each phase, including the arrival tick.
+    for fault in [
+        Action::BrokenPointLead,
+        Action::BrokenSignalLead,
+        Action::Contradiction,
+        Action::WifiLoss,
+        Action::NodeReset,
+        Action::PowerLoss,
+        Action::FeederLoss,
+        Action::StaleHeartbeat,
+        Action::DetachedWagon,
+    ] {
+        for at in 0..32 {
+            let mut node = Node::default();
+            assert!(node.step(Action::Reserve));
+            for _ in 0..at {
+                if node.state().phase == Phase::Ready {
+                    assert!(node.step(Action::Move));
+                }
+                assert!(node.step(Action::Tick));
+            }
+            let before = node.state().clone();
+            if fault == Action::DetachedWagon && at < 8 {
+                assert!(!node.step(fault));
+                assert_eq!(node.state(), &before);
+                continue;
+            }
+            assert!(node.step(fault), "{fault:?} at {at}");
+            assert_eq!(node.state().phase, Phase::Held);
+            assert_eq!(node.state().position, before.position);
+            assert_eq!(node.state().locks, before.locks);
+            assert_eq!(node.state().signal.commanded, Indication::Danger);
+            assert!(!node.state().tail_clear);
+            assert!(!node.state().can_move);
+            recover(&mut node);
+        }
+    }
+}

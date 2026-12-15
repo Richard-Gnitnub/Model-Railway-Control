@@ -30,6 +30,14 @@ impl Drill {
         }
     }
 
+    fn tick(&mut self) {
+        // Commands sent before a proof arrived must not become valid merely
+        // because they were delayed in transit. Expire the earlier view.
+        if self.node.step(Action::Tick) && !self.node.ticking() {
+            self.revision += 1;
+        }
+    }
+
     fn snapshot(&self) -> Response {
         Response::json(
             "200 OK",
@@ -103,7 +111,7 @@ impl Drill {
 }
 
 impl Server {
-    fn run_accessory(&self, run_id: u64) -> Result<(), String> {
+    pub(super) fn run_accessory(&self, run_id: u64) -> Result<(), String> {
         validate_sites(&[("P01", "S01")])?;
         let mut drill = Drill::new(run_id);
         println!("Live Maryport at {}", self.origin);
@@ -112,7 +120,7 @@ impl Server {
         loop {
             let now = Instant::now();
             if now >= next_tick {
-                drill.node.step(Action::Tick);
+                drill.tick();
                 next_tick = now + self.interval;
             }
             match self.listener.accept() {
@@ -138,6 +146,41 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn send(drill: &mut Drill, revision: u64, action: &str) -> &'static str {
+        let body = json!({"run_id":drill.run_id, "revision":revision, "action":action});
+        drill.command(body.to_string().as_bytes()).status
+    }
+
+    #[test]
+    fn delayed_commands_must_be_based_on_the_current_proof() {
+        let mut drill = Drill::new(1);
+        assert_eq!(send(&mut drill, 0, "reserve"), "200 OK");
+        let before_clear = drill.revision;
+        for _ in 0..8 {
+            drill.tick();
+        }
+        assert!(drill.node.state().can_move);
+        assert_eq!(send(&mut drill, before_clear, "move"), "409 Conflict");
+        assert_eq!(drill.node.state().phase, Phase::Ready);
+
+        let ready = drill.revision;
+        assert_eq!(send(&mut drill, ready, "node_reset"), "200 OK");
+        let held = drill.revision;
+        assert_eq!(send(&mut drill, held, "restore"), "200 OK");
+        let before_proof = drill.revision;
+        for _ in 0..4 {
+            drill.tick();
+        }
+        assert!(drill.node.state().can_acknowledge);
+        let delayed = send(&mut drill, before_proof, "acknowledge");
+        assert_eq!(delayed, "409 Conflict");
+        assert!(drill.node.state().recovery_required);
+        assert_eq!(drill.node.state().locks.len(), 3);
+        let current = drill.revision;
+        assert_eq!(send(&mut drill, current, "acknowledge"), "200 OK");
+        assert!(!drill.node.state().recovery_required);
+    }
 
     #[test]
     fn reset_and_duplicate_commands_cannot_bypass_locks() {

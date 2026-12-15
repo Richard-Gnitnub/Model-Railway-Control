@@ -34,6 +34,7 @@ const test = base.extend({
 });
 
 async function command(cab, action) {
+  await expect(control(cab, action)).toBeEnabled();
   const [response] = await Promise.all([
     cab.waitForResponse(r => r.url().endsWith('/api/cab') && r.request().postDataJSON()?.action === action),
     control(cab, action).click(),
@@ -148,6 +149,7 @@ test('VA03/04 the 4K TV separates the last arm position from fresh proof across 
     const { state: { locks } } = await command(cab, 'reserve');
     await expect(tv.locator('#status')).toHaveText('Ready to move');
     await expect(tv.locator('#signal-observed')).toHaveText('Clear');
+    await expect(control(cab, 'move')).toBeEnabled();
     await capture(tv, 'ready-4k', uhd);
     const power = await command(cab, 'power_loss');
     expect(power.state).toMatchObject({ power: false, can_move: false, locks, position: 0 });
@@ -203,4 +205,31 @@ test('the cab loses command access offline and the controller rejects stale run 
     await expect(tv.locator('#status')).toHaveText('Ready to move');
     expect(sent).toEqual([]);
     expect((await live.state()).state.position).toBe(0);
+  });
+
+test('VA02/03/05 every other cab fault shows the affected proof and retains the route on TV',
+  async ({ drill }) => {
+    const { cab, tv } = drill;
+    const initial = await geometry(tv);
+    await command(cab, 'jam_signal');
+    const { state: { locks } } = await command(cab, 'reserve');
+    await expect(tv.locator('#status')).toHaveText('Recovery required');
+    await expect(tv.locator('#signal-servo')).toHaveText('50%');
+    await expect(tv.locator('#signal-observed')).toHaveText('Unknown');
+    await recover(drill, locks);
+    for (const [fault, id, value] of [
+      ['contradiction', 'point-observed', 'Conflict'],
+      ['broken_point_lead', 'point-reverse', 'Unknown'],
+      ['node_reset', 'wifi', 'Offline'],
+      ['stale_heartbeat', 'heartbeat', 'Stale'],
+      ['feeder_loss', 'feeder', 'Off'],
+      ['detached_wagon', 'tail', 'Unknown'],
+    ]) {
+      const result = await command(cab, fault);
+      expect(result.state).toMatchObject({ fault, locks, can_move: false, tail_clear: false });
+      await expect(tv.locator('#' + id)).toHaveText(value);
+      if (fault === 'detached_wagon') await expect(control(cab, 'restore')).toHaveText('Recover wagon');
+      expect(await geometry(tv)).toEqual(initial);
+      await recover(drill, locks);
+    }
   });

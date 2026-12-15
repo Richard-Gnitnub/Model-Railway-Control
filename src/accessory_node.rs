@@ -319,11 +319,11 @@ impl Node {
                 }
             }
             StaleSample if tick > 0 => return self.sample(epoch, tick - 1),
-            StaleCommand => return self.drive(epoch - 1),
+            StaleCommand => return self.drive(epoch - 1, tick),
             BrokenPointLead | BrokenSignalLead | Contradiction | WifiLoss | NodeReset
             | PowerLoss | FeederLoss | StaleHeartbeat | DetachedWagon
                 if !matches!(phase, Phase::Idle | Phase::Complete)
-                    && (phase != Phase::Held || s.fault.is_none())
+                    && s.fault.is_none()
                     && (action != DetachedWagon
                         || matches!(phase, Phase::Ready | Phase::Moving | Phase::Returning)) =>
             {
@@ -351,9 +351,9 @@ impl Node {
         self.enter(Phase::Held);
     }
 
-    fn drive(&mut self, epoch: u64) -> bool {
+    fn drive(&mut self, epoch: u64, tick: u64) -> bool {
         let s = &mut self.state;
-        if epoch != s.epoch || !s.live() || !s.owns_route() {
+        if epoch != s.epoch || tick != s.tick || !s.live() || !s.owns_route() {
             return false;
         }
         // The sole permitted point target remains Reverse throughout this
@@ -394,7 +394,7 @@ impl Node {
         if self.state.phase == Phase::Held {
             self.state.heartbeat_fresh = true;
         }
-        self.drive(epoch);
+        self.drive(epoch, tick);
         self.sample(epoch, tick);
         let s = &mut self.state;
         match s.phase {
@@ -451,4 +451,30 @@ pub fn replay_accessory(report: &Report) -> Result<Report, String> {
         }
     }
     Ok(node.report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_readings_and_writes_with_either_stale_field() {
+        let mut node = Node::default();
+        assert!(node.step(Action::Reserve));
+        assert!(node.step(Action::Tick));
+        assert!(node.step(Action::NodeReset));
+        assert!(node.step(Action::Restore));
+        let before = node.state().clone();
+        let (epoch, tick) = (before.epoch, before.tick);
+        assert!(!node.sample(epoch - 1, tick));
+        assert!(!node.sample(epoch, tick - 1));
+        assert_eq!(node.state(), &before);
+        assert!(node.step(Action::Tick));
+        let current = node.state().clone();
+        assert!(!node.drive(epoch, tick));
+        assert!(!node.drive(epoch - 1, current.tick));
+        assert_eq!(node.state(), &current);
+        assert!(node.step(Action::Tick));
+        assert!(node.state().point.position > current.point.position);
+    }
 }
