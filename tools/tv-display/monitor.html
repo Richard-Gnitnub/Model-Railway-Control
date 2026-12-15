@@ -187,7 +187,7 @@
   .route-signal[data-hold] { color: var(--signal-red); }
   .route-signal[data-restricted] { color: var(--amber); }
   .route-signal-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 8px; }
-  .route-signal-head strong { font-size: clamp(.83rem, 1vw, 1.04rem); }
+  .route-signal-head strong { font-size: clamp(.83rem, 1vw, 1.04rem); text-wrap: balance; }
   .route-signal[data-aspect="red"] .signal-aspect { color: var(--signal-red); }
   .route-signal[data-aspect="green"] .signal-aspect { color: var(--signal-green); }
   .route-signal[data-restricted] .signal-aspect { color: var(--amber); }
@@ -213,7 +213,7 @@
   .train::before { content: ""; background: var(--train); }
   .train-name, .operator-service h4 { color: var(--train); }
   .train-main { min-width: 0; padding: 9px 11px; }
-  .train-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .train-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
   .train-name { font-weight: 780; overflow-wrap: anywhere; font-size: clamp(.94rem, 1.18vw, 1.14rem); }
   .train-speed { color: var(--white); font: 550 clamp(.72rem, .95vw, .95rem)/1.2 var(--mono); white-space: nowrap; }
   .train[data-braking] .train-speed { color: var(--amber); }
@@ -434,6 +434,8 @@
   }
   @media (min-width: 1600px) {
     #surface[data-mode="tv"][data-signalled-timetable] .trains { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    /* In paired cards, keep room for the status even when the train starts moving. */
+    #surface[data-mode="tv"][data-signalled-timetable] .train-title { display: grid; grid-template-rows: auto 1.2rem; }
     #surface[data-mode="tv"][data-signalled-timetable] .train-main { padding: 7px 8px; }
     #surface[data-mode="tv"][data-signalled-timetable] .train-speeds { gap: 4px 6px; margin-top: 5px; }
     #surface[data-mode="tv"][data-signalled-timetable] .train-speeds dd { font-size: clamp(.77rem, .69vw, .9rem); }
@@ -1605,10 +1607,16 @@
       if (isLive || scenario.id === "B11" || scenario.id === "B09") {
         // Keep moving train captions clear of labels for fixed track features.
         let clear = false;
-        for (const [dx, dy] of [[0, preferredY], [0, -preferredY],
+        const offsets = [[0, preferredY], [0, -preferredY],
           [0, preferredY * 1.7], [0, -preferredY * 1.7],
           [-textWidth, preferredY], [textWidth, preferredY],
-          [0, preferredY * 2.35], [0, -preferredY * 2.35]]) {
+          [0, preferredY * 2.35], [0, -preferredY * 2.35]];
+        // The platform sits between the left margin and both throat point labels.
+        if (track.id === "down-platform") {
+          const left = -textWidth / 2 - bodyHeight / 2 - 12;
+          offsets.push([left, -textOffset * 1.5], [left, textOffset * 1.5]);
+        }
+        for (const [dx, dy] of offsets) {
           const x = fitTextX(centerX + dx);
           const y = fitTextY(centerY + dy);
           const area = captionArea(x, y, textWidth);

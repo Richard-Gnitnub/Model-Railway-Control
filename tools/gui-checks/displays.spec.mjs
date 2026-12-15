@@ -117,6 +117,13 @@ test('one seasonal daylight profile and weather report serve cab and TV', async 
       expect(await backdrop(tv)).toEqual(start);
     }
     await capture(tv, 'winter');
+    const passenger = tv.locator('#trains .train-name').filter({ hasText: 'Passenger' });
+    await expect(passenger).toBeVisible();
+    expect(await passenger.evaluate(name => {
+      const text = document.createRange();
+      text.selectNodeContents(name);
+      return text.getClientRects().length;
+    })).toBe(1);
     await tv.setViewportSize({ width: 918, height: 720 });
     const board = tv.getByRole('region', { name: 'Cab readings and timetable' });
     const lastMovement = board.locator('tbody tr').last();
