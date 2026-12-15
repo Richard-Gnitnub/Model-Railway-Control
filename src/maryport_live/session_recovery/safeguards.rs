@@ -2,10 +2,13 @@
 
 use crate::{
     accessory_node::Indication,
-    handover::{BrakeTestObservation, BrakeTestStage, HandoverEvent, Outcome, SessionRecoveryReason},
+    handover::{
+        BrakeTestObservation, BrakeTestStage, HandoverEvent, Outcome, SessionRecoveryReason,
+    },
     maryport_live::{
-        CabKind, LayoutRadioPolicy, LiveFeatures, LiveStatus, MaryportPilot, OperatingSessionReport,
-        PhysicsPreset, replay_operating_session, with_maryport_live_features, with_maryport_plan,
+        CabKind, LayoutRadioPolicy, LiveFeatures, LiveStatus, MaryportPilot,
+        OperatingSessionReport, PhysicsPreset, replay_operating_session,
+        with_maryport_live_features, with_maryport_plan,
     },
     shunting::ShuntingResult,
 };
@@ -187,6 +190,73 @@ fn brake_reading_cannot_replace_an_unrelated_wait_reason() -> Result<(), String>
         let activity = live.brake_test_activity();
         assert_eq!(activity, Some("Waiting for brake release"));
         assert_eq!(live.operating_timetable_snapshot().unwrap(), expected);
+        Ok(())
+    })
+}
+
+#[test]
+fn restart_during_brake_application_keeps_the_withdrawal_waiting() -> Result<(), String> {
+    use crate::{handover::BrakeFeedback, timetable::MovementStatus};
+
+    fn withdrawal_reason(report: &OperatingSessionReport) -> &str {
+        let movement = report
+            .operating_session
+            .movements
+            .iter()
+            .find(|movement| movement.id == "goods-return")
+            .unwrap();
+        assert_eq!(movement.status, MovementStatus::Waiting);
+        movement.wait_reason.as_deref().unwrap()
+    }
+
+    let pilot = Some(MaryportPilot::BrakeTest);
+    let saved = with_maryport_live_features(1, None, pilot, RECOVERY, |live| {
+        live.start(false)?;
+        for _ in 0..180 {
+            live.tick_session();
+            if live.state().brake_test.is_some() {
+                break;
+            }
+        }
+        let test_id = live.state().brake_test.as_ref().unwrap().test_id;
+        let apply = HandoverEvent::SampleBrakeTest {
+            test_id,
+            sample_id: 1,
+            feedback: BrakeFeedback::Applied,
+        };
+        assert_eq!(live.brake_test_input("shunter", apply), Outcome::Applied);
+        let report = live.operating_session_report().unwrap();
+        assert_eq!(withdrawal_reason(&report), "Waiting for brake release");
+        Ok(report)
+    })?;
+    with_maryport_live_features(2, None, pilot, RECOVERY, |live| {
+        live.restore_operating_checkpoint(&saved)?;
+        let locks = &saved.handover.steps.last().unwrap().state.railway.locks;
+        assert_eq!(locks["point:xo3-yard"].locomotive, "shunter");
+        live.tick_session();
+        let hold = live.state().session_recovery.clone().unwrap();
+        assert_eq!(hold.reason, SessionRecoveryReason::Restart);
+        let poll = live.sample_operating_session(hold.id, hold.feedback_floor + 1);
+        assert_eq!(poll, Outcome::Applied);
+        let acknowledgement = live.acknowledge_operating_session(hold.id);
+        assert_eq!(acknowledgement, Outcome::Applied);
+        assert!(live.state().session_recovery.is_none());
+
+        // The station poll cannot complete a partially witnessed brake cycle.
+        let release = HandoverEvent::SampleBrakeTest {
+            test_id: live.state().brake_test.as_ref().unwrap().test_id,
+            sample_id: 2,
+            feedback: BrakeFeedback::Released,
+        };
+        let outcome = live.brake_test_input("shunter", release);
+        assert_eq!(outcome, Outcome::Unreconciled);
+        assert_eq!(&live.state().railway.locks, locks);
+        let restored = live.operating_session_report().unwrap();
+        assert_eq!(
+            withdrawal_reason(&restored),
+            "Brake test interrupted. Retest required"
+        );
+        assert_eq!(replay_operating_session(&restored)?, restored);
         Ok(())
     })
 }

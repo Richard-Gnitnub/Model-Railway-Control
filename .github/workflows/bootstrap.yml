@@ -24,8 +24,6 @@ jobs:
     name: Rust and offline regression
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    outputs:
-      extended: ${{ steps.scope.outputs.extended }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,7 +152,7 @@ jobs:
   coverage:
     name: Instrumented Rust coverage
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     # Only branch instrumentation requires nightly. The release stays on the pinned stable toolchain.
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-12-10
@@ -162,23 +160,60 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-llvm-cov@0.9.4
           fallback: none
-      - name: Measure line, region and branch coverage
+      - name: Select the independent baseline
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base="$PR_BASE"; test "$base" = "$(git rev-parse HEAD^1)" ;;
+            push) base="$BEFORE" ;;
+            *) base=$(git rev-parse origin/main) ;;
+          esac
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
-          cargo llvm-cov --locked --branch --json --summary-only --output-path coverage.json
+          git rev-parse --verify "$base^{commit}"
+          mkdir "$RUNNER_TEMP/base"
+          git archive "$base" | tar -x -C "$RUNNER_TEMP/base"
+          git diff --name-only -z "$base" HEAD -- src tools/tv-display > runtime-changes
+          {
+            git log -1 --format='Base %H tree %T' "$base"
+            git log -1 --format='Candidate %H tree %T'
+            echo "Toolchain $RUSTUP_TOOLCHAIN"
+            cargo llvm-cov --version
+          } | tee coverage-revisions.txt
+      - name: Check policy and measure the candidate
+        run: |
+          python3 scripts/test_coverage_policy.py
+          cargo llvm-cov --locked --branch --json --summary-only --output-path coverage.json 2>&1 | tee coverage-tests.log
           cargo llvm-cov report --branch | tee coverage.txt
           cargo llvm-cov report --branch --json --output-path coverage-detail.json
+      - name: Measure the base with the same tools and enforce coverage
+        run: |
+          (
+            cd "$RUNNER_TEMP/base"
+            cargo llvm-cov --locked --branch --json --summary-only --output-path coverage.json 2>&1 | tee coverage-tests.log
+          )
+          cp "$RUNNER_TEMP/base/coverage.json" coverage-base.json
+          cp "$RUNNER_TEMP/base/coverage-tests.log" coverage-base-tests.log
+          python3 scripts/coverage_policy.py "$RUNNER_TEMP/base" runtime-changes 2>&1 | tee coverage-policy.md "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: coverage-${{ github.sha }}
           path: |
             coverage.json
             coverage.txt
             coverage-detail.json
+            coverage-base.json
+            coverage-revisions.txt
+            coverage-tests.log
+            coverage-base-tests.log
+            coverage-policy.md
           if-no-files-found: error
           retention-days: 30
 

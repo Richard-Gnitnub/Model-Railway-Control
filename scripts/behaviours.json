@@ -1,0 +1,32 @@
+[
+  {
+    "requirement": "A busy train keeps its route until its tail is clear and the train has stopped.",
+    "accept": "tests/b02_cli.rs | b02_busy_train_keeps_its_original_route_until_a_contained_stop",
+    "reject": "tests/b02_cli.rs | b02_rejects_unidentified_resources_and_ambiguous_point_connections",
+    "replay": "tests/b02_cli.rs | b02_busy_train_keeps_its_original_route_until_a_contained_stop"
+  },
+  {
+    "requirement": "Signal clearance depends on the correct route, points, current station demand and feedback.",
+    "accept": "src/lib.rs | handover::route_signals::tests::a_clear_entrance_needs_both_route_locks_and_independent_point_proof",
+    "reject": "src/lib.rs | handover::route_signals::tests::the_workington_name_cannot_authorize_a_different_train_route_or_boundary",
+    "replay": "tests/maryport_xo3_nodes.rs | replay_rejects_a_forged_yard_proof_missing_lock_or_substituted_acknowledgement"
+  },
+  {
+    "requirement": "Repaired XO3 points require four fresh pairs and a current acknowledgement.",
+    "accept": "src/lib.rs | handover::xo3::recovery_tests::repaired_points_need_four_fresh_pairs_and_the_current_acknowledgement",
+    "reject": "src/lib.rs | handover::xo3::recovery_tests::reconnect_cannot_replace_a_fault_or_inject_one_at_full_travel",
+    "replay": "tests/maryport_xo3_nodes.rs | conflicting_xo3_contacts_require_four_new_pairs_then_acknowledgement_under_five_locks"
+  },
+  {
+    "requirement": "A new station poll must reconcile current detector, point and speed evidence.",
+    "accept": "src/lib.rs | handover::session_recovery::tests::station_polls_distinguish_detector_loss_from_unacknowledged_point_proof",
+    "reject": "src/lib.rs | handover::session_recovery::tests::a_nonzero_station_demand_after_the_poll_blocks_acknowledgement",
+    "replay": "tests/maryport_xo3_nodes.rs | xo3_restart_discards_partial_and_complete_proof_before_replaying_all_eight_moves"
+  },
+  {
+    "requirement": "Restore only a matching journal and preserve its route locks.",
+    "accept": "src/main.rs | maryport_checkpoint::identity::a_restart_accepts_only_the_exact_published_journal",
+    "reject": "src/lib.rs | maryport_live::session_recovery::safeguards::restore_checks_initial_state_and_all_operating_modes_before_replay",
+    "replay": "tests/maryport_xo3_nodes.rs | xo3_restart_retains_conflicting_contacts_and_rejects_a_forged_correction"
+  }
+]

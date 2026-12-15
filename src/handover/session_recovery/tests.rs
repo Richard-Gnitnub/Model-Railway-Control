@@ -1,7 +1,10 @@
 use super::Outcome::{Applied, Unreconciled};
 use super::{Session, SessionRecoveryReason};
+use crate::handover::SidingDetectorOccupancy::{Clear, Occupied};
 use crate::handover::xo3::recovery_tests::{hold_at_danger, r13, reserve_opening};
 use crate::handover::{HandoverEvent, PointProofConfig, Xo3Phase, with_session};
+use crate::passing_loop::RouteRequest;
+use crate::shunting::ShuntingResult;
 
 fn with_held_route(check: impl FnOnce(&mut Session<'_>, usize)) {
     let mut scenario = r13();
@@ -98,4 +101,60 @@ fn station_polls_distinguish_detector_loss_from_unacknowledged_point_proof() {
         assert_eq!(session.sample_session_recovery(id, 4), Applied);
         assert_eq!(session.acknowledge_session_recovery(id), Applied);
     });
+}
+
+#[test]
+fn a_false_clear_during_recovery_needs_occupied_feedback_and_another_poll() {
+    let drive_to_berth = |s: &mut Session<'_>| {
+        let demand = s.apply(&HandoverEvent::AutoSpeed {
+            locomotive: "shunter".into(),
+            epoch: 0,
+            speed_mm_per_tick: 120,
+        });
+        assert_eq!(demand.outcome, Some(Applied));
+        for _ in 0..64 {
+            let step = s.apply(&HandoverEvent::Tick {});
+            if step.state.railway.locks.is_empty() {
+                return;
+            }
+        }
+        panic!("shunter never cleared the booked route");
+    };
+    with_session(&r13(), |s| {
+        reserve_opening(s);
+        drive_to_berth(s);
+        assert_eq!(s.uncouple_wagon("shunter"), Applied);
+        s.apply(&HandoverEvent::Reverse {
+            locomotive: "shunter".into(),
+        });
+        let withdrawal = s.apply(&HandoverEvent::ReserveRoutes {
+            requests: vec![RouteRequest {
+                locomotive: "shunter".into(),
+                route: "siding-to-headshunt".into(),
+            }],
+        });
+        let decision = withdrawal.route_decisions[0].result;
+        assert_eq!(decision, ShuntingResult::Granted);
+        drive_to_berth(s);
+        let block = "goods-siding";
+        assert_eq!(s.simulation.parked_wagon_is_alone(block), Some(true));
+
+        let hold = s.apply(&HandoverEvent::HoldSession {
+            reason: SessionRecoveryReason::Detector,
+        });
+        let id = hold.sequence;
+        s.apply(&HandoverEvent::Tick {});
+        assert_eq!(s.sample_siding_detector(block, Clear, 1), Applied);
+        assert_eq!(s.sample_session_recovery(id, 1), Unreconciled);
+        let poll = s.session_recovery.hold.as_ref().unwrap();
+        assert!(poll.standstill_verified && poll.station_ready && poll.points_ready);
+        assert!(!poll.detectors_ready);
+        assert_eq!(s.sample_siding_detector(block, Occupied, 2), Applied);
+        assert_eq!(s.acknowledge_session_recovery(id), Unreconciled);
+        assert_eq!(s.sample_session_recovery(id, 2), Applied);
+        assert_eq!(s.acknowledge_session_recovery(id), Applied);
+        assert_eq!(s.simulation.parked_wagon_is_alone(block), Some(true));
+        Ok(())
+    })
+    .unwrap();
 }

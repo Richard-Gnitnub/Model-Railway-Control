@@ -14,11 +14,17 @@ EXTENDED = {"qualification_generated_conflicts", "qualification_eight_hour_endur
 def report(log, required):
     suites = {}
     deferred = []
+    passed = set()
+    cases = set()
     current = None
     for line in log.splitlines():
         start = re.match(r"\s*Running (?:unittests )?(\S+\.rs) \(", line)
         if start:
             current = start[1]
+            cases = set()
+        case = re.fullmatch(r"test (\S+) \.\.\. ok", line)
+        if current and case:
+            cases.add(f"{current} | {case[1]}")
         if line.startswith("test ") and " ... ignored" in line:
             deferred.append(line.split()[1])
         if not current or not line.startswith("test result:"):
@@ -29,6 +35,9 @@ def report(log, required):
         )
         if not result:
             raise ValueError(f"Partial or unsuccessful test target {current}: {line}")
+        if len(cases) != int(result[1]):
+            raise ValueError(f"Missing or duplicate passing case in {current}")
+        passed.update(cases)
         if current in suites:
             raise ValueError(f"Duplicate test target: {current}")
         suites[current] = {"passed": int(result[1]), "ignored": int(result[2])}
@@ -39,7 +48,7 @@ def report(log, required):
         raise ValueError(f"Missing or empty test targets: {missing}")
     if sorted(deferred) != sorted(EXTENDED) or sum(s["ignored"] for s in suites.values()) != len(EXTENDED):
         raise ValueError(f"Unexpected test deferral: {deferred}")
-    return {"suites": suites, "deferred": deferred, "passed": sum(s["passed"] for s in suites.values())}
+    return {"suites": suites, "deferred": deferred, "cases": sorted(passed), "passed": len(passed)}
 
 
 def browser_count(xml, required):

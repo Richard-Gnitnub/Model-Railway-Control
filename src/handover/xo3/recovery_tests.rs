@@ -179,6 +179,43 @@ fn reconnect_cannot_replace_a_fault_or_inject_one_at_full_travel() {
 }
 
 #[test]
+fn repaired_points_need_four_fresh_pairs_and_the_current_acknowledgement() {
+    for fault in [Xo3Fault::Jam, Xo3Fault::ContactConflict] {
+        exercise(&r13(), |s| {
+            hold_at_danger(s);
+            let locks = s.simulation.state().locks;
+            assert_eq!(s.restore_xo3_feedback(Some(fault)), Outcome::Applied);
+            let epoch = s.xo3.as_ref().unwrap().yard.epoch;
+            assert_eq!(s.repair_xo3(epoch, fault), Outcome::Unreconciled);
+            s.apply(&HandoverEvent::Tick {});
+            let before = s.xo3.clone();
+            assert_eq!(s.test_stale_xo3_feedback(), Outcome::Unreconciled);
+            assert_eq!(s.repair_xo3(epoch - 1, fault), Outcome::Unreconciled);
+            assert_eq!(s.xo3, before);
+            assert_eq!(s.repair_xo3(epoch, fault), Outcome::Applied);
+            let reset = s.xo3.as_ref().unwrap();
+            assert_eq!(reset.main.sample_tick, None);
+            assert_eq!(reset.yard.sample_tick, None);
+            let current = reset.yard.epoch;
+            assert!(current > epoch);
+            for count in 1..=4 {
+                s.apply(&HandoverEvent::Tick {});
+                assert_eq!(s.xo3.as_ref().unwrap().matching_ticks, count);
+                assert_eq!(s.simulation.state().locks, locks);
+                assert!(s.route_signal_holds(SHUNTER));
+            }
+            let tick = s.simulation.tick();
+            assert_eq!(s.acknowledge_xo3(epoch, tick), Outcome::Unreconciled);
+            assert_eq!(s.acknowledge_xo3(current, tick - 1), Outcome::Unreconciled);
+            assert!(s.route_signal_holds(SHUNTER));
+            assert_eq!(s.acknowledge_xo3(current, tick), Outcome::Applied);
+            assert!(!s.route_signal_holds(SHUNTER));
+            assert_eq!(s.simulation.state().locks, locks);
+        });
+    }
+}
+
+#[test]
 fn acknowledgement_rechecks_the_count_contacts_and_station_after_restart() {
     exercise(&r13(), |s| {
         hold_at_danger(s);
