@@ -153,8 +153,6 @@ jobs:
 
   coverage:
     name: Instrumented Rust coverage
-    needs: simulation
-    if: needs.simulation.outputs.extended == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Only branch instrumentation requires nightly. The release stays on the pinned stable toolchain.
@@ -173,12 +171,14 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           cargo llvm-cov --locked --branch --json --summary-only --output-path coverage.json
           cargo llvm-cov report --branch | tee coverage.txt
+          cargo llvm-cov report --branch --json --output-path coverage-detail.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ github.sha }}
           path: |
             coverage.json
             coverage.txt
+            coverage-detail.json
           if-no-files-found: error
           retention-days: 30
 
@@ -195,11 +195,6 @@ jobs:
           BROWSER: ${{ needs.browser-guis.result }}
           AUDIT: ${{ needs.audit.result }}
           COVERAGE: ${{ needs.coverage.result }}
-          EXTENDED: ${{ needs.simulation.outputs.extended }}
         run: |
           [[ "$SIMULATION" == success && "$BROWSER" == success && "$AUDIT" == success ]]
-          case "$EXTENDED" in
-            true) [[ "$COVERAGE" == success ]] ;;
-            false) [[ "$COVERAGE" == skipped ]] ;;
-            *) exit 1 ;;
-          esac
+          [[ "$COVERAGE" == success ]]
