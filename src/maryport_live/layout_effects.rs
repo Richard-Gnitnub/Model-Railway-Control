@@ -26,6 +26,61 @@ pub enum LayoutWeather {
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum LayoutSeason {
+    Spring,
+    Summer,
+    Autumn,
+    Winter,
+}
+
+/// Minutes after local midnight. First and last light are civil twilight.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutDaylight {
+    pub season: LayoutSeason,
+    pub first_light: u16,
+    pub sunrise: u16,
+    pub sunset: u16,
+    pub last_light: u16,
+}
+
+impl LayoutSeason {
+    fn daylight(self) -> LayoutDaylight {
+        // Maryport, 21 March, June, September and December. Local GMT/BST is
+        // already included. https://sunrisealmanac.com/uk/england/maryport/2026/
+        let at = |hour: u16, minute: u16| hour * 60 + minute;
+        let (first_light, sunrise, sunset, last_light) = match self {
+            Self::Spring => (at(5, 38), at(6, 14), at(18, 29), at(19, 5)),
+            Self::Summer => (at(3, 39), at(4, 37), at(21, 55), at(22, 52)),
+            Self::Autumn => (at(6, 21), at(6, 58), at(19, 15), at(19, 51)),
+            Self::Winter => (at(7, 50), at(8, 35), at(15, 49), at(16, 34)),
+        };
+        LayoutDaylight {
+            season: self,
+            first_light,
+            sunrise,
+            sunset,
+            last_light,
+        }
+    }
+}
+
+impl LayoutDaylight {
+    fn lighting_at(self, minute: u16) -> LayoutLighting {
+        if minute < self.first_light || minute >= self.last_light {
+            LayoutLighting::Night
+        } else if minute < self.sunrise {
+            LayoutLighting::Dawn
+        } else if minute < self.sunset {
+            LayoutLighting::Day
+        } else {
+            LayoutLighting::Dusk
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LayoutLighting {
     Dawn,
     Day,
@@ -79,6 +134,8 @@ pub struct LayoutEffectsSnapshot {
     pub minute_of_day: u16,
     pub lighting: LayoutLighting,
     pub weather: LayoutWeather,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daylight: Option<LayoutDaylight>,
     #[serde(default, skip_serializing_if = "LayoutRadioPolicy::is_legacy")]
     pub radio_policy: LayoutRadioPolicy,
     pub cues: Vec<LayoutCue>,
@@ -89,22 +146,24 @@ pub type LayoutEffectsReport = LayoutEffectsSnapshot;
 
 pub(super) struct LayoutEffects {
     weather: LayoutWeather,
+    pub(super) season: Option<LayoutSeason>,
     radio_policy: LayoutRadioPolicy,
     reported_signals: BTreeSet<String>,
     pending_wagon_set_out: bool,
     cues: Vec<LayoutCue>,
-    pub(super) weather_revision: usize,
+    pub(super) revision: usize,
 }
 
 impl Default for LayoutEffects {
     fn default() -> Self {
         Self {
             weather: LayoutWeather::default(),
+            season: Some(LayoutSeason::Spring),
             radio_policy: LayoutRadioPolicy::DriverAtDangerAndSetOut,
             reported_signals: BTreeSet::new(),
             pending_wagon_set_out: false,
             cues: Vec::new(),
-            weather_revision: 0,
+            revision: 0,
         }
     }
 }
@@ -123,7 +182,7 @@ impl LayoutEffects {
             return false;
         }
         self.weather = weather;
-        self.weather_revision += 1;
+        self.revision += 1;
         true
     }
 
@@ -138,16 +197,23 @@ impl LayoutEffects {
     fn snapshot_from(&self, tick: u64, start: usize) -> LayoutEffectsSnapshot {
         let cycle = MINUTES_PER_DAY / MINUTES_PER_TICK;
         let minute = (START_MINUTE + (tick % cycle) * MINUTES_PER_TICK) % MINUTES_PER_DAY;
-        let lighting = match minute {
-            300..420 => LayoutLighting::Dawn,
-            420..1080 => LayoutLighting::Day,
-            1080..1200 => LayoutLighting::Dusk,
-            _ => LayoutLighting::Night,
+        let minute_of_day = u16::try_from(minute).expect("clock minute fits in u16");
+        let daylight = self.season.map(LayoutSeason::daylight);
+        let lighting = match daylight {
+            Some(times) => times.lighting_at(minute_of_day),
+            // Preserve the fixed clock bands of recordings made before seasons.
+            None => match minute_of_day {
+                300..420 => LayoutLighting::Dawn,
+                420..1080 => LayoutLighting::Day,
+                1080..1200 => LayoutLighting::Dusk,
+                _ => LayoutLighting::Night,
+            },
         };
         LayoutEffectsSnapshot {
-            minute_of_day: u16::try_from(minute).expect("clock minute fits in u16"),
+            minute_of_day,
             lighting,
             weather: self.weather,
+            daylight,
             radio_policy: self.radio_policy,
             cues: self.cues[start..].to_vec(),
         }
@@ -374,6 +440,27 @@ mod tests {
 
     use super::super::{MaryportPilot, with_maryport_live_environment};
     use super::*;
+
+    #[test]
+    fn maryport_light_changes_at_each_local_minute_boundary() {
+        use LayoutLighting::{Dawn, Day, Dusk, Night};
+        use LayoutSeason::{Autumn, Spring, Summer, Winter};
+
+        for (season, times) in [
+            (Spring, [338, 374, 1109, 1145]),
+            (Summer, [219, 277, 1315, 1372]),
+            (Autumn, [381, 418, 1155, 1191]),
+            (Winter, [470, 515, 949, 994]),
+        ] {
+            let light = season.daylight();
+            assert_eq!(light.lighting_at(0), Night);
+            let changes = [(Night, Dawn), (Dawn, Day), (Day, Dusk), (Dusk, Night)];
+            for (minute, (before, after)) in times.into_iter().zip(changes) {
+                assert_eq!(light.lighting_at(minute - 1), before);
+                assert_eq!(light.lighting_at(minute), after);
+            }
+        }
+    }
 
     fn withdrawal_recording() -> Result<HandoverScenario, String> {
         with_maryport_live_environment(
