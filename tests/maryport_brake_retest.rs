@@ -71,7 +71,7 @@ fn sample(
     feedback: BrakeFeedback,
 ) -> Outcome {
     let request = CabRequest::SampleBrakeTest {
-        run_id: RUN,
+        run_id: live.snapshot().run_id,
         client: CAB.into(),
         test_id,
         sample_id,
@@ -82,7 +82,7 @@ fn sample(
 
 fn acknowledge(live: &mut MaryportLive<'_, '_>, test_id: usize) -> Outcome {
     let request = CabRequest::AcknowledgeBrakeRetest {
-        run_id: RUN,
+        run_id: live.snapshot().run_id,
         client: CAB.into(),
         test_id,
     };
@@ -91,7 +91,7 @@ fn acknowledge(live: &mut MaryportLive<'_, '_>, test_id: usize) -> Outcome {
 
 fn retry(live: &mut MaryportLive<'_, '_>, test_id: usize) -> usize {
     let request = CabRequest::RetryBrakeTest {
-        run_id: RUN,
+        run_id: live.snapshot().run_id,
         client: CAB.into(),
         test_id,
     };
@@ -182,15 +182,21 @@ fn recouple(live: &mut MaryportLive<'_, '_>) -> (usize, usize) {
 }
 
 fn drill(exercise: impl FnOnce(&mut MaryportLive<'_, '_>, usize, usize)) -> HandoverReport {
+    session(RUN, |live| {
+        let (pickup, retest) = recouple(live);
+        exercise(live, pickup, retest);
+    })
+}
+
+fn session(run_id: u64, exercise: impl FnOnce(&mut MaryportLive<'_, '_>)) -> HandoverReport {
     with_maryport_plan(
-        RUN,
+        run_id,
         None,
         Some(MaryportPilot::SeparationRecovery),
         LiveFeatures::default(),
         true,
         |live| {
-            let (pickup, retest) = recouple(live);
-            exercise(live, pickup, retest);
+            exercise(live);
             let report = live.report();
             assert_eq!(report.scenario.brake_test, Some(BrakeTestMode::Retest));
             assert_eq!(report, replay_handover(&report)?);
@@ -203,6 +209,8 @@ fn drill(exercise: impl FnOnce(&mut MaryportLive<'_, '_>, usize, usize)) -> Hand
 fn finish(live: &mut MaryportLive<'_, '_>, id: usize) {
     assert_eq!(acknowledge(live, id), Outcome::Applied);
     let release = live.snapshot().state;
+    assert!(!release.recovery_required);
+    assert!(live.checkpoint_revision().is_none());
     assert!(release.separation_recovery.is_none());
     assert!(release.railway.train_separation.is_none());
     assert!(release.brake_test.as_ref().unwrap().withdrawn);
@@ -284,10 +292,7 @@ fn fail_and_retry() -> HandoverReport {
     })
 }
 
-#[test]
-fn retest_and_matching_acknowledgement_keep_the_original_route_until_tail_clearance() {
-    let report = fail_and_retry();
-    assert_eq!(report, fail_and_retry());
+fn check_tail_clearance(report: &HandoverReport) -> usize {
     let events = &report.scenario.events;
     let split = events
         .iter()
@@ -316,6 +321,14 @@ fn retest_and_matching_acknowledgement_keep_the_original_route_until_tail_cleara
     // An empty siding is credible only once both 180 mm and 80 mm have crossed XO3.
     assert!(shunter(&report.steps[clear].state).position_mm > 180 + 80);
 
+    ack
+}
+
+#[test]
+fn retest_and_matching_acknowledgement_keep_the_original_route_until_tail_clearance() {
+    let report = fail_and_retry();
+    assert_eq!(report, fail_and_retry());
+    let ack = check_tail_clearance(&report);
     let mut altered = report.clone();
     altered.scenario.events[ack] = HandoverEvent::AcknowledgeSeparationRecovery {
         locomotive: "shunter".into(),
@@ -367,4 +380,157 @@ fn emergency_stop_after_retest_pass_requires_a_new_attempt_before_acknowledgemen
         pass(live, retry_id);
         finish(live, retry_id);
     });
+}
+
+fn restore_and_retest(live: &mut MaryportLive<'_, '_>, saved: &HandoverReport) -> usize {
+    let before = &saved.steps.last().unwrap().state;
+    let old = held(before, BrakeTestStage::Passed);
+    let floor = before.siding_detector.as_ref().unwrap().sample_id;
+    live.restore_checkpoint(saved.clone()).unwrap();
+    let restart = live.snapshot();
+    let run_id = restart.run_id;
+    assert!(live.checkpoint_revision().is_some());
+    assert!(restart.state.recovery_required);
+    assert!(restart.retest_call.is_none() && restart.separation_call.is_none());
+    let proof = restart.state.separation_recovery.unwrap();
+    assert!(proof.recoupled && proof.contact_confirmed);
+    assert!(!proof.standstill_verified && !proof.fresh_occupied);
+    let test = restart.state.brake_test.unwrap();
+    assert_eq!(test.stage, BrakeTestStage::Interrupted);
+    assert_eq!(test.test_id, old);
+    assert_eq!(test.passed_tick, None);
+
+    let occupied = || CabRequest::RestoreSidingFeedback {
+        run_id,
+        client: CAB.into(),
+    };
+    let premature = || CabRequest::RetryBrakeTest {
+        run_id,
+        client: CAB.into(),
+        test_id: old,
+    };
+    assert_ne!(send(live, occupied()), Outcome::Applied);
+    assert_ne!(send(live, premature()), Outcome::Applied);
+    assert_ne!(acknowledge(live, old), Outcome::Applied);
+    for _ in 0..12 {
+        live.tick(Instant::now());
+        if live.snapshot().siding_feedback_ready {
+            break;
+        }
+    }
+    let stale = CabRequest::TestStaleSidingFeedback {
+        run_id,
+        client: CAB.into(),
+    };
+    assert_eq!(send(live, stale), Outcome::Unreconciled);
+    let stopped = live.snapshot().state;
+    let proof = stopped.separation_recovery.unwrap();
+    assert!(proof.standstill_verified && !proof.fresh_occupied);
+    for train in &stopped.railway.locomotives {
+        assert_eq!(train.speed_mm_per_tick, 0);
+    }
+    assert_eq!(stopped.siding_detector.unwrap().sample_id, floor);
+    assert_ne!(send(live, premature()), Outcome::Applied);
+    assert_eq!(send(live, occupied()), Outcome::Applied);
+    let proved = live.snapshot().state;
+    assert_eq!(held(&proved, BrakeTestStage::Interrupted), old);
+    assert!(proved.siding_detector.unwrap().sample_id > floor);
+    assert_ne!(acknowledge(live, old), Outcome::Applied);
+
+    let fresh = retry(live, old);
+    let delayed = sample(live, old, 1, BrakeFeedback::Applied);
+    assert_ne!(delayed, Outcome::Applied);
+    pass(live, fresh);
+    assert_ne!(acknowledge(live, old), Outcome::Applied);
+    let old_cab = CabRequest::AcknowledgeBrakeRetest {
+        run_id: run_id - 1,
+        client: CAB.into(),
+        test_id: fresh,
+    };
+    assert!(live.command(old_cab, Instant::now()).is_err());
+    assert!(live.checkpoint_revision().is_some());
+
+    // No command, including a rejected one, may transiently drop authority.
+    let report = live.report();
+    let restart_event = HandoverEvent::RestartRecovery {
+        block: SIDING.into(),
+    };
+    assert_eq!(report.scenario.events[saved.steps.len()], restart_event);
+    for step in &report.steps[saved.steps.len()..] {
+        let state = &step.state;
+        assert!(state.recovery_required);
+        assert_eq!(state.railway.locks, before.railway.locks);
+        assert_eq!(state.railway.wagon, before.railway.wagon);
+        assert_eq!(shunter(state).position_mm, 140);
+        assert_eq!(shunter(state).speed_mm_per_tick, 0);
+        assert_eq!(state.leases["shunter"].requested_speed_mm_per_tick, 0);
+    }
+    fresh
+}
+
+#[test]
+fn repeated_restart_rejects_saved_brake_pass_and_stale_evidence_until_matching_ack() {
+    let saved = drill(|live, _, id| {
+        pass(live, id);
+        assert!(live.checkpoint_revision().is_some());
+        let trains = live.snapshot().state.railway.locomotives;
+        let passenger = trains.iter().find(|t| t.id == "passenger").unwrap();
+        assert!(passenger.speed_mm_per_tick > 0);
+    });
+    let second = session(RUN + 1, |live| {
+        restore_and_retest(live, &saved);
+    });
+    let resume = || {
+        session(RUN + 2, |live| {
+            let id = restore_and_retest(live, &second);
+            finish(live, id);
+        })
+    };
+    let mut report = resume();
+    assert_eq!(report, resume());
+    check_tail_clearance(&report);
+    let end = &report.steps.last().unwrap().state.railway;
+    let arrived = end.occupancy["down-platform"].as_deref();
+    assert_eq!(arrived, Some("passenger"));
+
+    // Replacing the accepted post-restart sample with the saved one must
+    // invalidate the recording even when every later event is unchanged.
+    let events = &mut report.scenario.events;
+    let sample_id = events
+        .iter_mut()
+        .rev()
+        .find_map(|event| match event {
+            HandoverEvent::SidingDetectorSample { sample_id, .. } => Some(sample_id),
+            _ => None,
+        })
+        .unwrap();
+    let saved = &second.steps.last().unwrap().state;
+    *sample_id = saved.siding_detector.as_ref().unwrap().sample_id;
+    assert!(replay_handover(&report).is_err());
+}
+
+#[test]
+fn restart_after_passenger_arrival_rejects_missing_xo3_lock_and_allows_clean_retry() {
+    let saved = drill(|live, _, id| {
+        pass(live, id);
+        for _ in 0..100 {
+            live.tick(Instant::now());
+        }
+        let railway = live.snapshot().state.railway;
+        let arrived = railway.occupancy["down-platform"].as_deref();
+        assert_eq!(arrived, Some("passenger"));
+        assert_eq!(railway.locks.len(), 3);
+        assert!(live.checkpoint_revision().is_some());
+    });
+    let report = session(RUN + 1, |live| {
+        let mut damaged = saved.clone();
+        let locks = &mut damaged.steps.last_mut().unwrap().state.railway.locks;
+        locks.remove("point:xo3-yard").unwrap();
+        let initial = live.report();
+        assert!(live.restore_checkpoint(damaged).is_err());
+        assert_eq!(live.report(), initial);
+        let id = restore_and_retest(live, &saved);
+        finish(live, id);
+    });
+    check_tail_clearance(&report);
 }

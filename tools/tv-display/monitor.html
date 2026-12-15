@@ -157,7 +157,14 @@
     background: var(--panel); color: var(--muted); font-size: clamp(.95rem, 1.05vw, 1.3rem);
   }
   /* Reserve both turns throughout the drill so the map never moves for a call. */
-  .yard-caption, #radio-listening { grid-area: 1 / 1; }
+  .yard-caption, #radio-listening, #retest-proof { grid-area: 1 / 1; }
+  #retest-proof { display: flex; align-items: center; flex-wrap: wrap; gap: .45em 1.5em; }
+  #retest-proof strong { color: var(--white); }
+  #retest-proof span {
+    padding-inline-start: .6em; border-inline-start: .18em solid;
+    font-weight: 600; color: var(--amber);
+  }
+  #retest-proof [data-confirmed] { color: var(--accent); }
   .yard-caption[aria-hidden="true"] { visibility: hidden; }
   .yard-caption[aria-hidden="false"] ~ #radio-listening { display: none; }
   .yard-caption p {
@@ -601,6 +608,24 @@
   #surface[data-mode="tv"] .operator-service dl { margin-block: 7px; }
   #surface[data-mode="tv"] .side .live-alert strong { font-size: clamp(.95rem, 1.2vw, 1.3rem); }
   #surface[data-mode="tv"] .side .live-alert p { font-size: .86rem; }
+  /* At native UHD, use the full TV and keep the apparent size of text and
+     controls close to Full HD. A scaled 1920 CSS pixel desktop already does this. */
+  @media (min-width: 1921px) {
+    :root:has(#surface[data-mode="tv"]) {
+      font-size: clamp(100%, .833333vw, 200%);
+      --space: min(1.2vw, 1.5rem);
+      --gap: min(.9vw, 1.125rem);
+    }
+    #surface[data-mode="tv"] { max-width: 140.625rem; }
+    #surface[data-mode="tv"] .identity { width: 2.375rem; height: 2.375rem; }
+    #surface[data-mode="tv"] .icon { width: 1.125rem; height: 1.125rem; }
+    #surface[data-mode="tv"] #diagram-north svg { width: 1.7rem; height: 1.7rem; }
+    #surface[data-mode="tv"] #layout-map { height: min(40dvh, 40.625rem); }
+    #surface[data-mode="tv"] .diagram-head { padding-block: .9rem; }
+    #surface[data-mode="tv"] .map-footer { padding-block: .75rem; }
+    #surface[data-mode="tv"] :is(.authority li, .train-main) { padding: .56rem .7rem; }
+    #surface[data-mode="tv"] :is(#brake-test, #separation-radio) { padding-block: .5rem; }
+  }
   /* Keep the next recovery action visible without scrolling the TV status strip. */
   .tv-status #separation-status[data-compact] { padding: 6px 10px; }
   .tv-status:has(#separation-status[data-compact]) #activity { display: none; }
@@ -797,6 +822,11 @@
     <div id="pickup-caption" class="yard-caption layout-caption" aria-hidden="true" aria-live="polite" hidden>
       <p><strong>Nick · 08317</strong> <span>Maryport yard, driver of zero eight three one seven. Wagon’s coupled. We’re stopped in the headshunt, clear of the goods siding.</span></p>
       <p><strong>Derek</strong> <span>Received. Shunter and wagon clear of the goods siding.</span></p>
+    </div>
+    <div id="retest-proof" role="status" aria-atomic="true" hidden>
+      <strong>08317 held after restart</strong>
+      <span id="retest-stop"></span>
+      <span id="retest-siding"></span>
     </div>
     <div id="radio-listening"><strong>Maryport box</strong> · Shunter 08317</div>
     <div id="radio-controls" class="layout-strip"><span id="captions-only">Captions only</span></div>
@@ -1172,7 +1202,7 @@
   const palette = getComputedStyle(document.documentElement);
   const defaultTrackBed = palette.getPropertyValue("--track-bed").trim();
   const diagramFont = palette.fontFamily;
-  const viewport = { width: 1, height: 1, ratio: 1 };
+  const viewport = { width: 1, height: 1, ratio: 1, tvScale: 1 };
   let scenarioIndex = 0;
   let frameIndex = 0;
   let playing = !isLive && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1488,15 +1518,29 @@
     failed: "Brake retest failed", passed: "Brake retest passed", interrupted: "Retest interrupted",
   };
 
+  function restartedRetest(snapshot) {
+    return snapshot?.brake_retest_drill === true && snapshot.state.recovery_required === true
+      && !snapshot.state.detector_hold && !snapshot.state.siding_recovery && !snapshot.state.session_recovery
+      && snapshot.state.separation_recovery?.recoupled === true && Boolean(snapshot.state.railway.train_separation);
+  }
+
+  function freshRetestSiding(snapshot) {
+    const { separation_recovery: recovery, siding_detector: detector } = snapshot.state;
+    return recovery?.fresh_occupied === true && detector?.block === "goods-siding"
+      && detector.reported === "occupied" && detector.disagreement === false;
+  }
+
   function confirmedRecoupling(snapshot, train) {
-    const { railway, separation_recovery: recovery, siding_detector: detector } = snapshot.state;
+    const { railway, separation_recovery: recovery } = snapshot.state;
     const split = railway.train_separation;
     return train.block === "headshunt" && train.active_route === "siding-to-headshunt"
       && split?.locomotive === train.id && split.block === "goods-siding" && split.route === train.active_route
       && railway.occupancy[train.block] === train.id && railway.occupancy[split.block] === train.id
-      && recovery?.locomotive === train.id && recovery.standstill_verified && recovery.fresh_occupied
-      && recovery.contact_confirmed && recovery.recoupled
-      && detector?.block === split.block && detector.reported === "occupied" && detector.disagreement === false;
+      && recovery?.locomotive === train.id && recovery.contact_confirmed && recovery.recoupled
+      // The saved attachment can still be shown while movement proof is missing.
+      // New brake readings and the retry control require both fresh checks.
+      && ((restartedRetest(snapshot) && snapshot.state.brake_test.stage === "interrupted")
+        || (recovery.standstill_verified && freshRetestSiding(snapshot)));
   }
 
   function brakeStage(snapshot) {
@@ -1533,7 +1577,25 @@
       && !snapshot.state.emergency_stop && !snapshot.state.recovery_required && !snapshot.state.session_recovery;
   }
 
+  function renderRetestProof(snapshot) {
+    const recovering = isTv && restartedRetest(snapshot) && !layoutStale;
+    byId("retest-proof").hidden = !recovering;
+    byId("radio-listening").hidden = recovering;
+    if (!recovering) return;
+    const proof = snapshot.state.separation_recovery;
+    for (const [id, confirmed, yes, no] of [
+      ["retest-stop", proof.standstill_verified, "Standstill verified", "Verifying standstill"],
+      ["retest-siding", freshRetestSiding(snapshot), "Fresh Occupied received", "Fresh Occupied required"],
+    ]) {
+      const item = byId(id);
+      const label = confirmed ? yes : no;
+      item.toggleAttribute("data-confirmed", confirmed);
+      if (item.textContent !== label) item.textContent = label;
+    }
+  }
+
   function renderBrakeTest(snapshot) {
+    renderRetestProof(snapshot);
     const panel = byId("brake-test");
     const retest = snapshot?.brake_retest_drill === true;
     panel.hidden = !retest && snapshot?.brake_test_drill !== true;
@@ -1756,9 +1818,9 @@
     const xOffset = plan ? (width - sx * plan.width) / 2 : padX;
     const yOffset = (height - sy * (plan?.height ?? 500)) / 2;
     const fit = (point) => fitPoint(point, sx, sy, xOffset, yOffset);
-    const labelSize = plan ? Math.max(10, Math.min(18, scale * 104, width * .016))
+    const labelSize = plan ? Math.max(10, Math.min(18 * viewport.tvScale, scale * 104, width * .016))
       : Math.max(10, Math.min(18, width * .014, height * .043));
-    const widthUnit = plan ? Math.max(1, Math.min(4, scale * 14))
+    const widthUnit = plan ? Math.max(1, Math.min(4 * viewport.tvScale, scale * 14))
       : maryportPanel ? Math.max(2, Math.min(4.4, width * .0032, height * .0095))
       : Math.max(2.25, Math.min(5.6, width * .0046, height * .014));
     const compact = plan ? scale < .115 || xOffset < labelSize * 6 : width < 770;
@@ -2573,7 +2635,7 @@
 
   function retestInstruction(recovery) {
     if (!recovery?.standstill_verified) return "Verifying standstill.";
-    if (!recovery.fresh_occupied) return "Restore siding feedback.";
+    if (!freshRetestSiding(liveSnapshot)) return "Restore siding feedback.";
     if (!recovery.contact_confirmed) return "Check coupler contact.";
     if (!recovery.recoupled) return "Recouple the wagon.";
     switch (brakeStage(liveSnapshot)) {
@@ -2601,7 +2663,9 @@
     const speed = stopped ? `${trainName} stopped.` : `${trainName} stopping.`;
     const occupancy = displayLabel(block, scenario.blocks) + " · " + blockOccupancy(separatedBlock) + ".";
     const retest = liveSnapshot?.brake_retest_drill && recovery?.recoupled && brakeStage(liveSnapshot) !== "passed";
-    const headline = compact ? (recovery?.recoupled ? "Recoupled · 08317 held" : "Train separated")
+    const restarted = restartedRetest(liveSnapshot);
+    const headline = restarted ? "Recovery required"
+      : compact ? (recovery?.recoupled ? "Recoupled · 08317 held" : "Train separated")
       : retest ? "Recoupled · Movement held" : recovery?.recoupled ? "Recoupled · Awaiting acknowledgement"
       : recovery ? "Train separated · Awaiting recovery" : "Train separated";
     const next = !recovery ? null : !recovery.standstill_verified ? "Verifying standstill."
@@ -2610,6 +2674,11 @@
       : !recovery.recoupled ? "Coupler contact confirmed. Recoupling required."
       : retest ? "Fresh brake proof required." : "Cab acknowledgement required.";
     const detail = compact ? retestInstruction(recovery)
+      : restarted ? [
+        "08317 held after restart.", recovery.standstill_verified && "Standstill verified.",
+        freshRetestSiding(liveSnapshot) ? "Fresh Occupied received." : "Fresh Occupied required.",
+        retestInstruction(recovery),
+      ].filter(Boolean).join(" ")
       : [speed, occupancy, held && "Route locks retained.", next].filter(Boolean).join(" ");
     if (elements["separation-headline"].textContent !== headline) elements["separation-headline"].textContent = headline;
     if (elements["separation-detail"].textContent !== detail) elements["separation-detail"].textContent = detail;
@@ -2769,8 +2838,10 @@
   function renderDetectorStatus(scenario, frame) {
     const detector = frame.detector;
     const panel = elements["detector-status"];
-    panel.hidden = !detector && !frame.recoveryRequired;
+    // Restarted retests have their own recovery alert with the pending brake step.
+    panel.hidden = !detector && (!frame.recoveryRequired || restartedRetest(liveSnapshot));
     panel.toggleAttribute("data-recovery", Boolean(frame.recoveryRequired));
+    if (panel.hidden) return;
     if (frame.recoveryRequired) {
       const block = detector && displayLabel(detector.block, scenario.blocks);
       const recovery = frame.sidingRecovery;
@@ -3430,14 +3501,21 @@
       const brakeDrill = liveSnapshot?.brake_test_drill === true;
       const retest = liveSnapshot?.brake_retest_drill === true;
       const stage = brakeDrill || retest ? brakeStage(liveSnapshot) : null;
+      const restart = restartedRetest(liveSnapshot);
+      const separationRecovery = liveSnapshot?.state.separation_recovery;
+      const separationProofReady = available && !stopLatched && separationRecovery?.standstill_verified
+        && separationRecovery.fresh_occupied;
+      // Only the recoupled retest can proceed under its own restart hold.
+      // Manual throttle and unrelated recovery commands stay inhibited.
+      const brakeReady = available && running && !stopLatched && !sessionHold
+        && (!legacyRecovery || (restart && separationProofReady && freshRetestSiding(liveSnapshot)));
       byId("brake-controls").hidden = !brakeDrill && !retest;
       if (brakeDrill || retest) {
-        const enabled = available && running && !recoveryRequired && !stopLatched;
-        byId("brake-apply").disabled = !enabled || stage !== "awaiting_application";
-        byId("brake-release").disabled = !enabled || stage !== "awaiting_release";
+        byId("brake-apply").disabled = !brakeReady || stage !== "awaiting_application";
+        byId("brake-release").disabled = !brakeReady || stage !== "awaiting_release";
         byId("brake-stale").disabled = byId("brake-fail").disabled =
-          !enabled || !["awaiting_application", "awaiting_release"].includes(stage);
-        byId("brake-retry").disabled = !enabled || !["failed", "interrupted"].includes(stage);
+          !brakeReady || !["awaiting_application", "awaiting_release"].includes(stage);
+        byId("brake-retry").disabled = !brakeReady || !["failed", "interrupted"].includes(stage);
       }
       byId("session-recovery-controls").hidden = !sessionRecovery || (!running && !sessionHold);
       byId("session-fault-options").hidden = Boolean(sessionHold);
@@ -3470,11 +3548,8 @@
       const wagonDrill = Boolean(liveSnapshot?.state.railway.wagon || liveSnapshot?.false_clear_drill
         || liveSnapshot?.wagon_pickup_drill || liveSnapshot?.train_separation_drill);
       const sidingRecovery = liveSnapshot?.state.siding_recovery;
-      const separationRecovery = liveSnapshot?.state.separation_recovery;
       const sidingFeedbackReady = liveSnapshot?.siding_feedback_ready && (sidingRecovery || separationRecovery
         || (!liveSnapshot.siding_restart_drill && liveSnapshot.state.siding_detector?.disagreement));
-      const separationProofReady = available && !stopLatched && separationRecovery?.standstill_verified
-        && separationRecovery.fresh_occupied;
       const couplerProved = separationProofReady && separationRecovery.contact_confirmed;
       const pointHeld = proof && proof.status !== "proved";
       const pointOwner = proof && (owner(liveSnapshot.state.railway.locks[`point:${proof.point}`])
@@ -3507,8 +3582,9 @@
       restoreSignal.disabled = !available || stopLatched || !lostSignalProof || !signalStopped;
       acknowledgeSignal.hidden = !(signalledTimetable && signalAwaitsAcknowledgement);
       acknowledgeSignal.disabled = !available || stopLatched || !signalAwaitsAcknowledgement || !signalStopped;
-      testStaleSiding.hidden = acknowledgeSiding.hidden = !sidingRecovery;
-      testStaleSiding.disabled = !available || !sidingRecovery;
+      acknowledgeSiding.hidden = !sidingRecovery;
+      testStaleSiding.hidden = !sidingRecovery && !(restart && sidingFeedbackReady);
+      testStaleSiding.disabled = !available || testStaleSiding.hidden;
       restoreSiding.hidden = !sidingFeedbackReady;
       restoreSiding.disabled = !available || !sidingFeedbackReady || Boolean(separationRecovery && stopLatched);
       acknowledgeSiding.disabled = !available || stopLatched || !sidingRecovery?.standstill_verified || !sidingRecovery.fresh_occupied;
@@ -3516,7 +3592,7 @@
       confirmSeparationContact.disabled = !separationProofReady || separationRecovery.contact_confirmed;
       recoupleWagon.disabled = !couplerProved || separationRecovery.recoupled;
       acknowledgeSeparation.disabled = !couplerProved || !separationRecovery.recoupled
-        || (retest && (!running || recoveryRequired || stage !== "passed"));
+        || (retest && (!brakeReady || stage !== "passed"));
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       emergencyStop.hidden = !running || stopLatched;
@@ -3626,6 +3702,7 @@
           recognition = null;
           try { current.abort(); } catch {}
         }
+        if (snapshot.brake_retest_drill) message("");
         languageText.value = "";
         languageSource = "text";
         voiceFeedback = "";
@@ -4146,6 +4223,7 @@
     viewport.width = width;
     viewport.height = height;
     viewport.ratio = ratio;
+    viewport.tvScale = isTv ? parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 : 1;
     canvas.width = Math.round(width * viewport.ratio);
     canvas.height = Math.round(height * viewport.ratio);
     paint();

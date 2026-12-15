@@ -656,6 +656,161 @@ test('R13 recoupling needs a new brake pass and a separate cab acknowledgement',
   }
 });
 
+// Capture the same stopped consist at Full HD, UHD, and UHD with 200% display scaling.
+async function captureRestartTV(tv, name, width, height) {
+  await expect(tv.locator('#separation-headline')).toHaveText('Recovery required');
+  await expect(tv.locator('#separation-detail')).toHaveText('Restore siding feedback.');
+  await expect(tv.locator('#brake-status')).toHaveText('Retest interrupted');
+  await expect(tv.locator('#retest-proof')).toContainText('Standstill verified');
+  await expect(tv.locator('#retest-proof')).toContainText('Fresh Occupied required');
+  await expect(tv.locator('#brake-lock')).toContainText('XO3 locked');
+  await expect(tv.locator('#brake-caption')).toBeHidden();
+  await expect.poll(() => tv.locator('#diagram').evaluate(canvas => {
+    const rect = canvas.getBoundingClientRect();
+    return canvas.width === Math.round(rect.width * devicePixelRatio)
+      && canvas.height === Math.round(rect.height * devicePixelRatio)
+      && rect.top >= 0 && rect.bottom <= innerHeight;
+  })).toBe(true);
+  for (const selector of ['#separation-status', '#brake-test', '#locks', '#retest-proof']) {
+    await expect(tv.locator(selector)).toBeInViewport({ ratio: 1 });
+  }
+  const geometry = await trackGeometry(tv);
+  expect(geometry.overflow).toBe(0);
+  // Guard against the old fixed desktop width leaving a small panel in the middle of a UHD TV.
+  expect(geometry.width).toBeGreaterThan(tv.viewportSize().width * .65);
+  const image = await tv.screenshot({ path: join(repository, 'target/displays/r13-retest-restart-' + name + '.png') });
+  // PNG IHDR dimensions are physical pixels even on a scaled display.
+  expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([width, height]);
+}
+
+test('R13 restarts under lock between a brake retest pass and cab acknowledgement', async ({ page: tv, context, browser }) => {
+  const directory = await mkdtemp(join(tmpdir(), 'maryport-retest-restart-'));
+  const options = { args: ['--brake-retest-drill'], checkpoint: join(directory, 'hold.json'), tickMs: 50 };
+  const hd = { width: 1920, height: 1080 };
+  let live;
+  try {
+    const cab = await context.newPage();
+    const checkCab = expectNoBrowserErrors(cab);
+    const checkTV = expectNoBrowserErrors(tv);
+    const { withVoice } = await buildRadioTV(directory, 'brake_test', 5 * 8000);
+    const heard = await observeRadio(tv, '#brake-caption', 'nick', 5);
+    await tv.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
+    await tv.setViewportSize(hd);
+    const ack = cab.locator('#live-acknowledge-separation-recovery');
+    const restore = cab.locator('#live-restore-siding-feedback');
+    const retry = cab.locator('#brake-retry');
+    async function openDrill() {
+      live = await launchMaryport(options);
+      await Promise.all([cab.goto(live.origin + '/cab'), tv.goto(live.origin + '/tv')]);
+      await tv.bringToFront();
+      const sound = tv.getByRole('button', { name: 'Layout sound' });
+      await sound.click();
+      await expect(sound).toHaveAttribute('aria-pressed', 'true');
+    }
+
+    await openDrill();
+    await cab.getByRole('button', { name: 'Start brake-retest drill' }).click();
+    await expect(restore).toBeEnabled({ timeout: 14000 });
+    await restore.click();
+    await cab.locator('#live-confirm-separation-contact').click();
+    await cab.locator('#live-recouple-separated-wagon').click();
+    await expect.poll(heard).toHaveLength(1);
+    await cab.locator('#brake-apply').click();
+    await cab.locator('#brake-release').click();
+    await expect(ack).toBeEnabled();
+    const before = await live.state();
+    expect(before.state.brake_test).toMatchObject({ stage: 'passed', retest: true, withdrawn: false });
+    expect((await stat(options.checkpoint)).size).toBeGreaterThan(0);
+
+    // Terminate the actual controller. Only the checkpoint carries over to the new process.
+    await live.close();
+    await openDrill();
+    await expect(restore).toBeEnabled();
+    await expect(retry).toBeDisabled();
+    const restarted = await live.state();
+    expect(restarted.run_id).not.toBe(before.run_id);
+
+    async function held(stage, fresh) {
+      await expect(tv.locator('#separation-headline')).toHaveText('Recovery required');
+      await expect(tv.locator('#separation-headline')).toBeVisible();
+      await expect(tv.locator('#retest-proof')).toContainText(fresh ? 'Fresh Occupied received' : 'Fresh Occupied required');
+      await expect(tv.locator('#brake-caption')).toBeHidden();
+      if (stage === 'passed') await expect(ack).toBeEnabled();
+      else await expect(ack).toBeDisabled();
+      const { state, retest_call } = await live.state();
+      expect(retest_call).toBeUndefined();
+      expect(state.recovery_required).toBe(true);
+      expect(state.brake_test).toMatchObject({ stage, retest: true, withdrawn: false });
+      expect(state.separation_recovery).toMatchObject({
+        recoupled: true, standstill_verified: true, fresh_occupied: fresh,
+      });
+      expect(state.leases.shunter.requested_speed_mm_per_tick).toBe(0);
+      expect(state.railway.locomotives.find(t => t.id === 'shunter')).toMatchObject({
+        block: 'headshunt', active_route: 'siding-to-headshunt', position_mm: 140, speed_mm_per_tick: 0,
+      });
+      for (const key of ['block:goods-siding', 'point:xo3-yard', 'block:headshunt']) {
+        expect(before.state.railway.locks[key]).toMatchObject({ locomotive: 'shunter', route: 'siding-to-headshunt' });
+        expect(state.railway.locks[key]).toEqual(before.state.railway.locks[key]);
+      }
+      return state.brake_test.test_id;
+    }
+
+    await held('interrupted', false);
+    await captureRestartTV(tv, '1080p', 1920, 1080);
+    await tv.setViewportSize({ width: 3840, height: 2160 });
+    await captureRestartTV(tv, '4k', 3840, 2160);
+    const map = await trackGeometry(tv);
+    const scaled = await browser.newPage({ viewport: hd, deviceScaleFactor: 2 });
+    try {
+      await scaled.goto(live.origin + '/tv');
+      await captureRestartTV(scaled, '4k-scaled', 3840, 2160);
+    } finally {
+      await scaled.close();
+    }
+
+    await cab.locator('#live-test-stale-siding-feedback').click();
+    await expect(cab.locator('#live-feedback')).toContainText('Stale siding feedback rejected');
+    await held('interrupted', false);
+    await expect(retry).toBeDisabled();
+    await restore.click();
+    await expect(retry).toBeEnabled();
+    await held('interrupted', true);
+    await retry.click();
+    await expect(cab.locator('#brake-apply')).toBeEnabled();
+    const testId = await held('awaiting_application', true);
+    expect(testId).not.toBe(before.state.brake_test.test_id);
+    await cab.locator('#brake-apply').click();
+    await cab.locator('#brake-stale').click();
+    await expect(cab.locator('#live-feedback')).toContainText('Stale brake feedback');
+    await held('awaiting_release', true);
+    await cab.locator('#brake-release').click();
+    await expect(tv.locator('#brake-status')).toHaveText('Brake retest passed');
+    expect(await held('passed', true)).toBe(testId);
+    await expect(tv.locator('#separation-detail')).toHaveText('Acknowledge recovery in the cab.');
+    expect(await trackGeometry(tv)).toEqual(map);
+    await tv.screenshot({ path: join(repository, 'target/displays/r13-retest-restart-passed-4k.png') });
+    const [request] = await Promise.all([
+      cab.waitForRequest(req => req.url().endsWith('/api/cab') && req.method() === 'POST'),
+      ack.click(),
+    ]);
+    expect(request.postDataJSON()).toMatchObject({ action: 'acknowledge_brake_retest', test_id: testId });
+    await expect(tv.locator('#separation-status')).toBeHidden();
+    await expect(tv.locator('#retest-proof')).toBeHidden();
+    await expect(tv.locator('#brake-lock')).toHaveText('Siding clear');
+    await expect(cab.locator('#live-recording')).toBeVisible();
+    const final = await live.state();
+    expect(final.status).toBe('complete');
+    expect(final.state.railway.locks).toEqual({});
+    await expect(stat(options.checkpoint)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await heard()).toEqual([]);
+    checkTV();
+    checkCab();
+  } finally {
+    await live?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('live TV keeps track geometry through tick growth and connection loss', async ({ page }) => {
   const live = await launchMaryport({
     args: ['--layout-effects', '--locomotive-cab', 'class-37'],
