@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use crate::{
-    handover::{HandoverEvent, Outcome, SessionRecoveryHold, SessionRecoveryReason},
+    handover::{HandoverEvent, Outcome, SessionRecoveryHold, SessionRecoveryReason, Xo3Phase},
     maryport_schedule::{OperatingMovementSnapshot, OperatingTimetableSnapshot},
     timetable::MovementStatus,
 };
@@ -106,6 +106,13 @@ impl MaryportLive<'_, '_> {
         let state = self.state();
         state.session_recovery.as_ref().is_some_and(|hold| {
             state.railway.tick == hold.started_tick
+                || state.xo3.as_ref().is_some_and(|pair| {
+                    pair.phase == Xo3Phase::Checking
+                        || (pair.phase == Xo3Phase::Released
+                            && [&pair.main, &pair.yard].iter().any(|node| {
+                                node.online && node.servo.commanded != node.servo.observed
+                            }))
+                })
                 || state
                     .railway
                     .locomotives

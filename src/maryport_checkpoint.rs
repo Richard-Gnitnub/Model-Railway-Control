@@ -138,6 +138,22 @@ impl CheckpointStore {
         })
     }
 
+    /// A cab restart must use the exact session already committed by this
+    /// writer. Even a valid, replayable older journal could lose a route lock.
+    pub fn load_current_session(&self, live: &MaryportLive<'_, '_>) -> Option<SavedCheckpoint> {
+        let saved = self.load().ok().flatten()?;
+        let Recording::Session(report) = &saved.recording else {
+            return None;
+        };
+        if saved.version != SESSION_VERSION
+            || live.operating_checkpoint_revision() != Some((saved.run_id, report.inputs.len()))
+            || live.operating_session_report().as_ref() != Some(report.as_ref())
+        {
+            return None;
+        }
+        Some(saved)
+    }
+
     pub fn sync(&mut self, live: &MaryportLive<'_, '_>) -> Result<(), String> {
         let operating = live.operating_checkpoint_revision();
         let checkpoint = operating.or_else(|| live.checkpoint_revision());

@@ -109,11 +109,26 @@ pub struct Xo3Snapshot {
 }
 
 impl Xo3Snapshot {
-    pub(super) fn end(&self, point: &str) -> Option<&Xo3End> {
+    fn end(&self, point: &str) -> Option<&Xo3End> {
         match point {
             MAIN => Some(&self.main),
             YARD => Some(&self.yard),
             _ => None,
+        }
+    }
+
+    // Keep simulated travel and target. Discard saved observations.
+    // Repeated restarts must also retire a partly or fully proved reconnect.
+    pub(super) fn invalidate_session(&mut self) {
+        for node in [&mut self.main, &mut self.yard] {
+            node.epoch += 1;
+            node.invalidate();
+        }
+        self.standstill_verified = false;
+        self.matching_ticks = 0;
+        if self.phase != Xo3Phase::Released {
+            self.phase = Xo3Phase::Held;
+            self.yard.online = false;
         }
     }
 
@@ -150,6 +165,19 @@ impl Xo3Snapshot {
     }
 }
 
+// Both signal clearance and session recovery must see the same readback.
+// An unproved node never falls back to its commanded position.
+pub(super) fn observed_point(
+    simulation: &Simulation<'_>,
+    nodes: Option<&Xo3Snapshot>,
+    point: &str,
+) -> Option<PointPosition> {
+    match nodes.and_then(|pair| pair.end(point)) {
+        Some(node) => node.observed(simulation.tick()),
+        None => simulation.point_position(point),
+    }
+}
+
 fn opening_locked(simulation: &Simulation<'_>) -> bool {
     simulation
         .control_observation(SHUNTER)
@@ -183,6 +211,12 @@ impl Session<'_> {
         Outcome::Applied
     }
 
+    pub(super) fn xo3_pending(&self) -> bool {
+        self.xo3
+            .as_ref()
+            .is_some_and(|nodes| nodes.phase != Xo3Phase::Released)
+    }
+
     pub(super) fn update_xo3(&mut self, advance: bool) {
         if self.xo3.is_none() {
             return;
@@ -192,13 +226,21 @@ impl Session<'_> {
         nodes.main.target(self.simulation.point_position(MAIN));
         nodes.yard.target(self.simulation.point_position(YARD));
         if advance {
+            let checking = nodes.phase == Xo3Phase::Checking;
             nodes.advance(self.simulation.tick(), stopped);
+            if checking && nodes.phase == Xo3Phase::AwaitingAcknowledgement {
+                // The fourth pair triggers a new station and occupancy poll.
+                // Both proofs share this tick and one cab acknowledgement.
+                self.poll_xo3_session();
+            }
         }
     }
 
     fn xo3_recovery_ready(&self) -> bool {
         self.emergency_stop.is_none()
-            && !self.recovery_required()
+            && !self.detector_recovery_required
+            && self.siding_recovery.is_none()
+            && !self.retest_restart()
             && opening_locked(&self.simulation)
             && self.stopped_and_reconciled(SHUNTER)
             && self
@@ -241,15 +283,19 @@ impl Session<'_> {
         if !self.xo3_recovery_ready() || !self.workington_proved() {
             return Outcome::Unreconciled;
         }
-        let pair = self.xo3.as_mut().expect("active XO3 exercise");
+        let pair = self.xo3.as_ref().expect("active XO3 exercise");
         if pair.phase != Xo3Phase::AwaitingAcknowledgement
+            || pair.matching_ticks != PROOF_TICKS
             || pair.yard.epoch != epoch
             || tick != self.simulation.tick()
             || !pair.both_reverse(tick)
         {
             return Outcome::Unreconciled;
         }
-        pair.phase = Xo3Phase::Released;
+        if self.session_recovery.hold.is_some() && !self.finish_session_recovery() {
+            return Outcome::Unreconciled;
+        }
+        self.xo3.as_mut().expect("active XO3 exercise").phase = Xo3Phase::Released;
         Outcome::Applied
     }
 }

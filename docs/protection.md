@@ -6,6 +6,7 @@ Use the [Actions package](start.md#run-the-headless-simulation). Run commands
 from the repository root.
 
 - [Prove both ends of XO3](#prove-both-ends-of-xo3)
+- [Restart with the XO3 yard node offline](#restart-with-the-xo3-yard-node-offline)
 - [Recover a live Maryport session](#recover-a-live-maryport-session)
 - [Run the detector-loss drill](#run-the-detector-loss-drill)
 - [Run the restart recovery drill](#run-the-restart-recovery-drill)
@@ -40,6 +41,43 @@ After all eight movements finish, download the recording and use
 The [Rust tests](../tests/maryport_xo3_nodes.rs) challenge missing locks,
 altered readings and obsolete acknowledgements. [Browser checks](../tools/gui-checks/xo3.spec.mjs)
 cover the live cab and TV. The drill sends no physical Wi-Fi or DCC commands.
+
+## Restart with the XO3 yard node offline
+
+Use a private checkpoint file for this virtual session. From the repository
+root, start the [installed simulator](start.md) with session recovery enabled.
+
+```sh
+mkdir -p target/maryport-recovery
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8892 550 --maryport-r13 --signalled-timetable --session-recovery \
+  --checkpoint target/maryport-recovery/xo3.json
+```
+
+1. Open the [local cab](http://127.0.0.1:8892/cab) and [TV](http://127.0.0.1:8892/tv).
+   Choose **Start XO3 drill**. Wait for 08317 to stop with the yard offline.
+2. Select **Restart XO3** in the local cab. This reloads the saved session
+   into a fresh controller. The TV shows **Recovery required**. Workington
+   shunt stays at Danger. Up East, the XO3 lead, the goods siding and both
+   turnout ends stay locked to 08317. The conflicting passenger route is refused.
+3. Watch the Up end prove Reverse again. The yard remains **Unknown**.
+   **Test stale XO3 feedback** must leave all five locks and the hold intact.
+4. Choose **Restore yard Wi-Fi**. After four consecutive fresh pairs of
+   matching contacts, the controller checks standstill, station feedback
+   and occupancy. Workington shunt still shows Danger.
+5. Select **Acknowledge XO3**. Only the current readings permit this action.
+   The signal clears under lock. The passenger waits until the wagon clears
+   the crossover and the main end proves Normal. All eight moves can finish.
+
+The local restart refuses a missing, damaged or outdated journal. A fresh
+process treats a missing file as a new session. To rehearse a process failure,
+stop the simulator at step 2 and relaunch with the same command and intact
+file. Restarting during the four readings or before acknowledgement also
+discards the old proof. An emergency stop needs its own reset.
+
+[Process checks](../tests/maryport_operating_session_cli.rs) ·
+[Deterministic replay](../tests/maryport_xo3_nodes.rs) ·
+[TV and cab checks](../tools/gui-checks/xo3.spec.mjs)
 
 ## Recover a live Maryport session
 
