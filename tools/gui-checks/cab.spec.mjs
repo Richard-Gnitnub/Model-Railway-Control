@@ -231,6 +231,7 @@ test('whole-session recovery blocks cab commands until fresh proof then explicit
   await expect(page.locator('#live-feedback')).toHaveText('Point feedback lost. Movement held for recovery.');
   await expect(tv.locator('#session-recovery-alert')).toContainText('Recovery required');
   await expect(tv.locator('#session-recovery-detail')).toContainText('Route locks retained.');
+  await expect(tv.locator('#detector-status')).toBeHidden();
   await expect(page.locator('#live-acknowledge-session-recovery')).toBeDisabled();
   await expect(page.locator('#live-apply-speed')).toBeDisabled();
   await expect(page.locator('#language-submit')).toBeDisabled();

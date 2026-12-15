@@ -666,8 +666,8 @@
     #surface[data-mode="tv"] :is(#brake-test, #separation-radio) { padding-block: .5rem; }
   }
   /* Keep the next recovery action visible without scrolling the TV status strip. */
-  .tv-status #separation-status[data-compact] { padding: 6px 10px; }
-  .tv-status:has(#separation-status[data-compact]) #activity { display: none; }
+  .tv-status .live-alert[data-compact] { padding: 6px 10px; }
+  .tv-status:has(.live-alert[data-compact]) #activity { display: none; }
   .tv-status { display: grid; align-content: start; gap: 7px; block-size: 4.5rem; overflow-y: auto; scrollbar-gutter: stable; border-bottom: 1px solid var(--line); }
   .tv-status:not(:has(.live-alerts:not([hidden]), .signal-status:not([hidden]), .feedback-comparison:not([hidden])))::before {
     content: "Activity"; color: var(--muted); font-size: .72rem; letter-spacing: .1em; font-weight: 700; text-transform: uppercase;
@@ -1063,6 +1063,7 @@
         <button type="button" class="cab-primary" id="live-start" disabled>Start session</button>
         <button type="button" id="live-start-drill" disabled>Start detector-loss drill</button>
         <button type="button" id="xo3-start" hidden disabled>Start XO3 drill</button>
+        <button type="button" id="xo3-restart" hidden disabled>Restart XO3</button>
         <button type="button" id="xo3-stale" hidden disabled>Test stale XO3 feedback</button>
         <button type="button" class="cab-primary" id="xo3-restore" hidden disabled>Restore yard Wi-Fi</button>
         <button type="button" class="cab-primary" id="xo3-ack" hidden disabled>Acknowledge XO3</button>
@@ -2665,7 +2666,7 @@
     elements.surface.toggleAttribute("data-alerts", hasAlerts);
     renderEmergencyStatus(frame);
     renderTrainSeparation(scenario, frame);
-    renderSessionRecovery(frame.sessionRecovery);
+    renderSessionRecovery(frame.sessionRecovery, frame.xo3);
     renderSignal(scenario, frame.signal);
     renderRouteSignals(scenario, frame);
     renderXo3(frame);
@@ -2698,14 +2699,22 @@
       : status ? "Stopping both trains. Route locks held." : "";
   }
 
-  function renderSessionRecovery(hold) {
-    byId("session-recovery-alert").hidden = !hold;
+  function xo3Pending(proof) {
+    return Boolean(proof && proof.phase !== "released");
+  }
+
+  function renderSessionRecovery(hold, xo3) {
+    const alert = byId("session-recovery-alert");
+    const crossover = hold && xo3Pending(xo3);
+    alert.hidden = !hold;
+    alert.toggleAttribute("data-compact", Boolean(crossover));
     if (!hold) return;
     const missing = missingRecoveryProof(hold);
     const reason = recoveryReason[hold.reason] ?? "Timetable paused.";
     const next = missing.length ? `Awaiting ${missing.map((item) => item.toLowerCase()).join(", ")}.`
       : "Feedback proved. Awaiting cab acknowledgement.";
-    const detail = `${reason} Route locks retained. ${next}`;
+    const detail = !crossover ? `${reason} Route locks retained. ${next}`
+      : hold.reason === "restart" ? "XO3 restart · passenger route blocked." : reason;
     const target = byId("session-recovery-detail");
     if (target.textContent !== detail) target.textContent = detail;
   }
@@ -2849,8 +2858,10 @@
     return "unknown";
   }
 
-  function canAcknowledgeXo3(proof, tick) {
+  function canAcknowledgeXo3(proof, tick, hold) {
     return proof?.phase === "awaiting_acknowledgement" && proof.standstill_verified
+      && proof.matching_ticks === 4
+      && (!hold || (tick > hold.started_tick && !missingRecoveryProof(hold).length))
       && [proof.main, proof.yard].every(node => node?.servo.commanded === "reverse"
         && xo3Observation(node, tick) === "reverse");
   }
@@ -2883,14 +2894,16 @@
       : locks + (locks === 1 ? " lock" : " locks"));
     const [status, instruction] = {
       setting: ["Setting crossover", "Waiting for both ends"],
-      held: ["Recovery required", proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
-      checking: ["Checking feedback", "Waiting for both ends"],
-      awaiting_acknowledgement: canAcknowledgeXo3(proof, frame.tick)
-        ? ["Both ends proved", "Acknowledge XO3 in the cab"] : ["Recovery required", "Check both end contacts"],
+      held: [frame.sessionRecovery ? "Yard offline" : "Recovery required",
+        proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
+      checking: ["Checking feedback", `${proof.matching_ticks} of 4 fresh pairs`],
+      awaiting_acknowledgement: canAcknowledgeXo3(proof, frame.tick, frame.sessionRecovery)
+        ? ["Both ends proved", "Acknowledge XO3 in the cab"] : ["Recovery required", "Awaiting fresh feedback"],
       released: ["Recovery complete", "Follow timetable signals"],
     }[phase] ?? ["Connection lost", "Waiting for live proof"];
     if (byId("xo3-status").textContent !== status) byId("xo3-status").textContent = status;
-    byId("xo3-instruction").textContent = instruction;
+    byId("xo3-instruction").textContent = frame.emergencyStop && phase !== "unavailable"
+      ? "Emergency stop active" : instruction;
   }
 
   function renderPointProof(scenario, proof) {
@@ -2971,8 +2984,10 @@
   function renderDetectorStatus(scenario, frame) {
     const detector = frame.detector;
     const panel = elements["detector-status"];
-    // Restarted retests have their own recovery alert with the pending brake step.
-    panel.hidden = !detector && (!frame.recoveryRequired || restartedRetest(liveSnapshot));
+    // Session and retest holds already have an alert in the fixed status strip.
+    // A real detector hold must still identify its block during either recovery.
+    const dedicated = frame.sessionRecovery || restartedRetest(liveSnapshot);
+    panel.hidden = !detector && (!frame.recoveryRequired || Boolean(dedicated));
     panel.toggleAttribute("data-recovery", Boolean(frame.recoveryRequired));
     if (panel.hidden) return;
     if (frame.recoveryRequired) {
@@ -3632,7 +3647,9 @@
       const emergencyStatus = liveSnapshot?.state.emergency_stop;
       const stopLatched = Boolean(emergencyStatus);
       const xo3 = liveSnapshot?.state.xo3;
-      const xo3Hold = xo3 && xo3.phase !== "released";
+      // A session fault during the opening shunt also retires XO3 proof.
+      // Only the XO3 acknowledgement covers both ends and the station poll.
+      const xo3Hold = xo3Pending(xo3);
       const brakeDrill = liveSnapshot?.brake_test_drill === true;
       const retest = liveSnapshot?.brake_retest_drill === true;
       const stage = brakeDrill || retest ? brakeStage(liveSnapshot) : null;
@@ -3652,16 +3669,16 @@
           !brakeReady || !["awaiting_application", "awaiting_release"].includes(stage);
         byId("brake-retry").disabled = !brakeReady || !["failed", "interrupted"].includes(stage);
       }
-      byId("session-recovery-controls").hidden = !sessionRecovery || (!running && !sessionHold);
+      byId("session-recovery-controls").hidden = !sessionRecovery || (!running && !sessionHold) || xo3Hold;
       byId("session-fault-options").hidden = Boolean(sessionHold);
       byId("session-recovery-actions").hidden = !sessionHold;
-      sessionFault.disabled = injectSessionFault.disabled = !available || !running || recoveryRequired || stopLatched;
+      sessionFault.disabled = injectSessionFault.disabled = !available || !running || recoveryRequired || stopLatched || xo3Hold;
       const missingSessionProof = sessionHold ? missingRecoveryProof(sessionHold) : [];
       const trainsStopped = sessionHold && liveSnapshot.state.railway.locomotives.every((item) =>
         item.speed_mm_per_tick === 0 && liveSnapshot.state.leases[item.id]?.requested_speed_mm_per_tick === 0);
-      sampleSessionRecovery.disabled = !available || !trainsStopped || !missingSessionProof.length
+      sampleSessionRecovery.disabled = !available || xo3Hold || !trainsStopped || !missingSessionProof.length
         || liveSnapshot.state.railway.tick <= sessionHold.started_tick;
-      acknowledgeSessionRecovery.disabled = !available || !sessionHold || Boolean(missingSessionProof.length) || stopLatched;
+      acknowledgeSessionRecovery.disabled = !available || xo3Hold || !sessionHold || Boolean(missingSessionProof.length) || stopLatched;
       const separated = liveSnapshot?.state.railway.train_separation?.locomotive === selectedCab(liveSnapshot);
       const observed = train?.speed_mm_per_tick;
       const requested = lease?.requested_speed_mm_per_tick;
@@ -3706,11 +3723,15 @@
       startDrill.disabled = start.disabled;
       byId("xo3-start").hidden = !liveSnapshot?.xo3_available || start.hidden;
       byId("xo3-start").disabled = start.disabled || byId("xo3-start").hidden;
-      const xo3Ready = available && running && !stopLatched && !recoveryRequired && xo3?.standstill_verified;
+      const xo3Ready = available && running && !stopLatched && (!recoveryRequired || sessionHold) && xo3?.standstill_verified;
+      const restartXo3 = byId("xo3-restart");
+      restartXo3.hidden = Boolean(phone) || !authorized() || !sessionRecovery || recoveryRequired
+        || xo3?.phase !== "held" || xo3.yard.online;
+      restartXo3.disabled = restartXo3.hidden || !xo3Ready;
       byId("xo3-restore").hidden = byId("xo3-stale").hidden = byId("xo3-ack").hidden = !xo3Hold;
       byId("xo3-stale").disabled = !xo3Ready || !["held", "awaiting_acknowledgement"].includes(xo3.phase);
       byId("xo3-restore").disabled = !xo3Ready || xo3.phase !== "held";
-      byId("xo3-ack").disabled = !xo3Ready || !canAcknowledgeXo3(xo3, liveSnapshot.state.railway.tick);
+      byId("xo3-ack").disabled = !xo3Ready || !canAcknowledgeXo3(xo3, liveSnapshot.state.railway.tick, sessionHold);
       startAwsDrill.hidden = !sessionCab || isFreightCab(sessionCab) || start.hidden;
       startAwsDrill.disabled = start.disabled || startAwsDrill.hidden;
       restore.hidden = acknowledge.hidden = !detector;
@@ -3847,7 +3868,7 @@
           recognition = null;
           try { current.abort(); } catch {}
         }
-        if (snapshot.brake_retest_drill) message("");
+        if (snapshot.brake_retest_drill || snapshot.state.xo3) message("");
         languageText.value = "";
         languageSource = "text";
         voiceFeedback = "";
@@ -4052,6 +4073,7 @@
               : liveSnapshot.state.signal ? "Signal drill started."
               : liveSnapshot.braking_pilot ? "Braking pilot started." : "Detector-loss drill started.",
             start_xo3_drill: "XO3 drill started. Watch the two end contacts.",
+            restart_xo3: "XO3 restored from checkpoint. Route locks retained.",
             restore_xo3_feedback: "Yard link restored. Checking both ends.",
             acknowledge_xo3: "XO3 recovery acknowledged.",
             start_aws_drill: "AWS drill started.",
@@ -4097,6 +4119,7 @@
             restore_signal_proof: "Signal recovery requires a confirmed stop and fresh proof.",
             acknowledge_signal_proof: "Acknowledge only after fresh proof and confirmed standstill.",
             test_stale_xo3_feedback: "Stale XO3 feedback rejected.",
+            restart_xo3: "Wait for 08317 to stop with the yard offline.",
             restore_xo3_feedback: "Wait for 08317 to stop under lock.",
             acknowledge_xo3: "Check both point positions and standstill.",
             test_stale_siding_feedback: "Stale siding feedback rejected.",
@@ -4235,11 +4258,12 @@
       });
       startDrill.addEventListener("click", () => command("start_drill"));
       byId("xo3-start").addEventListener("click", () => command("start_xo3_drill"));
+      byId("xo3-restart").addEventListener("click", () => command("restart_xo3"));
       byId("xo3-restore").addEventListener("click", () => command("restore_xo3_feedback"));
       byId("xo3-stale").addEventListener("click", () => command("test_stale_xo3_feedback"));
       byId("xo3-ack").addEventListener("click", () => {
         const proof = liveSnapshot?.state.xo3;
-        if (canAcknowledgeXo3(proof, liveSnapshot?.state.railway.tick)) {
+        if (canAcknowledgeXo3(proof, liveSnapshot?.state.railway.tick, liveSnapshot?.session_recovery?.hold)) {
           void command("acknowledge_xo3", { epoch: proof.yard.epoch, sample_tick: proof.yard.sample_tick });
         }
       });

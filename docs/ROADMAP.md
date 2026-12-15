@@ -5,11 +5,12 @@
 ## What comes next
 
 The [two-node XO3 drill](protection.md#prove-both-ends-of-xo3) covers a lost
-yard connection during a running session. The next proposal adds a restart.
+yard connection. The [restart drill](protection.md#restart-with-the-xo3-yard-node-offline)
+preserves the route through a controller restart during that outage.
 
 | Priority | Outcome | Acceptance |
 | --- | --- | --- |
-| Next proposal | Restart with one XO3 node unavailable | Keep the locks across restart and reject pre-restart feedback until fresh proof and cab acknowledgement. |
+| Next proposal | Jam one XO3 drive after reconnecting | Keep Workington shunt at Danger while a node is online but fails to prove its position. Require fresh matching contacts and cab acknowledgement after the jam clears. |
 | Parked | [B08 bench](bench.md) | Review the actual equipment and wiring. Obtain separate approval before procurement or power. |
 
 The [progress table](PROGRESS.md) links completed work to its tests. The reference

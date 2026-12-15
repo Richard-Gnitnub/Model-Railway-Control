@@ -177,10 +177,7 @@ impl RouteSignal {
                     .route_point_requirements(&self.config.route)
                     .into_iter()
                     .filter_map(|(id, _)| {
-                        let observed = match xo3.and_then(|nodes| nodes.end(id)) {
-                            Some(node) => node.observed(simulation.tick()),
-                            None => simulation.point_position(id),
-                        };
+                        let observed = super::xo3::observed_point(simulation, xo3, id);
                         observed.map(|position| (id.to_owned(), position))
                     })
                     .collect()

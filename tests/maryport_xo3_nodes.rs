@@ -1,7 +1,7 @@
 //! Independently check the R13 Workington crossover against its two turnout
 //! ends, three track circuits and the shunter's 260 mm coupled length.
 
-use std::time::Instant;
+use std::{collections::BTreeSet, time::Instant};
 
 use model_railway_control::{
     accessory_node::Indication,
@@ -11,7 +11,7 @@ use model_railway_control::{
     },
     maryport_live::{
         CabRequest, LiveFeatures, LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport,
-        replay_operating_session, with_maryport_plan,
+        SessionRecoveryReason, replay_operating_session, with_maryport_plan,
     },
     passing_loop::PointPosition,
     shunting::{ShuntingCommand, ShuntingObservation, ShuntingResult},
@@ -83,6 +83,13 @@ fn start() -> CabRequest {
     }
 }
 
+fn restart(run_id: u64) -> CabRequest {
+    CabRequest::RestartXo3 {
+        run_id,
+        client: CAB.into(),
+    }
+}
+
 fn ack(epoch: u64, sample_tick: u64) -> CabRequest {
     CabRequest::AcknowledgeXo3 {
         run_id: RUN,
@@ -114,6 +121,7 @@ fn await_proof(live: &mut MaryportLive<'_, '_>, phase: Xo3Phase) -> HandoverStat
 fn recover(live: &mut MaryportLive<'_, '_>) {
     assert_eq!(send(live, start()), Outcome::Applied);
     let held = await_proof(live, Xo3Phase::Held);
+    assert_eq!(send(live, restart(RUN)), Outcome::NoAuthority);
     let nodes = held.xo3.as_ref().unwrap();
     assert!(nodes.main.online);
     assert!(!nodes.yard.online);
@@ -204,6 +212,16 @@ fn recover(live: &mut MaryportLive<'_, '_>) {
     assert_ne!(send(live, ack(epoch, sample)), Outcome::Applied);
 }
 
+fn finish(live: &mut MaryportLive<'_, '_>) {
+    for _ in 0..450 {
+        if live.snapshot().status == LiveStatus::Complete {
+            return;
+        }
+        live.tick(Instant::now());
+    }
+    panic!("R13 did not complete after XO3 recovery");
+}
+
 fn run() -> OperatingSessionReport {
     with_maryport_plan(
         RUN,
@@ -213,13 +231,8 @@ fn run() -> OperatingSessionReport {
         true,
         |live| {
             recover(live);
-            for _ in 0..450 {
-                if live.snapshot().status == LiveStatus::Complete {
-                    return Ok(live.operating_session_report().unwrap());
-                }
-                live.tick(Instant::now());
-            }
-            panic!("R13 did not complete after XO3 recovery");
+            finish(live);
+            Ok(live.operating_session_report().unwrap())
         },
     )
     .unwrap()
@@ -227,7 +240,10 @@ fn run() -> OperatingSessionReport {
 
 #[test]
 fn xo3_holds_five_resources_until_the_wagon_and_shunter_clear_the_crossover() {
-    let report = run();
+    check_opening_and_completion(&run(), 0);
+}
+
+fn check_opening_and_completion(report: &OperatingSessionReport, restarts: usize) {
     assert!(report.maryport_r13);
     let steps = &report.handover.steps;
     let opening = steps
@@ -248,6 +264,7 @@ fn xo3_holds_five_resources_until_the_wagon_and_shunter_clear_the_crossover() {
         .unwrap();
 
     let mut refused = false;
+    let mut refused_after_restart = BTreeSet::new();
     let mut setting = false;
     let mut green = false;
     let mut fouling = false;
@@ -259,8 +276,16 @@ fn xo3_holds_five_resources_until_the_wagon_and_shunter_clear_the_crossover() {
         for decision in &step.route_decisions {
             if decision.locomotive == PASSENGER {
                 assert_eq!(decision.route.as_deref(), Some("passenger-via-up"));
-                assert_eq!(decision.result, ShuntingResult::RouteConflict);
-                refused |= state.xo3.as_ref().unwrap().phase == Xo3Phase::Held;
+                if let Some(hold) = &state.session_recovery {
+                    assert_eq!(hold.reason, SessionRecoveryReason::Restart);
+                    assert_eq!(state.railway.tick, hold.started_tick + 1);
+                    assert_eq!(decision.result, ShuntingResult::RecoveryRequired);
+                    assert_eq!(state.xo3.as_ref().unwrap().phase, Xo3Phase::Held);
+                    assert!(refused_after_restart.insert(hold.id));
+                } else {
+                    assert_eq!(decision.result, ShuntingResult::RouteConflict);
+                    refused |= state.xo3.as_ref().unwrap().phase == Xo3Phase::Held;
+                }
             }
         }
         if protection.aspect == SignalAspect::Green {
@@ -301,6 +326,7 @@ fn xo3_holds_five_resources_until_the_wagon_and_shunter_clear_the_crossover() {
         }
     }
     assert!(refused && setting && green && fouling);
+    assert_eq!(refused_after_restart.len(), restarts);
     let clear = &steps[release].state;
     assert_eq!(train(clear, SHUNTER).block, "goods-siding");
     assert!(train(clear, SHUNTER).position_mm < 2280 - 260);
@@ -411,4 +437,349 @@ fn r12_cannot_start_the_r13_drill() {
         },
     )
     .unwrap();
+}
+
+fn checkpoint_session(
+    run_id: u64,
+    exercise: impl FnOnce(&mut MaryportLive<'_, '_>),
+) -> OperatingSessionReport {
+    let features = LiveFeatures {
+        session_recovery: true,
+        ..LiveFeatures::default()
+    };
+    let pilot = Some(MaryportPilot::SignalledTimetable);
+    with_maryport_plan(run_id, None, pilot, features, true, |live| {
+        exercise(live);
+        let saved = live.operating_session_report().unwrap();
+        assert_eq!(
+            live.operating_checkpoint_revision(),
+            Some((run_id, saved.inputs.len()))
+        );
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        Ok(serde_json::from_slice(&bytes).unwrap())
+    })
+    .unwrap()
+}
+
+fn outage_checkpoint() -> OperatingSessionReport {
+    checkpoint_session(RUN, |live| {
+        assert_eq!(send(live, start()), Outcome::Applied);
+        assert_eq!(send(live, restart(RUN)), Outcome::NoAuthority);
+        let held = await_proof(live, Xo3Phase::Held);
+        assert!(!held.xo3.as_ref().unwrap().yard.online);
+        assert_eq!(send(live, restart(RUN)), Outcome::Applied);
+    })
+}
+
+fn reject_shortcuts(live: &mut MaryportLive<'_, '_>) {
+    let before = live.snapshot();
+    let run_id = before.run_id;
+    assert_eq!(send(live, restart(run_id)), Outcome::NoAuthority);
+    let hold = before.state.session_recovery.as_ref().unwrap();
+    let poll = CabRequest::SampleSessionRecovery {
+        run_id,
+        client: CAB.into(),
+        hold_id: hold.id,
+        sample_id: hold.feedback_floor + 1,
+    };
+    let generic_ack = CabRequest::AcknowledgeSessionRecovery {
+        run_id,
+        client: CAB.into(),
+        hold_id: hold.id,
+    };
+    let stale = CabRequest::TestStaleXo3Feedback {
+        run_id,
+        client: CAB.into(),
+    };
+    for request in [poll, generic_ack, stale] {
+        assert_eq!(send(live, request), Outcome::Unreconciled);
+        assert_eq!(live.snapshot().state, before.state);
+    }
+    live.tick(Instant::now());
+    assert_eq!(live.snapshot().state, before.state);
+}
+
+fn restart_and_sample(live: &mut MaryportLive<'_, '_>, saved: &OperatingSessionReport, pairs: u8) {
+    let previous = &saved.handover.steps.last().unwrap().state;
+    let old = previous.xo3.as_ref().unwrap();
+    live.restore_operating_checkpoint(saved).unwrap();
+    let restart = live.snapshot();
+    let run_id = restart.run_id;
+    let state = &restart.state;
+    stopped(state);
+    assert_eq!(state.railway.locks, previous.railway.locks);
+    assert_eq!(state.railway.tick, previous.railway.tick);
+    assert!(state.recovery_required);
+    let hold = state.session_recovery.as_ref().unwrap();
+    assert_eq!(hold.reason, SessionRecoveryReason::Restart);
+    assert!(!hold.standstill_verified && !hold.points_ready && !hold.detectors_ready);
+    let nodes = state.xo3.as_ref().unwrap();
+    assert_eq!(nodes.phase, Xo3Phase::Held);
+    assert!(nodes.main.online && !nodes.yard.online);
+    assert!(!nodes.standstill_verified);
+    assert_eq!(nodes.matching_ticks, 0);
+    assert!(nodes.main.epoch > old.main.epoch);
+    assert!(nodes.yard.epoch > old.yard.epoch);
+    for end in [&nodes.main, &nodes.yard] {
+        assert_eq!(end.sample_tick, None);
+        assert_eq!(end.servo.observed, Indication::Unknown);
+        assert_eq!(end.servo.contacts, [None; 2]);
+    }
+
+    let restore = || CabRequest::RestoreXo3Feedback {
+        run_id,
+        client: CAB.into(),
+    };
+    assert!(live.command(stale(), Instant::now()).is_err());
+    assert_ne!(send(live, restore()), Outcome::Applied);
+    live.tick(Instant::now());
+    let offline = live.snapshot().state;
+    stopped(&offline);
+    let single = offline.xo3.as_ref().unwrap();
+    assert!(single.standstill_verified);
+    assert_eq!(single.main.sample_tick, Some(offline.railway.tick));
+    assert_eq!(single.main.servo.observed, Indication::Reverse);
+    assert_eq!(single.yard.sample_tick, None);
+    assert!(!single.yard.online);
+    reject_shortcuts(live);
+
+    assert_eq!(send(live, restore()), Outcome::Applied);
+    for count in 1..=pairs {
+        live.tick(Instant::now());
+        let sample = live.snapshot().state;
+        stopped(&sample);
+        assert!(sample.recovery_required);
+        let proof = sample.session_recovery.unwrap();
+        assert_eq!(proof.id, hold.id);
+        assert_eq!(proof.ready(), count == 4);
+        let nodes = sample.xo3.unwrap();
+        assert_eq!(nodes.matching_ticks, count);
+        for end in [&nodes.main, &nodes.yard] {
+            assert_eq!(end.sample_tick, Some(sample.railway.tick));
+            assert_eq!(end.servo.contacts, [Some(false), Some(true)]);
+        }
+        if count < 4 {
+            assert_eq!(nodes.phase, Xo3Phase::Checking);
+            let early = CabRequest::AcknowledgeXo3 {
+                run_id,
+                client: CAB.into(),
+                epoch: nodes.yard.epoch,
+                sample_tick: sample.railway.tick,
+            };
+            assert_ne!(send(live, early), Outcome::Applied);
+        } else {
+            assert_eq!(nodes.phase, Xo3Phase::AwaitingAcknowledgement);
+            reject_shortcuts(live);
+        }
+    }
+}
+
+fn restarted_run() -> OperatingSessionReport {
+    let outage = outage_checkpoint();
+    // Interrupt recovery both partway through proving and just before the cab
+    // would acknowledge a fully proved route. Neither checkpoint grants a move.
+    let partial = checkpoint_session(RUN + 1, |live| restart_and_sample(live, &outage, 3));
+    let ready = checkpoint_session(RUN + 2, |live| restart_and_sample(live, &partial, 4));
+    checkpoint_session(RUN + 3, |live| {
+        restart_and_sample(live, &ready, 4);
+        let old = &ready.handover.steps.last().unwrap().state;
+        let proved = live.snapshot().state;
+        let current = proved.xo3.as_ref().unwrap().yard.epoch;
+        let tick = proved.railway.tick;
+        let request = |epoch, sample_tick| CabRequest::AcknowledgeXo3 {
+            run_id: RUN + 3,
+            client: CAB.into(),
+            epoch,
+            sample_tick,
+        };
+        let expired = old.xo3.as_ref().unwrap().yard.epoch;
+        let old_cab = CabRequest::AcknowledgeXo3 {
+            run_id: RUN + 2,
+            client: CAB.into(),
+            epoch: current,
+            sample_tick: tick,
+        };
+        assert!(live.command(old_cab, Instant::now()).is_err());
+        assert_ne!(send(live, request(expired, tick)), Outcome::Applied);
+        let previous = request(current, old.railway.tick);
+        assert_ne!(send(live, previous), Outcome::Applied);
+        assert_eq!(live.snapshot().state, proved);
+        assert_eq!(send(live, request(current, tick)), Outcome::Applied);
+        let cleared = live.snapshot().state;
+        locked(&cleared);
+        assert!(!cleared.recovery_required);
+        assert!(cleared.session_recovery.is_none());
+        assert_eq!(signal(&cleared).aspect, SignalAspect::Green);
+        assert_eq!(cleared.xo3.unwrap().phase, Xo3Phase::Released);
+        finish(live);
+    })
+}
+
+#[test]
+fn xo3_restart_discards_partial_and_complete_proof_before_replaying_all_eight_moves() {
+    let report = restarted_run();
+    check_opening_and_completion(&report, 3);
+    assert_eq!(restarted_run(), report);
+    assert_eq!(replay_operating_session(&report).unwrap(), report);
+    assert_eq!(replay_handover(&report.handover).unwrap(), report.handover);
+}
+
+#[test]
+fn xo3_restart_rejects_a_missing_lock_or_carried_over_proof_without_partial_restore() {
+    let outage = outage_checkpoint();
+    let saved = checkpoint_session(RUN + 1, |live| restart_and_sample(live, &outage, 4));
+    let mut missing = saved.clone();
+    let last = &mut missing.handover.steps.last_mut().unwrap().state;
+    last.railway.locks.remove("point:xo3-yard").unwrap();
+    let mut forged = saved.clone();
+    let restart = &mut forged.handover.steps[outage.handover.steps.len()].state;
+    let nodes = restart.xo3.as_mut().unwrap();
+    assert_eq!(nodes.main.sample_tick, None);
+    let old = &outage.handover.steps.last().unwrap().state;
+    nodes.main = old.xo3.as_ref().unwrap().main.clone();
+    checkpoint_session(RUN + 2, |live| {
+        for damaged in [missing, forged] {
+            assert!(replay_operating_session(&damaged).is_err());
+            assert!(live.restore_operating_checkpoint(&damaged).is_err());
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.operating_checkpoint_revision(), None);
+        }
+        live.restore_operating_checkpoint(&saved).unwrap();
+        stopped(&live.snapshot().state);
+    });
+}
+
+#[test]
+fn restart_during_passenger_realignment_needs_contacts_instead_of_the_normal_command() {
+    let changing = checkpoint_session(RUN, |live| {
+        assert_eq!(send(live, start()), Outcome::Applied);
+        await_proof(live, Xo3Phase::Held);
+        let restore = CabRequest::RestoreXo3Feedback {
+            run_id: RUN,
+            client: CAB.into(),
+        };
+        assert_eq!(send(live, restore), Outcome::Applied);
+        let proved = await_proof(live, Xo3Phase::AwaitingAcknowledgement);
+        let epoch = proved.xo3.unwrap().yard.epoch;
+        assert_eq!(
+            send(live, ack(epoch, proved.railway.tick)),
+            Outcome::Applied
+        );
+        for _ in 0..450 {
+            live.tick(Instant::now());
+            let state = live.snapshot().state;
+            if train(&state, PASSENGER).active_route.is_some() {
+                assert_eq!(state.railway.points["xo3-main"], PointPosition::Normal);
+                let main = state.xo3.unwrap().main;
+                assert_eq!(main.servo.commanded, Indication::Normal);
+                assert_eq!(main.servo.position, 100);
+                return;
+            }
+        }
+        panic!("passenger not booked after the wagon cleared");
+    });
+    let restored = checkpoint_session(RUN + 1, |live| {
+        live.restore_operating_checkpoint(&changing).unwrap();
+        let before = live.snapshot().state;
+        let hold_id = before.session_recovery.unwrap().id;
+        let poll = |sample_id| CabRequest::SampleSessionRecovery {
+            run_id: RUN + 1,
+            client: CAB.into(),
+            hold_id,
+            sample_id,
+        };
+        for sample in 1..=4 {
+            live.tick(Instant::now());
+            let state = live.snapshot().state;
+            assert_eq!(state.railway.locks, before.railway.locks);
+            assert_eq!(train(&state, PASSENGER).speed_mm_per_tick, 0);
+            let main = state.xo3.unwrap().main;
+            assert_eq!(main.sample_tick, Some(state.railway.tick));
+            if sample < 4 {
+                assert_eq!(main.servo.observed, Indication::Unknown);
+                assert_eq!(send(live, poll(sample)), Outcome::Unreconciled);
+            } else {
+                assert_eq!(main.servo.observed, Indication::Normal);
+                assert_eq!(send(live, poll(sample)), Outcome::Applied);
+            }
+        }
+        let resume = CabRequest::AcknowledgeSessionRecovery {
+            run_id: RUN + 1,
+            client: CAB.into(),
+            hold_id,
+        };
+        assert_eq!(send(live, resume), Outcome::Applied);
+        finish(live);
+    });
+    check_opening_and_completion(&restored, 0);
+    assert_eq!(replay_operating_session(&restored).unwrap(), restored);
+}
+
+#[test]
+fn a_second_fault_and_an_emergency_stop_retire_the_previous_xo3_acknowledgement() {
+    let outage = outage_checkpoint();
+    let run_id = RUN + 1;
+    let report = checkpoint_session(run_id, |live| {
+        restart_and_sample(live, &outage, 4);
+        let first = live.snapshot().state;
+        let previous = first.xo3.unwrap();
+        let fault = CabRequest::InjectSessionFault {
+            run_id,
+            client: CAB.into(),
+            fault: SessionRecoveryReason::CommandStation,
+        };
+        assert_eq!(send(live, fault), Outcome::Applied);
+        let lost = live.snapshot().state;
+        stopped(&lost);
+        assert!(!lost.session_recovery.unwrap().ready());
+        let reset = lost.xo3.unwrap();
+        assert_eq!(reset.phase, Xo3Phase::Held);
+        assert!(reset.main.epoch > previous.main.epoch);
+        assert!(reset.yard.epoch > previous.yard.epoch);
+        assert!(!reset.yard.online);
+        live.tick(Instant::now());
+        let restore = CabRequest::RestoreXo3Feedback {
+            run_id,
+            client: CAB.into(),
+        };
+        assert_eq!(send(live, restore), Outcome::Applied);
+        let ready = await_proof(live, Xo3Phase::AwaitingAcknowledgement);
+        let request = |epoch, sample_tick| CabRequest::AcknowledgeXo3 {
+            run_id,
+            client: CAB.into(),
+            epoch,
+            sample_tick,
+        };
+        let tick = ready.railway.tick;
+        let epoch = ready.xo3.unwrap().yard.epoch;
+        let old_poll = ready.session_recovery.unwrap().feedback_floor;
+        let expired = request(previous.yard.epoch, tick);
+        assert_eq!(send(live, expired), Outcome::Unreconciled);
+
+        let stop = CabRequest::EmergencyStop {
+            run_id,
+            client: CAB.into(),
+        };
+        assert_eq!(send(live, stop), Outcome::Applied);
+        assert_eq!(send(live, request(epoch, tick)), Outcome::Unreconciled);
+        live.tick(Instant::now());
+        let held = live.snapshot().state;
+        stopped(&held);
+        let hold = held.session_recovery.unwrap();
+        assert!(hold.ready());
+        assert_eq!(hold.feedback_floor, old_poll + 1);
+        let reset = CabRequest::ResetEmergencyStop {
+            run_id,
+            client: CAB.into(),
+            stop_id: held.emergency_stop_id.unwrap(),
+        };
+        assert_eq!(send(live, reset), Outcome::Applied);
+        assert_eq!(send(live, request(epoch, tick)), Outcome::Unreconciled);
+        stopped(&live.snapshot().state);
+        let current = request(epoch, held.railway.tick);
+        assert_eq!(send(live, current), Outcome::Applied);
+        locked(&live.snapshot().state);
+        assert!(!live.snapshot().state.recovery_required);
+    });
+    assert_eq!(replay_operating_session(&report).unwrap(), report);
 }

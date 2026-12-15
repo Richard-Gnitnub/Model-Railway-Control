@@ -32,7 +32,11 @@ flowchart LR
 The [operating session](../operations.md) uses the selected track plan.
 The [XO3 drill](../protection.md#prove-both-ends-of-xo3) runs two virtual
 turnout nodes on the actual R13 route. Both observations feed the Workington
-shunt signal. Only the yard node loses its simulated link.
+shunt signal. Only the yard node loses its simulated link. The
+[restart drill](../protection.md#restart-with-the-xo3-yard-node-offline)
+reloads the verified journal into a new controller. It keeps the route locks,
+invalidates both sets of contacts and requires new feedback before cab
+acknowledgement.
 
 The [accessory exercise](../accessory-drill.md) takes one R13 booking and
 runs a smaller test site. It cannot grant movement on another railway.

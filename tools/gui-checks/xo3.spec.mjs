@@ -28,11 +28,11 @@ async function geometry(tv) {
   }), aspect);
 }
 
-async function capture(tv, name, viewport) {
+async function capture(tv, name, viewport, stage = 'hold') {
   await expect(tv.locator('#xo3-proof')).toBeInViewport({ ratio: 1 });
   await expect(tv.locator('#locks')).toBeInViewport({ ratio: 1 });
   expect(await tv.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const path = fileURLToPath(new URL('../../target/displays/r13-xo3-hold-' + name + '.png', import.meta.url));
+  const path = fileURLToPath(new URL(`../../target/displays/r13-xo3-${stage}-${name}.png`, import.meta.url));
   const png = await tv.screenshot({ path });
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([viewport.width, viewport.height]);
 }
@@ -79,6 +79,7 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       expect(await detail.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
       await expect(cab.locator('#xo3-ack')).toBeDisabled();
       await expect(cab.locator('#xo3-restore')).toBeEnabled();
+      await expect(cab.locator('#xo3-restart')).toBeHidden();
       checkHold(await live.state());
       expect(await geometry(tv)).toEqual(before);
       await capture(tv, '1080p', hd);
@@ -132,6 +133,122 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
       await cab.locator('#live-reset').click();
       await expect(cab.locator('#xo3-start')).toBeEnabled();
       await expect(tv.locator('#xo3-proof')).toBeHidden();
+      expect(errors).toEqual([]);
+    } finally {
+      await live.close();
+    }
+  });
+
+test('R13 XO3 restart holds five locks at Danger until fresh proof and cab acknowledgement',
+  async ({ page: tv, context }, testInfo) => {
+    const live = await launchMaryport({
+      args: ['--maryport-r13', '--signalled-timetable', '--session-recovery'],
+      checkpoint: testInfo.outputPath('xo3.json'),
+      tickMs: 120,
+    });
+    const cab = await context.newPage();
+    const errors = [];
+    for (const page of [cab, tv]) page.on('pageerror', error => errors.push(error.message));
+    const alert = tv.locator('#session-recovery-alert');
+    const ack = cab.locator('#xo3-ack');
+    try {
+      await tv.setViewportSize(hd);
+      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await press(cab, '#xo3-start', 'start_xo3_drill');
+      await expect(cab.locator('#xo3-restart')).toBeEnabled();
+      await expect(tv.locator('#xo3-yard-link')).toHaveText('Offline');
+      const before = await live.state();
+      checkHold(before);
+      const map = await geometry(tv);
+      const reboot = await press(cab, '#xo3-restart', 'restart_xo3');
+      expect(reboot.run_id).not.toBe(before.run_id);
+      checkHold(reboot);
+      expect(reboot.state.railway.locks).toEqual(before.state.railway.locks);
+      expect(reboot.state.recovery_required).toBe(true);
+      expect(reboot.session_recovery.hold).toMatchObject({
+        reason: 'restart', standstill_verified: false, points_ready: false,
+      });
+      expect(reboot.state.xo3).toMatchObject({
+        phase: 'held', matching_ticks: 0, standstill_verified: false,
+        main: { online: true, sample_tick: null, servo: { observed: 'unknown' } },
+        yard: { online: false, sample_tick: null, servo: { observed: 'unknown' } },
+      });
+      await expect(alert).toContainText('Recovery required');
+      await expect(tv.locator('#session-recovery-detail')).toContainText('XO3 restart');
+      await expect(tv.locator('#detector-status')).toBeHidden();
+      await expect(cab.locator('#detector-status')).toBeHidden();
+      await expect(tv.locator('#xo3-status')).toHaveText('Yard offline');
+      await expect(tv.locator('#xo3-main-observed')).toHaveText('Reverse');
+      await expect(tv.locator('#xo3-yard-link')).toHaveText('Offline');
+      await expect(tv.locator('#xo3-yard-observed')).toHaveText('Unknown');
+      await expect(tv.locator('#xo3-locks')).toContainText('5 locks');
+      await expect(tv.locator('#xo3-aspect')).toHaveText('Danger');
+      await expect(cab.locator('#xo3-restart')).toBeHidden();
+      await expect(cab.locator('#session-recovery-controls')).toBeHidden();
+      await expect(cab.locator('#live-apply-speed')).toBeDisabled();
+      await expect(ack).toBeDisabled();
+      expect(await geometry(tv)).toEqual(map);
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await capture(tv, '1080p', hd, 'restart');
+      await tv.setViewportSize(uhd);
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      const map4k = await geometry(tv);
+      await capture(tv, '4k', uhd, 'restart');
+
+      // A separate emergency stop still requires its own reset. That reset
+      // cannot acknowledge the checkpoint, restore a link or authorise a move.
+      checkHold(await press(cab, '#live-emergency-stop', 'emergency_stop'));
+      await expect(cab.locator('#xo3-restore')).toBeDisabled();
+      await expect(cab.locator('#live-reset-emergency-stop')).toBeEnabled();
+      const reset = await press(cab, '#live-reset-emergency-stop', 'reset_emergency_stop');
+      checkHold(reset);
+      expect(reset.state.recovery_required).toBe(true);
+      expect(reset.state.xo3.yard.online).toBe(false);
+      checkHold(await press(cab, '#xo3-stale', 'test_stale_xo3_feedback', 'unreconciled'));
+      await expect(cab.locator('#xo3-yard-observed')).toHaveText('Unknown');
+      await expect(ack).toBeDisabled();
+      checkHold(await press(cab, '#xo3-restore', 'restore_xo3_feedback'));
+      await expect(tv.locator('#xo3-status')).toHaveText('Both ends proved');
+      await expect(tv.locator('#xo3-aspect')).toHaveText('Danger');
+      await expect(alert).toBeVisible();
+      await expect(ack).toBeEnabled();
+      await expect(cab.locator('#live-acknowledge-session-recovery')).toBeDisabled();
+      const proved = await live.state();
+      checkHold(proved);
+      expect(proved.state.xo3.matching_ticks).toBe(4);
+      expect(proved.session_recovery.hold).toMatchObject({
+        standstill_verified: true, station_ready: true, points_ready: true, detectors_ready: true,
+      });
+      expect(await geometry(tv)).toEqual(map4k);
+
+      // Fresh contacts alone do not replace the post-restart station poll.
+      const incomplete = structuredClone(proved);
+      incomplete.revision++;
+      incomplete.session_recovery.hold.station_ready = false;
+      await cab.route('**/api/state', route => route.fulfill({ json: incomplete }));
+      await expect(ack).toBeDisabled();
+      await cab.unroute('**/api/state');
+      await expect(ack).toBeEnabled();
+      // Changing the cause of the hold must not expose a generic release.
+      const disconnected = structuredClone(proved);
+      disconnected.revision++;
+      disconnected.session_recovery.hold.reason = disconnected.state.session_recovery.reason = 'cab_disconnected';
+      await cab.route('**/api/state', route => route.fulfill({ json: disconnected }));
+      await expect(cab.locator('#session-recovery-detail')).toHaveText('Cab disconnected.');
+      await expect(cab.locator('#session-recovery-controls')).toBeHidden();
+      await expect(ack).toBeEnabled();
+      await cab.unroute('**/api/state');
+      await expect(cab.locator('#session-recovery-detail')).toContainText('XO3 restart');
+      await tv.setViewportSize(hd);
+      const released = await press(cab, '#xo3-ack', 'acknowledge_xo3');
+      expect(released.run_id).toBe(reboot.run_id);
+      expect(released.state.recovery_required).toBeFalsy();
+      expect(released.session_recovery.hold).toBeNull();
+      expect(released.state.railway.locks).toEqual(before.state.railway.locks);
+      await expect(alert).toBeHidden();
+      await expect(cab.locator('#session-recovery-controls')).toBeVisible();
+      await expect(tv.locator('#xo3-aspect')).toHaveText('Proceed');
+      expect(await geometry(tv)).toEqual(map);
       expect(errors).toEqual([]);
     } finally {
       await live.close();

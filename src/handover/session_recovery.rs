@@ -57,6 +57,9 @@ impl Session<'_> {
             detectors_ready: false,
             points_ready: false,
         });
+        if let Some(nodes) = &mut self.xo3 {
+            nodes.invalidate_session();
+        }
         self.stop_all_movements(effects);
         if reason == SessionRecoveryReason::Restart {
             self.simulation.settle_restarted_trains();
@@ -90,15 +93,25 @@ impl Session<'_> {
         else {
             return Outcome::NoAuthority;
         };
-        if hold.feedback_floor.checked_add(1) != Some(sample_id) {
+        if self.xo3_pending() || hold.feedback_floor.checked_add(1) != Some(sample_id) {
             return Outcome::Unreconciled;
         }
+        self.poll_station(hold.started_tick, sample_id)
+    }
 
-        // A cab asks for a fresh virtual station poll. Occupancy, point
-        // positions and standstill come from the simulator's readbacks.
+    pub(super) fn poll_xo3_session(&mut self) {
+        if let Some(hold) = &self.session_recovery.hold
+            && let Some(sample_id) = hold.feedback_floor.checked_add(1)
+        {
+            self.poll_station(hold.started_tick, sample_id);
+        }
+    }
+
+    fn poll_station(&mut self, started_tick: u64, sample_id: u64) -> Outcome {
+        // Use current readbacks, including independent contacts on XO3.
         let railway = self.simulation.state();
         let standstill_verified =
-            self.simulation.tick() > hold.started_tick && self.all_stopped_and_reconciled();
+            self.simulation.tick() > started_tick && self.all_stopped_and_reconciled();
         let station_ready = self.leases.keys().all(|id| {
             self.simulation
                 .control_observation(id)
@@ -127,7 +140,8 @@ impl Session<'_> {
                         .route_point_requirements(route)
                         .into_iter()
                         .all(|(point, commanded)| {
-                            self.simulation.point_position(point) == Some(commanded)
+                            super::xo3::observed_point(&self.simulation, self.xo3.as_ref(), point)
+                                == Some(commanded)
                         })
                 });
         self.session_recovery.last_feedback_id = sample_id;
@@ -149,18 +163,25 @@ impl Session<'_> {
     }
 
     pub(super) fn acknowledge_session_recovery(&mut self, hold_id: usize) -> Outcome {
-        let Some(hold) = self
+        if self.session_recovery.hold.as_ref().map(|hold| hold.id) != Some(hold_id) {
+            return Outcome::NoAuthority;
+        }
+        if self.xo3_pending() || !self.finish_session_recovery() {
+            return Outcome::Unreconciled;
+        }
+        Outcome::Applied
+    }
+
+    pub(super) fn finish_session_recovery(&mut self) -> bool {
+        let ready = self
             .session_recovery
             .hold
             .as_ref()
-            .filter(|hold| hold.id == hold_id)
-        else {
-            return Outcome::NoAuthority;
-        };
-        if !hold.ready() || !self.all_stopped_and_reconciled() {
-            return Outcome::Unreconciled;
+            .is_some_and(SessionRecoveryHold::ready);
+        if ready && self.all_stopped_and_reconciled() {
+            self.session_recovery.hold = None;
+            return true;
         }
-        self.session_recovery.hold = None;
-        Outcome::Applied
+        false
     }
 }

@@ -80,6 +80,10 @@ pub enum CabRequest {
         run_id: u64,
         client: String,
     },
+    RestartXo3 {
+        run_id: u64,
+        client: String,
+    },
     TestStaleXo3Feedback {
         run_id: u64,
         client: String,
@@ -270,6 +274,7 @@ impl CabRequest {
             Self::Start { run_id, client }
             | Self::StartDrill { run_id, client }
             | Self::StartXo3Drill { run_id, client }
+            | Self::RestartXo3 { run_id, client }
             | Self::TestStaleXo3Feedback { run_id, client }
             | Self::RestoreXo3Feedback { run_id, client }
             | Self::AcknowledgeXo3 { run_id, client, .. }
@@ -1418,6 +1423,23 @@ impl MaryportLive<'_, '_> {
                     self.brake_test_input(locomotive, HandoverEvent::RetryBrakeTest { test_id })
                 );
             }
+            // Like Reset, the HTTP owner replaces this live instance. It
+            // must reopen the saved journal before replying to the cab.
+            CabRequest::RestartXo3 { .. } => {
+                let state = self.state();
+                let offline = state.xo3.as_ref().is_some_and(|pair| {
+                    pair.phase == Xo3Phase::Held && pair.standstill_verified && !pair.yard.online
+                });
+                let allowed = self.session_recovery
+                    && offline
+                    && !state.recovery_required
+                    && state.emergency_stop.is_none();
+                return Ok(if allowed {
+                    Outcome::Applied
+                } else {
+                    Outcome::NoAuthority
+                });
+            }
             CabRequest::TestStaleXo3Feedback { .. } => {
                 return Ok(self.xo3_command(HandoverEvent::TestStaleXo3Feedback {}));
             }
@@ -1770,9 +1792,9 @@ impl MaryportLive<'_, '_> {
         let recovering = self.state().recovery_required;
         let emergency_stop = self.state().emergency_stop;
         let operating_session = self.operating_timetable.is_some();
-        let recovery_braking = self.session_recovery_needs_tick();
+        let recovery_tick = self.session_recovery_needs_tick();
         if self.state().session_recovery.is_some()
-            && !recovery_braking
+            && !recovery_tick
             && emergency_stop != Some(EmergencyStopState::Stopping)
         {
             return;
@@ -1811,16 +1833,20 @@ impl MaryportLive<'_, '_> {
                     .as_ref()
                     .is_some_and(|proof| !proof.standstill_verified))
             || (!recovering && emergency_stop.is_none() && self.automatic_brake_test_pending())
-            || recovery_braking
+            || recovery_tick
             || (operating_session && !recovering && emergency_stop.is_none())
             || state.railway.locomotives.iter().any(|train| {
                 train.speed_mm_per_tick != 0
                     || state.leases[&train.id].requested_speed_mm_per_tick != 0
             })
         {
+            let first_sample = state
+                .session_recovery
+                .as_ref()
+                .is_some_and(|hold| hold.started_tick == state.railway.tick);
             let setting = self.xo3_phase() == Some(Xo3Phase::Setting);
             self.record(HandoverEvent::Tick {});
-            if setting && self.xo3_phase() == Some(Xo3Phase::Held) {
+            if (setting || first_sample) && self.xo3_phase() == Some(Xo3Phase::Held) {
                 // Exercise the actual conflicting Up route under the retained
                 // reservation without dispatching the passenger early.
                 self.record(HandoverEvent::ReserveRoutes {
@@ -2081,7 +2107,6 @@ impl MaryportLive<'_, '_> {
             && self.locomotive_cab.is_none()
             && self.layout_effects.is_none()
             && !self.live_language
-            && !self.session_recovery
     }
 
     fn start_xo3_drill(&mut self) -> Outcome {
@@ -2115,9 +2140,14 @@ impl MaryportLive<'_, '_> {
         if self.state().xo3.is_none() {
             return Outcome::NoAuthority;
         }
-        self.record_control(event)
+        let outcome = self
+            .record_control(event)
             .outcome
-            .expect("XO3 controls return an outcome")
+            .expect("XO3 controls return an outcome");
+        if outcome == Outcome::Applied && self.xo3_phase() == Some(Xo3Phase::Released) {
+            self.activity = "XO3 acknowledged. Shunter may proceed under the retained route.";
+        }
+        outcome
     }
 
     fn is_signalled_timetable(&self) -> bool {

@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use model_railway_control::{
-    handover::{HandoverEvent, HandoverReport, HandoverState, Outcome, Owner},
+    handover::{HandoverEvent, HandoverReport, HandoverState, Outcome, Owner, Xo3Phase},
     maryport_live::{
         CabRequest, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport,
         with_maryport_live_pilot,
@@ -22,6 +22,11 @@ use serde_json::{Value, json};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
 const RECOVERY_OPTIONS: &[&str] = &["--session-recovery", "--layout-effects"];
+const XO3_OPTIONS: &[&str] = &[
+    "--maryport-r13",
+    "--signalled-timetable",
+    "--session-recovery",
+];
 const CAB: &str = "operating-session-desk";
 const SHUNTER: &str = "shunter";
 const PASSENGER: &str = "passenger";
@@ -338,6 +343,104 @@ fn clear_session_hold(server: &Server, held: &Snapshot) -> Snapshot {
     assert!(resumed.snapshot.session_recovery["hold"].is_null());
     assert_ne!(acknowledge(id).outcome, Outcome::Applied);
     resumed.snapshot
+}
+
+fn start_xo3_outage(path: &Path) -> (Server, Snapshot) {
+    let server = Server::spawn(XO3_OPTIONS, Some(path));
+    let ready = server.state();
+    let started = recovery_command(&server, &ready, "start_xo3_drill", json!({}));
+    assert_eq!(started.outcome, Outcome::Applied);
+    let held = server.wait_for(|snapshot| {
+        let nodes = snapshot.state.xo3.as_ref().unwrap();
+        nodes.phase == Xo3Phase::Held && nodes.standstill_verified && !nodes.yard.online
+    });
+    assert_eq!(
+        resources(&held.state, SHUNTER),
+        BTreeSet::from([
+            "block:up-east",
+            "block:xo3-lead",
+            "block:goods-siding",
+            "point:xo3-main",
+            "point:xo3-yard",
+        ])
+    );
+    (server, held)
+}
+
+#[test]
+fn xo3_process_restart_keeps_the_yard_offline_and_rejects_the_previous_cab() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let (server, before) = start_xo3_outage(&path);
+    drop(server);
+
+    let restarted = Server::spawn(XO3_OPTIONS, Some(&path));
+    let held = restarted.state();
+    assert!(held.run_id > before.run_id);
+    assert_eq!(held.session_recovery["hold"]["reason"], "restart");
+    assert!(held.state.recovery_required);
+    assert_eq!(held.state.railway.locks, before.state.railway.locks);
+    let stopped = wait_for_recovery_standstill(&restarted, &held);
+    let nodes = stopped.state.xo3.as_ref().unwrap();
+    assert_eq!(nodes.phase, Xo3Phase::Held);
+    assert!(nodes.standstill_verified && nodes.main.online && !nodes.yard.online);
+    assert_eq!(nodes.yard.sample_tick, None);
+    assert_eq!(stopped.state.railway.locks, before.state.railway.locks);
+
+    // A valid request in the previous run must not restore this yard link.
+    let stale = json!({"action":"restore_xo3_feedback", "client":CAB, "run_id":before.run_id});
+    let bytes = std::fs::read(&path).unwrap();
+    restarted.request_with_status("/api/cab", Some(stale), 409);
+    assert_eq!(restarted.state().state, stopped.state);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let (server, held) = start_xo3_outage(&path);
+    let earlier = std::fs::read(&path).unwrap();
+    // Preserve a valid earlier journal with the same run ID and locks.
+    let stale = recovery_command(&server, &held, "test_stale_xo3_feedback", json!({}));
+    assert_eq!(stale.outcome, Outcome::Unreconciled);
+    let current = std::fs::read(&path).unwrap();
+    assert_ne!(current, earlier);
+    let request = json!({"action":"restart_xo3", "client":CAB, "run_id":held.run_id});
+    let reject = || {
+        server.request_with_status("/api/cab", Some(request.clone()), 409);
+        let after = server.state();
+        assert_eq!(after.run_id, held.run_id);
+        assert_eq!(after.revision, stale.snapshot.revision);
+        assert_eq!(after.state, stale.snapshot.state);
+    };
+    std::fs::remove_file(&path).unwrap();
+    reject();
+    assert!(!path.exists());
+    let mut edited: Value = serde_json::from_slice(&current).unwrap();
+    edited["run_id"] = json!(held.run_id + 1);
+    let wrong_run = serde_json::to_vec(&edited).unwrap();
+    edited["run_id"] = json!(held.run_id);
+    let steps = &mut edited["recording"]["handover"]["steps"];
+    let last = steps.as_array_mut().unwrap().last_mut().unwrap();
+    let locks = last["state"]["railway"]["locks"].as_object_mut().unwrap();
+    locks.remove("point:xo3-yard").unwrap();
+    let missing_lock = serde_json::to_vec(&edited).unwrap();
+    for damaged in [earlier, wrong_run, missing_lock, current[..12].to_vec()] {
+        std::fs::write(&path, &damaged).unwrap();
+        reject();
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+    }
+
+    std::fs::write(&path, current).unwrap();
+    let reply = server.command(request);
+    assert_eq!(reply.outcome, Outcome::Applied);
+    let fresh = reply.snapshot;
+    assert!(fresh.run_id > held.run_id);
+    assert_eq!(fresh.state.railway.locks, held.state.railway.locks);
+    assert!(fresh.state.recovery_required);
+    let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["run_id"], fresh.run_id);
 }
 
 #[test]
