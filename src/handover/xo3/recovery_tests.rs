@@ -307,3 +307,36 @@ fn losing_standstill_or_the_point_command_interrupts_proof() {
     assert!(!pair.main.partway_to_reverse());
     assert!(!pair.both_reverse(6));
 }
+
+#[test]
+fn only_a_current_acknowledgement_can_arm_loss_and_standstill_cannot_trigger_it() {
+    exercise(&r13(), |s| {
+        assert!(!loss_due(&s.simulation));
+        hold_at_danger(s);
+        let locks = s.simulation.state().locks;
+        assert_eq!(s.restore_xo3_feedback(None), Outcome::Applied);
+        for _ in 0..4 {
+            s.apply(&HandoverEvent::Tick {});
+        }
+        let pair = s.xo3.clone().unwrap();
+        let epoch = pair.yard.epoch;
+        let tick = s.simulation.tick();
+        for (link, sample) in [(epoch - 1, tick), (epoch, tick - 1)] {
+            let result = s.acknowledge_xo3_with_loss(link, sample);
+            assert_eq!(result, Outcome::Unreconciled);
+            assert_eq!(s.xo3.as_ref(), Some(&pair));
+            assert!(s.route_signal_holds(SHUNTER));
+        }
+        assert_eq!(s.acknowledge_xo3_with_loss(epoch, tick), Outcome::Applied);
+        // A green aspect alone cannot trip the drill. Leave speed demand at zero.
+        for _ in 0..20 {
+            s.apply(&HandoverEvent::Tick {});
+            let pair = s.xo3.as_ref().unwrap();
+            assert_eq!(pair.approach_loss, Some(Xo3ApproachLoss::Armed));
+            assert!(pair.yard.online);
+            assert!(s.stopped_and_reconciled(SHUNTER));
+            assert!(!s.route_signal_holds(SHUNTER));
+            assert_eq!(s.simulation.state().locks, locks);
+        }
+    });
+}

@@ -20,7 +20,7 @@ pub use route_signals::{
 use session_recovery::SessionRecovery;
 pub use session_recovery::{SessionRecoveryHold, SessionRecoveryReason};
 use xo3::Xo3Fault;
-pub use xo3::{Xo3End, Xo3Phase, Xo3Snapshot};
+pub use xo3::{Xo3ApproachLoss, Xo3End, Xo3Phase, Xo3Snapshot};
 
 use crate::{
     passing_loop::{PointPosition, RouteRequest},
@@ -234,6 +234,10 @@ pub enum HandoverEvent {
     },
     TestStaleXo3Feedback {},
     AcknowledgeXo3 {
+        epoch: u64,
+        sample_tick: u64,
+    },
+    AcknowledgeXo3WithLoss {
         epoch: u64,
         sample_tick: u64,
     },
@@ -1002,6 +1006,9 @@ impl Session<'_> {
             HandoverEvent::TestStaleXo3Feedback {} => Some(self.test_stale_xo3_feedback()),
             HandoverEvent::AcknowledgeXo3 { epoch, sample_tick } => {
                 Some(self.acknowledge_xo3(*epoch, *sample_tick))
+            }
+            HandoverEvent::AcknowledgeXo3WithLoss { epoch, sample_tick } => {
+                Some(self.acknowledge_xo3_with_loss(*epoch, *sample_tick))
             }
             HandoverEvent::RouteSignalFeedbackLost { signal } => {
                 Some(self.lose_route_signal_feedback(signal))

@@ -1163,6 +1163,7 @@
         <button type="button" class="cab-primary" id="xo3-clear-jam" hidden disabled>Clear yard jam</button>
         <button type="button" class="cab-primary" id="xo3-correct-contacts" hidden disabled>Correct yard contacts</button>
         <button type="button" class="cab-primary" id="xo3-ack" hidden disabled>Acknowledge XO3</button>
+        <button type="button" id="xo3-ack-loss" title="Simulate losing yard feedback as 08317 approaches XO3 after Proceed" hidden disabled>Acknowledge + lose proof</button>
         <button type="button" id="live-start-aws-drill" hidden disabled>Start AWS drill</button>
         <button type="button" class="cab-primary" id="live-restore-feedback" hidden disabled>Restore feedback</button>
         <button type="button" id="live-acknowledge-detector" hidden disabled>Acknowledge recovery</button>
@@ -1525,6 +1526,11 @@
     const scenario = liveScenario(snapshot);
     const tracks = new Map(scenario.blocks.map((block) => [block.id, block]));
     const trains = {};
+    const xo3 = snapshot.state.xo3;
+    const heldSignal = xo3?.approach_loss === "tripped" && xo3.phase === "held" && xo3.standstill_verified
+      ? routeSignals?.find(signal => signal.id === "workington-shunt" && signal.aspect === "red" && signal.holds_movement)
+      : null;
+    let xo3StopMarginMm = null;
     for (const observation of railway.locomotives) {
       const id = observation.id;
       const train = scenario.trains.find((entry) => entry.id === id);
@@ -1535,6 +1541,11 @@
       const approachingWagon = pickup?.locomotive === id;
       const withdrawingWagon = pickupDrill && coupled && observation.active_route === "siding-to-headshunt";
       const moving = observation.speed_mm_per_tick > 0;
+      if (!moving && heldSignal?.locomotive === id && heldSignal.route === observation.active_route
+        && heldSignal.approach_block === observation.block) {
+        // Measure from the front of the consist, including a leading wagon.
+        xo3StopMarginMm = tracks.get(observation.block).lengthMm - head.distance;
+      }
       if (approachingWagon) {
         const stoppedAtWagon = observation.active_route === "shunt-to-siding"
           && observation.block === wagon?.block && observation.position_mm === pickup.stop_mm
@@ -1583,7 +1594,7 @@
     ]));
     const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
     return {
-      tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, xo3: snapshot.state.xo3,
+      tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, xo3, xo3StopMarginMm,
       detector, recoveryRequired, emergencyStop, signal, routeSignals, pointProof, sidingRecovery, sidingRestartReady,
       // The timetable's set-out reading proves the call. The detector comparison
       // panel belongs to the dedicated feedback drills.
@@ -2439,7 +2450,8 @@
     byId("operator-service-list").replaceChildren(...services);
   }
 
-  function renderOperatingTimetable(session, status, xo3) {
+  function renderOperatingTimetable(frame, status) {
+    const { operatingSession: session, xo3 } = frame;
     elements["session-timetable"].hidden = !session || elements.surface.hasAttribute("data-operator-tv");
     if (elements["session-timetable"].hidden) return;
     const { movements } = session;
@@ -2470,7 +2482,8 @@
       progress.textContent = {
         scheduled: "Scheduled", waiting: "Waiting", running: "Running", completed: "Complete",
       }[movement.status] ?? "Unavailable";
-      if (held) progress.textContent = xo3.phase === "unavailable" ? "Unknown" : "Held at XO3";
+      if (held) progress.textContent = xo3.phase === "unavailable" ? "Unknown"
+        : xo3Braking(frame) ? "Braking" : "Held at XO3";
       if (movement.wait_reason) {
         const wait = document.createElement("span");
         wait.className = "timetable-wait";
@@ -2748,7 +2761,9 @@
     elements.play.title = playing ? "Pause (Space)" : "Play (Space)";
     const crossover = !frame.emergencyStop && ({
       setting: "Setting both ends of XO3 for 08317.",
-      held: "XO3 yard offline. Passenger route blocked.",
+      held: frame.xo3StopMarginMm > 0 ? `Stopped ${frame.xo3StopMarginMm} mm short. Passenger route blocked.`
+        : frame.xo3?.approach_loss === "tripped" ? "Yard proof lost after Proceed. Passenger route blocked."
+        : "XO3 yard offline. Passenger route blocked.",
       jammed: "XO3 yard drive jammed. Passenger route blocked.",
       conflict: xo3ContactsConflict(frame.xo3?.yard, frame.tick)
         ? "Both XO3 yard contacts active. Passenger route blocked."
@@ -2756,6 +2771,7 @@
       checking: "Checking both XO3 ends under lock.",
       awaiting_acknowledgement: canAcknowledgeXo3(frame.xo3, frame.tick, frame.sessionRecovery)
         ? "Both ends proved. Waiting for cab acknowledgement." : "Awaiting fresh XO3 feedback under lock.",
+      released: frame.xo3?.approach_loss === "armed" && "Watch Workington shunt as 08317 approaches XO3.",
     })[xo3DisplayPhase(frame.xo3)];
     const events = crossover ? [crossover]
       : frame.activity?.length ? frame.activity : frame.event === "Railway tick" ? [] : [frame.event];
@@ -2782,7 +2798,7 @@
     renderSidingFeedback(scenario, frame);
     renderWagonStatus(scenario, frame);
     renderDetectorStatus(scenario, frame);
-    renderOperatingTimetable(frame.operatingSession, liveSnapshot?.status, frame.xo3);
+    renderOperatingTimetable(frame, liveSnapshot?.status);
     renderOperatorServices(scenario, frame, liveSnapshot?.status);
     renderTvDesk(frame);
     renderTraction(scenario, frame);
@@ -2809,6 +2825,10 @@
 
   function xo3Pending(proof) {
     return Boolean(proof && proof.phase !== "released");
+  }
+
+  function xo3Braking(frame) {
+    return frame?.xo3?.phase === "held" && frame.xo3.approach_loss === "tripped" && frame.trains.shunter.speed > 0;
   }
 
   function renderSessionRecovery(hold, xo3) {
@@ -3031,18 +3051,23 @@
     const locks = frame.trains.shunter.reservedResources;
     byId("xo3-locks").textContent = "08317 · " + (phase === "unavailable" ? "Locks unknown"
       : locks + (locks === 1 ? " lock" : " locks"));
+    const tripped = proof.approach_loss === "tripped";
     const [status, instruction] = {
       setting: ["Setting crossover", "Waiting for both ends"],
-      held: [frame.sessionRecovery ? "Yard offline" : "Recovery required",
-        proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
+      held: xo3Braking(frame) ? ["Proof lost · braking", "0/4 · Waiting for standstill"]
+        : frame.xo3StopMarginMm > 0 ? ["Stopped short of XO3", "0/4 · Restore yard Wi-Fi"]
+        : [frame.sessionRecovery ? "Yard offline" : "Recovery required",
+          proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
       jammed: ["Yard drive jammed", canClearXo3Jam(proof, frame.tick)
         ? "0/4 pairs · Clear yard jam" : "Awaiting fresh feedback"],
       conflict: ["Yard contact conflict", canCorrectXo3Contacts(proof, frame.tick)
         ? "0/4 · Correct yard contacts" : "Awaiting fresh feedback"],
       checking: ["Checking feedback", `${proof.matching_ticks} of 4 fresh pairs`],
       awaiting_acknowledgement: canAcknowledgeXo3(proof, frame.tick, frame.sessionRecovery)
-        ? ["Both ends proved", "4/4 pairs · Acknowledge XO3"] : ["Recovery required", "Awaiting fresh feedback"],
-      released: ["Recovery complete", "Follow timetable signals"],
+        ? ["Both ends proved", tripped ? "4/4 · Acknowledge again" : "4/4 pairs · Acknowledge XO3"]
+        : ["Recovery required", "Awaiting fresh feedback"],
+      released: proof.approach_loss === "armed" ? ["Approaching XO3", "Yard link loss armed"]
+        : ["Recovery complete", "Follow timetable signals"],
     }[phase] ?? ["Connection lost", "Waiting for live proof"];
     if (byId("xo3-status").textContent !== status) byId("xo3-status").textContent = status;
     byId("xo3-instruction").textContent = frame.emergencyStop && phase !== "unavailable"
@@ -3924,7 +3949,8 @@
       byId("xo3-restore").hidden = byId("xo3-stale").hidden = byId("xo3-ack").hidden = !xo3Hold;
       const offlineYard = online && xo3?.phase === "held" && !xo3.yard.online;
       byId("xo3-restore").disabled = !xo3Ready || !offlineYard;
-      const canInject = offlineYard && !xo3.yard.jammed && !xo3.yard.contact_conflict && yardMidThrow(xo3.yard);
+      const canInject = offlineYard && !xo3.approach_loss && !xo3.yard.jammed && !xo3.yard.contact_conflict
+        && yardMidThrow(xo3.yard);
       for (const button of [byId("xo3-jam"), byId("xo3-conflict")]) {
         button.hidden = !canInject;
         button.disabled = !canInject || !xo3Ready;
@@ -3938,6 +3964,9 @@
       byId("xo3-stale").disabled = !xo3Ready
         || (!clearableJam && !correctableContacts && !["held", "awaiting_acknowledgement"].includes(xo3.phase));
       byId("xo3-ack").disabled = !xo3Ready || !canAcknowledgeXo3(xo3, liveSnapshot.state.railway.tick, sessionHold);
+      const ackLoss = byId("xo3-ack-loss");
+      ackLoss.hidden = xo3?.phase !== "awaiting_acknowledgement" || Boolean(xo3.approach_loss);
+      ackLoss.disabled = ackLoss.hidden || byId("xo3-ack").disabled;
       startAwsDrill.hidden = !sessionCab || isFreightCab(sessionCab) || start.hidden;
       startAwsDrill.disabled = start.disabled || startAwsDrill.hidden;
       restore.hidden = acknowledge.hidden = !detector;
@@ -3997,6 +4026,7 @@
         : station?.enabled && !station.authorized ? "Observer access"
         : stopLatched ? "Movement held by emergency stop"
         : recoveryRequired ? "Movement held for recovery"
+        : xo3Braking(liveFrame) ? "08317 braking for Workington shunt"
         : xo3Hold ? "08317 held at Workington shunt"
         : retest && separationRecovery?.recoupled ? (stage === "passed"
           ? "08317 held for cab acknowledgement" : "08317 held for the brake retest")
@@ -4062,6 +4092,7 @@
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
         || emergencyChanged || sessionRecoveryChanged
         || liveSnapshot?.state.xo3?.phase !== snapshot.state.xo3?.phase
+        || liveSnapshot?.state.xo3?.approach_loss !== snapshot.state.xo3?.approach_loss
         || liveSnapshot?.state.xo3?.yard?.jammed !== snapshot.state.xo3?.yard?.jammed
         || liveSnapshot?.state.xo3?.yard?.contact_conflict !== snapshot.state.xo3?.yard?.contact_conflict
         || liveSnapshot?.activity !== snapshot.activity;
@@ -4302,6 +4333,7 @@
             clear_xo3_jam: "Jam cleared. Checking both ends for four fresh pairs.",
             correct_xo3_contacts: "Yard contacts corrected. Checking both ends for four fresh pairs.",
             acknowledge_xo3: "XO3 recovery acknowledged.",
+            acknowledge_xo3_with_loss: "Approach drill started. Watch Workington shunt.",
             start_aws_drill: "AWS drill started.",
             inject_session_fault: recoveryReason[parameters.fault] + " Movement held for recovery.",
             sample_session_recovery: "Fresh recovery feedback confirmed.",
@@ -4352,6 +4384,7 @@
             clear_xo3_jam: "Check standstill and both current XO3 readings.",
             correct_xo3_contacts: "Check standstill and both current XO3 readings.",
             acknowledge_xo3: "Check both point positions and standstill.",
+            acknowledge_xo3_with_loss: "Check both point positions and standstill before the approach drill.",
             test_stale_siding_feedback: "Stale siding feedback rejected.",
             restore_siding_feedback: "Siding recovery requires fresh occupied feedback.",
             acknowledge_siding_recovery: "Siding recovery requires verified standstill and fresh occupied feedback.",
@@ -4537,12 +4570,16 @@
         }
       });
       byId("xo3-stale").addEventListener("click", () => command("test_stale_xo3_feedback"));
-      byId("xo3-ack").addEventListener("click", () => {
+      function acknowledgeXo3(withLoss) {
         const proof = liveSnapshot?.state.xo3;
-        if (canAcknowledgeXo3(proof, liveSnapshot?.state.railway.tick, liveSnapshot?.session_recovery?.hold)) {
-          void command("acknowledge_xo3", { epoch: proof.yard.epoch, sample_tick: proof.yard.sample_tick });
-        }
-      });
+        if (!canAcknowledgeXo3(proof, liveSnapshot?.state.railway.tick, liveSnapshot?.session_recovery?.hold)) return;
+        if (withLoss && proof.approach_loss) return;
+        void command(withLoss ? "acknowledge_xo3_with_loss" : "acknowledge_xo3", {
+          epoch: proof.yard.epoch, sample_tick: proof.yard.sample_tick,
+        });
+      }
+      byId("xo3-ack").addEventListener("click", () => acknowledgeXo3(false));
+      byId("xo3-ack-loss").addEventListener("click", () => acknowledgeXo3(true));
       startAwsDrill.addEventListener("click", () => command("start_aws_drill"));
       injectSessionFault.addEventListener("click", () => command("inject_session_fault", { fault: sessionFault.value }));
       function sampleBrakeTest(feedback, stale = false) {

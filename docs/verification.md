@@ -74,7 +74,8 @@ checks the [required browser IDs](../scripts/required-browser-tests.txt)
 against executed cases. Removing a case, renaming it without retaining the
 original ID or changing a previous record fails the check. The browser job
 requires both 1920 × 1080 and 3840 × 2160 captures of the offline hold,
-restart, jam and conflicting contacts. Reviewers check that the assertions
+restart, jam, conflicting contacts and proof loss after Proceed.
+Reviewers check that the assertions
 exercise the stated behaviour, including the failed condition and its repair.
 
 ### Qualify the virtual release

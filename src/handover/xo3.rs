@@ -15,6 +15,14 @@ const MAIN: &str = "xo3-main";
 const YARD: &str = "xo3-yard";
 const ENDS: [Indication; 2] = [Indication::Normal, Indication::Reverse];
 const PROOF_TICKS: u8 = 4;
+const LOSS_APPROACH_MM: u64 = 1_200;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Xo3ApproachLoss {
+    Armed,
+    Tripped,
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,6 +141,9 @@ impl Xo3End {
 #[serde(deny_unknown_fields)]
 pub struct Xo3Snapshot {
     pub phase: Xo3Phase,
+    /// Absent from ordinary drills and their existing recordings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approach_loss: Option<Xo3ApproachLoss>,
     pub main: Xo3End,
     pub yard: Xo3End,
     pub standstill_verified: bool,
@@ -208,6 +219,14 @@ impl Xo3Snapshot {
         })
     }
 
+    fn lose_yard_feedback(&mut self) {
+        self.phase = Xo3Phase::Held;
+        self.matching_ticks = 0;
+        self.standstill_verified = false;
+        self.yard.online = false;
+        self.yard.invalidate();
+    }
+
     fn advance(&mut self, tick: u64, stopped_under_lock: bool) {
         self.main.advance(tick);
         // At the final part of the throw lose only the yard connection.
@@ -215,9 +234,7 @@ impl Xo3Snapshot {
         if self.phase == Xo3Phase::Setting
             && self.main.observed(tick) == Some(PointPosition::Reverse)
         {
-            self.phase = Xo3Phase::Held;
-            self.yard.online = false;
-            self.yard.invalidate();
+            self.lose_yard_feedback();
         }
         self.yard.advance(tick);
         self.standstill_verified = stopped_under_lock && self.phase != Xo3Phase::Released;
@@ -247,6 +264,21 @@ pub(super) fn observed_point(
     }
 }
 
+// On the opening R13 move the head advances from end A of Up East.
+// The first route segment and the head position share the same origin.
+fn loss_due(simulation: &Simulation<'_>) -> bool {
+    let boundary = simulation.approaching_signal(SHUNTER, UP_TO_SIDING, "up-east", "xo3-lead");
+    let Some(entrance) = boundary else {
+        return false;
+    };
+    let head = simulation
+        .control_observation(SHUNTER)
+        .expect("opening route has a shunter")
+        .observation;
+    let distance = entrance.checked_sub(u64::from(head.position_mm));
+    head.speed_mm_per_tick > 0 && matches!(distance, Some(1..=LOSS_APPROACH_MM))
+}
+
 fn opening_locked(simulation: &Simulation<'_>) -> bool {
     simulation
         .control_observation(SHUNTER)
@@ -272,6 +304,7 @@ impl Session<'_> {
         }
         self.xo3 = Some(Xo3Snapshot {
             phase: Xo3Phase::Setting,
+            approach_loss: None,
             main: Xo3End::normal(),
             yard: Xo3End::normal(),
             standstill_verified: false,
@@ -295,6 +328,12 @@ impl Session<'_> {
         nodes.main.target(self.simulation.point_position(MAIN));
         nodes.yard.target(self.simulation.point_position(YARD));
         if advance {
+            // Invalidate the yard before sampling the signal on this same tick.
+            // Ordinary route protection then cuts demand and supervises braking.
+            if nodes.approach_loss == Some(Xo3ApproachLoss::Armed) && loss_due(&self.simulation) {
+                nodes.approach_loss = Some(Xo3ApproachLoss::Tripped);
+                nodes.lose_yard_feedback();
+            }
             nodes.advance(self.simulation.tick(), stopped);
             if nodes.phase == Xo3Phase::AwaitingAcknowledgement {
                 // Keep all evidence on the same tick, including a new
@@ -372,6 +411,19 @@ impl Session<'_> {
         }
     }
 
+    pub(super) fn acknowledge_xo3_with_loss(&mut self, epoch: u64, tick: u64) -> Outcome {
+        // This is a single-use exercise. Recovery needs a normal acknowledgement.
+        if self.xo3.as_ref().is_some_and(|p| p.approach_loss.is_some()) {
+            return Outcome::Unreconciled;
+        }
+        let outcome = self.acknowledge_xo3(epoch, tick);
+        if outcome == Outcome::Applied {
+            let pair = self.xo3.as_mut().expect("acknowledged XO3 exercise");
+            pair.approach_loss = Some(Xo3ApproachLoss::Armed);
+        }
+        outcome
+    }
+
     pub(super) fn acknowledge_xo3(&mut self, epoch: u64, tick: u64) -> Outcome {
         if !self.xo3_recovery_ready() || !self.workington_proved() {
             return Outcome::Unreconciled;
@@ -403,6 +455,7 @@ mod tests {
     pub(super) fn three_fresh_pairs() -> Xo3Snapshot {
         let mut pair = Xo3Snapshot {
             phase: Xo3Phase::Checking,
+            approach_loss: None,
             main: Xo3End::normal(),
             yard: Xo3End::normal(),
             standstill_verified: true,

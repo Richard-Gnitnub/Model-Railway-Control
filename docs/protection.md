@@ -6,6 +6,7 @@ Use the [Actions package](start.md#run-the-headless-simulation). Run commands
 from the repository root.
 
 - [Prove both ends of XO3](#prove-both-ends-of-xo3)
+- [Lose XO3 proof after Proceed](#lose-xo3-proof-after-proceed)
 - [Reconnect with conflicting yard contacts](#reconnect-with-conflicting-yard-contacts)
 - [Reconnect with a jammed yard drive](#reconnect-with-a-jammed-yard-drive)
 - [Restart with the XO3 yard node offline](#restart-with-the-xo3-yard-node-offline)
@@ -43,6 +44,33 @@ After all eight movements finish, download the recording and use
 The [Rust tests](../tests/maryport_xo3_nodes.rs) challenge missing locks,
 altered readings and obsolete acknowledgements. [Browser checks](../tools/gui-checks/xo3.spec.mjs)
 cover the live cab and TV. The drill sends no physical Wi-Fi or DCC commands.
+
+## Lose XO3 proof after Proceed
+
+1. Choose **Start XO3 drill** in the [R13 cab](../README.md#run-maryport-r13).
+   At the first hold, select **Restore yard Wi-Fi**. Wait for both ends to
+   report Reverse for four consecutive ticks.
+2. Choose **Acknowledge + lose proof**. Workington shunt shows Proceed and
+   08317 starts propelling the wagon along Up East. The ordinary
+   **Acknowledge XO3** button runs the original exercise.
+3. Watch the TV as the moving train comes within 1,200 mm of the XO3 lead.
+   The yard reading becomes Unknown. Workington shunt returns to Danger
+   on the same tick. The controller commands zero speed immediately.
+   Actual speed falls from 180 to 100, 20 and finally 0 mm per tick.
+4. The train stops on Up East. Its leading end is 2,540 mm along the
+   3,486 mm block, leaving 946 mm to the crossover. The passenger route
+   stays blocked. All five locks remain with 08317.
+5. Select **Test stale XO3 feedback**. The count stays at zero. After
+   verified standstill, **Restore yard Wi-Fi** discards both old readings.
+   Workington shunt stays at Danger even after four new matching pairs.
+6. Choose **Acknowledge XO3**. The shunter proceeds under the same locks.
+   Watch the train clear the lead and the timetable complete all eight
+   movements.
+
+These distances and speeds belong to the virtual R13 fixture. The
+[replay checks](../tests/maryport_xo3_nodes.rs) challenge a missing loss
+and a reused acknowledgement. The [browser checks](../tools/gui-checks/xo3.spec.mjs)
+cover the cab and the 1080p and 4K displays.
 
 ## Reconnect with conflicting yard contacts
 

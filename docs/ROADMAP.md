@@ -10,11 +10,13 @@ preserves the route through a controller restart during that outage. The
 [drive jam drill](protection.md#reconnect-with-a-jammed-yard-drive) holds
 08317 at Danger when the yard node reconnects with both contacts open.
 The [contact conflict drill](protection.md#reconnect-with-conflicting-yard-contacts)
-holds the same route when both contacts close together.
+holds the same route when both contacts close together. The
+[proof loss drill](protection.md#lose-xo3-proof-after-proceed) drops the yard
+link after Proceed and stops 08317 short of the crossover under five locks.
 
 | Priority | Outcome | Acceptance |
 | --- | --- | --- |
-| Next proposal | Lose XO3 proof after signal clearance | Drop yard feedback after Proceed and before entry. Return Workington shunt to Danger, stop 08317 short under five locks and require fresh proof and a new cab acknowledgement. |
+| Next proposal | Restart during the XO3 approach stop | Interrupt the controller while 08317 is braking. Recover the five locks at Danger, verify standstill and reject saved proof before accepting fresh feedback and cab acknowledgement. |
 | Parked | [B08 bench](bench.md) | Review the actual equipment and wiring. Obtain separate approval before procurement or power. |
 
 The [progress table](PROGRESS.md) links completed work to its tests. The reference

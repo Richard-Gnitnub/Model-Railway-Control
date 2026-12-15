@@ -93,7 +93,7 @@ def check_capture(path, expected):
 
 def require_displays(directory):
     """Retain both TV sizes for each protected XO3 browser scenario."""
-    for stage in ("hold", "restart", "jam", "conflict"):
+    for stage in ("hold", "restart", "jam", "conflict", "loss"):
         for size, expected in (("1080p", (1920, 1080)), ("4k", (3840, 2160))):
             path = directory / f"r13-xo3-{stage}-{size}.png"
             check_capture(path, expected)

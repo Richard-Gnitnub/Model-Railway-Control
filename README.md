@@ -28,7 +28,9 @@ Choose [Start XO3 drill](docs/protection.md#prove-both-ends-of-xo3) instead
 to practise a lost yard connection. Reconnect with
 [conflicting contacts](docs/protection.md#reconnect-with-conflicting-yard-contacts)
 or a [jammed drive](docs/protection.md#reconnect-with-a-jammed-yard-drive).
-You can also [restart with the yard offline](docs/protection.md#restart-with-the-xo3-yard-node-offline).
+You can also [restart with the yard offline](docs/protection.md#restart-with-the-xo3-yard-node-offline)
+or [lose proof after Proceed](docs/protection.md#lose-xo3-proof-after-proceed)
+while 08317 approaches the crossover.
 
 ## System architecture
 
