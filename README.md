@@ -34,6 +34,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport wagon pickup | Passing | Restricted authority takes the shunter to the parked wagon at crawl speed. Coupling and withdrawal preserve the siding and point locks. | [Pickup and TV](#run-the-wagon-pickup) · [Motion](src/shunting.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport train separation | Passing | A coupling failure leaves the wagon in the siding. The shunter stops under retained locks while the passenger completes its own run. | [Drill and TV](#run-the-train-separation-drill) · [Interlocking](src/handover.rs) · [Replay tests](tests/drill_withrottle_cli.rs) |
 | Maryport R13 track display | Virtual | TV, cab and replay follow the accepted centrelines at a uniform scale. North points right. | [Track SVG](tools/tv-display/maryport-r13.svg) · [Reading the diagram](#reading-the-maryport-diagram) · [Display checks](tools/gui-checks/displays.spec.mjs) |
+| Maryport accessory node | Virtual | 08317 waits for P01 and S01. Inject a jam, broken lead or node loss and watch the contacts and three route locks on TV. | [Drill](#run-the-virtual-accessory-node) · [Diagrams and bench BOM](docs/accessories/README.md) · [Replay tests](tests/maryport_accessory_node.rs) · [Browser checks](tools/gui-checks/accessory.spec.mjs) |
 | Maryport R13 brake retest restart | Virtual | Restart with 08317 recoupled. Both trains stay stopped under lock until fresh occupancy and a new brake pass are acknowledged. TV shows the hold at 4K and Full HD. | [Restart drill](#restart-during-the-r13-brake-retest) · [Replay tests](tests/maryport_brake_retest.rs) · [TV checks](tools/gui-checks/tv.spec.mjs) |
 | Maryport R13 brake retest | Virtual | After recoupling, 08317 stays under lock until a new brake test passes and the cab acknowledges that attempt. The passenger can finish independently. | [Drill](#run-the-r13-brake-retest-after-recoupling) · [Brake proof](src/handover/brake_test.rs) · [Replay](tests/maryport_brake_retest.rs) |
 | Maryport R13 brake test | Virtual | Shunter 08317 waits under lock for fresh brake application and release after coupling. TV shows progress and the cab can inject stale or failed feedback. | [Drill](#run-the-r13-brake-test-drill) · [Withdrawal check](src/handover/brake_test.rs) · [Replay](tests/maryport_brake_test.rs) |
@@ -123,6 +124,32 @@ flowchart LR
   end
   Authority -.-> Future["JMRI · possible future backend"]
 ```
+
+## Run the virtual accessory node
+
+This local exercise uses a single test site from the [control drawings and B08 options](docs/accessories/README.md). The Rust controller owns the locks. Two virtual servos move the blades and arm. Four separate end contacts report their positions. P01 and S01 are test identifiers. The R13 railway, Engine Driver and physical B08 remain separate.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html 127.0.0.1:8890 250 --accessory-node-drill
+```
+
+Open the [cab](http://127.0.0.1:8890/cab) and [TV](http://127.0.0.1:8890/tv) on the same computer. This mode uses its embedded display and accepts no additional options. Connect the TV as a second screen for Full HD or 4K.
+
+1. Select **Request route**. Look for three locks, P01 proved Reverse and then S01 proved Clear. Select **Drive 08317**. The controller releases the route only after the tail clears and S01 proves Danger.
+2. **Reset drill** after completion. Try **Jam point** before requesting the route, or **Cut node power** when ready. Verify the difference between requested position, last servo position and observed contacts. Try **Request conflicting route**.
+3. Select **Restore feedback** or **Recover wagon** to simulate repair. After fresh contact readings, detector recovery and standstill, select **Acknowledge recovery**. If the train still has distance to run, wait for fresh Clear proof and select **Drive 08317** again.
+4. **Download replay** before resetting. Run `target/release/model-railway-control replay maryport-accessory.json` to reconstruct the recorded actions, refusals, observations and locks. Reset starts a new recording.
+
+| Case | What the [Rust checks](tests/maryport_accessory_node.rs) and [display checks](tools/gui-checks/accessory.spec.mjs) exercise |
+| --- | --- |
+| VA01 | Both servos travel in sequence. The controller rejects movement during travel and protects all three resources. |
+| VA02 | Jam either linkage or make both point contacts. Missing or contradictory proof prevents departure. |
+| VA03 | Drop Wi-Fi or restart the node. Keep the point in place, reject late messages and require recovery. |
+| VA04 | Lose power with the arm at Clear. Show its unverified position and deny authority even with Danger requested. |
+| VA05 | Break a contact lead, lose the feeder, freeze the heartbeat or detach a wagon. Hold through detector recovery and tail clearance. |
+| VA06 | Reject duplicate exported IDs and altered replay evidence. Check repeatable runs with valid IDs. |
+
+The clock pauses at operator decisions. Each servo takes four ticks, a jam times out at six and detector recovery takes at least three. The train advances 5% per tick with a one-tick tail delay. Faults stop simulated travel immediately. These illustrative timings and injected network events establish no real Wi-Fi, stopping or electrical limits. No node, DCC station, physical phone interface or track connection is opened.
 
 ## Run the headless simulation
 

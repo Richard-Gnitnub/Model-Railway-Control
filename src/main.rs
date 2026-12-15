@@ -57,6 +57,7 @@ Usage:
        --signal-pilot | --point-proof-pilot | --wagon-setout |
        --false-clear-drill | --siding-restart-drill | --wagon-pickup | --brake-test-drill | --train-separation-drill |
        --separation-recovery-drill | --brake-retest-drill]
+  model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms> --accessory-node-drill
   model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
@@ -141,6 +142,7 @@ impl ScenarioShape {
 
 #[derive(Deserialize)]
 struct ReportShape {
+    accessory_node: Option<IgnoredAny>,
     scenario: Option<ScenarioShape>,
     operating_session: Option<IgnoredAny>,
 }
@@ -241,6 +243,11 @@ fn run() -> Result<(), String> {
         [command, source] if command == "replay" => {
             let input = JsonInput::read(source)?;
             let shape = input.parse::<ReportShape>()?;
+            if shape.accessory_node.is_some() {
+                use model_railway_control::accessory_node::{Report, replay_accessory};
+
+                return write_report(&replay_accessory(&input.parse::<Report>()?)?);
+            }
             if shape.operating_session.is_some() {
                 return write_report(&replay_operating_session(
                     &input.parse::<OperatingSessionReport>()?,
@@ -312,9 +319,11 @@ fn run() -> Result<(), String> {
             let mut layout_effects = false;
             let mut live_language = false;
             let mut session_recovery = false;
+            let accessory_node = matches!(options, [only] if only == "--accessory-node-drill");
             let mut flags = flags.iter();
             while let Some(flag) = flags.next() {
                 match flag {
+                    _ if accessory_node => {}
                     flag if flag == "--maryport-r13" && !maryport_r13 => {
                         maryport_r13 = true;
                     }
@@ -509,6 +518,7 @@ fn run() -> Result<(), String> {
                 Duration::from_millis(tick_ms),
                 withrottle,
                 maryport_http::SessionOptions {
+                    accessory_node,
                     maryport_r13,
                     checkpoint,
                     braking_profile,

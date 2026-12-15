@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Maryport · Virtual accessory node</title>
+<style>
+  :root {
+    --line: #33465b; --panel: #141f2d; --rail: #8ba3bc; --muted: #b1c2d6;
+    --white: #f1f7ff; --aqua: #5be1d0; --amber: #ffc15b; --red: #ff8b91;
+    --mono: ui-monospace, "DejaVu Sans Mono", monospace;
+    font: clamp(14px, min(1.06vw, 1.89dvh), 44px)/1.3 "Segoe UI", "Liberation Sans", sans-serif;
+    color: var(--white); background: #0a111b; font-variant-numeric: tabular-nums;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body, h1, h2, p, dl, dd { margin: 0; }
+  h1 { font-size: 1.43rem; letter-spacing: -.035em; }
+  h2 { font-size: 1.12rem; }
+  button, a {
+    appearance: none; cursor: pointer; background: #213246; border: 1px solid #415773;
+    border-radius: .37rem; color: inherit; padding: .52rem .78rem;
+    font: inherit; font-size: .88rem; font-weight: 600; text-decoration: none; touch-action: manipulation;
+  }
+  button:enabled:hover, a:hover { border-color: var(--white); }
+  :focus-visible { outline: .16rem solid var(--amber); outline-offset: .15rem; }
+  button:disabled { opacity: .52; cursor: default; }
+  main, .monitor, #controls, .actions, .pair { display: grid; gap: .8rem; }
+  main { min-height: 100dvh; max-width: 126rem; padding: 1rem 1.2rem; margin: auto; grid-template-rows: auto auto 1fr; }
+  header, nav, .brand, #notice, .booking, .apparatus h2, .health, .travel, #locks {
+    display: flex; align-items: center; gap: .72rem;
+  }
+  header, #notice, .booking, .health { justify-content: space-between; }
+  .brand svg { width: 2.13rem; height: 2.13rem; color: #142033; background: var(--amber); border-radius: .46rem; }
+  #connection { font-weight: 600; font-size: .8rem; color: var(--aqua); border-left: 1px solid var(--line); padding-left: .9rem; }
+  nav { gap: .32rem; }
+  nav a { color: var(--muted); border-color: transparent; background: none; }
+  nav a[aria-current] { color: var(--white); background: #26394e; }
+  section, aside, .yard, .health { border-radius: .62rem; background: var(--panel); border: 1px solid var(--line); }
+  #notice { height: 5.3rem; padding: .55rem 1.18rem; border-left: .28rem solid var(--amber); }
+  #notice[data-ready] { background: #112f31; border-color: #277871; border-left-color: var(--aqua); }
+  #notice[data-alert] { background: #3a202b; border-color: #984857; border-left-color: var(--red); }
+  #notice[data-alert] #status, [data-offline] #connection, [data-fault] { color: var(--red); }
+  #status { font-size: 1.52rem; letter-spacing: -.02em; }
+  #detail { color: #d1dfef; font-size: .96rem; }
+  .reading { flex: none; text-align: right; }
+  .reading strong { font: 700 1.35rem var(--mono); color: var(--amber); }
+  .caption, dt, .health dt { display: block; text-transform: uppercase; color: var(--muted); font-size: .75rem; letter-spacing: .08em; font-weight: 600; }
+  .columns { display: grid; gap: .8rem; grid-template-columns: minmax(0, 1fr); }
+  .columns:has(#controls:not([hidden])) { grid-template-columns: minmax(0, 1fr) 24rem; }
+  .monitor { min-width: 0; grid-template-rows: minmax(14rem, 1fr) auto auto; }
+  .yard { overflow: hidden; display: grid; grid-template-rows: auto 1fr; }
+  .booking { padding: .83rem 1.1rem; border-bottom: 1px solid var(--line); }
+  #locks { font-weight: 600; font-size: .87rem; color: var(--muted); }
+  #locks span { border-left: 1px solid var(--line); padding-left: .72rem; }
+  #locks[data-active] { color: var(--aqua); }
+  #lock-count { min-width: 3.4rem; }
+  .drawing { position: relative; background: #0b1725; }
+  #diagram { position: absolute; width: 100%; height: 100%; }
+  #diagram text { font-size: 18px; font-weight: 600; fill: var(--muted); }
+  #diagram .code { font-family: var(--mono); font-weight: bold; fill: var(--white); }
+  .track { stroke: var(--rail); fill: none; stroke-width: 9; stroke-linecap: round; }
+  #reserved { stroke: var(--aqua); stroke-width: 5; stroke-dasharray: 15 9; fill: none; visibility: hidden; }
+  [data-locked] #reserved { visibility: visible; }
+  #blade { stroke: var(--white); stroke-width: 6; stroke-linecap: round; fill: none; }
+  #blade[data-uncertain] { stroke: var(--amber); stroke-dasharray: 4 8; }
+  #arm { color: #f7535c; }
+  #arm[data-uncertain] { color: #73849a; }
+  #lamp { fill: var(--red); }
+  #lamp[data-clear] { fill: var(--aqua); }
+  #lamp[data-uncertain] { fill: #637085; }
+  .pair, .actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .apparatus { padding: .9rem 1.1rem; }
+  .apparatus h2 { font-size: 1.14rem; }
+  .apparatus h2 b { color: var(--amber); font-family: var(--mono); }
+  .proof { margin-left: auto; color: var(--aqua); font-size: .86rem; }
+  .proof[data-uncertain] { color: var(--amber); }
+  .readings { display: grid; grid-template-columns: 1fr 1fr; margin: .77rem 0; }
+  .readings dd { font-size: 1.38rem; font-weight: 600; }
+  .readings div + div { border-left: 1px solid var(--line); padding-left: 1rem; }
+  .travel { color: var(--muted); font-size: .88rem; }
+  .travel strong { font: bold .93rem var(--mono); width: 4ch; text-align: right; color: var(--white); }
+  .meter { flex: 1; background: #30465b; border-radius: .23rem; height: .38rem; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--amber); border-radius: inherit; }
+  .contacts { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: .75rem; margin-top: .85rem; color: var(--muted); font-size: .92rem; }
+  .contacts strong { color: var(--white); margin-left: .26rem; }
+  .contacts [data-made] { color: var(--aqua); }
+  .contacts [data-fault] { color: var(--red); }
+  .health { padding: .67rem 1.1rem; }
+  .health dd { margin-top: .16rem; font-weight: 600; }
+  [data-offline] .drawing { opacity: .48; }
+  [data-offline] #recording { visibility: hidden; }
+  #controls { align-content: start; padding: 1rem; gap: .65rem; }
+  .actions { gap: .45rem; }
+  .actions button { font-size: .85rem; min-height: 2.4rem; padding: .4rem .2rem; }
+  .primary:enabled { color: #071d20; background: var(--aqua); }
+  .actions .wide { grid-column: 1 / -1; }
+  #faults button:enabled { border-color: #865e39; }
+  #faults button[data-injected] { color: var(--red); border-color: var(--red); background: #41252e; opacity: 1; }
+  #controls .caption { border-top: 1px solid var(--line); padding-top: .72rem; }
+  #feedback { color: var(--muted); font-size: .87rem; min-height: 3.4em; }
+  #recording { text-align: center; background: transparent; }
+  @media (max-width: 1023px) {
+    .columns:has(#controls:not([hidden])) { grid-template-columns: 1fr; }
+    .monitor { grid-template-rows: minmax(16rem, 1fr) auto auto; }
+    #controls { width: 100%; }
+    .actions button { min-height: 44px; font-size: 1rem; }
+  }
+  @media (max-width: 760px) {
+    main { padding: .85rem; }
+    header, .booking { flex-wrap: wrap; }
+    header { gap: .6rem; }
+    #notice { height: 7rem; }
+    #detail { font-size: .92rem; }
+    .pair { grid-template-columns: 1fr; }
+    .health { display: grid; grid-template-columns: repeat(3, 1fr); }
+    .booking { gap: .6rem; padding: .8rem; }
+    #locks { gap: .52rem; }
+    #locks span { padding-left: .52rem; }
+    .monitor { grid-template-rows: auto auto auto; }
+    .drawing { height: 32vw; }
+    #diagram text { font-size: 28px; }
+    #diagram #train text { font-size: 18px; }
+    .columns, .columns:has(#controls:not([hidden])) { display: flex; flex-direction: column; }
+  }
+  @media (max-width: 520px) {
+    .brand, nav { width: 100%; justify-content: space-between; }
+    #notice { display: grid; grid-template-columns: 1fr; height: 9.4rem; gap: .3rem; padding: .7rem .9rem; }
+    .reading { display: flex; gap: 1rem; align-items: center; }
+    .reading strong { font-size: 1.06rem; }
+    #status { font-size: 1.25rem; }
+    h1 { font-size: 1.25rem; }
+    .health dt { font-size: .7rem; }
+    #locks { font-size: .82rem; }
+    .actions button { font-size: .94rem; }
+    #diagram text { font-size: 35px; }
+    #diagram .code { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+<main data-offline>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 36 36" aria-hidden="true" fill="currentColor">
+        <path d="M6 24h8L24 12h6M6 12h8l3 3m3 6 3 3h7" fill="none" stroke="currentColor" stroke-width="2.6"/>
+        <circle cx="7" cy="12" r="2.7"/><circle cx="29" cy="12" r="2.7"/>
+        <circle cx="7" cy="24" r="2.7"/><circle cx="29" cy="24" r="2.7"/>
+      </svg>
+      <h1>Maryport yard</h1>
+      <span id="connection" role="status">Connecting</span>
+    </div>
+    <nav aria-label="View">
+      <a href="/cab">Browser cab</a>
+      <a href="/tv">TV display</a>
+      <button id="fullscreen">Fullscreen</button>
+    </nav>
+  </header>
+  <section id="notice" aria-live="polite">
+    <div>
+      <h2 id="status">Waiting for the controller</h2>
+      <p id="detail">No movement authority confirmed.</p>
+    </div>
+    <div class="reading"><span class="caption">08317 · Route progress</span><strong id="progress">—</strong></div>
+  </section>
+  <div class="columns">
+    <div class="monitor">
+      <div class="yard">
+        <div class="booking">
+          <h2>Reverse route</h2>
+          <div id="locks">
+            <strong id="lock-count">—</strong>
+            <span>Approach</span><span>P01</span><span>Reverse hold</span>
+          </div>
+        </div>
+        <div class="drawing">
+          <svg id="diagram" viewBox="0 0 1100 300" role="img" aria-label="Shunter 08317 takes the reverse branch through point P01, protected by semaphore S01">
+            <path class="track" d="M46 136H1054M464 136C560 136 574 242 684 242H1054"/>
+            <path id="reserved" d="M46 136H464C560 136 574 242 684 242H1054"/>
+            <path d="M1054 121v30m0 76v30" stroke="#a8bace" stroke-width="7"/>
+            <path id="run" d="M114 136H464C560 136 574 242 684 242H965" fill="none"/>
+            <text x="53" y="206">Approach</text>
+            <text x="1048" y="79" text-anchor="end">Normal hold</text>
+            <text x="1048" y="199" text-anchor="end">Reverse hold</text>
+            <path d="M471 94V70" stroke="#738aa2" stroke-width="2"/>
+            <text x="471" y="56" class="code" text-anchor="middle">P01</text>
+            <path d="M453 136H464C507 136 520 155 549 171" stroke="#0b1725" stroke-width="13" fill="none"/>
+            <path id="blade" d="M454 136H549"/>
+            <g transform="translate(325 77)">
+              <path d="M0 0V32M-12 32H12" stroke="#d6e5f4" stroke-width="7"/>
+              <g id="arm" data-uncertain>
+                <path d="M-75 -9H9V9H-75Z" fill="currentColor" stroke="#e9eff6" stroke-width="1.5"/>
+                <path d="M-56 -9H-45V9H-56Z" fill="#fff"/>
+              </g>
+              <circle r="10" fill="#0b1725"/>
+              <circle id="lamp" data-uncertain r="6"/>
+              <text class="code" x="20" y="7">S01</text>
+            </g>
+            <g id="train" transform="translate(114 136)">
+              <rect x="-57" y="-18" width="114" height="36" rx="9" stroke="#0b1725" stroke-width="4" fill="#ffc15b"/>
+              <path d="M-44 -13v26m5-26v26M40 -12v24m5-24v24" stroke="#704917" stroke-width="2"/>
+              <text x="0" y="6" class="code" style="fill:#122335" text-anchor="middle">08317</text>
+            </g>
+          </svg>
+        </div>
+      </div>
+      <div class="pair">
+        <section id="point" class="apparatus">
+          <h2><b>P01</b> Yard point <span id="point-proof-note" class="proof"></span></h2>
+          <dl class="readings">
+            <div><dt>Commanded</dt><dd id="point-command">—</dd></div>
+            <div><dt>Observed</dt><dd id="point-observed">—</dd></div>
+          </dl>
+          <div class="travel">Servo 1 · Travel <span class="meter"><i></i></span><strong id="point-servo">—</strong></div>
+          <div class="contacts" role="group" aria-label="Point contacts">
+            <span>Normal <strong id="point-normal">—</strong></span>
+            <span>Reverse <strong id="point-reverse">—</strong></span>
+          </div>
+        </section>
+        <section id="signal" class="apparatus">
+          <h2><b>S01</b> Semaphore <span id="signal-proof-note" class="proof"></span></h2>
+          <dl class="readings">
+            <div><dt>Commanded</dt><dd id="signal-command">—</dd></div>
+            <div><dt>Observed</dt><dd id="signal-observed">—</dd></div>
+          </dl>
+          <div class="travel">Servo 2 · Travel <span class="meter"><i></i></span><strong id="signal-servo">—</strong></div>
+          <div class="contacts" role="group" aria-label="Semaphore contacts">
+            <span>Danger <strong id="signal-danger">—</strong></span>
+            <span>Clear <strong id="signal-clear">—</strong></span>
+          </div>
+        </section>
+      </div>
+      <dl class="health">
+        <div><dt>Virtual node</dt><dd id="epoch">—</dd></div>
+        <div><dt>Wi-Fi</dt><dd id="wifi">—</dd></div>
+        <div><dt>Node power</dt><dd id="power">—</dd></div>
+        <div><dt>Heartbeat</dt><dd id="heartbeat">—</dd></div>
+        <div><dt>Track feed</dt><dd id="feeder">—</dd></div>
+        <div><dt>Tail clear</dt><dd id="tail">—</dd></div>
+      </dl>
+    </div>
+    <aside id="controls" hidden>
+      <h2>Shunter 08317</h2>
+      <div class="actions">
+        <button data-action="reserve" class="primary">Request route</button>
+        <button data-action="move" class="primary">Drive 08317</button>
+        <button data-action="restore">Restore feedback</button>
+        <button data-action="acknowledge">Acknowledge recovery</button>
+        <button data-action="conflict" class="wide">Request conflicting route</button>
+      </div>
+      <p id="feedback" role="status"></p>
+      <h2 class="caption">Simulate a fault</h2>
+      <div class="actions" id="faults">
+        <button data-action="jam_point">Jam point</button>
+        <button data-action="jam_signal">Jam semaphore</button>
+        <button data-action="broken_point_lead">Break point lead</button>
+        <button data-action="broken_signal_lead">Break signal lead</button>
+        <button data-action="wifi_loss">Drop Wi-Fi</button>
+        <button data-action="power_loss">Cut node power</button>
+        <button data-action="node_reset">Restart node</button>
+        <button data-action="stale_heartbeat">Freeze heartbeat</button>
+        <button data-action="feeder_loss">Lose track feed</button>
+        <button data-action="detached_wagon">Detach wagon</button>
+        <button data-action="contradiction" class="wide">Contradict point contacts</button>
+      </div>
+      <div class="actions">
+        <button data-action="reset">Reset drill</button>
+        <a id="recording" download="maryport-accessory.json" href="/api/replay">Download replay</a>
+      </div>
+    </aside>
+  </div>
+</main>
+<script>
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const main = document.querySelector('main');
+  const cab = location.pathname === '/cab';
+  const controls = [...document.querySelectorAll('[data-action]')];
+  const track = byId('run');
+  const distance = track.getTotalLength();
+  const phases = {
+    idle: ['Awaiting route', 'Request the reverse route from the cab. Choose a jam first to test a servo.'],
+    setting_point: ['Setting points', 'Waiting for the reverse contact on P01.'],
+    clearing_signal: ['Clearing signal', 'P01 proved. Waiting for the clear contact on S01.'],
+    ready: ['Ready to move', 'P01 and S01 proved. Drive 08317 from the cab.'],
+    moving: ['08317 moving', 'The route stays locked until the tail has cleared.'],
+    returning: ['Returning to danger', 'Waiting for S01 at Danger and confirmed tail clearance.'],
+    held: ['Recovery required', 'Waiting for fresh feedback and standstill.'],
+    complete: ['Run complete', 'Tail clear. S01 at Danger. Download the replay before resetting the drill.'],
+  };
+  const faults = {
+    jam_point: 'Point jam', jam_signal: 'Semaphore jam',
+    broken_point_lead: 'Broken point lead', broken_signal_lead: 'Broken signal lead',
+    contradiction: 'Both point contacts made', wifi_loss: 'Wi-Fi lost', node_reset: 'Node restarted',
+    power_loss: 'Node power lost', feeder_loss: 'Track feed lost',
+    stale_heartbeat: 'Heartbeat stale', detached_wagon: 'Wagon detached',
+  };
+  let snapshot;
+  let sending = false;
+  let generation = 0;
+  let timer;
+
+  document.querySelector('nav a[href="' + location.pathname + '"]').setAttribute('aria-current', 'page');
+  byId('controls').hidden = !cab;
+  byId('fullscreen').hidden = !document.fullscreenEnabled;
+  byId('fullscreen').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  };
+  document.addEventListener('fullscreenchange', () => {
+    byId('fullscreen').textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen';
+  });
+
+  function text(id, value) {
+    if (byId(id).textContent !== value) byId(id).textContent = value;
+  }
+
+  function enableControls() {
+    const s = snapshot?.state;
+    const idle = s?.phase === 'idle';
+    const running = ['ready', 'moving'].includes(s?.phase);
+    const enabled = {
+      reserve: idle, move: s?.phase === 'ready' && s.can_move,
+      restore: s?.phase === 'held' && !!s.fault,
+      acknowledge: s?.can_acknowledge,
+      reset: idle || s?.phase === 'complete',
+      conflict: s && Object.keys(s.locks).length > 0,
+      jam_point: idle && !s.fault, jam_signal: idle && !s.fault,
+      detached_wagon: running || s?.phase === 'returning',
+    };
+    const active = running || ['setting_point', 'clearing_signal', 'returning', 'held'].includes(s?.phase);
+    for (const button of controls) {
+      const action = button.dataset.action;
+      const canSend = enabled[action] ?? (active && !s?.fault);
+      button.disabled = !cab || sending || !s || !canSend;
+      button.toggleAttribute('data-injected', action === s?.fault);
+      if (action === 'restore') {
+        const wagon = s?.fault === 'detached_wagon';
+        const label = wagon ? 'Recover wagon' : 'Restore feedback';
+        if (button.textContent !== label) button.textContent = label;
+        button.title = wagon ? 'Simulate reattachment and an independent tail check' : '';
+      }
+    }
+  }
+
+  function renderDrive(name, drive, contactIds) {
+    const unverified = !drive || ['unknown', 'conflict'].includes(drive.observed);
+    const pretty = value => value[0].toUpperCase() + value.slice(1);
+    const proof = name + '-proof-note';
+    text(name + '-command', drive ? pretty(drive.commanded) : '—');
+    text(name + '-observed', drive ? pretty(drive.observed) : 'Unknown');
+    text(proof, unverified ? 'Unverified' : drive.commanded === drive.observed ? 'Proved' : 'Mismatch');
+    byId(proof).toggleAttribute('data-uncertain', unverified || drive.commanded !== drive.observed);
+    text(name + '-servo', drive ? drive.position + '%' : '—');
+    byId(name).querySelector('.meter i').style.width = (drive?.position ?? 0) + '%';
+    contactIds.forEach((id, index) => {
+      const made = drive?.contacts[index];
+      text(id, made == null ? 'Unknown' : made ? 'Made' : 'Open');
+      byId(id).toggleAttribute('data-made', made === true);
+      byId(id).toggleAttribute('data-fault', made == null);
+    });
+    return unverified;
+  }
+
+  function renderTrack(s) {
+    const uncertain = renderDrive('signal', s?.signal, ['signal-danger', 'signal-clear']);
+    byId('arm').toggleAttribute('data-uncertain', uncertain);
+    byId('lamp').toggleAttribute('data-uncertain', uncertain);
+    byId('lamp').toggleAttribute('data-clear', s?.signal.observed === 'clear');
+    byId('blade').toggleAttribute('data-uncertain',
+      renderDrive('point', s?.point, ['point-normal', 'point-reverse']));
+    if (!s) return;
+    // Retain the illustrated mechanism position independently of its electrical proof.
+    byId('arm').setAttribute('transform', 'rotate(' + 45 * s.signal.position / 100 + ')');
+    const offset = s.point.position * .35;
+    byId('blade').setAttribute('d', 'M454 136H464C507 136 520 ' + (136 + offset / 2) + ' 549 ' + (136 + offset));
+    const at = distance * s.position / 100;
+    const p = track.getPointAtLength(at);
+    const a = track.getPointAtLength(at - 1);
+    const b = track.getPointAtLength(at + 1);
+    const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+    byId('train').setAttribute('transform', 'translate(' + p.x + ' ' + p.y + ') rotate(' + angle + ')');
+  }
+
+  function render(reply) {
+    snapshot = reply;
+    const s = reply?.state;
+    main.toggleAttribute('data-offline', !s);
+    text('connection', s ? 'Live simulation' : 'Connection lost');
+    const [status, hint] = s ? phases[s.phase] : ['Connection lost', 'Last view only. Cab controls disabled until the controller responds.'];
+    text('status', status);
+    let detail = hint;
+    if (s?.fault) {
+      const remedy = s.phase === 'held'
+        ? s.fault === 'detached_wagon' ? 'Recover the wagon in the cab.' : 'Restore feedback in the cab.'
+        : s.phase === 'idle' ? 'Request the route to start the drill.' : hint;
+      detail = faults[s.fault] + ' · ' + remedy;
+    } else if (s?.can_acknowledge) {
+      detail = 'Fresh feedback and standstill verified. Acknowledge recovery in the cab.';
+    }
+    text('detail', detail);
+    text('progress', s ? s.position + '%' : '—');
+    text('feedback', reply?.message ?? 'Waiting for the controller.');
+    byId('notice').toggleAttribute('data-ready', s?.phase === 'ready');
+    byId('notice').toggleAttribute('data-alert', !s || s.recovery_required);
+    const count = s && Object.keys(s.locks).length;
+    text('lock-count', s ? count + ' locks' : 'Unknown');
+    byId('locks').toggleAttribute('data-active', !!count);
+    byId('diagram').toggleAttribute('data-locked', !!count);
+    text('epoch', s ? 'Epoch ' + s.epoch : '—');
+    function report(id, value, yes, no) {
+      text(id, s ? value ? yes : no : 'Unknown');
+      byId(id).toggleAttribute('data-fault', !s || !value);
+    }
+    report('wifi', s?.online, 'Online', 'Offline');
+    report('heartbeat', s?.heartbeat_fresh, 'Fresh', 'Stale');
+    report('power', s?.power, 'On', 'Off');
+    report('feeder', s?.feeder, 'On', 'Off');
+    text('tail', s?.detector_valid ? s.tail_clear ? 'Yes' : 'No' : 'Unknown');
+    renderTrack(s);
+    enableControls();
+  }
+
+  // A GET started before a command may finish after it. Discard that view, never retry a write.
+  async function poll() {
+    const token = generation;
+    try {
+      const response = await fetch('/api/state', { cache: 'no-store', signal: AbortSignal.timeout(1600) });
+      if (!response.ok) throw new Error('State unavailable');
+      const reply = await response.json();
+      if (token === generation) render(reply);
+    } catch {
+      if (token === generation) render(null);
+    } finally {
+      if (token === generation) timer = setTimeout(poll, 120);
+    }
+  }
+
+  async function send(button) {
+    if (!cab || !snapshot || sending || button.disabled) return;
+    const { run_id, revision } = snapshot;
+    sending = true;
+    generation++;
+    clearTimeout(timer);
+    enableControls();
+    try {
+      const response = await fetch('/api/cab', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ run_id, revision, action: button.dataset.action }),
+        signal: AbortSignal.timeout(1800),
+      });
+      if (!response.ok) throw new Error('Refresh required');
+      render(await response.json());
+    } catch {
+      render(null);
+    } finally {
+      sending = false;
+      enableControls();
+      poll();
+    }
+  }
+
+  for (const button of controls) button.onclick = () => send(button);
+  enableControls();
+  poll();
+</script>
+</body>
+</html>

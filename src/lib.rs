@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod accessory_node;
 mod bench_authority;
 pub mod benchmark_workload;
 pub mod dcc_ex;
