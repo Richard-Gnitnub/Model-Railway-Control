@@ -4,8 +4,8 @@ use model_railway_control::{
     handover::{Outcome, replay_handover},
     maryport_live::{
         CabRequest, LanguageSource, LiveFeatures, LiveLanguageOutcome, LiveStatus,
-        OperatingSessionInput, OperatingSessionReport, replay_operating_session, with_maryport_live,
-        with_maryport_live_features,
+        OperatingSessionInput, OperatingSessionReport, replay_operating_session,
+        with_maryport_live, with_maryport_live_features,
     },
     natural_language::Outcome as LanguageOutcome,
     shunting::ShuntingResult,
@@ -82,7 +82,10 @@ fn detector_restore_refuses_partial_replay_and_allows_a_clean_retry() -> Result<
             assert!(live.restore_checkpoint(invalid).is_err());
             assert_eq!(live.snapshot().status, LiveStatus::Ready);
             assert_eq!(live.checkpoint_revision(), None);
-            assert!(live.report() == fresh, "rejected restore changed the journal");
+            assert!(
+                live.report() == fresh,
+                "rejected restore changed the journal"
+            );
         }
         live.restore_checkpoint(saved.clone())?;
         let state = live.snapshot().state;
