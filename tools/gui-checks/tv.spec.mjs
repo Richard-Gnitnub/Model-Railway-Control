@@ -228,7 +228,7 @@ test('live TV keeps track geometry through tick growth and connection loss', asy
     await expect(page.locator('#replay-controls')).toBeHidden();
     await expect(page.locator('#cab-panel')).toBeHidden();
 
-    for (const width of [526, 918, 282, 1280, 1920]) {
+    for (const width of [526, 918, 282, 390, 1131, 1280, 1920]) {
       await test.step(`${width} px with classic scrollbars`, async () => {
         await page.setViewportSize({ width, height: 720 });
         tick = 99;

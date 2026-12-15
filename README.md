@@ -41,6 +41,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport locomotive cab | Passing | The Class 37 cab drives under a retained route and exercises AWS. A separate freight cab exercises distributed power and three braking controls. TV shows the drive state and any intervention. | [Cab and TV](#drive-the-maryport-locomotive-cab) · [Control authority](src/handover/cab_controls.rs) · [Replay tests](tests/maryport_locomotive_cab_cli.rs) |
 | Maryport TV and phone operator station | Passing | The fullscreen TV shows live services, route locks, signal proof and cab ownership. A phone scans a pairing QR, selects a train and takes over under its existing route. Independent cab timeouts preserve authority on disconnect. | [Run the operator station](#run-the-tv-and-phone-operator-station) · [Live web server](src/maryport_http.rs) · [Replay tests](tests/maryport_operator_station_cli.rs) |
 | Maryport layout sound, lighting and weather | Passing | The live layout follows a day and night clock, with clear, rain and fog scenes. Movement sounds and crew calls follow verified operating events. Display effects can be muted or switched off while the timetable runs. | [Run layout effects](#run-maryport-with-layout-effects) · [Cue projection](src/maryport_live/layout_effects.rs) · [Replay tests](tests/maryport_layout_effects_cli.rs) |
+| Maryport displays and seasons | Virtual | TV and cab share one weather report and seasonal daylight times. The schematic stays steady as conditions change. Live screens wait for the first controller snapshot. | [Seasonal daylight](#maryport-weather-and-daylight) · [Replay and restart](tests/maryport_seasons.rs) · [Browser checks](tools/gui-checks/displays.spec.mjs) |
 | Maryport live text and voice commands | Passing | The cab accepts typed requests and reviewed voice transcripts. Both use B07 validation and the current timetable and signal authority. Replay verifies the interpreted intent and result. | [Dispatch by text or voice](#dispatch-maryport-by-text-or-voice) · [Live validation](src/maryport_live/live_language.rs) · [Replay tests](tests/maryport_live_language_cli.rs) |
 | Maryport whole-session recovery | Passing | A virtual fault or interrupted session stops under the retained route locks. Restart restores the trains, wagon and timetable. The cab needs fresh proof and acknowledgement to resume. | [Recover a session](#recover-a-live-maryport-session) · [Checkpoint store](src/maryport_checkpoint.rs) · [Replay tests](tests/maryport_operating_session_cli.rs) |
 | Maryport installed virtual rehearsal | Passing | Both Afton Canyon operating sequences run from a clean virtual install. The autonomous service completes with layout effects. The phone takes and returns a moving train under the same route locks while the other service runs. | [Rehearsal procedures](#rehearse-the-reference-sequences) · [GUI regression checks](#verify-browser-guis) |
@@ -278,7 +279,24 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
   127.0.0.1:8850 700 --layout-effects
 ```
 
-Open the [TV display](http://127.0.0.1:8850/tv) and turn on layout sound. Start the timetable from the [cab](http://127.0.0.1:8850/cab). The clock starts at 16:30 and advances ten layout minutes per simulation tick, through dusk, night and dawn. Select **Clear**, **Rain** or **Fog** in the cab and watch the conditions change on the TV.
+Open the [TV display](http://127.0.0.1:8850/tv) and turn on layout sound. Start the timetable from the [cab](http://127.0.0.1:8850/cab). The clock starts at 16:30 and advances ten layout minutes per simulation tick.
+
+### Maryport weather and daylight
+
+Use **Season** and **Weather** in the cab to set conditions for the whole layout. The cab and TV show the same simulated weather, time, daylight phase and four local light times. The track background stays fixed through rain, fog and changes of light. **Scene effects** hides the weather icon and mutes layout sound when switched off. Weather and season do not affect train movement, signals or braking.
+
+Each preset repeats one representative day in Maryport, Cumbria. Spring is the default. First and last light use [civil twilight](https://aa.usno.navy.mil/faq/RST_defs). The local times below already include [British Summer Time](https://www.gov.uk/when-do-the-clocks-change) where applicable. The banner shows minute precision. The simulation changes phase on the first ten-minute tick at or after each boundary.
+
+| Season | Reference day in 2026 | First light | Sunrise | Sunset | Last light |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Spring | [21 March](https://sunrisealmanac.com/uk/england/maryport/2026/march/) GMT | 05:38 | 06:14 | 18:29 | 19:05 |
+| Summer | [21 June](https://sunrisealmanac.com/uk/england/maryport/2026/june/) BST | 03:39 | 04:37 | 21:55 | 22:52 |
+| Autumn | [21 September](https://sunrisealmanac.com/uk/england/maryport/2026/september/) BST | 06:21 | 06:58 | 19:15 | 19:51 |
+| Winter | [21 December](https://sunrisealmanac.com/uk/england/maryport/2026/december/) GMT | 07:50 | 08:35 | 15:49 | 16:34 |
+
+The session records season changes for replay and restart. Older recordings keep their original fixed lighting times and omit the season controls. Keep the original checkpoint for rollback. Older executables can reject a file with seasonal fields.
+
+### Layout sound and radio
 
 Movement sounds follow observed departures, block entries and arrivals. In the signal protection drill, the driver calls Maryport box after stopping under lock at the Up lift-out with proof lost. Routine signal changes stay visible on the TV. The crew requests a brake test after verified coupling at standstill. The TV keeps the track map in place as calls and timetable details change. Weather, cues and their evidence replay with the timetable. [RSSB Rule Book S4 on trains detained at signals](https://www.rssb.co.uk/standards-catalogue/CatalogueItem/GERT8000-S4-Iss-5)
 
@@ -659,6 +677,8 @@ python3 tools/benchmark-timetable.py target/release/model-railway-control \
 For the compatibility check, stage the two executable and HTML packages in separate directories. Start an isolated signalled session using `--session-recovery --checkpoint <file>`. Stop while the wagon is parked and a moving train holds a route. Start the next package with the same simulator options and checkpoint. Compare wagon occupancy, train positions, timetable progress and locks. Verify standstill, read fresh feedback and acknowledge from the cab before moving. Repeat in reverse using a checkpoint written by the newer package. Finish the timetable and compare both packages’ replay output with the downloaded report. [Qualification harness](tests/maryport_qualification.rs) · [Session recovery](#recover-a-live-maryport-session)
 
 ### Verify browser GUIs
+
+The [display suite](tools/gui-checks/displays.spec.mjs) captures the simulator viewport for replay, TV, desktop cab and a phone-sized cab. The browser artefact includes PNGs and the XML test report. It excludes pairing details. The checks compare the map background across weather and light changes, verify all four seasons on both screens and reject offline replay positions during a live connection failure.
 
 The browser job checks the package hashes and runs Playwright against the same executable and display. The runner uses Node.js 20 or newer, the locked test dependencies and Chromium. The commands below document the test entry points.
 

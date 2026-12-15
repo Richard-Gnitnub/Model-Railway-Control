@@ -117,6 +117,17 @@ test('one seasonal daylight profile and weather report serve cab and TV', async 
       expect(await backdrop(tv)).toEqual(start);
     }
     await capture(tv, 'winter');
+    await tv.setViewportSize({ width: 918, height: 720 });
+    const board = tv.getByRole('region', { name: 'Cab readings and timetable' });
+    const lastMovement = board.locator('tbody tr').last();
+    await board.scrollIntoViewIfNeeded();
+    await board.focus();
+    await board.press('End');
+    await expect(lastMovement).toBeInViewport({ ratio: 0.95 });
+    await board.press('Home');
+    await expect(board.locator('tbody tr').first()).toBeInViewport();
+    await tv.evaluate(() => window.scrollTo(0, 0));
+    await capture(tv, 'compact-tv');
     await cab.setViewportSize({ width: 390, height: 844 });
     await expect(cab.locator('#layout-season')).toBeVisible();
     await capture(cab, 'winter-phone');
@@ -137,6 +148,7 @@ test('the Class 37 desk fits a phone viewport under cab control', async ({ page 
     await page.locator('#live-acquire').click();
     await expect(page.locator('#desk-power')).toBeEnabled();
     await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page.locator('#desk-service-stop')).toBeInViewport({ ratio: 1 });
     await capture(page, 'phone');
   } finally {
     await live.close();

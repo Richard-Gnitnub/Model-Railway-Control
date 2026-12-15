@@ -106,6 +106,14 @@
     border-radius: 10px; background: var(--panel); border: 1px solid var(--line);
   }
   .layout-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  @media (min-width: 1131px) {
+    /* Reserve the last-received line. A stale report cannot resize the map. */
+    #layout-environment { padding-block: 7px; gap: clamp(14px, 1.45vw, 32px); }
+    .layout-status { flex: none; width: clamp(222px, 17vw, 320px); height: 52px; }
+    #season-info { width: 6.25rem; }
+    #layout-environment[data-stale] #layout-conditions { font-size: .88rem; }
+    #daylight dt { white-space: nowrap; letter-spacing: .06em; }
+  }
   .layout-status h2 { margin: 0 0 4px; }
   #layout-conditions { font-size: 1.08rem; line-height: 1; font-weight: 700; }
   #layout-environment[data-stale] #layout-conditions { color: var(--amber); }
@@ -259,10 +267,11 @@
   .cab-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: auto; }
   .cab-buttons button, .cab-buttons a { min-height: 43px; padding: 7px 12px; font-size: .92rem; font-weight: 650; }
   .cab-group select { min-width: 0; max-width: 100%; }
-  .cab-group:has(#live-owner) .cab-buttons { margin-top: 4px; }
-  .cab-panel:has(#session-recovery-controls:not([hidden])) .cab-group:nth-of-type(3) { border: 0; padding-left: 0; }
-  .cab-panel #language-panel { order: 1; }
-  #live-feedback { order: 2; }
+  .cab-group:has(#live-owner) .cab-buttons { margin-top: auto; }
+  @media (min-width: 901px) {
+    #live-throttle { border-left: 1px solid var(--line); padding-left: 20px; }
+    .cab-panel:has(#session-recovery-controls:not([hidden])) .cab-group:has(#live-owner) { border: 0; padding-left: 0; }
+  }
   .cab-buttons a { display: inline-flex; align-items: center; color: var(--accent); text-decoration: none; }
   .cab-buttons a:hover { text-decoration: underline; }
   .cab-primary { color: #0b2920; background: var(--accent); border-color: var(--accent); }
@@ -500,11 +509,12 @@
   .tv-status:not(:has(.live-alerts:not([hidden]), .signal-status:not([hidden]), .feedback-comparison:not([hidden])))::before {
     content: "Activity"; color: var(--muted); font-size: .72rem; letter-spacing: .1em; font-weight: 700; text-transform: uppercase;
   }
-  #surface[data-mode="tv"] .tv-status #activity { margin: 0; padding: 0; border: 0; color: var(--white); }
+  #surface[data-mode="tv"] .tv-status #activity { order: 0; margin: 0; padding: 0; border: 0; color: var(--white); }
   #surface[data-mode="tv"] .side > * { flex-shrink: 0; }
   #surface[data-mode="tv"] .route-signal { border-inline-start: 3px solid transparent; padding-inline: 5px; }
   #surface[data-mode="tv"] .route-signal:is([data-hold], [data-restricted]) { border-inline-start-color: currentColor; }
   #surface[data-mode="tv"] .route-signal-head { display: grid; justify-content: stretch; }
+  #surface[data-mode="tv"] .route-signal-head .signal-aspect { padding-block: 2px; }
   #surface[data-mode="tv"] .route-signal-head .signal-aspect { gap: 4px; white-space: nowrap; font-size: clamp(.68rem, .85vw, .95rem); }
   #surface[data-mode="tv"] .route-signal small { block-size: 2lh; overflow-y: auto; scrollbar-gutter: stable; }
   @media (min-width: 901px) {
@@ -515,8 +525,10 @@
     #surface:not([data-mode]) { block-size: 100dvh; }
     #surface:not([data-mode]) .side { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
     #surface[data-mode="tv"] .diagram { display: flex; flex-direction: column; align-self: stretch; min-height: 0; }
+    #surface[data-mode="tv"][data-operating-session] .diagram { min-height: 560px; }
+    .tv-board { overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
+    .tv-board:focus-visible, .side:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
     #surface[data-mode="tv"]:not([data-operating-session]) #layout-map { flex: 1; }
-    #surface[data-mode="tv"] :is(.session-timetable, #operator-services) { overflow-y: auto; min-height: 130px; }
     #surface[data-mode="tv"] .session-timetable { padding-top: 10px; }
     #surface[data-mode="tv"] .session-timetable table { table-layout: fixed; }
     #surface[data-mode="tv"] .session-timetable th:first-child { width: 36%; }
@@ -528,15 +540,20 @@
     #surface[data-mode="tv"] .session-timetable tr[data-state="running"] th { box-shadow: inset 3px 0 var(--accent); }
     #surface[data-mode="tv"] .route-signal-head strong { font-size: clamp(.88rem, .99vw, 1.1rem); }
     #surface[data-mode="tv"] .route-signal small { font-size: clamp(.78rem, .86vw, .95rem); }
-    #surface[data-mode="tv"] .grid { grid-template-columns: minmax(0, 1fr) max(270px, 26%); }
+    #surface[data-mode="tv"] .grid { grid-template-columns: minmax(0, 1fr) max(270px, 26%); grid-template-rows: minmax(0, 1fr); }
     #surface[data-mode="tv"] .route-signals ul { display: grid; gap: 0 10px; }
+    #surface[data-mode="tv"] .route-signal-head { gap: 1px; }
+    #surface[data-mode="tv"] .route-signal small { margin-top: 0; }
+    #surface[data-mode="tv"] .route-signal[data-aspect="green"] { background: #112d2b; }
+    #surface[data-mode="tv"] .route-signal[data-hold] { background: #33212c; }
+    #surface[data-mode="tv"] .route-signal[data-restricted] { background: #30281f; }
   }
   @media (min-width: 901px) and (max-height: 800px) {
     #surface[data-mode="tv"] .diagram-head { padding-block: 9px; }
     #surface[data-mode="tv"] .map-footer { padding-block: 8px; }
     #surface[data-mode="tv"] #layout-map { height: 37dvh; min-height: 260px; }
   }
-  @media (max-width: 1280px) {
+  @media (max-width: 1410px) {
     #surface[data-mode="cab"] #layout-environment { flex-wrap: wrap; }
     #surface[data-mode="cab"] .layout-strip { flex: 1 0 100%; }
     #surface[data-mode="cab"] #layout-weather-field { margin-right: auto; }
@@ -549,7 +566,7 @@
     #surface[data-mode="cab"] .layout-strip { grid-column: 1 / -1; margin: 0; }
     #surface[data-mode="cab"] #layout-environment { grid-template-columns: minmax(0, 1fr) auto auto; }
     .layout-time { padding-left: 14px; }
-    .layout-status { min-height: 48px; }
+    .layout-status { height: 54px; }
   }
   @media (max-width: 940px) {
     .top, .toolbar { flex-wrap: wrap; gap: 9px; }
@@ -559,7 +576,7 @@
     #layout-environment, #surface[data-mode="cab"] #layout-environment { grid-template-columns: minmax(0, 1fr) auto auto; }
     .layout-strip { grid-column: 1 / -1; margin: 0; }
     .layout-strip button { min-height: 40px; }
-    .layout-status { min-height: 42px; }
+    .layout-status { height: 50px; }
   }
   @media (max-width: 660px) {
     .masthead { gap: 8px; }
@@ -568,7 +585,6 @@
     .masthead h1 { font-size: 1.12rem; }
     .toolbar { gap: 6px; }
     .toolbar button, .live-views a { padding-inline: 9px; font-size: .85rem; gap: 5px; }
-    #surface[data-mode="cab"] .live-views { order: 2; }
     #surface[data-mode="cab"] #live-emergency-stop { flex: 1; }
     #layout-environment { gap: 9px; padding: 10px; }
     .layout-strip { flex-wrap: wrap; gap: 6px; }
@@ -582,7 +598,7 @@
     #layout-conditions { font-size: .94rem; }
     #layout-clock { font-size: 1.03rem; }
     .layout-time { padding: 0; border: 0; }
-    .layout-status { block-size: 52px; }
+    .layout-status { height: 58px; }
     .scene-icon { width: 36px; }
     .live-views { flex: 1; }
     .live-views a { flex: auto; }
@@ -590,10 +606,11 @@
   @media (max-width: 480px) {
     #surface[data-mode] .live-views { flex-basis: 100%; }
     #surface[data-mode] .toolbar > button { flex: auto; }
-    .layout-strip button, .layout-strip .icon { font-size: .8rem; padding-inline: 4px; }
+    .layout-strip button { font-size: .8rem; padding-inline: 4px; }
     .layout-strip .icon { display: none; }
     #season-date { font-size: .74rem; }
-    #layout-environment .layout-status { block-size: 62px; }
+    #layout-environment .layout-status { height: 62px; }
+    #layout-environment[data-stale] #layout-conditions { font-size: .81rem; }
   }
   @media (max-width: 360px) {
     .scene-icon { display: none; }
@@ -865,24 +882,6 @@
         <button type="button" id="live-release" disabled>Return to automation</button>
       </div>
     </div>
-    <details id="language-panel" class="language-panel" open hidden>
-      <summary>Text and voice commands</summary>
-      <form id="language-form" class="language-form">
-        <label for="language-text">Movement request or transcript</label>
-        <input id="language-text" type="text" maxlength="240" autocomplete="off" spellcheck="false"
-          placeholder="Send passenger via Up main" aria-describedby="language-voice-status" disabled>
-        <div class="cab-buttons">
-          <button type="button" id="language-microphone" aria-pressed="false" disabled>Speak command</button>
-          <button type="button" id="language-offline" hidden disabled>Install offline speech</button>
-          <button type="submit" id="language-submit" class="cab-primary" disabled>Send command</button>
-        </div>
-        <p id="language-voice-status" role="status"></p>
-      </form>
-      <div id="language-result" class="language-result" role="status" aria-atomic="true" hidden>
-        <p id="language-intent"></p>
-        <p id="language-outcome"></p>
-      </div>
-    </details>
     <form id="live-throttle" class="cab-group">
       <div class="cab-throttle">
         <label class="cab-label" for="live-speed">Throttle step</label>
@@ -933,6 +932,24 @@
         <p class="desk-state" id="desk-state"></p>
       </div>
     </form>
+    <details id="language-panel" class="language-panel" open hidden>
+      <summary>Text and voice commands</summary>
+      <form id="language-form" class="language-form">
+        <label for="language-text">Movement request or transcript</label>
+        <input id="language-text" type="text" maxlength="240" autocomplete="off" spellcheck="false"
+          placeholder="Send passenger via Up main" aria-describedby="language-voice-status" disabled>
+        <div class="cab-buttons">
+          <button type="button" id="language-microphone" aria-pressed="false" disabled>Speak command</button>
+          <button type="button" id="language-offline" hidden disabled>Install offline speech</button>
+          <button type="submit" id="language-submit" class="cab-primary" disabled>Send command</button>
+        </div>
+        <p id="language-voice-status" role="status"></p>
+      </form>
+      <div id="language-result" class="language-result" role="status" aria-atomic="true" hidden>
+        <p id="language-intent"></p>
+        <p id="language-outcome"></p>
+      </div>
+    </details>
     <p id="live-feedback" role="status" aria-live="polite" hidden></p>
   </section>
   <dialog id="operator-pair-dialog" aria-labelledby="operator-pair-title" aria-describedby="operator-pair-description">
@@ -1448,13 +1465,20 @@
       const textWidth = context.measureText(label).width;
       const reservedWidth = (frame.signal?.protected_block === track.id || routeProtected.has(track.id))
         ? context.measureText(name + " · Unknown").width : textWidth;
-      const labelX = Math.max(textWidth / 2 + 3, Math.min(width - textWidth / 2 - 3, x));
-      captions.push(captionArea(labelX, labelY, reservedWidth));
+      // The two vertical through lines have narrow spaces between them.
+      const split = !unknown && scenario.id === "B11" && ["down-east", "down-west"].includes(track.id);
+      const lines = split ? label.split(" ") : [label];
+      const labelWidth = split ? Math.max(...lines.map(line => context.measureText(line).width)) : textWidth;
+      const labelX = Math.max(labelWidth / 2 + 3, Math.min(width - labelWidth / 2 - 3, x));
       context.strokeStyle = trackBed;
       context.lineWidth = 4;
-      context.strokeText(label, labelX, labelY);
       context.fillStyle = unknown ? "#efacf0" : occupied ? "#8df3d5" : "#c2d2e6";
-      context.fillText(label, labelX, labelY);
+      lines.forEach((line, index) => {
+        const baseline = labelY + (index - (lines.length - 1) / 2) * 1.05 * labelSize;
+        captions.push(captionArea(labelX, baseline, split ? labelWidth : reservedWidth));
+        context.strokeText(line, labelX, baseline);
+        context.fillText(line, labelX, baseline);
+      });
     }
 
     for (const landmark of compact ? [] : scenario.landmarks ?? []) {
@@ -2432,7 +2456,15 @@
       side.removeAttribute("aria-labelledby");
       side.setAttribute("aria-label", "Railway status");
       elements["route-signal-panel"].after(elements.locks.parentElement);
-      byId("tv-rail-details").append(document.querySelector(".layout-callout"), byId("traction"), byId("cab-tv"));
+      const details = byId("tv-rail-details");
+      details.append(document.querySelector(".layout-callout"), byId("traction"), byId("cab-tv"));
+      const board = document.createElement("div");
+      board.className = "tv-board";
+      board.tabIndex = 0;
+      board.setAttribute("role", "region");
+      board.setAttribute("aria-label", "Cab readings and timetable");
+      details.before(board);
+      board.append(details, byId("operator-services"), elements["session-timetable"]);
     }
     byId("scenario-picker").hidden = true;
     byId("replay-controls").hidden = true;
@@ -2855,9 +2887,9 @@
       const season = byId("layout-season");
       season.parentElement.hidden = !effects?.daylight;
       season.disabled = !effects?.daylight || !available;
-      if (effects?.daylight) season.value = effects.daylight.season;
+      if (effects?.daylight && pending?.action !== "set_season") season.value = effects.daylight.season;
       weather.disabled = !effects || !available;
-      if (effects) weather.value = effects.weather;
+      if (effects && pending?.action !== "set_weather") weather.value = effects.weather;
       const pairing = byId("operator-pairing");
       pairing.hidden = station?.enabled !== true || station.authorized;
       pairing.textContent = "Scan the code on the operator TV to enable this phone cab.";
