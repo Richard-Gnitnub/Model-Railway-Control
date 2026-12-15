@@ -1,8 +1,12 @@
 """Small positive and negative controls for the Actions evidence collector."""
 
+from pathlib import Path
+import struct
+from tempfile import TemporaryDirectory
 import unittest
+import zlib
 
-from regression_report import browser_count, report
+from regression_report import browser_count, report, require_displays
 
 
 LOG = """     Running tests/maryport_qualification.rs (target/test)
@@ -27,6 +31,39 @@ class RegressionReport(unittest.TestCase):
             report(LOG.replace("0 filtered", "1 filtered"), {SUITE})
         with self.assertRaises(ValueError):
             report(LOG.replace("qualification_generated_conflicts", "interlocking"), {SUITE})
+
+    def test_duplicate_or_unidentified_cases_cannot_inflate_counts(self):
+        with self.assertRaises(ValueError):
+            report(LOG.replace("1 passed", "2 passed"), {SUITE})
+        with self.assertRaises(ValueError):
+            case = "test routine_conflict_properties ... ok"
+            report(LOG.replace(case, case + "\n" + case).replace("1 passed", "2 passed"), {SUITE})
+
+    def test_both_tv_sizes_are_required_for_every_hold(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            def chunk(name, body):
+                return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+            def image(width, height):
+                header = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
+                rows = bytes((1 + width // 8) * height)
+                return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                        + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+            hd, uhd = image(1920, 1080), image(3840, 2160)
+            for stage in ("hold", "restart", "jam", "conflict"):
+                for size, pixels in (("1080p", hd), ("4k", uhd)):
+                    path = root / f"r13-xo3-{stage}-{size}.png"
+                    path.write_bytes(pixels)
+            require_displays(root)
+            for damaged in (hd, uhd[:24], uhd[:-12], uhd[:-1] + b"\0"):
+                path.write_bytes(damaged)
+                with self.assertRaises(ValueError):
+                    require_displays(root)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                require_displays(root)
 
     def test_browser_report_requires_executed_cases(self):
         required = {"tv | weather", "cab | weather"}

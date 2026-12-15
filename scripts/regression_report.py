@@ -4,7 +4,9 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import sys
+import zlib
 from xml.etree import ElementTree
 
 
@@ -64,11 +66,45 @@ def browser_count(xml, required):
     return len(cases)
 
 
+def check_capture(path, expected):
+    """Check the frame and chunk integrity of the Chromium screenshot."""
+    image = path.read_bytes()
+    if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError(f"Not a PNG capture: {path}")
+    pos = 8
+    has_pixels = False
+    while pos + 12 <= len(image):
+        size, kind = struct.unpack_from(">I4s", image, pos)
+        end = pos + 8 + size
+        if end + 4 > len(image) or zlib.crc32(image[pos + 4:end]) != struct.unpack_from(">I", image, end)[0]:
+            raise ValueError(f"Damaged PNG chunk in {path}")
+        if pos == 8:
+            if kind != b"IHDR" or size != 13 or struct.unpack_from(">II", image, pos + 8) != expected:
+                raise ValueError(f"Wrong TV dimensions in {path}")
+        pos = end + 4
+        if kind == b"IDAT" and size:
+            has_pixels = True
+        if kind == b"IEND":
+            if has_pixels and not size and pos == len(image):
+                return
+            break
+    raise ValueError(f"Incomplete PNG capture: {path}")
+
+
+def require_displays(directory):
+    """Retain both TV sizes for each protected XO3 browser scenario."""
+    for stage in ("hold", "restart", "jam", "conflict"):
+        for size, expected in (("1080p", (1920, 1080)), ("4k", (3840, 2160))):
+            path = directory / f"r13-xo3-{stage}-{size}.png"
+            check_capture(path, expected)
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     if path.suffix == ".xml":
         manifest = Path(__file__).with_name("required-browser-tests.txt")
         required = set(manifest.read_text(encoding="utf-8").splitlines())
+        require_displays(path.parent / "displays")
         print(f"Browser tests passed: {browser_count(path.read_bytes(), required)}")
         sys.exit(0)
     required = {"src/lib.rs", "src/main.rs", *(str(file) for file in Path("tests").glob("*.rs"))}

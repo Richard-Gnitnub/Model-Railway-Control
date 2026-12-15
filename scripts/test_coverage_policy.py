@@ -1,11 +1,14 @@
 """Independent controls for the required Actions coverage gate."""
 
 from contextlib import redirect_stdout
+from fractions import Fraction
 from io import StringIO
 from pathlib import Path
 import unittest
 
-from coverage_policy import GROUPS, LOCKS, SHARED, compare, measurements, protect_tests
+from coverage_policy import (
+    GROUPS, LOCKS, SHARED, TARGET, check_changed_branches, compare, measurements, protect_tests,
+)
 
 
 def summary(covered=95, count=100):
@@ -24,6 +27,21 @@ class CoveragePolicy(unittest.TestCase):
         output = redirect_stdout(StringIO())
         output.__enter__()
         self.addCleanup(output.__exit__, None, None, None)
+
+    def test_approved_scope_and_target_cannot_disappear(self):
+        self.assertGreaterEqual(TARGET, Fraction(95, 100))
+        self.assertTrue({
+            "src/route_locking.rs", "src/passing_loop.rs",
+            "src/handover/route_signals.rs", "src/handover/xo3.rs",
+        }.issubset(GROUPS["Interlocking"]))
+        self.assertTrue({
+            "src/handover/session_recovery.rs", "src/maryport_live/session_recovery.rs",
+            "src/maryport_checkpoint.rs",
+        }.issubset(GROUPS["Recovery"]))
+        self.assertTrue({
+            "src/handover.rs", "src/shunting.rs", "src/maryport_live.rs",
+            "src/accessory_node.rs", "src/handover/brake_test.rs", "src/maryport_live/brake_test.rs",
+        }.issubset(SHARED))
 
     def test_exact_threshold_and_improvements_pass(self):
         before = results()
@@ -51,6 +69,17 @@ class CoveragePolicy(unittest.TestCase):
                 new[name][metric] = dict(covered=99998, count=100000)
                 with self.assertRaisesRegex(ValueError, "decreased"):
                     compare(old, new)
+
+    def test_new_shared_guard_requires_both_outcomes_even_on_a_continuation_line(self):
+        before = "if online\n    && stopped"
+        after = "if online\n    && proved"
+        positive = [1, 4, 2, 14, 4, 0]
+        negative = [1, 4, 2, 14, 0, 1]
+        check_changed_branches("live", before, after, [positive, negative])
+        check_changed_branches("live", before, before, [positive])
+        for incomplete in ([], [positive], [negative], [positive, positive]):
+            with self.assertRaises(ValueError):
+                check_changed_branches("live", before, after, incomplete)
 
     def test_missing_empty_and_corrupt_files_fail(self):
         for replacement in (None, summary(0, 0), summary(101), summary(-1), summary(True)):
@@ -95,8 +124,9 @@ class CoveragePolicy(unittest.TestCase):
                        ({"other", "accepted", "rejected"}, new[1], [pair])):
             with self.assertRaises(ValueError):
                 protect_tests(new, broken, False)
-        with self.assertRaises(ValueError):
-            protect_tests(new, (new[0], new[1], [pair, pair]), True)
+        for duplicate in (pair, pair | dict(requirement="Unrelated change")):
+            with self.assertRaises(ValueError):
+                protect_tests(old, (new[0], new[1], [pair, duplicate]), True)
 
 
 if __name__ == "__main__":

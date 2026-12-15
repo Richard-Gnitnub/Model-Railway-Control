@@ -3,6 +3,7 @@
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
 
 - [Verify](#verify)
+- [Mandatory coverage](#mandatory-coverage)
 - [Rehearse the reference sequences](#rehearse-the-reference-sequences)
 
 ## Verify
@@ -15,14 +16,66 @@ merge candidate.
 
 | Profile | Trigger | Required evidence |
 | --- | --- | --- |
-| Routine | Pull request, push to main and extended runs | [Committed checkout checks](../scripts/verify.sh), documentation links, Cargo formatting, check, Clippy, documentation and tests, 60 generated conflict cases, C monitor logic, RustSec and npm audits, locked release build and Chromium on the same package |
-| Extended | Weekly, manual workflow dispatch, or PR changing workflows, scripts, qualification tests or the benchmark harness | Routine checks plus 10,000 conflicts, eight simulated hours, all six fleet sizes and instrumented Rust coverage |
+| Routine | Pull request, push to main and extended runs | [Committed checkout checks](../scripts/verify.sh), documentation links, Cargo formatting, check, Clippy, documentation and tests, 60 generated conflict cases, C monitor logic, RustSec and npm audits, locked release build, Chromium on that package and [mandatory Rust coverage](#mandatory-coverage) |
+| Extended | Weekly, manual workflow dispatch, or PR changing workflows, scripts, qualification tests or the benchmark harness | Routine checks plus 10,000 conflicts, eight simulated hours and all six fleet sizes |
 | Physical | Parked pending approval | Separate qualified self-hosted runner and rig. Public workflows have no connection to the layout. |
 
 The workflow retains reports for 30 days and the simulator package for seven.
 Download evidence from the run summary. The Rust report rejects missing or empty
 targets, unexpected deferrals and filtered tests. The browser report rejects
 empty or skipped cases. [Review and evidence map](control-review.md)
+
+### Mandatory coverage
+
+**Bootstrap checks** requires **Instrumented Rust coverage** on every run.
+A missing, skipped or failed coverage job blocks the merge. GitHub Actions
+measures the candidate and a separate export of the base using the same pinned
+nightly, LLVM tools and locked dependencies. The release uses stable Rust.
+
+- A pull request compares the proposed merge with its first parent. GitHub's
+  reported base must match that parent.
+- A push to main compares with the previous main commit. Scheduled and manual
+  runs on main use its first parent. A manual branch run uses the common
+  ancestor with main.
+- The [policy](../scripts/coverage_policy.py) compares exact counts before
+  rounding. It rejects a decrease in repository line or branch coverage.
+  Each critical file must also preserve both measures.
+
+| Scope | Required branch coverage | Files |
+| --- | --- | --- |
+| Interlocking | 95% per file and across the group | [Passing loop](../src/passing_loop.rs), [route signals](../src/handover/route_signals.rs), [XO3](../src/handover/xo3.rs), [route locks](../src/route_locking.rs) |
+| Recovery | 95% per file and across the group | [Recovery checks](../src/handover/session_recovery.rs), [live session](../src/maryport_live/session_recovery.rs), [checkpoints](../src/maryport_checkpoint.rs) |
+
+The lock map has no instrumented decisions today. Its line coverage still
+has to hold. Its first measured branch will be subject to the same 95% rule.
+Six shared modules cover handover, shunting, live operation, both brake-test
+layers and the virtual accessory node. Their existing whole-file branch
+percentages cannot decrease. New or modified conditions in each file must
+reach 95% across the affected outcomes. The check counts a condition once
+per source location, including when several binaries exercise it. These
+files appear separately from the two critical groups in the report.
+
+The workflow records exact revisions, trees, raw counts, test logs and branch
+locations in the coverage artifact. Use the step summary to find the file
+that failed. Compare its missed outcomes in `coverage-detail.json` with the
+requirement and exercise the missing condition. Keep any failure evidence.
+Neither a rounded figure nor a PR description can waive the gate.
+
+### Regression records
+
+Changes under `src/` or `tools/tv-display/` require a new entry in the
+[behaviour register](../scripts/behaviours.json). For each feature or confirmed
+defect, record a distinct acceptance case, rejection case and a relevant Rust
+replay. A replay can also serve as one of the two cases. At least one of the
+two cases must be new. Keep the reproducer for each defect permanently.
+
+The gate checks executed Rust test IDs against the base. The browser job
+checks the [required browser IDs](../scripts/required-browser-tests.txt)
+against executed cases. Removing a case, renaming it without retaining the
+original ID or changing a previous record fails the check. The browser job
+requires both 1920 × 1080 and 3840 × 2160 captures of the offline hold,
+restart, jam and conflicting contacts. Reviewers check that the assertions
+exercise the stated behaviour, including the failed condition and its repair.
 
 ### Qualify the virtual release
 

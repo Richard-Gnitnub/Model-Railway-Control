@@ -1,5 +1,6 @@
 """Compare two clean Actions checkouts instrumented with the same Rust toolchain."""
 
+from difflib import SequenceMatcher
 import json
 import sys
 from fractions import Fraction
@@ -100,6 +101,29 @@ def compare(base, candidate):
         raise ValueError("; ".join(failures))
 
 
+def check_changed_branches(name, before, after, branches):
+    """A changed condition can span several lines and appear in multiple binaries."""
+    if before == after:
+        return
+    matcher = SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False)
+    changed = {line for op, _, _, start, end in matcher.get_opcodes() if op != "equal"
+               for line in range(start + 1, end + 1)}
+    if not branches:
+        raise ValueError(f"Missing branch locations for {name}")
+    outcomes = {}
+    for first, column, last, end_column, yes, no, *_ in branches:
+        if changed.isdisjoint(range(first, last + 1)):
+            continue
+        for side, hits in enumerate((yes, no)):
+            key = first, column, last, end_column, side
+            outcomes[key] = outcomes.get(key, False) or hits > 0
+    if outcomes:
+        hit, total = sum(outcomes.values()), len(outcomes)
+        print(f"| {name} (changed) | branches | — | {hit / total:.3%} | {hit} / {total} |")
+        if Fraction(hit, total) < TARGET:
+            raise ValueError(f"Changed branches below 95% in {name}")
+
+
 def evidence(root):
     required = {"src/lib.rs", "src/main.rs", *(str(p.relative_to(root)) for p in (root / "tests").glob("*.rs"))}
     passed = report((root / "coverage-tests.log").read_text(), required)["cases"]
@@ -120,14 +144,21 @@ def protect_tests(old, current, changed):
     if not records or records[:len(history)] != history:
         raise ValueError("Regression history must be nonempty and append-only")
     new_cases = (rust - old_rust) | (gui - old_gui)
+    requirements = set()
     for index, record in enumerate(records):
+        title = record["requirement"].strip()
+        if not title or title in requirements:
+            raise ValueError("Empty or duplicate regression requirement")
+        requirements.add(title)
         cases = {record["accept"], record["reject"]}
-        if not record["requirement"].strip() or len(cases) != 2 or not cases <= (rust | gui):
+        if len(cases) != 2 or not cases <= (rust | gui):
             raise ValueError(f"Missing distinct positive and negative tests for record {index + 1}")
         if record["replay"] not in rust:
             raise ValueError(f"Missing Rust replay for record {index + 1}")
-        if index >= len(history) and not cases.intersection(new_cases):
-            raise ValueError(f"Record {index + 1} needs a new regression")
+        if index >= len(history):
+            if not cases.intersection(new_cases):
+                raise ValueError(f"Record {index + 1} needs its own new regression")
+            new_cases.difference_update(cases)
     if changed and len(records) == len(history):
         raise ValueError("Runtime changes require a new positive/negative regression record")
     print(f"\nRetained {len(rust)} Rust cases, {len(gui)} browser cases and {len(records)} behaviour records.")
@@ -137,5 +168,13 @@ if __name__ == "__main__":
     base = Path(sys.argv[1]).resolve()
     head = Path.cwd()
     changed = Path(sys.argv[2]).read_bytes()
-    compare(*(measurements(json.loads((root / "coverage.json").read_text()), root) for root in (base, head)))
+    baseline = measurements(json.loads((base / "coverage.json").read_text()), base)
+    export = json.loads((head / "coverage-detail.json").read_text())
+    candidate = measurements(export, head)
+    compare(baseline, candidate)
+    for item in export["data"][0]["files"]:
+        path = Path(item["filename"])
+        name = str(path.relative_to(head))
+        if name in SHARED:
+            check_changed_branches(name, (base / name).read_text(), path.read_text(), item["branches"])
     protect_tests(evidence(base), evidence(head), changed)

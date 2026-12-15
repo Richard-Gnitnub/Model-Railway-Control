@@ -122,6 +122,7 @@ jobs:
         env:
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: ${{ github.workspace }}/target/browser.xml
         run: |
+          mkdir target/displays
           npm --prefix tools/gui-checks test -- --reporter=list,junit --forbid-only
           python3 scripts/regression_report.py target/browser.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -173,7 +174,13 @@ jobs:
           case "$GITHUB_EVENT_NAME" in
             pull_request) base="$PR_BASE"; test "$base" = "$(git rev-parse HEAD^1)" ;;
             push) base="$BEFORE" ;;
-            *) base=$(git rev-parse origin/main) ;;
+            *)
+              if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+                base=$(git rev-parse HEAD^1)
+              else
+                base=$(git merge-base origin/main HEAD)
+              fi
+              ;;
           esac
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           git rev-parse --verify "$base^{commit}"
