@@ -80,6 +80,11 @@ pub enum CabRequest {
         client: String,
         season: LayoutSeason,
     },
+    SetOperatingDate {
+        run_id: u64,
+        client: String,
+        date: String,
+    },
     LanguageCommand {
         run_id: u64,
         client: String,
@@ -225,6 +230,7 @@ impl CabRequest {
             | Self::StartDrill { run_id, client }
             | Self::SetWeather { run_id, client, .. }
             | Self::SetSeason { run_id, client, .. }
+            | Self::SetOperatingDate { run_id, client, .. }
             | Self::LanguageCommand { run_id, client, .. }
             | Self::InjectSessionFault { run_id, client, .. }
             | Self::SampleSessionRecovery { run_id, client, .. }
@@ -353,6 +359,9 @@ pub enum OperatingSessionInput {
     SetSeason {
         season: LayoutSeason,
     },
+    SetOperatingDate {
+        date: String,
+    },
     LanguageCommand {
         client: String,
         observed_revision: usize,
@@ -415,11 +424,10 @@ pub fn replay_operating_session(
 
 impl MaryportLive<'_, '_> {
     fn replay_operating_inputs(&mut self, recorded: &OperatingSessionReport) -> Result<(), String> {
-        // Replay from spring or the original fixed bands. Never trust saved times.
         if let (Some(effects), Some(recorded_effects)) =
             (&mut self.layout_effects, &recorded.layout_effects)
         {
-            effects.season = recorded_effects.daylight.map(|_| LayoutSeason::Spring);
+            effects.prepare_clock_for_replay(recorded_effects);
         }
         for input in &recorded.inputs {
             match input {
@@ -444,7 +452,10 @@ impl MaryportLive<'_, '_> {
                     self.set_weather(*weather);
                 }
                 OperatingSessionInput::SetSeason { season } if self.layout_effects.is_some() => {
-                    self.set_season(*season);
+                    self.set_season(*season)?;
+                }
+                OperatingSessionInput::SetOperatingDate { date } => {
+                    self.set_operating_date(date.clone())?;
                 }
                 OperatingSessionInput::LanguageCommand {
                     client,
@@ -1124,7 +1135,8 @@ impl MaryportLive<'_, '_> {
         match request {
             CabRequest::Start { .. } => return self.start(false),
             CabRequest::SetWeather { weather, .. } => return Ok(self.set_weather(weather)),
-            CabRequest::SetSeason { season, .. } => return Ok(self.set_season(season)),
+            CabRequest::SetSeason { season, .. } => return self.set_season(season),
+            CabRequest::SetOperatingDate { date, .. } => return self.set_operating_date(date),
             CabRequest::LanguageCommand { .. } => return Ok(Outcome::NoAuthority),
             CabRequest::StartAwsDrill { .. } => return self.start_aws_drill(),
             CabRequest::StartDrill { .. } if self.is_signalled_timetable() => {
@@ -1641,22 +1653,6 @@ impl MaryportLive<'_, '_> {
         if environment.set_weather(weather) {
             self.operating_inputs
                 .push(OperatingSessionInput::SetWeather { weather });
-        }
-        Outcome::Applied
-    }
-
-    fn set_season(&mut self, season: LayoutSeason) -> Outcome {
-        let Some(environment) = &mut self.layout_effects else {
-            return Outcome::NoAuthority;
-        };
-        let Some(current) = &mut environment.season else {
-            return Outcome::NoAuthority;
-        };
-        if *current != season {
-            *current = season;
-            environment.revision += 1;
-            self.operating_inputs
-                .push(OperatingSessionInput::SetSeason { season });
         }
         Outcome::Applied
     }

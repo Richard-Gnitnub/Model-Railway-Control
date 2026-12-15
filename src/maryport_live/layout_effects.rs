@@ -1,5 +1,7 @@
 //! Presentation cues projected from the observed virtual railway.
 
+mod calendar;
+
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +11,9 @@ use crate::handover::{
     SignalAspect,
 };
 use crate::maryport_schedule::{GOODS_SIDING, HEADSHUNT, SHUNTER};
+
+use super::{MaryportLive, OperatingSessionInput};
+use calendar::Calendar;
 
 const START_MINUTE: u64 = 990;
 const MINUTES_PER_TICK: u64 = 10;
@@ -45,6 +50,15 @@ pub struct LayoutDaylight {
 }
 
 impl LayoutSeason {
+    fn preset_date(self) -> &'static str {
+        match self {
+            Self::Spring => "2026-03-21",
+            Self::Summer => "2026-06-21",
+            Self::Autumn => "2026-09-21",
+            Self::Winter => "2026-12-21",
+        }
+    }
+
     fn daylight(self) -> LayoutDaylight {
         // Maryport, 21 March, June, September and December. Local GMT/BST is
         // already included. https://sunrisealmanac.com/uk/england/maryport/2026/
@@ -132,6 +146,13 @@ pub struct LayoutCue {
 #[serde(deny_unknown_fields)]
 pub struct LayoutEffectsSnapshot {
     pub minute_of_day: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operating_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset_minutes: Option<i16>,
+    /// On a clock-change day the sunrise offset can differ from the current offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daylight_offset_minutes: Option<i16>,
     pub lighting: LayoutLighting,
     pub weather: LayoutWeather,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,9 +165,14 @@ pub struct LayoutEffectsSnapshot {
 /// The replay report retains the full cue history rather than the live window.
 pub type LayoutEffectsReport = LayoutEffectsSnapshot;
 
+enum LayoutClock {
+    Legacy(Option<LayoutSeason>),
+    Dated(Calendar),
+}
+
 pub(super) struct LayoutEffects {
     weather: LayoutWeather,
-    pub(super) season: Option<LayoutSeason>,
+    clock: LayoutClock,
     radio_policy: LayoutRadioPolicy,
     reported_signals: BTreeSet<String>,
     pending_wagon_set_out: bool,
@@ -158,7 +184,7 @@ impl Default for LayoutEffects {
     fn default() -> Self {
         Self {
             weather: LayoutWeather::default(),
-            season: Some(LayoutSeason::Spring),
+            clock: LayoutClock::Dated(Calendar::default()),
             radio_policy: LayoutRadioPolicy::DriverAtDangerAndSetOut,
             reported_signals: BTreeSet::new(),
             pending_wagon_set_out: false,
@@ -168,7 +194,52 @@ impl Default for LayoutEffects {
     }
 }
 
+impl MaryportLive<'_, '_> {
+    pub(super) fn set_season(&mut self, season: LayoutSeason) -> Result<Outcome, String> {
+        let tick = self.state().railway.tick;
+        let Some(effects) = &mut self.layout_effects else {
+            return Ok(Outcome::NoAuthority);
+        };
+        let changed = match &mut effects.clock {
+            LayoutClock::Legacy(None) => return Ok(Outcome::NoAuthority),
+            LayoutClock::Legacy(Some(current)) => std::mem::replace(current, season) != season,
+            LayoutClock::Dated(calendar) => calendar.set_date(season.preset_date(), tick)?,
+        };
+        if changed {
+            effects.revision += 1;
+            self.operating_inputs
+                .push(OperatingSessionInput::SetSeason { season });
+        }
+        Ok(Outcome::Applied)
+    }
+
+    pub(super) fn set_operating_date(&mut self, date: String) -> Result<Outcome, String> {
+        let tick = self.state().railway.tick;
+        let Some(effects) = &mut self.layout_effects else {
+            return Ok(Outcome::NoAuthority);
+        };
+        let LayoutClock::Dated(calendar) = &mut effects.clock else {
+            return Ok(Outcome::NoAuthority);
+        };
+        if calendar.set_date(&date, tick)? {
+            effects.revision += 1;
+            self.operating_inputs
+                .push(OperatingSessionInput::SetOperatingDate { date });
+        }
+        Ok(Outcome::Applied)
+    }
+}
+
 impl LayoutEffects {
+    pub(super) fn prepare_clock_for_replay(&mut self, saved: &LayoutEffectsReport) {
+        // Select the original clock model. Rebuild dates and times only from inputs.
+        self.clock = if saved.operating_date.is_some() {
+            LayoutClock::Dated(Calendar::default())
+        } else {
+            LayoutClock::Legacy(saved.daylight.map(|_| LayoutSeason::Spring))
+        };
+    }
+
     pub(super) fn set_radio_policy(&mut self, radio_policy: LayoutRadioPolicy) {
         self.radio_policy = radio_policy;
     }
@@ -195,10 +266,24 @@ impl LayoutEffects {
     }
 
     fn snapshot_from(&self, tick: u64, start: usize) -> LayoutEffectsSnapshot {
-        let cycle = MINUTES_PER_DAY / MINUTES_PER_TICK;
-        let minute = (START_MINUTE + (tick % cycle) * MINUTES_PER_TICK) % MINUTES_PER_DAY;
-        let minute_of_day = u16::try_from(minute).expect("clock minute fits in u16");
-        let daylight = self.season.map(LayoutSeason::daylight);
+        let mut operating_date = None;
+        let mut utc_offset_minutes = None;
+        let mut daylight_offset_minutes = None;
+        let (minute_of_day, daylight) = match &self.clock {
+            LayoutClock::Dated(calendar) => {
+                let (date, minute, offset, times, noon_offset) = calendar.local_time(tick);
+                operating_date = Some(date);
+                utc_offset_minutes = Some(offset);
+                daylight_offset_minutes = Some(noon_offset);
+                (minute, Some(times))
+            }
+            LayoutClock::Legacy(season) => {
+                let cycle = MINUTES_PER_DAY / MINUTES_PER_TICK;
+                let minute = (START_MINUTE + (tick % cycle) * MINUTES_PER_TICK) % MINUTES_PER_DAY;
+                let minute = u16::try_from(minute).expect("clock minute fits in u16");
+                (minute, season.map(LayoutSeason::daylight))
+            }
+        };
         let lighting = match daylight {
             Some(times) => times.lighting_at(minute_of_day),
             // Preserve the fixed clock bands of recordings made before seasons.
@@ -211,6 +296,9 @@ impl LayoutEffects {
         };
         LayoutEffectsSnapshot {
             minute_of_day,
+            operating_date,
+            utc_offset_minutes,
+            daylight_offset_minutes,
             lighting,
             weather: self.weather,
             daylight,
