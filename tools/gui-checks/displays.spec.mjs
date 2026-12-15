@@ -18,7 +18,49 @@ async function checkNorth(page) {
   await expect(north).toBeVisible();
   await expect(north).toContainText('North');
   await expect(north).toHaveAttribute('aria-label', 'North to the right');
+  await expect(north.locator('path')).toHaveAttribute('d', 'M3 12h18m-7-7 7 7-7 7');
 }
+
+// Check the plan independently of the view's compass label. T1 is at Workington,
+// T2 at Carlisle. The platform is west of both mains and the yard is inside them.
+function matchesMaryport(paths) {
+  const platform = paths['down-platform'];
+  const down = paths['down-west'];
+  const up = paths['up-west'];
+  const siding = paths['goods-siding'];
+  const yard = paths.headshunt;
+  const top = path => Math.min(...path.map(([, y]) => y));
+  return down[0][0] < down.at(-1)[0]
+    && top(platform) < top(down) && top(down) < top(up) && top(up) < top(siding)
+    && siding[0][0] > yard[0][0] && yard.at(-1)[1] > yard[0][1]
+    && ['up-ne-liftout', 'down-ne-liftout'].every(id => paths[id].every(([x, y]) =>
+      x > down.at(-1)[0] && y > top(siding)));
+}
+
+function smoothBend(path) {
+  if (path.length < 3) return false;
+  const angles = path.slice(1).map(([x, y], i) => Math.atan2(y - path[i][1], x - path[i][0]));
+  const cosine = (a, b) => Math.cos(a - b);
+  return cosine(angles[0], angles.at(-1)) < .9
+    && angles.slice(1).every((angle, i) => cosine(angle, angles[i]) > .96);
+}
+
+test('R12 keeps the rotated platform, yard and two curved lift-out spans', async ({ page }) => {
+  await page.goto(pathToFileURL(displayPath).href);
+  const paths = await page.locator('#simulation-data').evaluate(element => {
+    const plan = JSON.parse(element.textContent).scenarios.find(s => s.id === 'B11');
+    return Object.fromEntries(plan.blocks.map(block => [block.id, block.path]));
+  });
+  expect(Object.keys(paths)).toHaveLength(19);
+  expect(matchesMaryport(paths)).toBe(true);
+  expect(matchesMaryport({ ...paths, 'down-west': [...paths['down-west']].reverse() })).toBe(false);
+  for (const id of ['up-ne-liftout', 'down-ne-liftout', 'goods-siding', 'headshunt']) {
+    const path = paths[id];
+    expect(smoothBend(path), id).toBe(true);
+    expect(smoothBend([path[0], path.at(-1)]), id).toBe(false);
+  }
+  expect(smoothBend([[0, 0], [0, 40], [40, 40]])).toBe(false);
+});
 
 test('offline Maryport and eight-train overviews fit the display', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });

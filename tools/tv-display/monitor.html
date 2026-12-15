@@ -94,6 +94,12 @@
   .traction dt { color: var(--muted); font-size: clamp(.73rem, .9vw, .88rem); }
   .traction dd { margin: 1px 0 0; font: 650 clamp(.78rem, 1.02vw, 1rem)/1.25 var(--mono); }
   #live-sand[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  .diagram-tools, #diagram-north { display: flex; align-items: center; gap: 10px; }
+  .diagram-tools { flex: none; gap: clamp(10px, 1.65vw, 32px); }
+  #diagram-north { color: #8eeafb; gap: 6px; text-transform: uppercase; font-weight: 700; letter-spacing: .08em; font-size: .8rem; }
+  #diagram-north svg { width: 27px; height: 27px; }
+  #diagram-detail { padding: 8px 12px; font-size: .88rem; }
+  #diagram-detail[aria-pressed=true] { color: #8eeafb; border-color: #3bbcd7; background: #14384b; }
   .tick { display: grid; gap: 3px; text-align: right; }
   .tick span, .layout-time span, .layout-status h2, #daylight dt, .side h2, .side h3, .timetable-heading h3 {
     color: var(--muted); text-transform: uppercase; letter-spacing: .1em; font-size: .72rem; font-weight: 700;
@@ -110,7 +116,7 @@
     /* Reserve the last-received line. A stale report cannot resize the map. */
     #layout-environment { padding-block: 7px; gap: clamp(14px, 1.45vw, 32px); }
     .layout-status { flex: none; width: clamp(222px, 17vw, 320px); height: 52px; }
-    #season-info { width: 6.25rem; }
+    #season-info { width: 6.75rem; flex: none; }
     #layout-environment[data-stale] #layout-conditions { font-size: .88rem; }
     #daylight dt { white-space: nowrap; letter-spacing: .06em; }
   }
@@ -121,13 +127,23 @@
   .layout-time, #daylight { padding-left: clamp(14px, 2vw, 42px); border-left: 1px solid var(--line); }
   #layout-clock { font: 650 1.28rem/1 var(--mono); color: var(--amber); }
   #season-name { font-weight: 700; }
-  #season-date { color: var(--muted); font-size: .83rem; }
+  #layout-year { color: var(--muted); font-size: .82em; margin-left: .4em; }
+  #season-date { white-space: nowrap; color: var(--muted); font-size: .83rem; }
   #daylight { margin: 0; display: grid; flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 42rem; }
   #daylight dd { margin: 0; font: 550 1rem/1.2 var(--mono); }
+  #daylight dd { position: relative; }
+  #daylight dd[data-zone]::after {
+    content: attr(data-zone); color: #8eeafb; margin-left: 3px; font: 600 .64rem/1 var(--mono);
+  }
   .layout-strip, #layout-weather-field { display: flex; align-items: center; gap: 9px; }
   .layout-strip { margin-left: auto; }
   #layout-weather-field label { display: grid; gap: 3px; color: var(--muted); font-size: .8rem; font-weight: 600; }
-  #layout-weather-field select { padding: 5px; font-size: .94rem; min-height: 34px; }
+  #layout-date {
+    min-width: 0; border: 1px solid #35475e; border-radius: 7px;
+    font-weight: 600; background: var(--raised); color: var(--white); color-scheme: dark;
+  }
+  #layout-date:disabled { opacity: .58; }
+  #layout-weather-field :is(input, select) { padding: 5px; font-size: .94rem; min-height: 34px; }
   .layout-strip button { min-height: 38px; padding: 6px 10px; font-size: .85rem; }
   .layout-strip button[aria-pressed="true"] { border-color: #326458; color: var(--accent); background: #163231; }
   .layout-callout { display: flex; flex-wrap: wrap; gap: 3px 14px; align-items: baseline; }
@@ -161,6 +177,16 @@
   .timetable-actual, .session-timetable tr[data-state="running"] td:last-child { color: var(--accent); }
   .session-timetable tr[data-state="waiting"] td:last-child { color: var(--amber); }
   .timetable-wait { display: block; margin-top: 2px; color: var(--muted); font-size: .9em; }
+  #layout-map[data-maryport] { background: #081e32; }
+  #layout-map[data-maryport] + .map-footer {
+    --clear: #d5e9fa;
+    --accent: #ffcc70;
+    --amber: #32dded;
+  }
+  #layout-map[data-maryport] + .map-footer .occupied { box-shadow: none; height: 6px; }
+  #layout-map[data-maryport] + .map-footer .lock {
+    background: repeating-linear-gradient(90deg, var(--amber) 0 10px, #228290 10px 13px);
+  }
   .key { display: inline-block; width: 25px; height: 4px; background: var(--clear); border-radius: 2px; }
   .key.occupied { background: var(--accent); box-shadow: 0 0 10px #74e3c755; }
   .key.unknown { background: repeating-linear-gradient(90deg, var(--unknown) 0 4px, transparent 4px 7px); }
@@ -555,7 +581,7 @@
     #surface[data-mode="tv"] .map-footer { padding-block: 8px; }
     #surface[data-mode="tv"] #layout-map { height: 37dvh; min-height: 260px; }
   }
-  @media (max-width: 1410px) {
+  @media (max-width: 1620px) {
     #surface[data-mode="cab"] #layout-environment { flex-wrap: wrap; }
     #surface[data-mode="cab"] .layout-strip { flex: 1 0 100%; }
     #surface[data-mode="cab"] #layout-weather-field { margin-right: auto; }
@@ -571,6 +597,11 @@
     .layout-status { height: 54px; }
   }
   @media (max-width: 940px) {
+    #surface[data-mode="cab"] .layout-strip { flex-wrap: wrap; }
+    #surface[data-mode="cab"] #layout-weather-field { width: 100%; }
+    #surface[data-mode="cab"] #layout-weather-field label { flex: 1; }
+    #layout-weather-field :is(input, select) { flex: 1; min-height: 40px; }
+    #surface[data-mode="cab"] .layout-strip button { flex: 1; }
     .top, .toolbar { flex-wrap: wrap; gap: 9px; }
     .masthead { flex-basis: 100%; }
     .toolbar { width: 100%; }
@@ -591,9 +622,11 @@
     #layout-environment { gap: 9px; padding: 10px; }
     .layout-strip { flex-wrap: wrap; gap: 6px; }
     .layout-strip button { flex: auto; }
-    #layout-weather-field { width: 100%; margin: 0; }
-    #surface[data-mode="cab"] #layout-weather-field label { flex: 1; }
-    #layout-weather-field select { flex: 1; min-height: 40px; }
+    #layout-weather-field { width: 100%; margin: 0; flex-wrap: wrap; }
+    #surface[data-mode="cab"] #layout-weather-field label:has(input) { flex-basis: 100%; }
+    #layout-year { display: none; }
+    #surface .diagram-head:has(#diagram-north:not([hidden])) { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    .diagram-tools:has(#diagram-north:not([hidden])) { justify-content: space-between; }
     #daylight div { display: grid; gap: 4px; }
     #daylight dt, .layout-time span, .layout-status h2 { font-size: .67rem; letter-spacing: .04em; }
     #daylight dd { font-size: .88rem; }
@@ -623,7 +656,8 @@
     #season-info { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
     #daylight { grid-template-columns: 1fr 1fr; row-gap: 8px; }
     #daylight div { display: flex; align-items: baseline; gap: 6px; }
-    #layout-weather-field { display: grid; }
+    #layout-weather-field { display: grid; grid-template-columns: minmax(0, 1fr); }
+    #surface[data-mode="cab"] #layout-weather-field label:has(input) { display: grid; grid-template-columns: minmax(0, 1fr); }
     #surface[data-mode="cab"] #layout-weather-field label { justify-content: space-between; }
     #scenario { max-width: 49vw; }
     .desk-demand label { grid-template-columns: 4.1rem minmax(0, 1fr) 2.8rem; }
@@ -662,7 +696,7 @@
       <div><h2>Maryport weather</h2><span id="layout-conditions"></span></div>
     </div>
     <div class="layout-time"><span>Layout time</span><time id="layout-clock"></time></div>
-    <div id="season-info"><span id="season-name"></span><span id="season-date"></span></div>
+    <div id="season-info"><div><span id="season-name"></span><span id="layout-year"></span></div><time id="season-date"></time></div>
     <dl id="daylight">
       <div><dt>First light</dt><dd><time id="first-light"></time></dd></div>
       <div><dt>Sunrise</dt><dd><time id="sunrise"></time></dd></div>
@@ -671,6 +705,7 @@
     </dl>
     <div class="layout-strip">
       <div id="layout-weather-field" hidden>
+        <label hidden>Operating date<input id="layout-date" type="date" min="2000-01-01" max="2099-12-31" required disabled></label>
         <label>Season<select id="layout-season" disabled>
           <option value="spring">Spring</option><option value="summer">Summer</option>
           <option value="autumn">Autumn</option><option value="winter">Winter</option>
@@ -736,7 +771,13 @@
             </dl>
           </section>
         </div>
-        <div class="tick"><span>Tick</span><output id="tick" aria-live="off"></output></div>
+        <div class="diagram-tools">
+          <span id="diagram-north" role="img" aria-label="North to the right" hidden>North
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>
+          </span>
+          <button id="diagram-detail" type="button" aria-controls="diagram" aria-pressed="false" hidden>Details</button>
+          <div class="tick"><span>Tick</span><output id="tick" aria-live="off"></output></div>
+        </div>
       </div>
       <div id="layout-map" class="diagram-canvas">
         <canvas id="diagram" role="img" aria-label="Track schematic showing the simulation at the selected tick"></canvas>
@@ -1001,7 +1042,7 @@
         ...layout,
         description: "Live simulation of the Workington shunt and passenger circuit.",
         blocks: layout.blocks.map((block) => block.id === "up-ne-liftout"
-          ? { ...block, label: "Up lift-out", labelAt: [735, 151] } : block),
+          ? { ...block, label: "Up lift-out" } : block),
       };
       maryportFreight = {
         ...maryport,
@@ -1020,7 +1061,7 @@
   const trainColors = ["#ffce72", "#83c6ff", "#f8afba", "#c5b5ff", "#bce5a9", "#ffccaa", "#85dfd3", "#eeaadf"];
   const wagonColor = getComputedStyle(document.documentElement).getPropertyValue("--wagon");
   const palette = getComputedStyle(document.documentElement);
-  const trackBed = palette.getPropertyValue("--track-bed").trim();
+  const defaultTrackBed = palette.getPropertyValue("--track-bed").trim();
   const diagramFont = palette.fontFamily;
   const viewport = { width: 1, height: 1, ratio: 1 };
   let scenarioIndex = 0;
@@ -1405,6 +1446,9 @@
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
 
+    const maryportPanel = scenario.id === "B11";
+    const detailed = !maryportPanel || byId("diagram-detail").getAttribute("aria-pressed") === "true";
+    const trackBed = maryportPanel ? "#081e32" : defaultTrackBed;
     const padX = width > 550 ? 24 : 10;
     const padY = height > 350 ? 16 : 10;
     const sx = (width - padX * 2) / 1000;
@@ -1412,7 +1456,8 @@
     const yOffset = (height - sy * 500) / 2;
     const fit = (point) => fitPoint(point, sx, sy, padX, yOffset);
     const labelSize = Math.max(10, Math.min(18, width * .014, height * .043));
-    const widthUnit = Math.max(2.25, Math.min(5.6, width * .0046, height * .014));
+    const widthUnit = maryportPanel ? Math.max(2, Math.min(4.4, width * .0032, height * .0095))
+      : Math.max(2.25, Math.min(5.6, width * .0046, height * .014));
     const compact = width < 770;
     const tracks = scenario.blocks.map((block) => ({ ...block, screen: block.path.map(fit) }));
     const captions = [];
@@ -1421,29 +1466,55 @@
       top: y - labelSize / 2 - 3, bottom: y + labelSize / 2 + 3,
     });
 
-    context.fillStyle = "#233145";
-    for (let y = 18; y < height; y += 24) {
-      for (let x = 20; x < width; x += 24) context.fillRect(x, y, 1, 1);
+    if (!maryportPanel) {
+      context.fillStyle = "#233145";
+      for (let y = 18; y < height; y += 24) {
+        for (let x = 20; x < width; x += 24) context.fillRect(x, y, 1, 1);
+      }
     }
     context.lineJoin = "round";
     context.lineCap = "round";
+    const primary = {
+      "down-platform": "Platform", "goods-siding": "Goods siding", headshunt: "Headshunt",
+      "up-east": "Up main", "down-east": "Down main",
+    };
     const routeProtected = new Set(frame.routeSignals?.map((signal) => signal.protected_block));
-    for (const track of tracks) {
-      strokePath(track.screen, "#080f17", widthUnit + 7);
+    if (!maryportPanel) {
+      for (const track of tracks) strokePath(track.screen, "#080f17", widthUnit + 7);
+      context.lineCap = "butt";
+      for (const track of tracks) {
+        if (owner(frame.blocks[track.id]?.lock)) strokePath(track.screen, "#ffc158", widthUnit + 7, [7, 5]);
+      }
+      context.lineCap = "round";
     }
-    // Flat caps keep the two dashed edges of a locked route distinct from occupancy.
-    context.lineCap = "butt";
-    for (const track of tracks) {
-      const state = frame.blocks[track.id];
-      if (owner(state?.lock)) strokePath(track.screen, "#ffc158", widthUnit + 7, [7, 5]);
-    }
-    context.lineCap = "round";
     for (const track of tracks) {
       const state = frame.blocks[track.id];
       const occupied = state?.occupants?.length;
       const unknown = state?.unknown;
-      strokePath(track.screen, trackBed, widthUnit + 2.5);
-      strokePath(track.screen, unknown ? "#392b42" : occupied ? "#57e2bc" : "#7691ac", widthUnit);
+      if (maryportPanel) {
+        // A single cyan route, with room for independent occupancy or unknown markings.
+        if (owner(state?.lock)) {
+          const rail = widthUnit + (occupied || unknown ? 8 : 2);
+          strokePath(track.screen, "#228290", rail);
+          context.lineCap = "butt";
+          strokePath(track.screen, "#32dded", rail, [18, 4]);
+          context.lineCap = "round";
+        } else {
+          strokePath(track.screen, "#d5e9fa", widthUnit);
+        }
+        if (occupied || unknown) {
+          strokePath(track.screen, trackBed, widthUnit + 5);
+          strokePath(track.screen, unknown ? "#392b42" : "#ffcc70", widthUnit + 2);
+        }
+        if (track.id === "goods-siding" || track.id === "headshunt") {
+          const [x, y] = track.id === "goods-siding" ? track.screen[0] : track.screen.at(-1);
+          const extent = widthUnit * 2;
+          strokePath([[x, y - extent], [x, y + extent]], "#d5e9fa", widthUnit);
+        }
+      } else {
+        strokePath(track.screen, trackBed, widthUnit + 2.5);
+        strokePath(track.screen, unknown ? "#392b42" : occupied ? "#57e2bc" : "#7691ac", widthUnit);
+      }
       if (unknown) strokePath(track.screen, "#e9a9e7", widthUnit, [4, 6]);
     }
     // On small screens retain the route, stock and primary location names.
@@ -1452,12 +1523,13 @@
       const state = frame.blocks[track.id];
       const occupied = state?.occupants?.length;
       const unknown = state?.unknown;
-      if (compact && !unknown) {
-        if (scenario.id === "B11" && !["up-north", "up-east", "goods-siding", "headshunt",
-          "down-north", "down-platform", "up-ne-liftout"].includes(track.id)) continue;
-        if (scenario.id === "B09" && !track.id.endsWith("-main")) continue;
+      // Suppress routine engineering labels in the viewing mode. Faults always win.
+      if (!unknown) {
+        if (maryportPanel && (!detailed || compact) && !primary[track.id]) continue;
+        if (maryportPanel && detailed && track.id.startsWith("xo")) continue;
+        if (compact && scenario.id === "B09" && !track.id.endsWith("-main")) continue;
       }
-      const name = track.label ?? track.id;
+      const name = (!detailed && !unknown ? primary[track.id] : null) ?? track.label ?? track.id;
       const label = unknown ? name + " · Unknown" : name;
       const [x, y] = track.labelAt ? fit(track.labelAt) : pathLocation(track.screen, .5).position;
       const labelY = track.labelAt ? y : y + labelSize * 1.5;
@@ -1467,25 +1539,20 @@
       const textWidth = context.measureText(label).width;
       const reservedWidth = (frame.signal?.protected_block === track.id || routeProtected.has(track.id))
         ? context.measureText(name + " · Unknown").width : textWidth;
-      // The two vertical through lines have narrow spaces between them.
-      const split = !unknown && scenario.id === "B11" && ["down-east", "down-west"].includes(track.id);
-      const lines = split ? label.split(" ") : [label];
-      const labelWidth = split ? Math.max(...lines.map(line => context.measureText(line).width)) : textWidth;
-      const labelX = Math.max(labelWidth / 2 + 3, Math.min(width - labelWidth / 2 - 3, x));
+      const labelX = Math.max(textWidth / 2 + 3, Math.min(width - textWidth / 2 - 3, x));
       context.strokeStyle = trackBed;
       context.lineWidth = 4;
-      context.fillStyle = unknown ? "#efacf0" : occupied ? "#8df3d5" : "#c2d2e6";
-      lines.forEach((line, index) => {
-        const baseline = labelY + (index - (lines.length - 1) / 2) * 1.05 * labelSize;
-        captions.push(captionArea(labelX, baseline, split ? labelWidth : reservedWidth));
-        context.strokeText(line, labelX, baseline);
-        context.fillText(line, labelX, baseline);
-      });
+      context.fillStyle = unknown ? "#efacf0" : maryportPanel ? (occupied ? "#ffda98" : "#bcdbeb")
+        : occupied ? "#8df3d5" : "#c2d2e6";
+      captions.push(captionArea(labelX, labelY, reservedWidth));
+      context.strokeText(label, labelX, labelY);
+      context.fillText(label, labelX, labelY);
     }
 
-    for (const landmark of compact ? [] : scenario.landmarks ?? []) {
+    for (const landmark of scenario.landmarks ?? []) {
+      if (compact && width < 480 && landmark.label === "NE lift-out") continue;
       const [x, y] = fit(landmark.at);
-      context.fillStyle = "#829ab8";
+      context.fillStyle = "#82cee7";
       context.font = "600 " + labelSize * .91 + "px " + diagramFont;
       context.textAlign = "center";
       context.textBaseline = "middle";
@@ -1521,19 +1588,20 @@
         context.stroke();
       }
       context.rotate(Math.PI / 4);
-      context.fillStyle = owner(state?.lock) ? "#ffca77" : "#dcecf1";
+      context.fillStyle = owner(state?.lock) ? (maryportPanel ? "#32dded" : "#ffca77") : "#dcecf1";
       context.fillRect(-radius, -radius, radius * 2, radius * 2);
       context.fillStyle = "#142731";
       context.fillRect(-radius / 2, -radius / 2, radius, radius);
       context.restore();
-      if (point.labelAt && (!compact || disagreement)) {
+      if (point.labelAt && ((detailed && (!compact || ["t1", "t2", "xo3-yard"].includes(point.id))) || disagreement)) {
         const [labelX, labelY] = fit(point.labelAt);
         context.fillStyle = owner(state?.lock) ? "#ffdc9e" : "#cbdce5";
         context.font = "600 " + labelSize * .9 + "px " + diagramFont;
         context.textAlign = "center";
         context.textBaseline = "middle";
         const position = state?.position;
-        const text = position ? point.label + " · " + (position === "normal" ? "N" : "R") : point.label;
+        const pointName = compact && !disagreement ? point.label.split(" ")[0] : point.label;
+        const text = position ? pointName + " · " + (position === "normal" ? "N" : "R") : pointName;
         captions.push(captionArea(labelX, labelY, context.measureText(point.label + " · N").width));
         context.strokeStyle = trackBed;
         context.lineWidth = 3;
@@ -1611,10 +1679,10 @@
           [0, preferredY * 1.7], [0, -preferredY * 1.7],
           [-textWidth, preferredY], [textWidth, preferredY],
           [0, preferredY * 2.35], [0, -preferredY * 2.35]];
-        // The platform sits between the left margin and both throat point labels.
-        if (track.id === "down-platform") {
-          const left = -textWidth / 2 - bodyHeight / 2 - 12;
-          offsets.push([left, -textOffset * 1.5], [left, textOffset * 1.5]);
+        // On the curved ends place captions beside, rather than on top of, the train.
+        if (maryportPanel && (centerX < width * .18 || centerX > width * .82)) {
+          const side = (centerX < width / 2 ? 1 : -1) * (textWidth / 2 + bodyHeight + 7);
+          offsets.unshift([side, 0], [side, textOffset], [side, -textOffset]);
         }
         for (const [dx, dy] of offsets) {
           const x = fitTextX(centerX + dx);
@@ -1632,9 +1700,14 @@
       }
       context.beginPath();
       context.roundRect(textX - textWidth / 2 - 5, textY - labelSize / 2 - 3, textWidth + 10, labelSize + 6, 4);
-      context.fillStyle = color;
+      context.fillStyle = maryportPanel ? "#092034" : color;
       context.fill();
-      context.fillStyle = trackBed;
+      if (maryportPanel) {
+        context.lineWidth = 1.5;
+        context.strokeStyle = color;
+        context.stroke();
+      }
+      context.fillStyle = maryportPanel ? color : trackBed;
       context.fillText(name, textX, textY, width * .42);
     }
   }
@@ -1941,6 +2014,9 @@
     autumn: "21 Sep · BST", winter: "21 Dec · GMT",
   };
 
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const ukZone = offset => offset === 60 ? "BST" : "GMT";
+
   function showTime(id, minutes) {
     const time = byId(id);
     const hours = String(Math.floor(minutes / 60)).padStart(2, "0");
@@ -1973,7 +2049,24 @@
     if (daylight) {
       const season = daylight.season;
       byId("season-name").textContent = season[0].toUpperCase() + season.slice(1);
-      byId("season-date").textContent = seasonDates[season];
+      const date = byId("season-date");
+      const year = byId("layout-year");
+      if (effects.operating_date) {
+        const [yyyy, mm, dd] = effects.operating_date.split("-");
+        date.dateTime = effects.operating_date;
+        year.textContent = yyyy;
+        date.textContent = dd + " " + monthNames[Number(mm) - 1] + " · " + ukZone(effects.utc_offset_minutes);
+      } else {
+        date.removeAttribute("datetime");
+        year.textContent = "";
+        date.textContent = seasonDates[season];
+      }
+      // Before the clocks change, all four light events use the later offset.
+      const zoneChange = effects.utc_offset_minutes !== effects.daylight_offset_minutes;
+      for (const label of byId("daylight").querySelectorAll("dd")) {
+        if (zoneChange) label.dataset.zone = ukZone(effects.daylight_offset_minutes);
+        else delete label.dataset.zone;
+      }
       showTime("first-light", daylight.first_light);
       showTime("sunrise", daylight.sunrise);
       showTime("sunset", daylight.sunset);
@@ -2014,6 +2107,8 @@
     if (isLive && !liveFrame) return;
     const scenario = currentScenario();
     const frame = currentFrame();
+    byId("diagram-north").hidden = byId("diagram-detail").hidden = scenario.id !== "B11";
+    byId("layout-map").toggleAttribute("data-maryport", scenario.id === "B11");
     elements["scenario-title"].textContent = scenario.title;
     elements["scenario-description"].textContent = frame.engineDriverDemo
       ? "Take over the moving shunter in Engine Driver before the passenger departs."
@@ -2345,6 +2440,11 @@
   elements.next.addEventListener("click", () => seek(frameIndex + 1, true));
   elements.scrub.addEventListener("input", () => seek(Number(elements.scrub.value), true));
   elements.speed.addEventListener("change", schedule);
+  byId("diagram-detail").addEventListener("click", event => {
+    const button = event.currentTarget;
+    button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+    paint();
+  });
   elements.repeat.addEventListener("change", schedule);
   elements.fullscreen.hidden = !document.fullscreenEnabled;
   elements.fullscreen.addEventListener("click", () => {
@@ -2892,6 +2992,13 @@
       const effects = liveSnapshot?.layout_effects;
       const weather = byId("layout-weather");
       byId("layout-weather-field").hidden = !effects;
+      const date = byId("layout-date");
+      date.parentElement.hidden = !effects?.operating_date;
+      date.disabled = !effects?.operating_date || !available;
+      if (effects?.operating_date && pending?.action !== "set_operating_date"
+          && (document.activeElement !== date || date.disabled) && date.value !== effects.operating_date) {
+        date.value = effects.operating_date;
+      }
       const season = byId("layout-season");
       season.parentElement.hidden = !effects?.daylight;
       season.disabled = !effects?.daylight || !available;
@@ -3079,6 +3186,8 @@
         || previousEffects?.minute_of_day !== effects?.minute_of_day
         || previousEffects?.lighting !== effects?.lighting
         || previousEffects?.weather !== effects?.weather
+        || previousEffects?.operating_date !== effects?.operating_date
+        || previousEffects?.utc_offset_minutes !== effects?.utc_offset_minutes
         || previousEffects?.daylight?.season !== effects?.daylight?.season
         || previousEffects?.cues.at(-1)?.id !== effects?.cues.at(-1)?.id
         || operatingModeChanged
@@ -3283,6 +3392,7 @@
             cab_aws_acknowledge: "AWS acknowledged.",
             set_weather: "Maryport weather updated.",
             set_season: "Maryport daylight times updated.",
+            set_operating_date: "Maryport operating date updated.",
             start: liveSnapshot.operating_session ? "Operating session started." : "Session started.",
             reset: "New session ready.",
             start_drill: liveSnapshot.signalled_timetable ? "Signal protection drill started."
@@ -3445,6 +3555,12 @@
             source: languageSource,
             text: languageText.value.trim(),
           });
+        }
+      });
+      byId("layout-date").addEventListener("change", event => {
+        const input = event.currentTarget;
+        if (!input.disabled && input.reportValidity() && input.value !== liveSnapshot.layout_effects?.operating_date) {
+          void command("set_operating_date", { date: input.value });
         }
       });
       byId("layout-season").addEventListener("change", (event) => {
