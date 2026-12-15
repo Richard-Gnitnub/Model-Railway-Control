@@ -165,7 +165,7 @@ impl MaryportLive<'_, '_> {
                 (
                     Some(LayoutRadioPolicy::DriverAtDangerAndSetOut),
                     Some(LayoutRadioPolicy::DriverAtDanger)
-                )
+                ) | (Some(LayoutRadioPolicy::WeatherOnly), None)
             );
         if current.handover.scenario != saved_scenario
             || current.handover.initial != recorded.handover.initial
@@ -179,6 +179,8 @@ impl MaryportLive<'_, '_> {
                 "Checkpoint does not match the configured Maryport operating session.".to_owned(),
             );
         }
+        // Verify the original mode first. A pre-ribbon R13 journal gains only
+        // the default calendar at its retained tick, with no extra radio events.
         let (_, status) = verify_operating_session(recorded)?;
         if status == LiveStatus::Ready {
             return Err("Checkpoint contains an unstarted timetable.".to_owned());
@@ -270,6 +272,46 @@ mod tests {
 
     use super::super::{CAB_TIMEOUT, CabRequest, LiveFeatures, with_maryport_live_features};
     use super::*;
+
+    #[test]
+    fn pre_ribbon_xo3_checkpoint_keeps_its_history_and_locks() -> Result<(), String> {
+        use super::super::{MaryportPilot, Plan, with_maryport_plan, with_plan};
+
+        let features = LiveFeatures {
+            session_recovery: true,
+            ..LiveFeatures::default()
+        };
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        // Recreate the old launch with no clock or layout audio.
+        let saved = with_plan(1, None, pilot, features, Plan::R13, |live| {
+            assert_eq!(live.start_xo3_drill(), Outcome::Applied);
+            for _ in 0..10 {
+                live.tick(Instant::now());
+            }
+            let report = live.operating_session_report().unwrap();
+            assert!(report.layout_effects.is_none());
+            assert_eq!(live.state().xo3.as_ref().unwrap().phase, Xo3Phase::Held);
+            Ok(report)
+        })?;
+        assert_eq!(replay_operating_session(&saved)?, saved);
+
+        with_maryport_plan(2, None, pilot, features, true, |live| {
+            live.restore_operating_checkpoint(&saved)?;
+            let state = live.state();
+            assert!(state.recovery_required);
+            assert_eq!(state.railway.locks.len(), 5);
+            let held = &saved.handover.steps.last().unwrap().state;
+            assert_eq!(state.railway.locks, held.railway.locks);
+            let restored = live.operating_session_report().unwrap();
+            assert!(restored.handover.steps.starts_with(&saved.handover.steps));
+            let effects = restored.layout_effects.as_ref().unwrap();
+            assert_eq!(effects.radio_policy, LayoutRadioPolicy::WeatherOnly);
+            assert!(effects.cues.is_empty());
+            assert_eq!(effects.operating_date.as_deref(), Some("2026-03-21"));
+            assert_eq!(replay_operating_session(&restored)?, restored);
+            Ok(())
+        })
+    }
 
     #[test]
     fn earlier_layout_radio_checkpoint_restores_without_a_new_set_out_call() -> Result<(), String> {

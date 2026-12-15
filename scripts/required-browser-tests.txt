@@ -1,0 +1,34 @@
+accessory.spec.mjs | VA01/02 a jam holds 08317 on the phone and TV, then a fresh proof permits a replayable run
+accessory.spec.mjs | VA03/04 the 4K TV separates the last arm position from fresh proof across power and wireless loss
+accessory.spec.mjs | the cab loses command access offline and the controller rejects stale run IDs and revisions
+accessory.spec.mjs | VA02/03/05 every other cab fault shows the affected proof and retains the route on TV
+cab.spec.mjs | a paired phone takes over and hands back a moving shunter under its route locks
+cab.spec.mjs | typed ambiguity refuses movement and speech needs a reviewed transcript before submission
+cab.spec.mjs | the class-37 desk exposes and submits only its train controls
+cab.spec.mjs | the distributed-freight desk exposes and submits only its train controls
+cab.spec.mjs | whole-session recovery blocks cab commands until fresh proof then explicit acknowledgement
+displays.spec.mjs | R13 curves off Up east into the siding and reverses to reach the headshunt
+displays.spec.mjs | R13 keeps both train names and equal scales from phone to Full HD
+displays.spec.mjs | R12 keeps the rotated platform, yard and two curved lift-out spans
+displays.spec.mjs | offline Maryport and eight-train overviews fit the display
+displays.spec.mjs | live pickup draws the shunter on the R13 crossover under lock
+displays.spec.mjs | live views never substitute a replay while waiting for a connection
+displays.spec.mjs | lighting and weather update on TV without moving or recolouring the map
+displays.spec.mjs | one seasonal daylight profile and weather report serve cab and TV
+displays.spec.mjs | a cab date survives polling and advances on both screens across midnight and BST
+displays.spec.mjs | the Maryport detail switch preserves signal failures, emergency alerts and route locks
+displays.spec.mjs | the Class 37 desk fits a phone viewport under cab control
+tv.spec.mjs | standalone replay changes scenarios and plays without network requests
+tv.spec.mjs | TV plays a verified wagon set-out call once and drops it if proof changes while queued
+tv.spec.mjs | TV reports separation once at standstill and follows the recorded reply time
+tv.spec.mjs | R13 TV reports pickup once after the wagon clears the siding and the shunter stops
+tv.spec.mjs | R13 holds 08317 through a failed brake test and accepts only fresh application and release
+tv.spec.mjs | R13 recoupling needs a new brake pass and a separate cab acknowledgement
+tv.spec.mjs | R13 restarts under lock between a brake retest pass and cab acknowledgement
+tv.spec.mjs | live TV keeps track geometry through tick growth and connection loss
+tv.spec.mjs | live TV keeps the right column fixed through signal proof loss and emergency alerts
+tv.spec.mjs | TV shows an emergency stop under locks and stays read-only
+xo3.spec.mjs | R13 XO3 separates the two end proofs, holds at Danger and releases only after cab acknowledgement
+xo3.spec.mjs | R13 XO3 restart holds five locks at Danger until fresh proof and cab acknowledgement
+xo3.spec.mjs | R13 quick start shows the same running weather and daylight on cab and TV without extra flags
+xo3.spec.mjs | R13 still offers XO3 with explicit layout effects

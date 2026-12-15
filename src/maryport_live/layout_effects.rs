@@ -123,6 +123,8 @@ pub enum LayoutRadioPolicy {
     LegacyClearance,
     DriverAtDanger,
     DriverAtDangerAndSetOut,
+    /// Baseline R13 clock and conditions without adding audio or detector events.
+    WeatherOnly,
 }
 
 impl LayoutRadioPolicy {
@@ -233,6 +235,17 @@ impl MaryportLive<'_, '_> {
 }
 
 impl LayoutEffects {
+    pub(super) fn weather_only() -> Self {
+        Self {
+            radio_policy: LayoutRadioPolicy::WeatherOnly,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn sound_enabled(&self) -> bool {
+        self.radio_policy != LayoutRadioPolicy::WeatherOnly
+    }
+
     pub(super) fn prepare_clock_for_replay(&mut self, saved: &LayoutEffectsReport) {
         // Select the original clock model. Rebuild dates and times only from inputs.
         self.clock = if saved.operating_date.is_some() {
@@ -316,6 +329,7 @@ impl LayoutEffects {
         event: &HandoverEvent,
     ) {
         match self.radio_policy {
+            LayoutRadioPolicy::WeatherOnly => return,
             LayoutRadioPolicy::LegacyClearance => self.observe_legacy_clearances(previous, step),
             LayoutRadioPolicy::DriverAtDanger | LayoutRadioPolicy::DriverAtDangerAndSetOut => {
                 self.observe_danger_reports(step);

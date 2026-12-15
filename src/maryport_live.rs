@@ -491,6 +491,14 @@ fn verify_operating_session(
         (true, Some(_)) => Plan::R13,
         (false, _) => Plan::R12,
     };
+    if let Some(effects) = &recorded.layout_effects
+        && effects.radio_policy == LayoutRadioPolicy::WeatherOnly
+        && (plan != Plan::R13
+            || brake_test != Some(BrakeTestMode::Automatic)
+            || effects.operating_date.is_none())
+    {
+        return Err("Weather-only recordings require a dated R13 timetable.".to_owned());
+    }
     with_plan(1, None, Some(pilot), features, plan, |live| {
         if let (Some(effects), Some(recorded_effects)) =
             (&mut live.layout_effects, &recorded.layout_effects)
@@ -858,7 +866,14 @@ pub fn with_maryport_plan<T>(
     } else {
         Plan::R12
     };
-    with_plan(run_id, rates, pilot, features, plan, run)
+    // New signalled R13 sessions share one weather report even without sound.
+    // Replay calls with_plan directly to preserve journals without a clock.
+    with_plan(run_id, rates, pilot, features, plan, |live| {
+        if live.maryport_r13 && live.is_signalled_timetable() && live.layout_effects.is_none() {
+            live.layout_effects = Some(LayoutEffects::weather_only());
+        }
+        run(live)
+    })
 }
 
 fn with_plan<T>(
@@ -2105,7 +2120,7 @@ impl MaryportLive<'_, '_> {
             && !self.engine_driver_demo
             && self.driving_physics.is_none()
             && self.locomotive_cab.is_none()
-            && self.layout_effects.is_none()
+            && self.scenario.brake_test == Some(BrakeTestMode::Automatic)
             && !self.live_language
     }
 
@@ -2831,7 +2846,12 @@ impl MaryportLive<'_, '_> {
         let step = self.session.apply(&event);
         if self.train_separation_drill {
             self.separation_radio.observe(&event, &step);
-        } else if self.wagon_pickup_drill || self.layout_effects.is_some() {
+        } else if self.wagon_pickup_drill
+            || self
+                .layout_effects
+                .as_ref()
+                .is_some_and(LayoutEffects::sound_enabled)
+        {
             self.pickup_radio.observe(&event, &step);
         }
         if let Some(environment) = &mut self.layout_effects {
