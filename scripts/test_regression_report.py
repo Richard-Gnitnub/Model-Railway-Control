@@ -52,7 +52,7 @@ class RegressionReport(unittest.TestCase):
                         + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
             hd, uhd = image(1920, 1080), image(3840, 2160)
-            for stage in ("hold", "restart", "jam", "conflict", "loss"):
+            for stage in ("hold", "restart", "jam", "conflict", "loss", "braking-restart"):
                 for size, pixels in (("1080p", hd), ("4k", uhd)):
                     path = root / f"r13-xo3-{stage}-{size}.png"
                     path.write_bytes(pixels)

@@ -38,3 +38,4 @@ scene.spec.mjs | a manual cab heartbeat preserves a weather drag under five rout
 xo3.spec.mjs | R13 XO3 reconnects with a jammed yard drive and keeps five locks until fresh proof and cab acknowledgement
 xo3.spec.mjs | R13 XO3 holds five locks at Danger for conflicting yard contacts until correction, fresh proof and cab acknowledgement
 xo3.spec.mjs | R13 XO3 loses proof after Proceed and stops short under five locks until four new pairs and cab acknowledgement
+xo3.spec.mjs | R13 XO3 restarts during braking and holds at Danger for fresh proof and a new cab acknowledgement

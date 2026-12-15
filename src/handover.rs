@@ -2095,7 +2095,7 @@ impl Session<'_> {
         if self.retest_restart() {
             // As in a session restart, retain every saved position. Only a
             // subsequent tick can verify the simulated station is at rest.
-            self.simulation.settle_restarted_trains();
+            self.simulation.settle_restarted_trains(None);
         }
         for lease in self.leases.values_mut() {
             let owner = if lease.owner == Owner::Suspended {

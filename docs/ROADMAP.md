@@ -13,10 +13,12 @@ The [contact conflict drill](protection.md#reconnect-with-conflicting-yard-conta
 holds the same route when both contacts close together. The
 [proof loss drill](protection.md#lose-xo3-proof-after-proceed) drops the yard
 link after Proceed and stops 08317 short of the crossover under five locks.
+The [braking restart drill](protection.md#restart-while-braking-for-xo3)
+interrupts that stop while 08317 is still moving. It requires fresh evidence
+and a new cab acknowledgement before movement resumes.
 
 | Priority | Outcome | Acceptance |
 | --- | --- | --- |
-| Next proposal | Restart during the XO3 approach stop | Interrupt the controller while 08317 is braking. Recover the five locks at Danger, verify standstill and reject saved proof before accepting fresh feedback and cab acknowledgement. |
 | Parked | [B08 bench](bench.md) | Review the actual equipment and wiring. Obtain separate approval before procurement or power. |
 
 The [progress table](PROGRESS.md) links completed work to its tests. The reference

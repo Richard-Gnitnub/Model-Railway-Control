@@ -116,6 +116,12 @@ pub enum CabRequest {
         epoch: u64,
         sample_tick: u64,
     },
+    AcknowledgeXo3WithRestart {
+        run_id: u64,
+        client: String,
+        epoch: u64,
+        sample_tick: u64,
+    },
     AcknowledgeXo3 {
         run_id: u64,
         client: String,
@@ -316,6 +322,7 @@ impl CabRequest {
             | Self::CorrectXo3Contacts { run_id, client, .. }
             | Self::ClearXo3Jam { run_id, client, .. }
             | Self::AcknowledgeXo3WithLoss { run_id, client, .. }
+            | Self::AcknowledgeXo3WithRestart { run_id, client, .. }
             | Self::AcknowledgeXo3 { run_id, client, .. }
             | Self::SetWeather { run_id, client, .. }
             | Self::SetSeason { run_id, client, .. }
@@ -815,6 +822,7 @@ pub struct MaryportLive<'track, 'run> {
     session_recovery: bool,
     cab_contacts: BTreeMap<&'static str, CabContact>,
     approach_drill_armed: bool,
+    restart_during_xo3_stop: bool,
 }
 
 struct CabContact {
@@ -1169,6 +1177,7 @@ fn with_plan<T>(
             session_recovery,
             cab_contacts: BTreeMap::new(),
             approach_drill_armed: false,
+            restart_during_xo3_stop: false,
         })
     })
 }
@@ -1542,6 +1551,21 @@ impl MaryportLive<'_, '_> {
             } => {
                 let event = HandoverEvent::AcknowledgeXo3WithLoss { epoch, sample_tick };
                 return Ok(self.xo3_command(event));
+            }
+            CabRequest::AcknowledgeXo3WithRestart {
+                epoch, sample_tick, ..
+            } => {
+                if !self.session_recovery || self.state().recovery_required {
+                    return Ok(Outcome::NoAuthority);
+                }
+                // The journal records the loss and the actual restart. Replaying
+                // it must never schedule another interruption of the new owner.
+                let event = HandoverEvent::AcknowledgeXo3WithLoss { epoch, sample_tick };
+                let outcome = self.xo3_command(event);
+                if outcome == Outcome::Applied {
+                    self.restart_during_xo3_stop = true;
+                }
+                return Ok(outcome);
             }
             CabRequest::AcknowledgeXo3 {
                 epoch, sample_tick, ..
@@ -2225,6 +2249,14 @@ impl MaryportLive<'_, '_> {
 
     fn xo3_phase(&self) -> Option<Xo3Phase> {
         self.state().xo3.as_ref().map(|nodes| nodes.phase)
+    }
+
+    /// The local controller can interrupt only the selected moving approach.
+    pub fn xo3_braking_restart_pending(&self) -> bool {
+        let nodes = self.state().xo3.as_ref();
+        self.restart_during_xo3_stop
+            && nodes.is_some_and(|pair| pair.held_after_loss())
+            && self.train(SHUNTER).speed_mm_per_tick > 0
     }
 
     fn xo3_waiting_for_cab(&self) -> bool {

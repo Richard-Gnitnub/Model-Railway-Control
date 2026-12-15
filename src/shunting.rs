@@ -1066,9 +1066,9 @@ impl<'a> Simulation<'a> {
         self.advance_movements(false, &[], None);
     }
 
-    /// Restored virtual stock restarts at its checkpoint coordinates, with
-    /// the retained route positions and a de-energised simulated station.
-    pub(crate) fn settle_restarted_trains(&mut self) {
+    /// Retain checkpoint coordinates with the simulated station de-energised.
+    /// An interrupted braking movement must still run down on subsequent ticks.
+    pub(crate) fn settle_restarted_trains(&mut self, braking: Option<&str>) {
         for train in &mut self.trains {
             debug_assert!(
                 train
@@ -1076,8 +1076,10 @@ impl<'a> Simulation<'a> {
                     .as_ref()
                     .is_none_or(|movement| { movement.station.drive_speed_mm_per_tick == 0 })
             );
-            train.speed_mm_per_tick = 0;
-            train.idle_traction();
+            if braking != Some(train.config.id.as_str()) {
+                train.speed_mm_per_tick = 0;
+                train.idle_traction();
+            }
         }
     }
 

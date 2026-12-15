@@ -129,6 +129,7 @@ pub fn serve(
     if options.accessory_node {
         return server.run_accessory(run_id);
     }
+    let first_run = run_id;
     let mut pending_reply: Option<Responder> = None;
     loop {
         let change = with_maryport_plan(
@@ -147,14 +148,11 @@ pub fn serve(
                 }
                 server.persist(live)?;
                 if let Some(responder) = pending_reply.take() {
-                    if let Some(gateway) = &mut gateway {
-                        gateway.reset_clients();
-                    }
                     responder.send_json(
                         "200 OK",
                         json!({"snapshot": view(live, None), "outcome": "applied"}),
                     );
-                } else {
+                } else if run_id == first_run {
                     println!("Live Maryport at {}", server.origin);
                     if let Some(phone) = &server.phone {
                         println!("Phone operator station at {}", phone.origin());
@@ -168,13 +166,16 @@ pub fn serve(
                 server.run(live, gateway.as_mut())
             },
         )?;
-        pending_reply = Some(match change {
-            SessionChange::Reset(responder) => responder,
+        if let Some(gateway) = &mut gateway {
+            gateway.reset_clients();
+        }
+        pending_reply = match change {
+            SessionChange::Reset(responder) => Some(responder),
             SessionChange::RestartXo3(responder, checkpoint) => {
                 saved = Some(checkpoint);
                 responder
             }
-        });
+        };
         run_id = run_id
             .checked_add(1)
             .filter(|next| *next < RUN_ID_LIMIT)
@@ -193,7 +194,7 @@ fn listen(address: SocketAddr) -> Result<TcpListener, String> {
 
 enum SessionChange {
     Reset(Responder),
-    RestartXo3(Responder, SavedCheckpoint),
+    RestartXo3(Option<Responder>, SavedCheckpoint),
 }
 
 struct Server {
@@ -207,6 +208,13 @@ struct Server {
 }
 
 impl Server {
+    fn xo3_checkpoint(&self, live: &MaryportLive<'_, '_>) -> Result<SavedCheckpoint, &'static str> {
+        self.checkpoint
+            .as_ref()
+            .and_then(|store| store.load_current_session(live))
+            .ok_or("XO3 restart needs the current, intact session checkpoint.")
+    }
+
     fn persist(&mut self, live: &MaryportLive<'_, '_>) -> Result<(), String> {
         if let Some(checkpoint) = &mut self.checkpoint {
             checkpoint.sync(live)?;
@@ -241,8 +249,15 @@ impl Server {
             }
             let now = Instant::now();
             if now >= next_tick {
+                // Interrupt one tick after proof loss, while the shunter is
+                // still braking. Reopen the journal before serving more requests.
+                let braking = live.xo3_braking_restart_pending();
                 live.tick(now);
                 self.persist(live)?;
+                if braking && live.xo3_braking_restart_pending() {
+                    let saved = self.xo3_checkpoint(live)?;
+                    return Ok(SessionChange::RestartXo3(None, saved));
+                }
                 next_tick = now + self.interval;
             }
             let mut handled_request = false;
@@ -438,18 +453,15 @@ impl Server {
                 if restart && outcome == Ok(Outcome::Applied) {
                     // The held tick was persisted before dispatch. Never write
                     // over missing or damaged evidence to make a restart work.
-                    let Some(saved) = self
-                        .checkpoint
-                        .as_ref()
-                        .and_then(|store| store.load_current_session(live))
-                    else {
-                        responder.reject((
-                            "409 Conflict",
-                            "XO3 restart needs the current, intact session checkpoint.",
-                        ));
-                        return Ok(None);
-                    };
-                    return Ok(Some(SessionChange::RestartXo3(responder, saved)));
+                    match self.xo3_checkpoint(live) {
+                        Ok(saved) => {
+                            return Ok(Some(SessionChange::RestartXo3(Some(responder), saved)));
+                        }
+                        Err(error) => {
+                            responder.reject(("409 Conflict", error));
+                            return Ok(None);
+                        }
+                    }
                 }
                 self.persist(live)?;
                 match outcome {
@@ -478,7 +490,12 @@ fn check_target(
     request: &Request,
     command: &CabRequest,
 ) -> Result<(), Rejection> {
-    if !local && matches!(command, CabRequest::RestartXo3 { .. }) {
+    if !local
+        && matches!(
+            command,
+            CabRequest::RestartXo3 { .. } | CabRequest::AcknowledgeXo3WithRestart { .. }
+        )
+    {
         return Err(("403 Forbidden", "Restart XO3 from the local cab."));
     }
     let locomotive_command = matches!(
@@ -909,6 +926,14 @@ mod tests {
             let restart = json!({"action":"restart_xo3", "run_id":12, "client":"phone-1"});
             assert_eq!(
                 call("/api/cab", credential, restart).status,
+                "403 Forbidden"
+            );
+            let interrupt = json!({
+                "action": "acknowledge_xo3_with_restart", "run_id": 12, "client": "phone-1",
+                "epoch": 2, "sample_tick": 8
+            });
+            assert_eq!(
+                call("/api/cab", credential, interrupt).status,
                 "403 Forbidden"
             );
             let unselected = json!({"action":"acquire", "run_id":12, "client":"phone-1"});
