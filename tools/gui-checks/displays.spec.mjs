@@ -154,18 +154,27 @@ test('R13 curves off Up east into the siding and reverses to reach the headshunt
   await capture(page, 'r13-details');
 });
 
-test('R13 uses the same scale on both axes on a wide and narrow display', async ({ page }) => {
+test('R13 keeps both train names and equal scales from phone to Full HD', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  for (const viewport of [{ width: 1600, height: 900 }, { width: 412, height: 844 }]) {
+  for (const viewport of [
+    { width: 1920, height: 1080 }, { width: 1600, height: 900 },
+    { width: 1280, height: 720 }, { width: 412, height: 844 },
+  ]) {
     await page.setViewportSize(viewport);
     await page.goto(pathToFileURL(displayPath).href);
     await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
     await checkNorth(page);
     // Observe one real redraw, including the canvas transform and CSS sizing.
-    const { span, depth } = await page.locator('#diagram').evaluate(canvas => {
+    const { span, depth, captions } = await page.locator('#diagram').evaluate(canvas => {
       const ctx = canvas.getContext('2d');
       const rect = canvas.getBoundingClientRect();
       const paths = [];
+      const captions = [];
+      const fillText = ctx.fillText;
+      ctx.fillText = function (text, ...args) {
+        captions.push(text);
+        fillText.call(this, text, ...args);
+      };
       for (const method of ['moveTo', 'lineTo']) {
         const draw = ctx[method];
         ctx[method] = function (x, y) {
@@ -178,17 +187,22 @@ test('R13 uses the same scale on both axes on a wide and narrow display', async 
       try {
         document.querySelector('#diagram-detail').click();
       } finally {
+        delete ctx.fillText;
         delete ctx.moveTo;
         delete ctx.lineTo;
       }
       // Up west has the largest left-to-right span of any single stroke.
       const across = path => path.at(-1)[0] - path[0][0];
       const up = paths.sort((a, b) => across(b) - across(a))[0];
-      return { span: across(up), depth: up[0][1] - Math.min(...up.map(([, y]) => y)) };
+      return { span: across(up), depth: up[0][1] - Math.min(...up.map(([, y]) => y)), captions };
     });
+    // The platform train used to lose its name against the closely spaced tracks.
+    expect(captions).toEqual(expect.arrayContaining(['Shunter', 'Passenger']));
     expect(span).toBeGreaterThan(150);
     // XO1 Up to XO2 Up spans 2870 mm. The bow reaches 814.70 mm west of the toes.
     expect(Math.abs(depth - span * 814.70 / 2870)).toBeLessThan(1);
+    if (viewport.width === 1920) await capture(page, 'r13-details-1080p');
+    if (viewport.width === 1280) await capture(page, 'r13-720p');
     if (viewport.width === 412) await capture(page, 'r13-narrow');
   }
 });

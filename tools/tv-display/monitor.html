@@ -1756,12 +1756,12 @@
     const xOffset = plan ? (width - sx * plan.width) / 2 : padX;
     const yOffset = (height - sy * (plan?.height ?? 500)) / 2;
     const fit = (point) => fitPoint(point, sx, sy, xOffset, yOffset);
-    const labelSize = plan ? Math.max(10, Math.min(18, scale * 87))
+    const labelSize = plan ? Math.max(10, Math.min(18, scale * 104, width * .016))
       : Math.max(10, Math.min(18, width * .014, height * .043));
     const widthUnit = plan ? Math.max(1, Math.min(4, scale * 14))
       : maryportPanel ? Math.max(2, Math.min(4.4, width * .0032, height * .0095))
       : Math.max(2.25, Math.min(5.6, width * .0046, height * .014));
-    const compact = plan ? scale < .135 || xOffset < labelSize * 6 : width < 770;
+    const compact = plan ? scale < .115 || xOffset < labelSize * 6 : width < 770;
     const tracks = scenario.blocks.map((block) => ({ ...block, screen: block.path.map(fit) }));
     const captions = [];
     const captionArea = (x, y, textWidth) => ({
@@ -2025,6 +2025,15 @@
             offsets.push([side * reach, 0], [side * reach, textOffset], [side * reach, -textOffset]);
           }
         }
+        if (plan) {
+          // A platform train has three close parallel roads below it. Search
+          // further into the open centre without displacing any of the track.
+          const inward = centerY < height / 2 ? 1 : -1;
+          for (let rows = 3; rows <= 8; rows++) {
+            const dy = inward * textOffset * rows;
+            offsets.push([0, dy], [textWidth, dy], [-textWidth, dy]);
+          }
+        }
         for (const [dx, dy] of offsets) {
           const x = fitTextX(centerX + dx);
           const y = fitTextY(centerY + dy);
@@ -2037,6 +2046,14 @@
           }
         }
         if (!clear) continue;
+        if (plan && Math.hypot(textX - centerX, textY - centerY) > 2 * textOffset) {
+          // A distant caption needs a pointer. Keep it behind rails and text.
+          context.save();
+          context.globalCompositeOperation = "destination-over";
+          context.globalAlpha = .7;
+          strokePath([[centerX, centerY], [textX, textY]], color, 1);
+          context.restore();
+        }
         captions.push(captionArea(textX, textY, textWidth));
       }
       context.beginPath();

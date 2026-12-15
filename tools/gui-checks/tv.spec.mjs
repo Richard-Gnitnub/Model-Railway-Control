@@ -547,6 +547,25 @@ test('R13 recoupling needs a new brake pass and a separate cab acknowledgement',
     await expect(caption).toHaveAttribute('data-speaker', 'nick');
     await tv.screenshot({ path: join(repository, 'target/displays/r13-brake-retest.png') });
 
+    // Full HD TV during the actual hold. The canvas must redraw at native
+    // resolution and leave the instructions and the entire track in view.
+    await tv.setViewportSize({ width: 1920, height: 1080 });
+    await expect.poll(() => tv.locator('#diagram').evaluate(canvas => {
+      const rect = canvas.getBoundingClientRect();
+      return canvas.width === Math.round(rect.width * devicePixelRatio)
+        && canvas.height === Math.round(rect.height * devicePixelRatio)
+        && rect.bottom <= innerHeight && rect.top >= 0;
+    })).toBe(true);
+    const hd = await trackGeometry(tv);
+    expect(hd.overflow).toBe(0);
+    expect(hd.width).toBeGreaterThan(map.width);
+    expect(hd.height).toBeGreaterThan(map.height);
+    await visibleInstruction('Apply the brakes.');
+    await expect(tv.locator('#brake-lock')).toContainText('XO3 locked');
+    await tv.screenshot({ path: join(repository, 'target/displays/r13-brake-retest-1080p.png') });
+    await tv.setViewportSize({ width: 1600, height: 900 });
+    await expect.poll(() => trackGeometry(tv)).toEqual(map);
+
     async function held(stage, label) {
       await expect(status).toHaveText(label);
       await visibleInstruction({

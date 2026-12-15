@@ -159,7 +159,7 @@ The shunter reaches the headshunt before a stopped reversal into the goods sidin
 
 Use the standalone display from the [Actions package](#run-the-headless-simulation). The workflow generates it with Python 3 from the release executable and replay fixtures.
 
-Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. Maryport R13 opens first. Use the scenario selector for the B11 Maryport R12 replay, B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
+Open `target/tv-display/index.html` in a browser. Choose **Fullscreen** on the computer connected to the TV. For Full HD, set the connected display to 1920 × 1080 and use 100% browser zoom. The diagram resizes automatically. Maryport R13 opens first. Use the scenario selector for the B11 Maryport R12 replay, B03 Maryport shunt, B05 four-train timetable, B06 double-track crossover or B09 eight-train timetable. The display shows block occupancy, route locks, train status and recorded dispatch decisions. The [generator](tools/tv-display/build-data.py) verifies the Rust replay before embedding the frames. The HTML runs offline.
 
 ### Reading the Maryport diagram
 
@@ -757,7 +757,7 @@ For the compatibility check, stage the two executable and HTML packages in separ
 
 ### Verify browser GUIs
 
-The [display suite](tools/gui-checks/displays.spec.mjs) captures the simulator viewport for replay, TV, desktop cab and a phone-sized cab. The browser artefact includes PNGs and the XML test report. It excludes pairing details. The checks compare the map background across weather and light changes, verify all four seasons and midnight rollover into BST on both screens, and reject offline replay positions during a live connection failure. They check R13 landmarks, screen proportions, turnout direction and a live crossing under lock, preserve R12 orientation and bend continuity, toggle Details on a paused frame and verify alerts and locks during signal failure.
+The [display suite](tools/gui-checks/displays.spec.mjs) captures the simulator viewport for replay, TV, desktop cab and a phone-sized cab. The browser artefact includes PNGs and the XML test report. It excludes pairing details. The checks compare the map background across weather and light changes, verify all four seasons and midnight rollover into BST on both screens, and reject offline replay positions during a live connection failure. They check R13 landmarks, both train names and equal horizontal and vertical scale at 1920 × 1080, 1600 × 900, 1280 × 720 and 412 × 844. They verify turnout direction and a live crossing under lock, preserve R12 orientation and bend continuity, toggle Details on a paused frame and verify alerts and locks during signal failure.
 
 The browser job checks the package hashes and runs Playwright against the same executable and display. The runner uses Node.js 20 or newer, the locked test dependencies and Chromium. The commands below document the test entry points.
 
