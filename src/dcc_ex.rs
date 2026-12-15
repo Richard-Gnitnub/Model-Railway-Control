@@ -124,9 +124,11 @@ impl Adapter {
     /// When available, the supervisory view may be used for grants and releases.
     pub(crate) fn authorisation_feedback(&self) -> io::Result<FeedbackSnapshot> {
         let now = Instant::now();
+        if self.decoder.is_partial() {
+            return Err(denied("DCC-EX feedback frame is incomplete"));
+        }
         if let FeedbackSource::Bd4n(feedback) = &self.feedback
-            && (self.decoder.is_partial()
-                || !feedback.can_authorise(now)
+            && (!feedback.can_authorise(now)
                 || self.control.is_some() && !self.track_is_powered(now))
         {
             return Err(denied(
@@ -173,10 +175,7 @@ impl Adapter {
     pub fn arm_control(&mut self) -> io::Result<()> {
         self.disarm_control();
         self.require_connection()?;
-        if self.control.is_none()
-            || self.decoder.is_partial()
-            || !self.authorisation_feedback()?.all_known()
-        {
+        if self.control.is_none() || !self.authorisation_feedback()?.all_known() {
             return Err(denied(
                 "arming requires a control profile and fresh mapped sensors",
             ));
@@ -226,9 +225,15 @@ impl Adapter {
     /// Reads once, up to `wait` or the socket timeout, whichever is shorter.
     /// An idle read returns no events. A disconnected or invalid stream is dropped.
     pub fn receive(&mut self, wait: Duration) -> io::Result<Vec<StationEvent>> {
-        self.receive_observing(wait, |_, _| {})
+        let result = self.receive_observing(wait, |_, _| {});
+        if result.is_err() && !wait.is_zero() {
+            self.disconnect();
+        }
+        result
     }
 
+    /// On read failure the writer must discard this session after any protective
+    /// stop attempt. The peer may still accept a write after ending its replies.
     pub(crate) fn receive_observing(
         &mut self,
         wait: Duration,
@@ -274,7 +279,8 @@ impl Adapter {
                 Ok(events)
             }
             Err(error) => {
-                self.disconnect();
+                self.track_power = None;
+                self.invalidate_feedback();
                 Err(error)
             }
         }
@@ -343,7 +349,6 @@ impl Adapter {
             }
         }
         if !self.control_armed
-            || self.decoder.is_partial()
             || !self
                 .authorisation_feedback()
                 .is_ok_and(|view| view.all_known())

@@ -322,10 +322,10 @@ impl LiveBench {
         let events = match received {
             Ok(events) => events,
             Err(error) => {
-                self.adapter = None;
-                self.reported_power = None;
                 let reason = format!("DCC-EX receive failed: {error}");
                 self.trip(&reason, &mut writes);
+                self.adapter = None;
+                self.reported_power = None;
                 return Some(self.update(None, Some(reason), Vec::new(), writes));
             }
         };
