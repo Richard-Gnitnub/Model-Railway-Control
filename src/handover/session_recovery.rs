@@ -185,3 +185,6 @@ impl Session<'_> {
         false
     }
 }
+
+#[cfg(test)]
+mod tests;

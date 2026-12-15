@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod corruption;
 #[cfg(test)]
+mod identity;
+#[cfg(test)]
 mod interruption;
 
 use std::{
