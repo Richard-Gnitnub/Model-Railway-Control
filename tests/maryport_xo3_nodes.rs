@@ -661,7 +661,10 @@ fn restart_during_passenger_realignment_needs_contacts_instead_of_the_normal_com
         assert_eq!(send(live, restore), Outcome::Applied);
         let proved = await_proof(live, Xo3Phase::AwaitingAcknowledgement);
         let epoch = proved.xo3.unwrap().yard.epoch;
-        assert_eq!(send(live, ack(epoch, proved.railway.tick)), Outcome::Applied);
+        assert_eq!(
+            send(live, ack(epoch, proved.railway.tick)),
+            Outcome::Applied
+        );
         for _ in 0..450 {
             live.tick(Instant::now());
             let state = live.snapshot().state;
