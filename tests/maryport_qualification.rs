@@ -1,4 +1,4 @@
-//! Opt-in release qualification against the virtual R12 railway.
+//! Routine conflict properties and extended qualification on the virtual R12 railway.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -555,6 +555,16 @@ fn qualification_oracle_rejects_an_impossible_grant_and_missing_lock() {
 #[test]
 #[ignore = "full release qualification"]
 fn qualification_generated_conflicts() {
+    exercise_conflicts(CASES);
+}
+
+#[test]
+fn routine_conflict_properties_cover_all_six_modes_and_five_recovery_reasons() {
+    // Two cycles through the 30 combinations. Keep full qualification separate.
+    exercise_conflicts(60);
+}
+
+fn exercise_conflicts(cases: usize) {
     let started = Instant::now();
     let base = maryport();
     let oracle = authority_oracle(&base.handover);
@@ -563,7 +573,7 @@ fn qualification_generated_conflicts() {
     let mut modes = [0; 6];
     let mut replays = 0;
     let mut signatures = BTreeSet::new();
-    for index in 0..CASES {
+    for index in 0..cases {
         let (mut scenario, first, gap) = generate(&base, index, &mut rng);
         let signature = scenario
             .locomotives
@@ -615,15 +625,17 @@ fn qualification_generated_conflicts() {
             replays += 1;
         }
     }
-    assert_eq!(counts.grants as usize, (CASES - modes[4]) * 2);
-    assert_eq!(counts.arrivals as usize, (CASES - modes[4]) * 2);
+    assert!(modes.iter().all(|count| *count > 0));
+    assert_eq!(replays, cases.div_ceil(101));
+    assert_eq!(counts.grants as usize, (cases - modes[4]) * 2);
+    assert_eq!(counts.arrivals as usize, (cases - modes[4]) * 2);
     assert!(counts.conflict_refusals > 0 && counts.occupied_refusals > 0);
     println!(
         "{}",
         json!({
-            "suite":"generated_conflicts","seed": format!("0x{SEED:016x}"), "scenarios":CASES,
+            "suite":"generated_conflicts","seed": format!("0x{SEED:016x}"), "scenarios":cases,
             "distinct_generated_inputs":signatures.len(), "independent_replays":replays, "counts":counts,
-            "cases_with_both_movements_complete": CASES - modes[4], "occupied_cases_held": modes[4],
+            "cases_with_both_movements_complete": cases - modes[4], "occupied_cases_held": modes[4],
             "modes":{"batched_competitors":modes[0],"staggered_retry":modes[1],"duplicates":modes[2],
             "cab_takeover_and_stale_epoch":modes[3],"occupied_common_block":modes[4],"session_hold_and_recovery":modes[5]},
             "wall_seconds": started.elapsed().as_secs_f64(),
