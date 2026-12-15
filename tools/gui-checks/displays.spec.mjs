@@ -90,6 +90,44 @@ test('lighting and weather update on TV without moving or recolouring the map', 
   }
 });
 
+test('one seasonal daylight profile and weather report serve cab and TV', async ({ page: tv, context }) => {
+  const live = await launchMaryport({ args: ['--layout-effects'] });
+  try {
+    const cab = await context.newPage();
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await expect(tv.locator('#layout-weather-field')).toBeHidden();
+    await expect(cab.locator('#layout-season')).toHaveValue('spring');
+    await expect(tv.locator('#layout-clock')).toHaveText('16:30');
+    const start = await backdrop(tv);
+    await cab.locator('#layout-weather').selectOption('rain');
+    for (const [season, date, phase, times] of [
+      ['Spring', '21 Mar · GMT', 'Day', ['05:38', '06:14', '18:29', '19:05']],
+      ['Summer', '21 Jun · BST', 'Day', ['03:39', '04:37', '21:55', '22:52']],
+      ['Autumn', '21 Sep · BST', 'Day', ['06:21', '06:58', '19:15', '19:51']],
+      ['Winter', '21 Dec · GMT', 'Dusk', ['07:50', '08:35', '15:49', '16:34']],
+    ]) {
+      await cab.locator('#layout-season').selectOption(season.toLowerCase());
+      for (const display of [tv, cab]) {
+        await expect(display.getByRole('heading', { name: 'Maryport weather' })).toBeVisible();
+        await expect(display.locator('#season-name')).toHaveText(season);
+        await expect(display.locator('#season-date')).toHaveText(date);
+        await expect(display.locator('#layout-conditions')).toHaveText(phase + ' · Rain');
+        await expect(display.locator('#daylight time')).toHaveText(times);
+      }
+      expect(await backdrop(tv)).toEqual(start);
+    }
+    await capture(tv, 'winter');
+    await cab.setViewportSize({ width: 390, height: 844 });
+    await expect(cab.locator('#layout-season')).toBeVisible();
+    await capture(cab, 'winter-phone');
+    await cab.locator('#layout-weather').selectOption('clear');
+    await expect(tv.locator('#layout-conditions')).toHaveText('Dusk · Clear');
+    await expect(tv.locator('#scene-icon .horizon')).toBeVisible();
+  } finally {
+    await live.close();
+  }
+});
+
 test('the Class 37 desk fits a phone viewport under cab control', async ({ page }) => {
   const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'] });
   try {

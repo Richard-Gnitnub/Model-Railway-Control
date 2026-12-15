@@ -7,49 +7,62 @@
 <title>Railway monitor · Simulation</title>
 <style>
   :root {
-    font-family: system-ui, sans-serif;
+    font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
     color-scheme: dark;
-    color: #e8f1f4;
-    background: #0b141a;
-    --panel: #101e26;
-    --line: #2a424e;
-    --muted: #a9bbc4;
-    --accent: #74e3c7;
-    --amber: #ffca77;
-    --unknown: #e9a9e7;
-    --wagon: #d6baff;
-    --signal-red: #ff8c93;
-    --signal-green: #8ef3ad;
-    --white: #e8f1f4;
-    --clear: #719aa9;
+    --page: #0b1018;
+    --panel: #141d2a;
+    --raised: #1c2939;
+    --track-bed: #0d1520;
+    --line: #2d3b4e;
+    --muted: #a8b8cb;
+    --accent: #57e2bc;
+    --amber: #ffc158;
+    --unknown: #efacf0;
+    --wagon: #cab1ff;
+    --signal-red: #ff8689;
+    --signal-green: #65e5ac;
+    --white: #f2f6fb;
+    --clear: #7691ac;
+    --space: clamp(12px, 1.2vw, 24px);
+    --gap: clamp(10px, .9vw, 18px);
+    background: var(--page);
+    color: var(--white);
     --mono: ui-monospace, "Cascadia Code", "DejaVu Sans Mono", monospace;
   }
   *, *::before, *::after { box-sizing: border-box; }
   [hidden] { display: none !important; }
+  * { scrollbar-width: thin; scrollbar-color: #435369 transparent; }
   body { margin: 0; min-height: 100dvh; }
   button, select, input { font: inherit; }
-  button, select { border: 1px solid var(--line); border-radius: 7px; color: var(--white); background: #152731; }
-  button { cursor: pointer; }
-  button:hover, select:hover { border-color: #72a0af; background: #203743; }
+  button, select { border: 1px solid #35475e; border-radius: 7px; color: var(--white); background: var(--raised); font-weight: 600; }
+  button { cursor: pointer; touch-action: manipulation; }
+  button:enabled:hover, select:enabled:hover { border-color: #7795b5; background: #293b52; }
+  button:enabled:active { border-color: var(--white); }
+  button:disabled, select:disabled { opacity: .58; cursor: default; }
+  .icon, .scene-icon, .identity { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+  .icon { width: 18px; height: 18px; stroke-width: 1.7; flex: none; }
+  .toolbar :is(button, a), .layout-strip button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
   a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
-  button:disabled { opacity: .38; cursor: default; }
   abbr[title] { text-decoration: none; }
-  #surface { max-width: 2250px; min-height: 100dvh; margin: 0 auto; padding: clamp(12px, 1.8vw, 36px); display: grid; grid-template-rows: auto minmax(400px, 1fr) auto; gap: clamp(10px, 1.2vw, 24px); }
-  .top { display: flex; align-items: center; gap: 20px; justify-content: space-between; }
-  .masthead { display: flex; align-items: center; gap: 13px; min-width: 0; }
-  .identity { width: 38px; height: 38px; border: 1px solid #537481; border-radius: 8px; display: grid; place-items: center; color: var(--accent); flex: 0 0 auto; }
-  .identity::before { content: ""; width: 20px; height: 18px; border-block: 3px solid currentColor; background: repeating-linear-gradient(90deg, transparent 0 3px, currentColor 3px 5px, transparent 5px 8px); transform: skewY(-18deg); }
-  .masthead h1 { font-size: clamp(1.25rem, 2vw, 2.25rem); line-height: 1.05; margin: 0; letter-spacing: -.04em; }
-  .status { display: flex; gap: 10px; align-items: center; white-space: nowrap; font: 750 clamp(.72rem, 1vw, .95rem)/1.15 var(--mono); letter-spacing: .09em; color: var(--accent); }
-  .status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
-  .toolbar { display: flex; gap: 10px; align-items: center; }
-  .live-views { display: flex; gap: 5px; align-items: center; padding: 3px; border: 1px solid var(--line); border-radius: 8px; }
-  .live-views a { padding: 8px 11px; border-radius: 5px; color: var(--muted); text-decoration: none; font-size: .88rem; font-weight: 700; white-space: nowrap; }
-  .live-views a:hover { color: var(--white); background: #203743; }
-  .live-views a[aria-current] { color: var(--accent); background: #163a33; }
+  #surface { max-width: 2250px; min-height: 100dvh; margin: auto; padding: var(--space); display: grid; grid-template-rows: auto minmax(400px, 1fr) auto; gap: var(--gap); }
+  #surface[data-connecting] :is(.grid, .cab-panel) { visibility: hidden; }
+  .display-header { display: grid; min-width: 0; gap: var(--gap); }
+  .top, .masthead, .toolbar { display: flex; align-items: center; gap: 12px; }
+  .top { justify-content: space-between; }
+  .masthead { min-width: 0; }
+  .identity { width: 38px; height: 38px; border-radius: 9px; color: #152032; background: var(--amber); stroke-width: 2.6; flex: none; }
+  .identity circle { fill: currentColor; stroke: none; }
+  .masthead h1 { font-size: clamp(1.2rem, 1.55vw, 1.65rem); line-height: 1.1; margin: 0; letter-spacing: -.035em; }
+  .status { display: flex; gap: 8px; align-items: center; white-space: nowrap; font-size: .85rem; font-weight: 600; color: var(--accent); padding-left: 14px; border-left: 1px solid var(--line); }
+  .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .live-views { display: flex; gap: 2px; align-items: center; padding: 3px; background: #101824; border: 1px solid var(--line); border-radius: 9px; }
+  .live-views a { padding: 8px 13px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: .91rem; font-weight: 650; white-space: nowrap; }
+  .live-views a:hover { color: var(--white); }
+  .live-views a[aria-current] { color: var(--white); background: #28374b; }
+  .live-views a[aria-current] .icon { color: var(--amber); }
   .status[data-offline] { color: var(--amber); }
-  #surface[data-mode="tv"] { grid-template-rows: auto minmax(400px, 1fr); }
   #surface[data-alerts] { grid-template-rows: auto auto minmax(400px, 1fr) auto; }
   #surface[data-mode="cab"][data-operating-session] { grid-template-rows: auto auto minmax(400px, 1fr); }
   #surface[data-mode="cab"][data-operating-session][data-alerts] { grid-template-rows: auto auto auto minmax(400px, 1fr); }
@@ -60,16 +73,17 @@
   .live-alert button { min-height: 42px; padding: 7px 12px; }
   #live-emergency-stop { background: #971f30; border-color: #dc717c; color: #fff1f1; font-weight: 800; white-space: nowrap; }
   #live-emergency-stop:hover:enabled { background: #ba2b3e; border-color: #ffa7ad; }
+  .toolbar button, .toolbar select { font-size: .91rem; }
   .toolbar label, .speed label { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: .95rem; font-weight: 650; }
   select, .toolbar button { min-height: 43px; padding: 7px 12px; }
-  #scenario { max-width: min(38vw, 450px); font-size: clamp(.88rem, 1.15vw, 1.06rem); }
-  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 24%); gap: clamp(10px, 1.2vw, 24px); min-height: 0; }
+  #scenario { max-width: min(38vw, 450px); }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 25%); gap: var(--gap); min-height: 0; }
   .diagram, .side, .transport { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
   .diagram { overflow: hidden; display: grid; grid-template-rows: auto minmax(260px, 1fr) auto; }
   #surface[data-operating-session] .diagram { grid-template-rows: auto minmax(260px, 1fr) auto auto; }
-  .diagram-head { padding: clamp(13px, 1.4vw, 26px); display: flex; justify-content: space-between; align-items: start; gap: 20px; }
-  .diagram-head h2 { margin: 0; font-size: clamp(1.45rem, 2.55vw, 2.9rem); letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
-  .diagram-head p { margin: 8px 0 0; color: var(--muted); font-size: clamp(.86rem, 1.2vw, 1.16rem); line-height: 1.35; }
+  .diagram-head { padding: 15px var(--space); display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .diagram-head h2 { margin: 0; font-size: clamp(1.45rem, 1.9vw, 2.2rem); letter-spacing: -.03em; line-height: 1.08; }
+  .diagram-head p { margin: 5px 0 0; color: var(--muted); font-size: clamp(.9rem, 1vw, 1.08rem); line-height: 1.32; }
   .traction { margin-top: 12px; }
   .traction-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; }
   .traction-heading h3 { margin: 0; font-size: clamp(.93rem, 1.2vw, 1.15rem); }
@@ -80,68 +94,57 @@
   .traction dt { color: var(--muted); font-size: clamp(.73rem, .9vw, .88rem); }
   .traction dd { margin: 1px 0 0; font: 650 clamp(.78rem, 1.02vw, 1rem)/1.25 var(--mono); }
   #live-sand[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-  .tick { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; padding-top: 2px; font-family: var(--mono); }
-  .tick span { color: var(--muted); text-transform: uppercase; letter-spacing: .09em; font-size: .79rem; font-weight: 700; }
-  .tick output { color: var(--accent); font-size: clamp(1.5rem, 3.1vw, 3rem); font-weight: 720; line-height: 1; font-variant-numeric: tabular-nums; }
-  .diagram-canvas { min-height: 0; position: relative; background: #0b1920; border-block: 1px solid #213742; }
+  .tick { display: grid; gap: 3px; text-align: right; }
+  .tick span, .layout-time span, .layout-status h2, #daylight dt, .side h2, .side h3, .timetable-heading h3 {
+    color: var(--muted); text-transform: uppercase; letter-spacing: .1em; font-size: .72rem; font-weight: 700;
+  }
+  .tick output { color: var(--white); font: 600 clamp(1.3rem, 1.82vw, 2.1rem)/1 var(--mono); }
+  .diagram-canvas { min-height: 0; position: relative; background: var(--track-bed); border-block: 1px solid var(--line); }
   canvas { width: 100%; height: 100%; position: absolute; inset: 0; display: block; }
-  .layout-environment { display: grid; gap: 4px; margin-top: 8px; }
-  .layout-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
-  .layout-status { color: #b9d2dd; font: 650 clamp(.77rem, .95vw, 1.03rem)/1.3 var(--mono); }
-  .layout-status time { margin-right: .55em; color: #e3f3fa; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .layout-environment[data-stale] .layout-status { color: var(--amber); }
-  .layout-strip button { min-height: 33px; padding: 4px 9px; font-size: .79rem; font-weight: 750; }
-  .layout-strip button[aria-pressed="true"] { border-color: #488378; color: var(--accent); background: #15342f; }
+  #layout-environment {
+    padding: 11px var(--space); display: flex; align-items: center; gap: clamp(14px, 2vw, 42px);
+    border-radius: 10px; background: var(--panel); border: 1px solid var(--line);
+  }
+  .layout-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .layout-status h2 { margin: 0 0 4px; }
+  #layout-conditions { font-size: 1.08rem; line-height: 1; font-weight: 700; }
+  #layout-environment[data-stale] #layout-conditions { color: var(--amber); }
+  .layout-time, #season-info, #daylight div { display: grid; gap: 4px; }
+  .layout-time, #daylight { padding-left: clamp(14px, 2vw, 42px); border-left: 1px solid var(--line); }
+  #layout-clock { font: 650 1.28rem/1 var(--mono); color: var(--amber); }
+  #season-name { font-weight: 700; }
+  #season-date { color: var(--muted); font-size: .83rem; }
+  #daylight { margin: 0; display: grid; flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 42rem; }
+  #daylight dd { margin: 0; font: 550 1rem/1.2 var(--mono); }
+  .layout-strip, #layout-weather-field { display: flex; align-items: center; gap: 9px; }
+  .layout-strip { margin-left: auto; }
+  #layout-weather-field label { display: grid; gap: 3px; color: var(--muted); font-size: .8rem; font-weight: 600; }
+  #layout-weather-field select { padding: 5px; font-size: .94rem; min-height: 34px; }
+  .layout-strip button { min-height: 38px; padding: 6px 10px; font-size: .85rem; }
+  .layout-strip button[aria-pressed="true"] { border-color: #326458; color: var(--accent); background: #163231; }
   .layout-callout { display: flex; flex-wrap: wrap; gap: 3px 14px; align-items: baseline; }
   .layout-callout:not(:has(.layout-caption:not([hidden]))) { display: none; }
   .layout-callout .layout-caption { margin: 0; color: #c2d4de; font-size: clamp(.79rem, .9vw, .98rem); }
   .layout-caption strong { margin-right: .42em; color: #e9cb8f; }
   .layout-caption[data-channel="crew"] strong { color: #9ed6f4; }
-  .layout-weather-field { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 9px; color: var(--muted); font-size: .87rem; font-weight: 750; }
-  .layout-weather-field select { margin: 0; min-width: 9rem; }
-  .diagram-canvas[data-layout-active] { isolation: isolate; overflow: hidden; }
-  .diagram-canvas[data-layout-active][data-layout-light="day"] { background: linear-gradient(168deg, #2a4653, #12222d 74%); }
-  .diagram-canvas[data-layout-active][data-layout-light="dusk"] { background: linear-gradient(173deg, #513b42, #222934 63%, #10202b); }
-  .diagram-canvas[data-layout-active][data-layout-light="night"] { background: linear-gradient(164deg, #17263d, #091319 70%); }
-  .diagram-canvas[data-layout-active][data-layout-light="dawn"] { background: linear-gradient(168deg, #4d464d, #26394b 59%, #132733); }
-  .diagram-canvas[data-layout-active]::before,
-  .diagram-canvas[data-layout-active]::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
-  .diagram-canvas[data-layout-active][data-layout-weather="rain"]::before {
-    background: repeating-linear-gradient(117deg, #9dcbe52e 0 1px, transparent 1px 13px);
-    mask-image: linear-gradient(180deg, transparent, #000 38%, #0006);
-    opacity: .64;
-    animation: layout-rain .85s linear infinite;
-  }
-  .diagram-canvas[data-layout-active][data-layout-weather="rain"]::after {
-    inset: -22px 0 0;
-    background: repeating-linear-gradient(117deg, transparent 0 27px, #83b9d632 28px, transparent 29px 39px);
-    mask-image: repeating-linear-gradient(166deg, #0009 0 10px, transparent 10px 33px);
-    animation: layout-rain .48s linear infinite;
-  }
-  .diagram-canvas[data-layout-active][data-layout-weather="fog"]::before {
-    inset: 0 -6%;
-    background: radial-gradient(ellipse at 24% 55%, #c5dae64a, transparent 56%),
-      radial-gradient(ellipse at 76% 27%, #d3e5eb32, transparent 58%);
-    filter: blur(12px);
-    animation: layout-fog 13s ease-in-out alternate infinite;
-  }
-  .diagram-canvas[data-layout-active] #diagram { z-index: 1; }
-  .diagram-canvas[data-layout-active] .operator-connection { z-index: 2; }
-  .diagram-canvas[data-layout-stale]::before, .diagram-canvas[data-layout-stale]::after { animation-play-state: paused !important; }
-  @keyframes layout-rain { to { background-position: -13px 26px; } }
-  @keyframes layout-fog { to { transform: translateX(4%); } }
-  @media (prefers-reduced-motion: reduce) {
-    .diagram-canvas[data-layout-active]::before, .diagram-canvas[data-layout-active]::after { animation: none !important; }
-  }
-  .map-footer { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; min-height: 52px; padding: 12px clamp(13px, 1.4vw, 26px); }
-  .map-footer span { display: inline-flex; align-items: center; gap: 9px; font-size: clamp(.8rem, 1.08vw, 1.06rem); font-weight: 650; white-space: nowrap; color: var(--muted); }
+  /* Keep simulation time and weather in the instrument strip. The track bed is fixed. */
+  .scene-icon { width: 58px; height: 39px; stroke-width: 2.5; color: var(--amber); flex: none; }
+  .scene-icon g { display: none; }
+  [data-weather="rain"] .rain, [data-weather="fog"] .fog,
+  [data-weather="clear"][data-light="day"] .sun,
+  [data-weather="clear"][data-light="night"] .moon,
+  [data-weather="clear"]:is([data-light="dawn"], [data-light="dusk"]) .horizon { display: inline; }
+  .scene-icon:is([data-weather="rain"], [data-weather="fog"], [data-light="night"]) { color: #a3c8ff; }
+  .scene-icon[data-muted] { visibility: hidden; }
+  .map-footer { display: flex; flex-wrap: wrap; gap: 8px 17px; align-items: center; padding: 12px var(--space); }
+  .map-footer span { display: inline-flex; align-items: center; gap: 9px; font-size: clamp(.8rem, .91vw, .98rem); font-weight: 550; white-space: nowrap; color: var(--muted); }
   .session-timetable { border-top: 1px solid var(--line); padding: 12px clamp(13px, 1.4vw, 26px) 16px; }
   .timetable-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; }
   .timetable-heading h3 { margin: 0; font-size: clamp(1rem, 1.4vw, 1.35rem); }
   #session-progress { color: var(--accent); font: 680 clamp(.75rem, 1vw, .92rem)/1.25 var(--mono); }
   .session-timetable[data-stale] #session-progress { color: var(--amber); }
   .session-timetable table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  .session-timetable th, .session-timetable td { padding: 6px 9px; text-align: start; border-bottom: 1px solid #263e49; vertical-align: top; }
+  .session-timetable th, .session-timetable td { padding: 6px 9px; text-align: start; border-bottom: 1px solid var(--line); vertical-align: top; }
   .session-timetable th { font-weight: 700; }
   .session-timetable thead { color: var(--muted); font-size: clamp(.73rem, .94vw, .91rem); }
   .session-timetable tbody { font-size: clamp(.78rem, 1.06vw, 1.04rem); }
@@ -160,9 +163,9 @@
   .key.wagon { width: 17px; height: 9px; background: var(--wagon); border: 2px solid #78639c; }
   #source { margin-left: auto; font-family: var(--mono); font-size: .75rem; }
   .side { display: flex; flex-direction: column; gap: 14px; padding: clamp(12px, 1.3vw, 24px); }
-  .side h2, .side h3 { margin: 0; font-size: clamp(1.15rem, 1.6vw, 1.55rem); letter-spacing: -.025em; }
+  .side h2, .side h3, .timetable-heading h3 { margin: 0; font-size: clamp(.81rem, .86vw, 1rem); color: #cedaea; }
   .roster-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; }
-  .signal-status { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: #12232c; }
+  .signal-status { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); }
   .signal-status strong { font-size: clamp(.87rem, 1.1vw, 1.1rem); }
   .signal-aspect { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font: 750 clamp(.76rem, .94vw, .95rem)/1.2 var(--mono); }
   .signal-aspect::before { content: ""; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 50%; }
@@ -170,7 +173,7 @@
   .signal-status[data-aspect="green"] .signal-aspect { color: var(--signal-green); }
   .signal-status:is([data-aspect="red"], [data-aspect="green"]) .signal-aspect::before { background: currentColor; }
   .route-signals ul { list-style: none; margin: 6px 0 0; padding: 0; }
-  .route-signal { border-bottom: 1px solid #263e49; padding: 5px 0; }
+  .route-signal { border-bottom: 1px solid var(--line); padding: 5px 0; }
   .route-signal:last-child { border-bottom: 0; }
   .route-signal[data-hold], .route-signal[data-restricted] { padding-inline: 8px; border-left: 3px solid currentColor; background: #182733; }
   .route-signal[data-hold] { color: var(--signal-red); }
@@ -182,7 +185,7 @@
   .route-signal[data-restricted] .signal-aspect { color: var(--amber); }
   .route-signal:is([data-aspect="red"], [data-aspect="green"]) .signal-aspect::before { background: currentColor; }
   .route-signal small { display: block; color: var(--muted); margin-top: 3px; font-size: clamp(.72rem, .9vw, .91rem); line-height: 1.25; }
-  .feedback-comparison { display: grid; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: #12232c; }
+  .feedback-comparison { display: grid; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); }
   .feedback-comparison[data-status="disagreement"] { border-color: #a45b63; background: #302027; }
   .feedback-comparison[data-status="awaiting_acknowledgement"] { border-color: #8f754d; }
   .feedback-comparison-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
@@ -198,12 +201,13 @@
   .wagon-status span { color: var(--muted); font-size: clamp(.76rem, .94vw, .95rem); }
   #arrivals { color: var(--muted); font: 650 clamp(.71rem, .9vw, .86rem)/1.2 var(--mono); }
   .trains { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  .train { border: 1px solid #263e49; background: #12232c; border-radius: 7px; min-width: 0; overflow: hidden; display: grid; grid-template-columns: 5px 1fr; }
+  .train { border: 1px solid var(--line); background: var(--raised); border-radius: 7px; min-width: 0; overflow: hidden; display: grid; grid-template-columns: 5px 1fr; }
   .train::before { content: ""; background: var(--train); }
+  .train-name, .operator-service h4 { color: var(--train); }
   .train-main { min-width: 0; padding: 9px 11px; }
   .train-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .train-name { font-weight: 780; overflow-wrap: anywhere; font-size: clamp(.94rem, 1.18vw, 1.14rem); }
-  .train-speed { color: var(--white); font: 660 clamp(.72rem, .95vw, .95rem)/1.2 var(--mono); white-space: nowrap; }
+  .train-speed { color: var(--white); font: 550 clamp(.72rem, .95vw, .95rem)/1.2 var(--mono); white-space: nowrap; }
   .train[data-braking] .train-speed { color: var(--amber); }
   .train-speeds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 9px 0 0; }
   .train-speeds dt, .train-limit { color: var(--muted); font-size: clamp(.73rem, .93vw, .9rem); }
@@ -227,9 +231,9 @@
   .detector-status[data-recovery] { order: -1; border-color: #b88d57; background: #30251a; }
   .detector-status[data-recovery] strong { color: var(--amber); font-size: clamp(1.15rem, 1.6vw, 1.55rem); }
   .authority { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
-  .authority h3 { font-size: 1rem; }
   .authority ul { flex: 1; display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
-  .authority li { background: #2b261e; border: 1px solid #59462e; color: #ffe0ae; padding: 7px 9px; border-radius: 6px; font-size: .86rem; overflow-wrap: anywhere; }
+  .authority li { background: #202936; color: #c6d1e0; padding: 9px 11px; border-radius: 6px; font-size: .91rem; line-height: 1.4; overflow-wrap: anywhere; }
+  .authority strong { color: var(--amber); }
   .authority p, #activity { color: var(--muted); font-size: clamp(.8rem, 1vw, 1rem); line-height: 1.35; margin: 0; }
   #activity { margin-top: auto; border-top: 1px solid var(--line); padding-top: 10px; }
   #surface[data-signalled-timetable] #activity { order: -1; margin-top: 0; padding: 0 0 9px; border-top: 0; border-bottom: 1px solid var(--line); color: var(--white); }
@@ -237,7 +241,7 @@
   .buttons { display: flex; gap: 7px; }
   .buttons button { width: 42px; height: 43px; padding: 0; display: grid; place-items: center; font-size: 1.43rem; line-height: 1; }
   #play { color: #0b2920; border-color: var(--accent); background: var(--accent); width: 49px; }
-  #play:hover { background: #9ef0da; }
+  #play:enabled:hover { background: #9ef0da; }
   .timeline { min-width: 0; display: grid; gap: 5px; }
   .timeline input { width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
   .timeline-info { display: flex; justify-content: space-between; gap: 4px; font: 650 .76rem/1.15 var(--mono); color: var(--muted); }
@@ -246,59 +250,65 @@
   .speed select { min-width: 4.8rem; min-height: 38px; padding: 4px 8px; }
   .repeat { display: inline-flex; gap: 7px; align-items: center; color: var(--muted); white-space: nowrap; font-size: .85rem; }
   .repeat input { margin: 0; accent-color: var(--accent); }
-  .cab-panel { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(220px, 1.1fr) minmax(240px, 1.55fr); gap: 14px 20px; padding: 16px clamp(12px, 1.4vw, 24px); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .cab-panel { display: grid; min-width: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 20px; padding: var(--space); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .cab-panel:has(#session-recovery-controls:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cab-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .cab-group + .cab-group { padding-left: 20px; border-left: 1px solid var(--line); }
   .cab-group h2, .cab-label { margin: 0; color: var(--white); font-size: 1rem; font-weight: 750; }
   .cab-group p { margin: 0; color: var(--muted); font-size: .85rem; line-height: 1.35; }
   .cab-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: auto; }
-  .cab-buttons button, .cab-buttons a { min-height: 40px; padding: 7px 11px; font-weight: 700; }
+  .cab-buttons button, .cab-buttons a { min-height: 43px; padding: 7px 12px; font-size: .92rem; font-weight: 650; }
+  .cab-group select { min-width: 0; max-width: 100%; }
+  .cab-group:has(#live-owner) .cab-buttons { margin-top: 4px; }
+  .cab-panel:has(#session-recovery-controls:not([hidden])) .cab-group:nth-of-type(3) { border: 0; padding-left: 0; }
+  .cab-panel #language-panel { order: 1; }
+  #live-feedback { order: 2; }
   .cab-buttons a { display: inline-flex; align-items: center; color: var(--accent); text-decoration: none; }
   .cab-buttons a:hover { text-decoration: underline; }
   .cab-primary { color: #0b2920; background: var(--accent); border-color: var(--accent); }
-  .cab-primary:hover { background: #9ef0da; color: #0b2920; }
+  .cab-primary:enabled:hover { background: #9ef0da; color: #0b2920; }
   .cab-throttle { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 7px 12px; }
   .cab-throttle output { color: var(--accent); font: 700 .83rem/1.25 var(--mono); }
   .cab-throttle input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
-  #surface[data-locomotive-cab] .cab-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #surface[data-locomotive-cab] .cab-panel { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
   .driver-desk {
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: minmax(230px, .85fr) minmax(0, 1.65fr);
     gap: 1px;
     overflow: hidden;
-    border: 1px solid #717858;
-    border-radius: 12px;
-    background: #526044;
-    color: #f6efd9;
+    border: 1px solid #3e5068;
+    border-radius: 9px;
+    background: #34475e;
+    color: var(--white);
     color-scheme: dark;
   }
   .desk-instruments, .desk-handles { display: grid; gap: 14px; align-content: start; min-width: 0; padding: clamp(12px, 1.6vw, 25px); }
-  .desk-instruments { background: linear-gradient(145deg, #272f24, #151c1a); }
-  .desk-handles { background: linear-gradient(145deg, #353e2e, #222a20); }
+  .desk-instruments { background: #172333; }
+  .desk-handles { background: #111b28; }
   .desk-title { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 7px 10px; }
   .desk-title h2 { margin: 0; font-size: clamp(1.14rem, 1.75vw, 1.72rem); line-height: 1.1; letter-spacing: -.025em; }
   .desk-title button, .desk-actions button, .desk-reverser select {
-    min-height: 44px; padding: 7px 11px; border-color: #777f69; background: #282f25; color: #f6efd9; font-weight: 700;
+    min-height: 44px; padding: 7px 11px; border-color: #41536b; background: #233349; color: var(--white); font-weight: 700;
   }
-  .desk-title button:hover:enabled, .desk-actions button:hover:enabled { background: #3f493a; border-color: #c2c4ac; }
-  #desk-audio[aria-pressed="true"] { border-color: #ecd288; color: #f8dd91; }
+  .desk-title button:hover:enabled, .desk-actions button:hover:enabled { background: #374861; border-color: #98badf; }
+  #desk-audio[aria-pressed="true"] { border-color: var(--amber); color: #f8dd91; }
   .desk-readings {
     display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1px;
-    margin: 0; border: 1px solid #536151; border-radius: 8px; overflow: hidden; background: #46523c;
+    margin: 0; border: 1px solid #3a4d66; border-radius: 8px; overflow: hidden; background: #34445e;
   }
-  .desk-readings div { min-width: 0; padding: 9px 11px; background: #111916; }
-  .desk-readings dt { color: #d2d6bb; font-weight: 680; font-size: .79rem; }
-  .desk-readings dd { margin: 2px 0 0; color: #efe7b6; font: 760 clamp(1.65rem, 3vw, 2.6rem)/1 var(--mono); }
-  .desk-readings small { color: #b7c5b5; font: 500 .74rem/1.2 var(--mono); white-space: nowrap; }
+  .desk-readings div { min-width: 0; padding: 9px 11px; background: #0a121e; }
+  .desk-readings dt { color: var(--muted); font-weight: 680; font-size: .79rem; }
+  .desk-readings dd { margin: 2px 0 0; color: var(--amber); font: 760 clamp(1.65rem, 3vw, 2.6rem)/1 var(--mono); }
+  .desk-readings small { color: var(--muted); font: 500 .74rem/1.2 var(--mono); white-space: nowrap; }
   .desk-aws {
     display: flex; align-items: center; gap: 11px; min-height: 49px; padding: 6px 10px;
-    border: 1px solid #6e775e; border-radius: 8px; background: #1a211a;
+    border: 1px solid var(--line); border-radius: 8px; background: #0e1724;
   }
   .desk-aws span { font-size: .87rem; font-weight: 740; }
   .desk-aws::before {
     content: ""; flex: 0 0 30px; width: 30px; height: 30px;
-    border: 3px solid #292d23; box-shadow: 0 0 0 1px #a2a991; border-radius: 50%; background: #0b1010;
+    border: 3px solid #27374b; box-shadow: 0 0 0 1px #8da2bd; border-radius: 50%; background: #0b1010;
   }
   .desk-aws[data-aws="acknowledged"]::before {
     background: repeating-conic-gradient(#e9bd56 0deg 45deg, #0b1010 45deg 90deg);
@@ -307,21 +317,21 @@
   .desk-aws[data-aws="brake_demand"] { border-color: #ff8c93; color: #ffc5c8; }
   .desk-aws[data-aws="unavailable"] { color: #c8cbb8; }
   .desk-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .desk-actions .desk-apply { background: #ecd288; border-color: #ffe2a0; color: #222718; }
+  .desk-actions .desk-apply { background: var(--amber); border-color: #ffe2a0; color: #222718; }
   .desk-actions .desk-apply:hover:enabled { background: #ffe5a3; color: #222718; }
   .desk-actions .desk-service { background: #542529; border-color: #ad6c6b; color: #ffe8df; }
   .desk-actions .desk-service:hover:enabled { background: #743238; }
-  .desk-state { margin: 0; color: #d7d6c4; font-size: .82rem; }
+  .desk-state { margin: 0; color: var(--muted); font-size: .82rem; }
   .desk-reverser { display: grid; grid-template-columns: auto minmax(0, 200px); align-items: center; gap: 6px 10px; font-weight: 760; }
   .desk-reverser select { width: 100%; padding-inline: 8px; }
   .desk-demand { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .desk-demand label {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 7px; align-items: center;
     min-width: 0; padding: 8px 10px; border-radius: 8px;
-    border: 1px solid #6e775e; background: #1c241d; font-weight: 730; font-size: .83rem;
+    border: 1px solid var(--line); background: var(--raised); font-weight: 730; font-size: .83rem;
   }
-  .desk-demand output { color: #f1d888; font: 740 .8rem/1.2 var(--mono); }
-  .desk-demand input { grid-column: 1 / -1; width: 100%; min-width: 0; height: 33px; margin: 1px 0 0; accent-color: #ecd288; }
+  .desk-demand output { color: var(--amber); font: 740 .8rem/1.2 var(--mono); }
+  .desk-demand input { grid-column: 1 / -1; width: 100%; min-width: 0; height: 33px; margin: 1px 0 0; accent-color: var(--amber); }
   .desk-demand [data-brake] input { accent-color: #e29083; }
   .desk-demand [data-brake] output { color: #ffc3b9; }
   .cab-tv { margin-top: 9px; }
@@ -336,7 +346,7 @@
   #live-feedback[data-error] { color: var(--amber); }
   .language-panel {
     grid-column: 1 / -1; min-width: 0; padding: 10px 14px;
-    border: 1px solid #395760; background: #101f26; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--track-bed); border-radius: 9px;
   }
   .language-panel summary { cursor: pointer; font-weight: 750; }
   .language-panel summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
@@ -344,7 +354,7 @@
   .language-form label { font-size: .86rem; color: var(--muted); }
   .language-form input {
     width: 100%; min-width: 0; min-height: 42px; padding: 7px 10px;
-    background: #0b161c; color: var(--white); border: 1px solid var(--line); border-radius: 6px;
+    background: var(--panel); color: var(--white); border: 1px solid var(--line); border-radius: 6px;
   }
   .language-form p { margin: 0; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
   .language-result { margin-top: 8px; padding: 9px 11px; border-inline-start: 3px solid var(--accent); background: #152b32; }
@@ -375,7 +385,7 @@
   #operator-services[data-stale] #operator-progress { color: var(--amber); }
   #operator-service-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .operator-service {
-    background: #122630; border: 1px solid #2d505e; border-inline-start: 4px solid var(--train); border-radius: 8px;
+    background: var(--raised); border: 1px solid var(--line); border-inline-start: 4px solid var(--train); border-radius: 8px;
     padding: clamp(9px, 1.15vw, 17px); min-width: 0;
   }
   .operator-service h4 { margin: 0; font-size: clamp(1.13rem, 1.4vw, 1.65rem); line-height: 1.15; }
@@ -391,21 +401,15 @@
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   #load-error { margin: 2rem; }
   @media (min-width: 1500px) {
-    .top { min-height: 66px; }
+    .top { min-height: 48px; }
     .toolbar { gap: 20px; }
     .toolbar button, .toolbar select { min-height: 49px; }
     .side { gap: 16px; }
     .train-main { padding: 10px 13px; }
-    .map-footer { min-height: 60px; }
     .buttons button { width: 48px; height: 48px; }
     #play { width: 56px; }
   }
   @media (min-width: 1200px) {
-    #surface[data-mode="tv"][data-signalled-timetable] .diagram {
-      align-self: start;
-      grid-template-rows: auto clamp(250px, 25vh, 410px) auto auto;
-    }
-    #surface[data-mode="tv"][data-signalled-timetable] .diagram-head { padding-block: 22px; }
     #surface[data-mode="tv"][data-signalled-timetable] .side { gap: 7px; padding: 14px; }
     #surface[data-mode="tv"][data-signalled-timetable] .route-signals ul {
       display: grid;
@@ -428,9 +432,6 @@
     #surface[data-mode="tv"][data-signalled-timetable] .train-owner { margin-top: 3px; }
   }
   @media (min-width: 1200px) {
-    #surface[data-mode="tv"][data-operator-tv][data-signalled-timetable] .diagram {
-      align-self: start; grid-template-rows: auto minmax(325px, 1fr) auto auto;
-    }
     #surface[data-operator-tv] .side { min-width: 0; }
     #surface[data-operator-tv] .route-signal-head strong { font-size: clamp(.96rem, 1.08vw, 1.19rem); }
     #surface[data-operator-tv] .route-signal small { font-size: clamp(.86rem, .96vw, 1.06rem); }
@@ -460,23 +461,34 @@
     .speed { justify-self: end; }
     .toolbar label span { display: none; }
     #surface[data-mode="cab"] .toolbar { flex-wrap: wrap; }
-    .cab-panel { grid-template-columns: minmax(0, 1fr); }
+    .cab-panel, .cab-panel:has(#session-recovery-controls:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
     #surface[data-locomotive-cab] .cab-panel { grid-template-columns: minmax(0, 1fr); }
     .cab-group + .cab-group { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
     #surface[data-locomotive-cab] #live-session:not(:has(.cab-buttons > :not([hidden]))) { display: none; }
     #surface[data-locomotive-cab] #live-session:not(:has(.cab-buttons > :not([hidden]))) + .cab-group { padding: 0; border: 0; }
-    .desk-demand { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .desk-demand { grid-template-columns: 1fr; gap: 7px; }
+    .desk-demand label { grid-template-columns: 5.1rem minmax(0, 1fr) 3rem; padding: 6px 9px; gap: 6px; }
+    .desk-demand input { grid-column: 2; grid-row: 1; margin: 0; }
+    .desk-demand output { grid-column: 3; text-align: right; }
+    .desk-actions button { flex: 1 0 auto; }
+    .cab-panel { gap: 10px; }
+    .cab-buttons button { flex: 1 1 auto; }
+    .cab-group { gap: 6px; }
+    .desk-title button, .desk-actions button, .desk-reverser select, .cab-buttons button { padding: 6px 8px; font-size: .87rem; }
+    .desk-instruments, .desk-handles { padding: 10px; gap: 8px; }
+    .desk-readings { grid-template-columns: 1fr 1fr; }
+    .desk-readings div { padding: 7px 9px; }
+    .desk-state { overflow-wrap: anywhere; }
     #operator-service-list { grid-template-columns: minmax(0, 1fr); }
     .session-timetable th, .session-timetable td { padding-inline: 4px; }
   }
   /* TV track geometry follows the screen, independently of live status text. */
-  :root:has(#surface[data-mode="tv"]) { scrollbar-gutter: stable; }
+  :root { scrollbar-gutter: stable; }
   #surface[data-mode="tv"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(400px, 1fr); overflow-anchor: none; }
   #surface[data-mode="tv"] .diagram { display: block; align-self: start; }
   #surface[data-mode="tv"] .diagram-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
   #surface[data-mode="tv"] #tick { min-inline-size: 4ch; text-align: end; }
-  #surface[data-mode="tv"] .layout-environment { grid-column: 1 / -1; }
-  #surface[data-mode="tv"] #layout-map { height: clamp(285px, 33.5dvh, 380px); }
+  #surface[data-mode="tv"] #layout-map { height: clamp(285px, 40dvh, 650px); flex: none; }
   .tv-rail-details { display: grid; gap: 4px; border-top: 1px solid var(--line); padding: 7px clamp(13px, 1.4vw, 26px); }
   .tv-rail-details :is(.traction, .cab-tv) { margin: 0; }
   #surface[data-mode="tv"] #operator-services { padding-block: 9px 11px; }
@@ -484,7 +496,10 @@
   #surface[data-mode="tv"] .operator-service dl { margin-block: 7px; }
   #surface[data-mode="tv"] .side .live-alert strong { font-size: clamp(.95rem, 1.2vw, 1.3rem); }
   #surface[data-mode="tv"] .side .live-alert p { font-size: .86rem; }
-  .tv-status { display: grid; align-content: start; gap: 7px; block-size: 4.5rem; overflow-y: auto; scrollbar-gutter: stable; }
+  .tv-status { display: grid; align-content: start; gap: 7px; block-size: 4.5rem; overflow-y: auto; scrollbar-gutter: stable; border-bottom: 1px solid var(--line); }
+  .tv-status:not(:has(.live-alerts:not([hidden]), .signal-status:not([hidden]), .feedback-comparison:not([hidden])))::before {
+    content: "Activity"; color: var(--muted); font-size: .72rem; letter-spacing: .1em; font-weight: 700; text-transform: uppercase;
+  }
   #surface[data-mode="tv"] .tv-status #activity { margin: 0; padding: 0; border: 0; color: var(--white); }
   #surface[data-mode="tv"] .side > * { flex-shrink: 0; }
   #surface[data-mode="tv"] .route-signal { border-inline-start: 3px solid transparent; padding-inline: 5px; }
@@ -496,41 +511,159 @@
     #surface[data-mode="tv"] { block-size: 100dvh; grid-template-rows: auto minmax(0, 1fr); }
     #surface[data-mode="tv"] .side { min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; }
   }
-  #surface[data-mode="tv"] #layout-sound { min-width: 9rem; }
-  @media (max-width: 1199px) {
-    #surface[data-mode="tv"] .layout-strip { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); }
-    #surface[data-mode="tv"] .layout-status { grid-column: 1 / -1; }
+  @media (min-width: 901px) {
+    #surface:not([data-mode]) { block-size: 100dvh; }
+    #surface:not([data-mode]) .side { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+    #surface[data-mode="tv"] .diagram { display: flex; flex-direction: column; align-self: stretch; min-height: 0; }
+    #surface[data-mode="tv"]:not([data-operating-session]) #layout-map { flex: 1; }
+    #surface[data-mode="tv"] :is(.session-timetable, #operator-services) { overflow-y: auto; min-height: 130px; }
+    #surface[data-mode="tv"] .session-timetable { padding-top: 10px; }
+    #surface[data-mode="tv"] .session-timetable table { table-layout: fixed; }
+    #surface[data-mode="tv"] .session-timetable th:first-child { width: 36%; }
+    #surface[data-mode="tv"] .session-timetable th:nth-child(2),
+    #surface[data-mode="tv"] .session-timetable th:nth-child(3) { width: 15%; }
+    #surface[data-mode="tv"] .session-timetable tbody { font-size: clamp(.82rem, 1vw, 1rem); }
+    #surface[data-mode="tv"] .session-timetable tbody th { font-weight: 550; }
+    #surface[data-mode="tv"] .session-timetable tr[data-state="running"] { background: #193037; }
+    #surface[data-mode="tv"] .session-timetable tr[data-state="running"] th { box-shadow: inset 3px 0 var(--accent); }
+    #surface[data-mode="tv"] .route-signal-head strong { font-size: clamp(.88rem, .99vw, 1.1rem); }
+    #surface[data-mode="tv"] .route-signal small { font-size: clamp(.78rem, .86vw, .95rem); }
+    #surface[data-mode="tv"] .grid { grid-template-columns: minmax(0, 1fr) max(270px, 26%); }
+    #surface[data-mode="tv"] .route-signals ul { display: grid; gap: 0 10px; }
   }
-  @media (max-width: 800px) {
-    #surface[data-mode="tv"] .top { flex-wrap: wrap; }
-    #surface[data-mode="tv"] .masthead { flex-basis: 100%; }
-    #surface[data-mode="tv"] .toolbar { flex-wrap: wrap; }
+  @media (min-width: 901px) and (max-height: 800px) {
+    #surface[data-mode="tv"] .diagram-head { padding-block: 9px; }
+    #surface[data-mode="tv"] .map-footer { padding-block: 8px; }
+    #surface[data-mode="tv"] #layout-map { height: 37dvh; min-height: 260px; }
   }
-  @media (max-width: 560px) {
-    #surface[data-mode="tv"] .layout-status { min-block-size: 2.6em; }
-    #surface[data-mode="tv"] #layout-sound { min-width: 0; }
+  @media (max-width: 1280px) {
+    #surface[data-mode="cab"] #layout-environment { flex-wrap: wrap; }
+    #surface[data-mode="cab"] .layout-strip { flex: 1 0 100%; }
+    #surface[data-mode="cab"] #layout-weather-field { margin-right: auto; }
+    #surface[data-mode="cab"] #layout-weather-field label { display: flex; gap: 8px; align-items: center; }
   }
-  @media (max-width: 320px) {
-    #surface[data-mode="tv"] .masthead { flex-wrap: wrap; }
-    #surface[data-mode="tv"] .masthead .status { flex-basis: 100%; margin-left: 0; }
-    #surface[data-mode="tv"] .layout-status { min-block-size: 3.9em; }
-    #surface[data-mode="tv"] .layout-strip button { min-block-size: 46px; }
+  @media (max-width: 1130px) {
+    #layout-environment { display: grid; grid-template-columns: minmax(175px, 1fr) auto auto auto; gap: 10px 20px; }
+    #daylight { grid-column: 1 / -1; grid-row: 2; padding: 8px 0 0; max-width: none; border: 0; border-top: 1px solid var(--line); }
+    #daylight div { display: flex; gap: 12px; align-items: baseline; }
+    #surface[data-mode="cab"] .layout-strip { grid-column: 1 / -1; margin: 0; }
+    #surface[data-mode="cab"] #layout-environment { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .layout-time { padding-left: 14px; }
+    .layout-status { min-height: 48px; }
+  }
+  @media (max-width: 940px) {
+    .top, .toolbar { flex-wrap: wrap; gap: 9px; }
+    .masthead { flex-basis: 100%; }
+    .toolbar { width: 100%; }
+    .toolbar > :first-child:not([hidden]), .live-views { margin-right: auto; }
+    #layout-environment, #surface[data-mode="cab"] #layout-environment { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .layout-strip { grid-column: 1 / -1; margin: 0; }
+    .layout-strip button { min-height: 40px; }
+    .layout-status { min-height: 42px; }
+  }
+  @media (max-width: 660px) {
+    .masthead { gap: 8px; }
+    .identity { width: 30px; height: 30px; }
+    .status { padding: 0; border: 0; font-size: .78rem; }
+    .masthead h1 { font-size: 1.12rem; }
+    .toolbar { gap: 6px; }
+    .toolbar button, .live-views a { padding-inline: 9px; font-size: .85rem; gap: 5px; }
+    #surface[data-mode="cab"] .live-views { order: 2; }
+    #surface[data-mode="cab"] #live-emergency-stop { flex: 1; }
+    #layout-environment { gap: 9px; padding: 10px; }
+    .layout-strip { flex-wrap: wrap; gap: 6px; }
+    .layout-strip button { flex: auto; }
+    #layout-weather-field { width: 100%; margin: 0; }
+    #surface[data-mode="cab"] #layout-weather-field label { flex: 1; }
+    #layout-weather-field select { flex: 1; min-height: 40px; }
+    #daylight div { display: grid; gap: 4px; }
+    #daylight dt, .layout-time span, .layout-status h2 { font-size: .67rem; letter-spacing: .04em; }
+    #daylight dd { font-size: .88rem; }
+    #layout-conditions { font-size: .94rem; }
+    #layout-clock { font-size: 1.03rem; }
+    .layout-time { padding: 0; border: 0; }
+    .layout-status { block-size: 52px; }
+    .scene-icon { width: 36px; }
+    .live-views { flex: 1; }
+    .live-views a { flex: auto; }
+  }
+  @media (max-width: 480px) {
+    #surface[data-mode] .live-views { flex-basis: 100%; }
+    #surface[data-mode] .toolbar > button { flex: auto; }
+    .layout-strip button, .layout-strip .icon { font-size: .8rem; padding-inline: 4px; }
+    .layout-strip .icon { display: none; }
+    #season-date { font-size: .74rem; }
+    #layout-environment .layout-status { block-size: 62px; }
+  }
+  @media (max-width: 360px) {
+    .scene-icon { display: none; }
+    .masthead { flex-wrap: wrap; }
+    .masthead .status { flex-basis: 100%; margin-left: 0; }
+    .toolbar button .icon { display: none; }
+    #layout-environment, #surface[data-mode="cab"] #layout-environment { grid-template-columns: minmax(0, 1fr) auto; }
+    #season-info { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
+    #daylight { grid-template-columns: 1fr 1fr; row-gap: 8px; }
+    #daylight div { display: flex; align-items: baseline; gap: 6px; }
+    #layout-weather-field { display: grid; }
+    #surface[data-mode="cab"] #layout-weather-field label { justify-content: space-between; }
+    #scenario { max-width: 49vw; }
+    .desk-demand label { grid-template-columns: 4.1rem minmax(0, 1fr) 2.8rem; }
+    .desk-actions { display: grid; }
   }
 </style>
 </head>
 <body>
 <main id="surface">
-  <header class="top">
-    <div class="masthead"><span class="identity" aria-hidden="true"></span><h1>Railway monitor</h1><span id="mode-status" class="status">Simulation</span></div>
+  <header class="display-header">
+  <div class="top">
+    <div class="masthead"><svg class="identity" viewBox="0 0 36 36" aria-hidden="true">
+      <path d="M6 24h8L24 12h6M6 12h8l3 3m3 6 3 3h7" />
+      <circle cx="7" cy="12" r="2.7"/><circle cx="29" cy="12" r="2.7"/>
+      <circle cx="7" cy="24" r="2.7"/><circle cx="29" cy="24" r="2.7"/>
+    </svg><h1>Railway monitor</h1><span id="mode-status" class="status">Simulation</span></div>
     <div class="toolbar">
       <label id="scenario-picker" for="scenario"><span>Scenario</span><select id="scenario" aria-label="Scenario"></select></label>
       <nav id="live-views" class="live-views" aria-label="Live simulation views" hidden>
-        <a id="cab-link" href="/cab">Browser cab</a><a id="tv-link" href="/tv">TV display</a>
+        <a id="cab-link" href="/cab"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19a10 10 0 1 1 18 0H3Zm9-4 4-5M6 12l1 1m5-6v1m6 4-1 1"/></svg>Browser cab</a><a id="tv-link" href="/tv"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3ZM8 21h8m-4-4v4"/></svg>TV display</a>
       </nav>
-      <button id="live-emergency-stop" type="button" hidden disabled>Emergency stop</button>
-      <button id="operator-pair" type="button" hidden disabled>Pair phone</button>
-      <button id="fullscreen" type="button" title="Toggle fullscreen"><span aria-hidden="true">⛶</span> <span id="full-label">Fullscreen</span></button>
+      <button id="live-emergency-stop" type="button" hidden disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8ZM9 9h6v6H9Z"/></svg>Emergency stop</button>
+      <button id="operator-pair" type="button" hidden disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h12v20H6ZM11 18h2"/></svg>Pair phone</button>
+      <button id="fullscreen" type="button" title="Toggle fullscreen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg> <span id="full-label">Fullscreen</span></button>
     </div>
+  </div>
+  <section id="layout-environment" aria-label="Maryport weather and daylight" hidden>
+    <div class="layout-status">
+      <svg id="scene-icon" class="scene-icon" viewBox="0 0 64 42" aria-hidden="true">
+        <g class="sun"><circle cx="32" cy="21" r="10"/><path d="M32 3v4m0 28v4M14 21h4m28 0h4M19 8l3 3m20 20 3 3M19 34l3-3m20-20 3-3"/></g>
+        <g class="moon"><path d="M29 6a15 15 0 1 0 18 18A14 14 0 0 1 29 6Z"/><path d="M42 6v8m-4-4h8m4 3v4m-2-2h4"/></g>
+        <g class="horizon"><path d="M9 26h46M17 32h30M22 26a10 10 0 0 1 20 0M32 5v5M17 11l4 4m26-4-4 4"/></g>
+        <g class="rain"><path d="M20 26a8 8 0 1 1 2-16 12 12 0 0 1 22 4 6 6 0 1 1 0 12H20Z"/><path d="M24 31l-3 5m13-5-3 5m13-5-3 5"/></g>
+        <g class="fog"><path d="M17 9h29M9 17h46M16 25h27M21 33h32"/></g>
+      </svg>
+      <div><h2>Maryport weather</h2><span id="layout-conditions"></span></div>
+    </div>
+    <div class="layout-time"><span>Layout time</span><time id="layout-clock"></time></div>
+    <div id="season-info"><span id="season-name"></span><span id="season-date"></span></div>
+    <dl id="daylight">
+      <div><dt>First light</dt><dd><time id="first-light"></time></dd></div>
+      <div><dt>Sunrise</dt><dd><time id="sunrise"></time></dd></div>
+      <div><dt>Sunset</dt><dd><time id="sunset"></time></dd></div>
+      <div><dt>Last light</dt><dd><time id="last-light"></time></dd></div>
+    </dl>
+    <div class="layout-strip">
+      <div id="layout-weather-field" hidden>
+        <label>Season<select id="layout-season" disabled>
+          <option value="spring">Spring</option><option value="summer">Summer</option>
+          <option value="autumn">Autumn</option><option value="winter">Winter</option>
+        </select></label>
+        <label>Weather<select id="layout-weather" disabled>
+          <option value="clear">Clear</option><option value="rain">Rain</option><option value="fog">Fog</option>
+        </select></label>
+      </div>
+      <button id="layout-sound" type="button" aria-pressed="false" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg><span>Layout sound</span></button>
+      <button id="layout-effects" type="button" aria-pressed="true" title="Show weather icons and allow layout sound"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h14a4 4 0 1 0-1-8 6 6 0 0 0-11-1 4.6 4.6 0 0 0-2 9Z"/></svg>Scene effects</button>
+    </div>
+  </section>
   </header>
   <div id="live-alerts" class="live-alerts" hidden>
     <section id="emergency-status" class="live-alert" hidden>
@@ -549,17 +682,10 @@
       <div class="diagram-head">
         <div>
           <h2 id="scenario-title"></h2><p id="scenario-description"></p>
-          <section id="layout-environment" class="layout-environment" aria-label="Layout environment" hidden>
-            <div class="layout-strip">
-              <div class="layout-status"><span class="sr-only">Layout time</span><time id="layout-clock"></time><span id="layout-conditions"></span></div>
-              <button id="layout-sound" type="button" aria-pressed="false" hidden>Layout sound</button>
-              <button id="layout-effects" type="button" aria-pressed="true">Scene effects</button>
-            </div>
-            <div class="layout-callout" aria-live="polite">
+          <div class="layout-callout" aria-live="polite">
               <p id="layout-signaller-caption" class="layout-caption" hidden><strong>Driver at danger</strong><span></span></p>
               <p id="layout-crew-caption" class="layout-caption" data-channel="crew" hidden><strong>Last crew call</strong><span></span></p>
             </div>
-          </section>
           <section id="traction" class="traction" aria-labelledby="traction-title" hidden>
             <div class="traction-heading">
               <h3 id="traction-title"></h3>
@@ -734,9 +860,6 @@
         <select id="operator-train" disabled></select>
       </div>
       <p id="live-owner">Waiting for live data</p>
-      <label id="layout-weather-field" class="layout-weather-field" for="layout-weather" hidden>Weather scene
-        <select id="layout-weather" disabled><option value="clear">Clear</option><option value="rain">Rain</option><option value="fog">Fog</option></select>
-      </label>
       <div class="cab-buttons">
         <button type="button" class="cab-primary" id="live-acquire" disabled>Take over</button>
         <button type="button" id="live-release" disabled>Return to automation</button>
@@ -875,9 +998,11 @@
 
   const canvas = elements.diagram;
   const context = canvas.getContext("2d");
-  const trainColors = ["#f9e0a0", "#a6d2ff", "#f8afba", "#c5b5ff", "#bce5a9", "#ffccaa", "#85dfd3", "#eeaadf"];
+  const trainColors = ["#ffce72", "#83c6ff", "#f8afba", "#c5b5ff", "#bce5a9", "#ffccaa", "#85dfd3", "#eeaadf"];
   const wagonColor = getComputedStyle(document.documentElement).getPropertyValue("--wagon");
-  const monoFont = getComputedStyle(document.documentElement).getPropertyValue("--mono");
+  const palette = getComputedStyle(document.documentElement);
+  const trackBed = palette.getPropertyValue("--track-bed").trim();
+  const diagramFont = palette.fontFamily;
   const viewport = { width: 1, height: 1, ratio: 1 };
   let scenarioIndex = 0;
   let frameIndex = 0;
@@ -905,7 +1030,7 @@
   const isFreightCab = (cab) => cab?.kind === "distributed_freight";
   const liveScenario = (snapshot) => isFreightCab(snapshot?.locomotive_cab) ? maryportFreight : maryport;
   const currentScenario = () => isLive ? liveScenario(liveSnapshot) : scenarios[scenarioIndex];
-  const currentFrame = () => liveFrame ?? currentScenario().frames[frameIndex];
+  const currentFrame = () => isLive ? liveFrame : currentScenario().frames[frameIndex];
   const cabLocomotive = (snapshot) => snapshot?.cab_locomotive ?? "shunter";
   const owner = (lock) => typeof lock === "string" ? lock : lock?.locomotive;
   const displayLabel = (id, items) => items.find((item) => item.id === id)?.label ?? id;
@@ -1167,21 +1292,6 @@
     layoutAudio?.mute();
   }
 
-  function paintLayoutLamps(tracks, height, effects) {
-    if (!layoutVisual || !effects || effects.lighting === "day") return;
-    const strength = effects.lighting === "night" ? .45 : .27;
-    for (const track of tracks.filter(({ id }) => ["down-platform", "goods-siding", "headshunt"].includes(id))) {
-      const [x, y] = pathLocation(track.screen, .55).position;
-      const radius = Math.max(24, Math.min(75, height / 5));
-      const glow = context.createRadialGradient(x, y, 2, x, y, radius);
-      glow.addColorStop(0, `rgba(252, 200, 124, ${strength})`);
-      glow.addColorStop(.38, `rgba(228, 160, 83, ${strength * .4})`);
-      glow.addColorStop(1, "#cf975600");
-      context.fillStyle = glow;
-      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-    }
-  }
-
   function strokePath(path, color, width, dash = []) {
     context.beginPath();
     path.forEach(([x, y], i) => i ? context.lineTo(x, y) : context.moveTo(x, y));
@@ -1268,6 +1378,7 @@
   }
 
   function paint() {
+    if (isLive && !liveFrame) return;
     const scenario = currentScenario();
     const frame = currentFrame();
     const { width, height, ratio } = viewport;
@@ -1281,8 +1392,9 @@
     const sy = Math.min((height - padY * 2) / 500, sx * 1.8);
     const yOffset = (height - sy * 500) / 2;
     const fit = (point) => fitPoint(point, sx, sy, padX, yOffset);
-    const labelSize = Math.max(9, Math.min(19, width * .019));
-    const widthUnit = Math.max(3, Math.min(7.4, width * .007));
+    const labelSize = Math.max(10, Math.min(18, width * .014, height * .043));
+    const widthUnit = Math.max(2.25, Math.min(5.6, width * .0046, height * .014));
+    const compact = width < 770;
     const tracks = scenario.blocks.map((block) => ({ ...block, screen: block.path.map(fit) }));
     const captions = [];
     const captionArea = (x, y, textWidth) => ({
@@ -1290,8 +1402,7 @@
       top: y - labelSize / 2 - 3, bottom: y + labelSize / 2 + 3,
     });
 
-    paintLayoutLamps(tracks, height, frame.layoutEffects);
-    context.fillStyle = "#28424d";
+    context.fillStyle = "#233145";
     for (let y = 18; y < height; y += 24) {
       for (let x = 20; x < width; x += 24) context.fillRect(x, y, 1, 1);
     }
@@ -1299,44 +1410,60 @@
     context.lineCap = "round";
     const routeProtected = new Set(frame.routeSignals?.map((signal) => signal.protected_block));
     for (const track of tracks) {
-      strokePath(track.screen, "#071117", widthUnit + 8);
+      strokePath(track.screen, "#080f17", widthUnit + 7);
     }
+    // Flat caps keep the two dashed edges of a locked route distinct from occupancy.
+    context.lineCap = "butt";
     for (const track of tracks) {
       const state = frame.blocks[track.id];
-      if (owner(state?.lock)) strokePath(track.screen, "#ffca77", widthUnit + 8, [8, 8]);
+      if (owner(state?.lock)) strokePath(track.screen, "#ffc158", widthUnit + 7, [7, 5]);
     }
+    context.lineCap = "round";
     for (const track of tracks) {
       const state = frame.blocks[track.id];
       const occupied = state?.occupants?.length;
       const unknown = state?.unknown;
-      strokePath(track.screen, unknown ? "#392b42" : occupied ? "#74e3c7" : "#719aa9", widthUnit);
+      strokePath(track.screen, trackBed, widthUnit + 2.5);
+      strokePath(track.screen, unknown ? "#392b42" : occupied ? "#57e2bc" : "#7691ac", widthUnit);
       if (unknown) strokePath(track.screen, "#e9a9e7", widthUnit, [4, 6]);
+    }
+    // On small screens retain the route, stock and primary location names.
+    // The accessible block summary and lock list always carry the full names.
+    for (const track of tracks) {
+      const state = frame.blocks[track.id];
+      const occupied = state?.occupants?.length;
+      const unknown = state?.unknown;
+      if (compact && !unknown) {
+        if (scenario.id === "B11" && !["up-north", "up-east", "goods-siding", "headshunt",
+          "down-north", "down-platform", "up-ne-liftout"].includes(track.id)) continue;
+        if (scenario.id === "B09" && !track.id.endsWith("-main")) continue;
+      }
       const name = track.label ?? track.id;
       const label = unknown ? name + " · Unknown" : name;
       const [x, y] = track.labelAt ? fit(track.labelAt) : pathLocation(track.screen, .5).position;
       const labelY = track.labelAt ? y : y + labelSize * 1.5;
-      context.font = "650 " + labelSize + "px " + monoFont;
+      context.font = "600 " + labelSize + "px " + diagramFont;
       context.textAlign = "center";
       context.textBaseline = "middle";
       const textWidth = context.measureText(label).width;
-      if (isLive) {
-        const reservedWidth = (frame.signal?.protected_block === track.id || routeProtected.has(track.id))
-          ? context.measureText(name + " · Unknown").width : textWidth;
-        captions.push(captionArea(x, labelY, reservedWidth));
-      }
-      context.fillStyle = "#0b1920";
-      context.fillRect(x - textWidth / 2 - 4, labelY - labelSize / 2 - 2, textWidth + 8, labelSize + 4);
-      context.fillStyle = unknown ? "#e9a9e7" : occupied ? "#b1f6e6" : "#bed2dc";
-      context.fillText(label, x, labelY, Math.max(50, width / 2.4));
+      const reservedWidth = (frame.signal?.protected_block === track.id || routeProtected.has(track.id))
+        ? context.measureText(name + " · Unknown").width : textWidth;
+      const labelX = Math.max(textWidth / 2 + 3, Math.min(width - textWidth / 2 - 3, x));
+      captions.push(captionArea(labelX, labelY, reservedWidth));
+      context.strokeStyle = trackBed;
+      context.lineWidth = 4;
+      context.strokeText(label, labelX, labelY);
+      context.fillStyle = unknown ? "#efacf0" : occupied ? "#8df3d5" : "#c2d2e6";
+      context.fillText(label, labelX, labelY);
     }
 
-    for (const landmark of scenario.landmarks ?? []) {
+    for (const landmark of compact ? [] : scenario.landmarks ?? []) {
       const [x, y] = fit(landmark.at);
-      context.fillStyle = "#8ca7b5";
-      context.font = "700 " + labelSize + "px system-ui";
+      context.fillStyle = "#829ab8";
+      context.font = "600 " + labelSize * .91 + "px " + diagramFont;
       context.textAlign = "center";
       context.textBaseline = "middle";
-      if (isLive) captions.push(captionArea(x, y, context.measureText(landmark.label).width));
+      captions.push(captionArea(x, y, context.measureText(landmark.label).width));
       context.fillText(landmark.label, x, y);
     }
     for (const join of scenario.joins ?? []) {
@@ -1353,7 +1480,7 @@
 
     for (const point of scenario.points ?? []) {
       const [x, y] = fit(point.at);
-      const radius = Math.max(4, widthUnit * .9);
+      const radius = Math.max(3.25, widthUnit * 1.08);
       const state = frame.points?.[point.id];
       const disagreement = (frame.pointProof?.point === point.id && frame.pointProof.status === "disagreement")
         || frame.routeSignals?.some((signal) => signal.holds_movement
@@ -1373,16 +1500,16 @@
       context.fillStyle = "#142731";
       context.fillRect(-radius / 2, -radius / 2, radius, radius);
       context.restore();
-      if (point.labelAt) {
+      if (point.labelAt && (!compact || disagreement)) {
         const [labelX, labelY] = fit(point.labelAt);
         context.fillStyle = owner(state?.lock) ? "#ffdc9e" : "#cbdce5";
-        context.font = "650 " + labelSize + "px system-ui";
+        context.font = "600 " + labelSize * .9 + "px " + diagramFont;
         context.textAlign = "center";
         context.textBaseline = "middle";
         const position = state?.position;
         const text = position ? point.label + " · " + (position === "normal" ? "N" : "R") : point.label;
-        if (isLive) captions.push(captionArea(labelX, labelY, context.measureText(text).width));
-        context.strokeStyle = "#0b1920";
+        captions.push(captionArea(labelX, labelY, context.measureText(point.label + " · N").width));
+        context.strokeStyle = trackBed;
         context.lineWidth = 3;
         context.strokeText(text, labelX, labelY);
         context.fillText(text, labelX, labelY);
@@ -1415,7 +1542,7 @@
       const [x, y] = pathLocation(body, .80).position;
       const radians = state.angle * Math.PI / 180;
       const angle = Math.atan2(Math.sin(radians) * sy, Math.cos(radians) * sx);
-      const length = Math.max(11, Math.min(26, width * .025));
+      const length = Math.max(11, Math.min(27, width * .022));
       const bodyHeight = Math.max(8, Math.min(17, width * .014));
       const color = trackColor(index);
       strokePath(body, "#08161c", widthUnit + 7);
@@ -1423,12 +1550,16 @@
       context.save();
       context.translate(x, y);
       context.rotate(angle);
-      context.fillStyle = "#071117";
-      context.fillRect(-length / 2 - 2, -bodyHeight / 2 - 2, length + 4, bodyHeight + 4);
       context.fillStyle = color;
-      context.fillRect(-length / 2, -bodyHeight / 2, length, bodyHeight);
-      context.fillStyle = "#21353d";
-      context.fillRect(-length * .28, -bodyHeight * .29, length * .5, bodyHeight * .58);
+      context.beginPath();
+      context.roundRect(-length / 2, -bodyHeight / 2, length, bodyHeight, 3);
+      context.strokeStyle = "#080f17";
+      context.lineWidth = 3;
+      context.stroke();
+      context.fill();
+      context.fillStyle = "#192c41";
+      context.fillRect(length * .15, -bodyHeight * .32, length * .18, bodyHeight * .64);
+      context.fillRect(-length * .33, -bodyHeight * .32, length * .34, bodyHeight * .64);
       context.restore();
 
       const name = train.label ?? train.id;
@@ -1438,7 +1569,7 @@
         ? track.trainLabelSide === "below"
         : track.labelAt && fit(track.labelAt)[1] < trackCenterY;
       const textOffset = bodyHeight / 2 + labelSize * .86;
-      context.font = "800 " + labelSize + "px system-ui";
+      context.font = "700 " + labelSize + "px " + diagramFont;
       context.textAlign = "center";
       context.textBaseline = "middle";
       const textWidth = Math.min(context.measureText(name).width, width * .42);
@@ -1447,7 +1578,7 @@
       const preferredY = below ? textOffset : -textOffset;
       let textX = fitTextX(centerX);
       let textY = fitTextY(centerY + preferredY);
-      if (isLive) {
+      if (isLive || scenario.id === "B11" || scenario.id === "B09") {
         // Keep moving train captions clear of labels for fixed track features.
         let clear = false;
         for (const [dx, dy] of [[0, preferredY], [0, -preferredY],
@@ -1467,9 +1598,11 @@
         if (!clear) continue;
         captions.push(captionArea(textX, textY, textWidth));
       }
-      context.fillStyle = "#0b1920";
-      context.fillRect(textX - textWidth / 2 - 5, textY - labelSize / 2 - 2, textWidth + 10, labelSize + 4);
+      context.beginPath();
+      context.roundRect(textX - textWidth / 2 - 5, textY - labelSize / 2 - 3, textWidth + 10, labelSize + 6, 4);
       context.fillStyle = color;
+      context.fill();
+      context.fillStyle = trackBed;
       context.fillText(name, textX, textY, width * .42);
     }
   }
@@ -1771,6 +1904,17 @@
     }
   }
 
+  const seasonDates = {
+    spring: "21 Mar · GMT", summer: "21 Jun · BST",
+    autumn: "21 Sep · BST", winter: "21 Dec · GMT",
+  };
+
+  function showTime(id, minutes) {
+    const time = byId(id);
+    const hours = String(Math.floor(minutes / 60)).padStart(2, "0");
+    time.dateTime = time.textContent = hours + ":" + String(minutes % 60).padStart(2, "0");
+  }
+
   function renderLayout(scenario, effects) {
     const panel = byId("layout-environment");
     panel.hidden = !effects;
@@ -1786,11 +1930,23 @@
     }
     map.dataset.layoutLight = effects.lighting;
     map.dataset.layoutWeather = effects.weather;
+    const icon = byId("scene-icon");
+    icon.dataset.light = effects.lighting;
+    icon.dataset.weather = effects.weather;
+    icon.toggleAttribute("data-muted", !layoutVisual || layoutStale);
     panel.toggleAttribute("data-stale", layoutStale);
-    const hours = String(Math.floor(effects.minute_of_day / 60)).padStart(2, "0");
-    const minutes = String(effects.minute_of_day % 60).padStart(2, "0");
-    const clock = byId("layout-clock");
-    clock.dateTime = clock.textContent = `${hours}:${minutes}`;
+    showTime("layout-clock", effects.minute_of_day);
+    const daylight = effects.daylight;
+    byId("daylight").hidden = byId("season-info").hidden = !daylight;
+    if (daylight) {
+      const season = daylight.season;
+      byId("season-name").textContent = season[0].toUpperCase() + season.slice(1);
+      byId("season-date").textContent = seasonDates[season];
+      showTime("first-light", daylight.first_light);
+      showTime("sunrise", daylight.sunrise);
+      showTime("sunset", daylight.sunset);
+      showTime("last-light", daylight.last_light);
+    }
     byId("layout-conditions").textContent = [
       lightingLabels[effects.lighting], weatherLabels[effects.weather],
       layoutStale ? "Last received" : "",
@@ -1798,7 +1954,7 @@
     const sound = byId("layout-sound");
     sound.hidden = !layoutAudio;
     sound.disabled = !layoutVisual || layoutStale || layoutSoundPending;
-    sound.textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
+    sound.querySelector("span").textContent = layoutSoundError ? "Sound unavailable" : "Layout sound";
     sound.setAttribute("aria-pressed", String(layoutSound));
     byId("layout-effects").setAttribute("aria-pressed", String(layoutVisual));
     for (const [selector, cue] of [
@@ -1823,6 +1979,7 @@
   }
 
   function render() {
+    if (isLive && !liveFrame) return;
     const scenario = currentScenario();
     const frame = currentFrame();
     elements["scenario-title"].textContent = scenario.title;
@@ -2261,6 +2418,7 @@
     let voiceFeedback = "";
 
     elements.surface.dataset.mode = isCab ? "cab" : "tv";
+    elements.surface.setAttribute("data-connecting", "");
     if (isTv) {
       const status = document.createElement("div");
       status.className = "tv-status";
@@ -2275,7 +2433,6 @@
       side.setAttribute("aria-label", "Railway status");
       elements["route-signal-panel"].after(elements.locks.parentElement);
       byId("tv-rail-details").append(document.querySelector(".layout-callout"), byId("traction"), byId("cab-tv"));
-      elements["scenario-title"].closest(".diagram-head").append(byId("layout-environment"));
     }
     byId("scenario-picker").hidden = true;
     byId("replay-controls").hidden = true;
@@ -2695,6 +2852,10 @@
       const effects = liveSnapshot?.layout_effects;
       const weather = byId("layout-weather");
       byId("layout-weather-field").hidden = !effects;
+      const season = byId("layout-season");
+      season.parentElement.hidden = !effects?.daylight;
+      season.disabled = !effects?.daylight || !available;
+      if (effects?.daylight) season.value = effects.daylight.season;
       weather.disabled = !effects || !available;
       if (effects) weather.value = effects.weather;
       const pairing = byId("operator-pairing");
@@ -2878,6 +3039,7 @@
         || previousEffects?.minute_of_day !== effects?.minute_of_day
         || previousEffects?.lighting !== effects?.lighting
         || previousEffects?.weather !== effects?.weather
+        || previousEffects?.daylight?.season !== effects?.daylight?.season
         || previousEffects?.cues.at(-1)?.id !== effects?.cues.at(-1)?.id
         || operatingModeChanged
         || signallingModeChanged
@@ -2943,6 +3105,7 @@
           : snapshot.braking_pilot ? "Start braking pilot" : "Start detector-loss drill";
       }
       liveSnapshot = snapshot;
+      elements.surface.removeAttribute("data-connecting");
       online = true;
       layoutStale = false;
       updateLayoutAudio(snapshot);
@@ -2990,7 +3153,7 @@
       if (isCab) syncAwsSound();
       modeStatus.textContent = "Connection lost";
       modeStatus.setAttribute("data-offline", "");
-      if (isTv && station?.enabled) {
+      if (isTv && station?.enabled && liveFrame) {
         elements.surface.setAttribute("data-operator-stale", "");
         byId("operator-connection").hidden = false;
         renderOperatorServices(currentScenario(), currentFrame(), liveSnapshot?.status);
@@ -3078,7 +3241,8 @@
             cab_reverser: "Reverser selected.",
             cab_horn: "Horn sounded.",
             cab_aws_acknowledge: "AWS acknowledged.",
-            set_weather: "Weather scene set.",
+            set_weather: "Maryport weather updated.",
+            set_season: "Maryport daylight times updated.",
             start: liveSnapshot.operating_session ? "Operating session started." : "Session started.",
             reset: "New session ready.",
             start_drill: liveSnapshot.signalled_timetable ? "Signal protection drill started."
@@ -3243,6 +3407,9 @@
           });
         }
       });
+      byId("layout-season").addEventListener("change", (event) => {
+        if (!event.currentTarget.disabled) void command("set_season", { season: event.currentTarget.value });
+      });
       byId("layout-weather").addEventListener("change", (event) => {
         if (!event.currentTarget.disabled) void command("set_weather", { weather: event.currentTarget.value });
       });
@@ -3361,18 +3528,22 @@
 
   function resize() {
     const { width, height } = canvas.getBoundingClientRect();
+    const ratio = Math.max(1, window.devicePixelRatio);
+    if (width === viewport.width && height === viewport.height && ratio === viewport.ratio) return;
     viewport.width = width;
     viewport.height = height;
-    viewport.ratio = Math.max(1, window.devicePixelRatio);
+    viewport.ratio = ratio;
     canvas.width = Math.round(width * viewport.ratio);
     canvas.height = Math.round(height * viewport.ratio);
     paint();
   }
-  if (isLive) connectLive();
   new ResizeObserver(resize).observe(canvas);
-  render();
-  resize();
-  schedule();
+  if (isLive) {
+    connectLive();
+  } else {
+    render();
+    schedule();
+  }
 })();
 </script>
 </body>

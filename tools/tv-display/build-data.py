@@ -96,34 +96,34 @@ def maryport():
                             (755, 400), xo3_main], (827, 233),
             ),
             "up-xo1-xo3": ("Up throat", [xo1_up, xo3_main], (443, 425)),
-            "down-west": ("Down west", [t1, (153, 313), (153, 183), t2], (153, 230)),
+            "down-west": ("Down west", [t1, (153, 313), (153, 183), t2], (117, 239)),
             "down-platform-south": (
-                "S approach", [t1, platform_south], (66, 327),
+                "S approach", [t1, platform_south], (60, 365),
             ),
             "down-platform": (
-                "Platform", [platform_south, (81, 305), (81, 190), platform_north], (54, 251),
+                "Platform", [platform_south, (81, 305), (81, 190), platform_north], (39, 249),
             ),
             "down-platform-north": (
-                "N approach", [platform_north, t2], (72, 170),
+                "N approach", [platform_north, t2], (60, 132),
             ),
             "down-t1-xo1": ("Down S", [t1, (193, 376), xo1_down], (142, 401)),
             "down-t2-xo2": ("Down N", [t2, (194, 119), xo2_down], (141, 95)),
             "down-north": ("Down north", [xo2_down, (284, 63), down_deck_west], (478, 41)),
             "down-ne-liftout": (
-                "Down deck", [down_deck_west, (770, 63), down_deck_east], (743, 49),
+                "Down deck", [down_deck_west, (770, 63), down_deck_east], (730, 35),
             ),
             "down-east": (
                 "Down east", [down_deck_east, (936, 165), (936, 358), (871, 419),
-                              (782, 447), (331, 447), (272, 427), xo1_down], (949, 284),
+                              (782, 447), (331, 447), (272, 427), xo1_down], (968, 284),
             ),
-            "xo1-lead": ("XO1", [xo1_down, (280, 407), (328, 408), xo1_up], (299, 421)),
-            "xo2-lead": ("XO2", [xo2_down, (280, 91), (328, 97), xo2_up], (311, 81)),
-            "xo3-lead": ("XO3 lead", [xo3_main, (555, 398), (607, 357), xo3_yard], (613, 380)),
+            "xo1-lead": ("XO1", [xo1_down, (280, 407), (328, 408), xo1_up], (296, 443)),
+            "xo2-lead": ("XO2", [xo2_down, (280, 91), (328, 97), xo2_up], (316, 43)),
+            "xo3-lead": ("XO3 lead", [xo3_main, (555, 398), (607, 357), xo3_yard], (561, 364)),
             "goods-siding": (
                 "Goods siding", [(350, 170), (325, 209), (325, 265), (367, 300),
-                                 (434, 326), xo3_yard], (475, 300),
+                                 (434, 326), xo3_yard], (474, 285),
             ),
-            "headshunt": ("Headshunt", [xo3_yard, (733, 326), (806, 304)], (747, 289)),
+            "headshunt": ("Headshunt", [xo3_yard, (733, 326), (806, 304)], (754, 282)),
         },
         {
             "t1": "T1", "t2": "T2",
@@ -136,10 +136,10 @@ def maryport():
 
 
 MARYPORT_POINT_LABELS = {
-    "t1": (119, 359), "t2": (119, 137),
-    "xo1-up": (387, 375), "xo1-down": (218, 438),
-    "xo2-up": (397, 126), "xo2-down": (219, 62),
-    "xo3-main": (485, 374), "xo3-yard": (676, 349),
+    "t1": (125, 300), "t2": (125, 195),
+    "xo1-up": (369, 360), "xo1-down": (210, 450),
+    "xo2-up": (390, 139), "xo2-down": (219, 62),
+    "xo3-main": (465, 364), "xo3-yard": (727, 361),
 }
 
 
@@ -478,8 +478,8 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
         }
         display["landmarks"] = [
             {"label": "Carlisle end", "at": (96, 40)},
-            {"label": "Workington end", "at": (118, 461)},
-            {"label": "NE lift-out", "at": (802, 22)},
+            {"label": "Workington end", "at": (82, 464)},
+            {"label": "NE lift-out", "at": (865, 41)},
         ]
     return display
 
