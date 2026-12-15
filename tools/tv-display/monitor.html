@@ -125,6 +125,7 @@
   #layout-environment[data-stale] #layout-conditions { color: var(--amber); }
   .layout-time, #season-info, #daylight div { display: grid; gap: 4px; }
   .layout-time, #daylight { padding-left: clamp(14px, 2vw, 42px); border-left: 1px solid var(--line); }
+  #layout-clock-label { min-inline-size: 8.6em; white-space: nowrap; }
   #layout-clock { font: 650 1.28rem/1 var(--mono); color: var(--amber); }
   #season-name { font-weight: 700; }
   #layout-year { color: var(--muted); font-size: .82em; margin-left: .4em; }
@@ -145,6 +146,54 @@
   #layout-date:disabled { opacity: .58; }
   #layout-weather-field :is(input, select) { padding: 5px; font-size: .94rem; min-height: 34px; }
   .layout-strip button { min-height: 38px; padding: 6px 10px; font-size: .85rem; }
+  #scene-sliders {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px var(--space); display: grid; grid-template-columns: .8fr 1fr 1.55fr;
+    gap: var(--space); min-width: 0;
+  }
+  .scene-control {
+    display: grid; grid-template-columns: 1fr auto; grid-template-rows: 34px 36px auto;
+    align-items: center; min-width: 0;
+  }
+  .scene-control + .scene-control { border-left: 1px solid var(--line); padding-left: var(--space); }
+  .scene-control label { font-size: .92rem; font-weight: 650; }
+  .scene-control output { font-size: .94rem; font-weight: 650; color: var(--accent); }
+  .scene-control .clock-setting { display: flex; align-items: center; }
+  #layout-time-slider-value { font: 650 1.1rem/1 var(--mono); color: var(--amber); }
+  .scene-control input {
+    --rail: linear-gradient(to right, var(--accent) var(--fill), #40536c var(--fill));
+    grid-column: 1 / -1; width: 100%; min-width: 0; height: 36px; margin: 0;
+    appearance: none; background: var(--rail) center / 100% 6px no-repeat;
+    cursor: pointer; touch-action: pan-y; accent-color: var(--accent);
+  }
+  .scene-control input:focus-visible { outline-width: 2px; outline-offset: -3px; border-radius: 6px; }
+  .scene-control input::-webkit-slider-thumb {
+    appearance: none; width: 18px; height: 18px; border: 3px solid var(--panel);
+    background: var(--white); border-radius: 50%; box-shadow: 0 0 0 1px #829ab6;
+  }
+  .scene-control input::-moz-range-thumb { width: 14px; height: 14px; border: 2px solid var(--panel); background: var(--white); border-radius: 50%; }
+  .scene-control input:disabled { opacity: .55; cursor: default; }
+  .scene-scale { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: .78rem; }
+  #layout-time-slider {
+    --rail: linear-gradient(to right, #47618b var(--first-light), #ffc158 var(--sunrise), #ffc158 var(--sunset), #47618b var(--last-light));
+  }
+  #layout-clock-hold { margin-inline-start: 12px; min-width: 8rem; min-height: 34px; padding: 4px 10px; font-size: .84rem; }
+  #layout-clock-hold[aria-pressed="true"] { background: #3a2f20; color: var(--amber); border-color: #8c6933; }
+  #scene-error { grid-column: 1 / -1; margin: 0; color: var(--amber); font-size: .88rem; }
+  @media (max-width: 990px) {
+    #scene-sliders { grid-template-columns: 1fr 1fr; }
+    #scene-sliders .scene-control:last-of-type {
+      grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px;
+    }
+  }
+  @media (max-width: 550px) {
+    #scene-sliders { grid-template-columns: 1fr; }
+    .scene-control { grid-template-rows: minmax(40px, auto) 36px auto; }
+    #scene-sliders .scene-control + .scene-control { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
+    #layout-clock-hold { min-width: 6.8rem; min-height: 40px; padding-inline: 6px; margin-inline-start: 5px; }
+  }
+  .layout-strip:has(#scene-sliders-toggle[aria-expanded="true"]) #layout-weather-field label:has(select) { display: none; }
+  #scene-sliders-toggle[aria-expanded="true"],
   .layout-strip button[aria-pressed="true"] { border-color: #326458; color: var(--accent); background: #163231; }
   .layout-callout { display: flex; flex-wrap: wrap; gap: 3px 14px; align-items: baseline; }
   .layout-callout:not(:has(.layout-caption:not([hidden]))) { display: none; }
@@ -735,7 +784,7 @@
     #surface[data-mode="tv"] .map-footer { padding-block: 8px; }
     #surface[data-mode="tv"] #layout-map { height: 37dvh; min-height: 260px; }
   }
-  @media (max-width: 1620px) {
+  @media (max-width: 1860px) {
     #surface[data-mode="cab"] #layout-environment { flex-wrap: wrap; }
     #surface[data-mode="cab"] .layout-strip { flex: 1 0 100%; }
     #surface[data-mode="cab"] #layout-weather-field { margin-right: auto; }
@@ -849,7 +898,7 @@
       </svg>
       <div><h2>Maryport weather</h2><span id="layout-conditions"></span></div>
     </div>
-    <div class="layout-time"><span>Layout time</span><time id="layout-clock"></time></div>
+    <div class="layout-time"><span id="layout-clock-label">Layout time</span><time id="layout-clock"></time></div>
     <div id="season-info"><div><span id="season-name"></span><span id="layout-year"></span></div><time id="season-date"></time></div>
     <dl id="daylight">
       <div><dt>First light</dt><dd><time id="first-light"></time></dd></div>
@@ -868,9 +917,31 @@
           <option value="clear">Clear</option><option value="rain">Rain</option><option value="fog">Fog</option>
         </select></label>
       </div>
+      <button id="scene-sliders-toggle" type="button" aria-expanded="false" aria-controls="scene-sliders" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>Sliders</button>
       <button id="layout-sound" type="button" aria-pressed="false" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg><span>Layout sound</span></button>
       <button id="layout-effects" type="button" aria-pressed="true" title="Show weather icons and allow layout sound"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h14a4 4 0 1 0-1-8 6 6 0 0 0-11-1 4.6 4.6 0 0 0-2 9Z"/></svg>Scene effects</button>
     </div>
+  </section>
+  <section id="scene-sliders" aria-label="Scene sliders" hidden>
+    <div class="scene-control">
+      <label for="layout-weather-slider">Weather</label>
+      <output for="layout-weather-slider" id="layout-weather-slider-value"></output>
+      <input id="layout-weather-slider" type="range" min="0" max="2" step="1" disabled>
+      <div class="scene-scale" aria-hidden="true"><span>Clear</span><span>Rain</span><span>Fog</span></div>
+    </div>
+    <div class="scene-control">
+      <label for="layout-season-slider">Season</label>
+      <output for="layout-season-slider" id="layout-season-slider-value"></output>
+      <input id="layout-season-slider" type="range" min="0" max="3" step="1" disabled>
+      <div class="scene-scale" aria-hidden="true"><span>Spring</span><span>Summer</span><span>Autumn</span><span>Winter</span></div>
+    </div>
+    <div class="scene-control">
+      <label for="layout-time-slider">Layout time</label>
+      <div class="clock-setting"><output for="layout-time-slider" id="layout-time-slider-value"></output><button type="button" id="layout-clock-hold" aria-pressed="false" title="Hold the clock while trains keep running" disabled>Hold time</button></div>
+      <input id="layout-time-slider" type="range" min="0" max="1439" step="1" disabled>
+      <div class="scene-scale" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:59</span></div>
+    </div>
+    <p id="scene-error" role="alert" hidden></p>
   </section>
   <section id="separation-radio" aria-label="Maryport radio" hidden>
     <div id="separation-caption" class="yard-caption" aria-hidden="true" aria-live="polite">
@@ -2526,10 +2597,14 @@
   const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const ukZone = offset => offset === 60 ? "BST" : "GMT";
 
+  function clockText(minutes) {
+    const hours = String(Math.floor(minutes / 60)).padStart(2, "0");
+    return hours + ":" + String(minutes % 60).padStart(2, "0");
+  }
+
   function showTime(id, minutes) {
     const time = byId(id);
-    const hours = String(Math.floor(minutes / 60)).padStart(2, "0");
-    time.dateTime = time.textContent = hours + ":" + String(minutes % 60).padStart(2, "0");
+    time.dateTime = time.textContent = clockText(minutes);
   }
 
   function renderLayout(scenario, effects) {
@@ -2575,6 +2650,7 @@
     icon.dataset.weather = effects.weather;
     icon.toggleAttribute("data-muted", !layoutVisual || layoutStale);
     panel.toggleAttribute("data-stale", layoutStale);
+    byId("layout-clock-label").textContent = effects.clock_held ? "Time held" : "Layout time";
     showTime("layout-clock", effects.minute_of_day);
     const daylight = effects.daylight;
     byId("daylight").hidden = byId("season-info").hidden = !daylight;
@@ -3616,6 +3692,52 @@
       deskState.hidden = !deskState.textContent;
     }
 
+    const scenePanel = byId("scene-sliders");
+    const sceneToggle = byId("scene-sliders-toggle");
+    const sceneError = byId("scene-error");
+    const clockHold = byId("layout-clock-hold");
+    const timeSlider = byId("layout-time-slider");
+    const sliders = [
+      { input: byId("layout-weather-slider"), select: byId("layout-weather"), action: "set_weather", key: "weather" },
+      { input: byId("layout-season-slider"), select: byId("layout-season"), action: "set_season", key: "season" },
+      { input: timeSlider, action: "set_layout_time", key: "minute_of_day" },
+    ];
+    let dragging = null;
+
+    function previewSlider({ input, select }) {
+      const value = input.valueAsNumber;
+      const label = select ? select.options[value].text : clockText(value);
+      input.setAttribute("aria-valuetext", label);
+      input.style.setProperty("--fill", 100 * value / input.max + "%");
+      const output = byId(input.id + "-value");
+      if (output.value !== label) output.value = label;
+    }
+
+    function updateSceneSliders(effects, available) {
+      const dated = Boolean(effects?.operating_date && effects.daylight);
+      sceneToggle.hidden = !dated;
+      if (!dated) sceneToggle.setAttribute("aria-expanded", "false");
+      scenePanel.hidden = sceneToggle.getAttribute("aria-expanded") !== "true";
+      if (scenePanel.hidden || !available) dragging = null;
+      if (scenePanel.hidden) return;
+      for (const slider of sliders) {
+        const { input, select, action } = slider;
+        input.disabled = !available;
+        // Keep a drag local through controller polls. Only release commits it.
+        if (input === dragging || pending?.action === action || queued?.action === action) continue;
+        input.value = select ? select.selectedIndex : effects.minute_of_day;
+        previewSlider(slider);
+      }
+      for (const event of ["first_light", "sunrise", "sunset", "last_light"]) {
+        timeSlider.style.setProperty("--" + event.replace("_", "-"), effects.daylight[event] / 1440 * 100 + "%");
+      }
+      const held = Boolean(effects.clock_held);
+      clockHold.disabled = !available;
+      clockHold.setAttribute("aria-pressed", String(held));
+      clockHold.textContent = held ? "Resume time" : "Hold time";
+      clockHold.title = held ? "Advance ten minutes per tick" : "Hold the clock while trains keep running";
+    }
+
     function updateControls() {
       if (!isCab) return;
       const train = cabTrain();
@@ -3624,7 +3746,8 @@
       const sessionCab = liveSnapshot?.locomotive_cab;
       const trainName = cabName();
       const own = ownsCab();
-      const available = authorized() && online && !pending;
+      const connected = authorized() && online;
+      const available = connected && !pending;
       if (liveSnapshot?.live_language === true) checkLocalSpeech();
       updateLanguageControls(available);
       const effects = liveSnapshot?.layout_effects;
@@ -3643,6 +3766,9 @@
       if (effects?.daylight && pending?.action !== "set_season") season.value = effects.daylight.season;
       weather.disabled = !effects || !available;
       if (effects && pending?.action !== "set_weather") weather.value = effects.weather;
+      // The command queue accepts one edit during a manual cab heartbeat.
+      // Its response must not interrupt a drag that spans several polls.
+      updateSceneSliders(effects, available || (connected && pending?.action === "heartbeat" && !queued));
       const pairing = byId("operator-pairing");
       pairing.hidden = station?.enabled !== true || station.authorized;
       pairing.textContent = "Scan the code on the operator TV to enable this phone cab.";
@@ -3884,6 +4010,8 @@
         if (isCab) setThrottle(0);
       }
       if (isCab && runChanged && liveSnapshot) {
+        dragging = null;
+        sceneError.hidden = true;
         if (recognition) {
           const current = recognition;
           recognition = null;
@@ -4026,6 +4154,9 @@
     async function command(action, parameters = {}) {
       if (!authorized() || !online || !liveSnapshot) return;
       const heartbeat = action === "heartbeat";
+      const sceneEdit = action === "set_clock_held" || action === "set_operating_date"
+        || sliders.some(slider => slider.action === action);
+      if (sceneEdit) sceneError.hidden = true;
       const runId = liveSnapshot.run_id;
       if (pending) {
         if (action === "emergency_stop" && pending.action !== "emergency_stop") {
@@ -4061,6 +4192,10 @@
         if (result.snapshot) applySnapshot(result.snapshot);
         if (!response.ok) {
           if (response.status === 403 && phone) forgetPhone();
+          if (sceneEdit && !scenePanel.hidden) {
+            sceneError.textContent = result.error || "Scene change refused.";
+            sceneError.hidden = false;
+          }
           if (action === "language_command") showLanguageResult(result.language, result.error || "Cab request rejected.");
           else if (!heartbeat) message(result.error || "Cab request rejected.", true);
           return;
@@ -4080,6 +4215,8 @@
             cab_horn: "Horn sounded.",
             cab_aws_acknowledge: "AWS acknowledged.",
             set_weather: "Maryport weather updated.",
+            set_layout_time: "Maryport layout time updated.",
+            set_clock_held: parameters.held ? "Layout time held. Trains can still move." : "Layout clock running.",
             set_season: "Maryport daylight times updated.",
             set_operating_date: "Maryport operating date updated.",
             start: liveSnapshot.brake_test_drill ? "Brake-test drill started. Wait for coupling."
@@ -4268,6 +4405,38 @@
           });
         }
       });
+      sceneToggle.addEventListener("click", () => {
+        sceneToggle.setAttribute("aria-expanded", String(scenePanel.hidden));
+        sceneError.hidden = true;
+        updateControls();
+      });
+      clockHold.addEventListener("click", () => {
+        if (!clockHold.disabled) void command("set_clock_held", { held: !liveSnapshot.layout_effects.clock_held });
+      });
+      for (const slider of sliders) {
+        const { input, select, action, key } = slider;
+        input.addEventListener("input", () => {
+          if (input.disabled || scenePanel.hidden) return;
+          dragging = input;
+          previewSlider(slider);
+        });
+        input.addEventListener("change", async () => {
+          if (dragging !== input || input.disabled) return;
+          dragging = null;
+          const value = input.valueAsNumber;
+          const focused = document.activeElement === input;
+          await command(action, { [key]: select ? select.options[value].value : value });
+          // The command disables controls in flight. Keep keyboard stepping usable.
+          if (focused && document.activeElement === document.body) input.focus({ preventScroll: true });
+        });
+        const cancel = () => {
+          if (dragging !== input) return;
+          dragging = null;
+          updateControls();
+        };
+        input.addEventListener("pointercancel", cancel);
+        input.addEventListener("blur", cancel);
+      }
       byId("layout-date").addEventListener("change", event => {
         const input = event.currentTarget;
         if (!input.disabled && input.reportValidity() && input.value !== liveSnapshot.layout_effects?.operating_date) {

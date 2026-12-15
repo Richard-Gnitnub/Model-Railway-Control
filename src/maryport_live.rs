@@ -113,6 +113,16 @@ pub enum CabRequest {
         client: String,
         date: String,
     },
+    SetLayoutTime {
+        run_id: u64,
+        client: String,
+        minute_of_day: u16,
+    },
+    SetClockHeld {
+        run_id: u64,
+        client: String,
+        held: bool,
+    },
     LanguageCommand {
         run_id: u64,
         client: String,
@@ -281,6 +291,8 @@ impl CabRequest {
             | Self::SetWeather { run_id, client, .. }
             | Self::SetSeason { run_id, client, .. }
             | Self::SetOperatingDate { run_id, client, .. }
+            | Self::SetLayoutTime { run_id, client, .. }
+            | Self::SetClockHeld { run_id, client, .. }
             | Self::LanguageCommand { run_id, client, .. }
             | Self::SampleBrakeTest { run_id, client, .. }
             | Self::RetryBrakeTest { run_id, client, .. }
@@ -432,6 +444,12 @@ pub enum OperatingSessionInput {
     SetOperatingDate {
         date: String,
     },
+    SetLayoutTime {
+        minute_of_day: u16,
+    },
+    SetClockHeld {
+        held: bool,
+    },
     LanguageCommand {
         client: String,
         observed_revision: usize,
@@ -553,8 +571,12 @@ impl MaryportLive<'_, '_> {
                 OperatingSessionInput::SetSeason { season } if self.layout_effects.is_some() => {
                     self.set_season(*season)?;
                 }
-                OperatingSessionInput::SetOperatingDate { date } => {
-                    self.set_operating_date(date.clone())?;
+                OperatingSessionInput::SetOperatingDate { .. }
+                | OperatingSessionInput::SetLayoutTime { .. }
+                | OperatingSessionInput::SetClockHeld { .. } => {
+                    if self.clock_input(input.clone())? != Outcome::Applied {
+                        return Err("Clock edits require a dated layout.".to_owned());
+                    }
                 }
                 OperatingSessionInput::LanguageCommand {
                     client,
@@ -1395,7 +1417,15 @@ impl MaryportLive<'_, '_> {
             CabRequest::StartXo3Drill { .. } => return Ok(self.start_xo3_drill()),
             CabRequest::SetWeather { weather, .. } => return Ok(self.set_weather(weather)),
             CabRequest::SetSeason { season, .. } => return self.set_season(season),
-            CabRequest::SetOperatingDate { date, .. } => return self.set_operating_date(date),
+            CabRequest::SetOperatingDate { date, .. } => {
+                return self.clock_input(OperatingSessionInput::SetOperatingDate { date });
+            }
+            CabRequest::SetLayoutTime { minute_of_day, .. } => {
+                return self.clock_input(OperatingSessionInput::SetLayoutTime { minute_of_day });
+            }
+            CabRequest::SetClockHeld { held, .. } => {
+                return self.clock_input(OperatingSessionInput::SetClockHeld { held });
+            }
             CabRequest::LanguageCommand { .. } => return Ok(Outcome::NoAuthority),
             CabRequest::StartAwsDrill { .. } => return self.start_aws_drill(),
             CabRequest::StartDrill { .. } if self.is_signalled_timetable() => {
