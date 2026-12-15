@@ -11,7 +11,8 @@ use model_railway_control::{
     },
     maryport_live::{
         CabKind, CabRequest, CabReverser, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
-        MaryportPilot, OperatingSessionReport, with_maryport_live_features, with_maryport_live_pilot,
+        MaryportPilot, OperatingSessionReport, with_maryport_live_features,
+        with_maryport_live_pilot,
     },
     passing_loop::RouteLock,
     shunting::{BlockEnd, CabDriveDemand, CabForceObservation, ShuntingObservation},
