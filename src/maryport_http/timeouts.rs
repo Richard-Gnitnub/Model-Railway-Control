@@ -54,6 +54,18 @@ fn post(server: &Server, body: &Value) -> String {
 }
 
 #[test]
+fn expired_body_budget_rejects_even_a_buffered_final_byte() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut socket, _) = listener.accept().unwrap();
+    client.write_all(b"}").unwrap();
+    let mut body = b"{".to_vec();
+    let result = read_more(&mut socket, &mut body, 2, Instant::now());
+    assert_eq!(result, Err(("408 Request Timeout", "Request timed out.")));
+    assert_eq!(body, b"{");
+}
+
+#[test]
 fn stalled_and_truncated_requests_never_dispatch_a_partial_command() {
     let mut server = test_server();
     let start = json!({"action":"start", "client":CAB, "run_id":RUN});
@@ -80,10 +92,8 @@ fn stalled_and_truncated_requests_never_dispatch_a_partial_command() {
     .unwrap();
 }
 
-// Last cab contact was six seconds before HTTP dispatch. No movement tick
-// occurs in between. A booked passenger path is available at this point.
-fn expired_shunter(live: &mut MaryportLive<'_, '_>) -> Result<LiveSnapshot, String> {
-    let at = Instant::now() - Duration::from_secs(6);
+// No tick between takeover and the request. A booked passenger path is available.
+fn moving_shunter(live: &mut MaryportLive<'_, '_>, at: Instant) -> Result<LiveSnapshot, String> {
     let start = CabRequest::Start {
         run_id: RUN,
         client: CAB.into(),
@@ -115,13 +125,19 @@ const FEATURES: LiveFeatures = LiveFeatures {
     session_recovery: true,
     layout_effects: false,
 };
+const SILENCE: Duration = Duration::from_secs(6);
 
 #[test]
 fn cab_loss_precedes_dispatch_of_a_previously_valid_language_command() {
-    for source in ["text", "voice"] {
+    let cases = [
+        ("text", Duration::ZERO),
+        ("text", SILENCE),
+        ("voice", SILENCE),
+    ];
+    for (source, age) in cases {
         with_maryport_live_features(RUN, None, None, FEATURES, |live| {
             let mut server = test_server();
-            let before = expired_shunter(live)?;
+            let before = moving_shunter(live, Instant::now() - age)?;
             let request = post(
                 &server,
                 &json!({
@@ -132,14 +148,21 @@ fn cab_loss_precedes_dispatch_of_a_previously_valid_language_command() {
             );
             let (code, reply) = exchange(&mut server, live, &request, false);
             assert_eq!(code, 200);
-            assert_eq!(reply["language"]["outcome"]["type"], "stale_context");
-            assert!(reply["language"]["intent"].is_null());
+            let outcome = &reply["language"]["outcome"];
             let after = live.snapshot().state;
             assert_eq!(after.railway.tick, before.state.railway.tick);
-            assert_eq!(after.railway.locks, before.state.railway.locks);
-            let hold = after.session_recovery.unwrap();
-            assert_eq!(hold.reason, SessionRecoveryReason::CabDisconnected);
-            assert!(!hold.standstill_verified);
+            if age.is_zero() {
+                assert_eq!(outcome["result"], "granted");
+                let lift_out = &after.railway.locks["block:up-ne-liftout"];
+                assert_eq!(lift_out.locomotive, "passenger");
+            } else {
+                assert_eq!(outcome["type"], "stale_context");
+                assert!(reply["language"]["intent"].is_null());
+                assert_eq!(after.railway.locks, before.state.railway.locks);
+                let hold = after.session_recovery.unwrap();
+                assert_eq!(hold.reason, SessionRecoveryReason::CabDisconnected);
+                assert!(!hold.standstill_verified);
+            }
             let report = live.operating_session_report().unwrap();
             assert_eq!(replay_operating_session(&report)?, report);
             Ok(())
@@ -152,7 +175,7 @@ fn cab_loss_precedes_dispatch_of_a_previously_valid_language_command() {
 fn tv_cannot_report_an_expired_owner_between_ticks() {
     with_maryport_live_features(RUN, None, None, FEATURES, |live| {
         let mut server = test_server();
-        let before = expired_shunter(live)?;
+        let before = moving_shunter(live, Instant::now() - SILENCE)?;
         let poll = format!("GET /api/state HTTP/1.1\r\nHost: {}\r\n\r\n", server.host);
         let (code, tv) = exchange(&mut server, live, &poll, false);
         assert_eq!(code, 200);
@@ -169,4 +192,41 @@ fn tv_cannot_report_an_expired_owner_between_ticks() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn idle_poll_persists_one_disconnect_before_the_next_movement_tick() -> Result<(), String> {
+    let dir = std::env::temp_dir().join(format!("maryport-cab-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("session.json");
+    let result = with_maryport_live_features(RUN, None, None, FEATURES, |live| {
+        let mut server = test_server();
+        let before = moving_shunter(live, Instant::now() - SILENCE)?;
+        server.checkpoint = Some(CheckpointStore::open(&path)?);
+        let now = Instant::now();
+        server.poll_cab_timeouts(live, now)?;
+        let held = live.snapshot();
+        assert_eq!(held.state.railway.tick, before.state.railway.tick);
+        assert_eq!(held.state.railway.locks, before.state.railway.locks);
+        assert_eq!(held.revision, before.revision + 1);
+        let report = live.operating_session_report().unwrap();
+        server.poll_cab_timeouts(live, now + Duration::from_secs(6))?;
+        assert_eq!(live.operating_session_report().unwrap(), report);
+
+        let saved = server.checkpoint.as_ref().unwrap().load()?.unwrap();
+        with_maryport_live_features(RUN + 1, None, None, FEATURES, |restarted| {
+            saved.restore(restarted)?;
+            let after = restarted.snapshot();
+            let hold = after.state.session_recovery.unwrap();
+            assert_eq!(hold.reason, SessionRecoveryReason::Restart);
+            assert!(!hold.ready());
+            assert_eq!(after.state.railway.locks, held.state.railway.locks);
+            let restored = restarted.operating_session_report().unwrap();
+            assert!(restored.inputs.starts_with(&report.inputs));
+            assert_eq!(replay_operating_session(&restored)?, restored);
+            Ok(())
+        })
+    });
+    fs::remove_dir_all(dir).unwrap();
+    result
 }

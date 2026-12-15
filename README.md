@@ -47,6 +47,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | Maryport virtual release qualification | Passing | The 10,000-case conflict corpus and eight simulated hours show zero conflicting grants. The 2–64-train benchmarks complete and replay. Upgrade and rollback recover the occupied siding and retained route authority. | [Qualification procedure](#qualify-the-virtual-release) · [Conflict and endurance checks](tests/maryport_qualification.rs) · [Timetable benchmarks](#benchmark-timetable-scalability) |
 | R02 control review | Virtual and offline checks | Faults invalidate stale proof. Lost feedback protects block entrances and route locks. Paired phones and Class 37 recovery retain separate cab authority. | [Findings and regression map](docs/control-review.md) · [Hosted checks](#verify) |
 | Maryport protection regressions | Virtual | Signals stay red when proof fails. Emergency and station holds need separate releases. XO3 stays locked until the tail clears. Restart retains routes granted through the cab. | [Signals](tests/maryport_timetable_signals_cli.rs) · [Emergency stops](tests/maryport_emergency_stop.rs) · [Route locks](tests/maryport_qualification.rs) · [Restart](tests/maryport_recovery_integrity.rs) |
+| Maryport cab disconnects | Virtual | The TV and dispatcher process cab loss between ticks. Old commands cannot renew a reconnected cab. Route locks stay held during braking. | [HTTP timeouts](src/maryport_http/timeouts.rs) · [Reconnects](tests/maryport_cab_disconnect.rs) · [Phone queue](src/maryport_http/phone.rs) · [WiThrottle](src/withrottle.rs) |
 
 ## Roadmap to the Afton Canyon demonstrations
 
@@ -260,7 +261,11 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 
 1. On the simulator computer, open the [TV display](http://127.0.0.1:8830/tv) and select **Fullscreen**. Choose **Pair phone** and scan the QR with a phone on the same network. The QR is available on the simulator computer's TV view.
 2. Start the timetable from the [local cab](http://127.0.0.1:8830/cab). On the phone, select **Shunter** or **Passenger**, wait for the booked movement, then choose **Take over**. Return the train to automation before selecting another. The TV shows the selected train's current and next services, cab owner and locked route.
-3. Other screens on the same network can watch `/tv` at the second listener's address. If TV polling drops, the display marks the last state stale and refreshes on reconnect. If a phone cab loses contact, its train stops under the retained route. A second cab keeps its own authority.
+3. Other screens on the same network can watch `/tv` at the second listener's address. If TV polling drops, the display marks the last state stale and refreshes on reconnect.
+
+After six seconds without valid cab contact, the simulator requests a stop under the existing route locks. It checks for cab loss between movement ticks and before responding to the TV or accepting dispatch requests. Normally the other cab keeps its own authority. With `--session-recovery`, both cabs lose control and the whole timetable holds. Wait for standstill, then [recover the session](#recover-a-live-maryport-session). Reconnecting requires a new lease.
+
+HTTP headers and body share a 250 ms read deadline. An incomplete request has no effect. After a timeout, refresh the cab state before retrying. A complete command may already have taken effect if only its reply was lost.
 
 The optional listener uses local HTTP for the virtual simulator on a trusted private network. The simulator computer's loopback listener remains available for local operation. The second listener requires a paired credential for commands. When enabled, it reserves phone identities for paired clients. Ordinary phone requests expire after two seconds in the queue. Emergency stops still require a paired client and current run ID even if delayed.
 

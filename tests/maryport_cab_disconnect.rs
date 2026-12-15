@@ -173,7 +173,25 @@ fn late_handback_with_session_recovery_revokes_both_cabs_once() -> Result<(), St
             client: "dispatcher".into(),
             hold_id: hold.id,
         };
-        live.tick(deadline);
+        // R12 passenger demand is capped at 300 mm/tick. The two Up signals
+        // impose service braking of 120 mm/tick² until observed standstill.
+        let trains = &moving.railway.locomotives;
+        let passenger = trains.iter().find(|t| t.id == PASSENGER).unwrap();
+        assert_eq!(passenger.speed_mm_per_tick, 300);
+        for speed in [180, 60, 0] {
+            live.tick(deadline);
+            let state = live.snapshot().state;
+            assert_eq!(state.session_recovery.as_ref(), Some(&hold));
+            assert_eq!(state.railway.locks, moving.railway.locks);
+            for train in &state.railway.locomotives {
+                let expected = if train.id == PASSENGER { speed } else { 0 };
+                assert_eq!(train.speed_mm_per_tick, expected);
+            }
+            if speed > 0 {
+                let reply = live.command(acknowledge(), deadline)?;
+                assert_eq!(reply, Outcome::Unreconciled);
+            }
+        }
         let later = deadline + TIMEOUT;
         live.tick(later);
         let stopped = live.snapshot().state;

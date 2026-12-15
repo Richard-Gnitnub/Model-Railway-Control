@@ -1130,7 +1130,7 @@ impl MaryportLive<'_, '_> {
             }
             _ => {}
         }
-        self.expire_cab(now);
+        self.poll_cab_timeouts(now);
         match request {
             CabRequest::InjectSessionFault { fault, .. } => {
                 return Ok(self.inject_session_fault(fault));
@@ -1455,7 +1455,7 @@ impl MaryportLive<'_, '_> {
         if self.status != LiveStatus::Running {
             return;
         }
-        self.expire_cab(now);
+        self.poll_cab_timeouts(now);
         self.tick_session();
     }
 
@@ -1567,7 +1567,13 @@ impl MaryportLive<'_, '_> {
         self.cab_contacts.insert(locomotive, contact);
     }
 
-    fn expire_cab(&mut self, now: Instant) {
+    /// Expire silent browser cabs without advancing the simulation clock.
+    /// Returns true when a disconnect was recorded and needs checkpointing.
+    pub fn poll_cab_timeouts(&mut self, now: Instant) -> bool {
+        if self.status != LiveStatus::Running || self.cab_contacts.is_empty() {
+            return false;
+        }
+        let mut disconnected = false;
         for locomotive in [SHUNTER, PASSENGER] {
             if !self.cab_contacts.get(locomotive).is_some_and(|contact| {
                 now.checked_duration_since(contact.at)
@@ -1586,8 +1592,9 @@ impl MaryportLive<'_, '_> {
             self.record_control(HandoverEvent::Disconnect {
                 client: contact.client,
             });
+            disconnected = true;
             if self.state().session_recovery.is_some() {
-                return;
+                break;
             }
             self.activity = if locomotive == PASSENGER && self.locomotive_cab.is_some() {
                 "Cab connection expired. Train stop requested."
@@ -1597,6 +1604,7 @@ impl MaryportLive<'_, '_> {
                 "Cab connection expired. Shunter stop requested."
             };
         }
+        disconnected
     }
 
     fn start_operating(&mut self, input: OperatingSessionInput) {
