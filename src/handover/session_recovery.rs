@@ -45,10 +45,8 @@ impl Session<'_> {
         reason: SessionRecoveryReason,
         effects: &mut Effects,
     ) -> Outcome {
-        if self.session_recovery.hold.is_some() && reason != SessionRecoveryReason::Restart {
-            return Outcome::NoAuthority;
-        }
-
+        // A new fault can arrive between the station poll and the cab's
+        // acknowledgement. Retire that proof but keep its sequence floor.
         self.session_recovery.hold = Some(SessionRecoveryHold {
             id: self.sequence,
             reason,
