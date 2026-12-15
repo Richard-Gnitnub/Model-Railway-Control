@@ -223,6 +223,10 @@ pub enum HandoverEvent {
     },
     StartXo3Drill {},
     RestoreXo3Feedback {},
+    ReconnectXo3Jammed {},
+    ClearXo3Jam {
+        epoch: u64,
+    },
     TestStaleXo3Feedback {},
     AcknowledgeXo3 {
         epoch: u64,
@@ -979,7 +983,9 @@ impl Session<'_> {
                 Some(self.acknowledge_point_proof(point))
             }
             HandoverEvent::StartXo3Drill {} => Some(self.start_xo3_drill()),
-            HandoverEvent::RestoreXo3Feedback {} => Some(self.restore_xo3_feedback()),
+            HandoverEvent::RestoreXo3Feedback {} => Some(self.restore_xo3_feedback(false)),
+            HandoverEvent::ReconnectXo3Jammed {} => Some(self.restore_xo3_feedback(true)),
+            HandoverEvent::ClearXo3Jam { epoch } => Some(self.clear_xo3_jam(*epoch)),
             HandoverEvent::TestStaleXo3Feedback {} => Some(self.test_stale_xo3_feedback()),
             HandoverEvent::AcknowledgeXo3 { epoch, sample_tick } => {
                 Some(self.acknowledge_xo3(*epoch, *sample_tick))

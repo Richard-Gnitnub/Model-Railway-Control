@@ -237,7 +237,7 @@
     font-size: clamp(.82rem, .97vw, 1.1rem); line-height: 1.2; padding-block: .5em;
   }
   #surface[data-mode="cab"] #xo3-proof { border-radius: 8px; border-inline-end: 1px solid var(--line); }
-  #xo3-proof:is([data-phase="held"], [data-phase="unavailable"]) { --proof-state: var(--signal-red); }
+  #xo3-proof:is([data-phase="held"], [data-phase="jammed"], [data-phase="unavailable"]) { --proof-state: var(--signal-red); }
   #xo3-proof[data-phase="released"] { --proof-state: var(--accent); }
   #xo3-proof > div { display: grid; gap: .24em; padding-inline: 1em; }
   #xo3-proof h3, #xo3-proof th, #xo3-proof small {
@@ -1156,6 +1156,8 @@
         <button type="button" id="xo3-restart" hidden disabled>Restart XO3</button>
         <button type="button" id="xo3-stale" hidden disabled>Test stale XO3 feedback</button>
         <button type="button" class="cab-primary" id="xo3-restore" hidden disabled>Restore yard Wi-Fi</button>
+        <button type="button" id="xo3-jam" hidden disabled>Reconnect with jam</button>
+        <button type="button" class="cab-primary" id="xo3-clear-jam" hidden disabled>Clear yard jam</button>
         <button type="button" class="cab-primary" id="xo3-ack" hidden disabled>Acknowledge XO3</button>
         <button type="button" id="live-start-aws-drill" hidden disabled>Start AWS drill</button>
         <button type="button" class="cab-primary" id="live-restore-feedback" hidden disabled>Restore feedback</button>
@@ -2743,9 +2745,10 @@
     const crossover = !frame.emergencyStop && ({
       setting: "Setting both ends of XO3 for 08317.",
       held: "XO3 yard offline. Passenger route blocked.",
+      jammed: "XO3 yard drive jammed. Passenger route blocked.",
       checking: "Checking both XO3 ends under lock.",
       awaiting_acknowledgement: "Both ends proved. Waiting for cab acknowledgement.",
-    })[frame.xo3?.phase];
+    })[xo3DisplayPhase(frame.xo3)];
     const events = crossover ? [crossover]
       : frame.activity?.length ? frame.activity : frame.event === "Railway tick" ? [] : [frame.event];
     elements.activity.textContent = [...events, frame.sidingRestartReady && sidingRestartInstruction].filter(Boolean).join(" · ");
@@ -2947,12 +2950,29 @@
     });
   }
 
+  function xo3DisplayPhase(proof) {
+    return proof?.yard?.online && proof.yard.jammed ? "jammed" : proof?.phase;
+  }
+
   function xo3Observation(node, tick) {
-    if (!node?.online || node.sample_tick !== tick) return "unknown";
+    if (!node?.online || node.jammed || node.sample_tick !== tick) return "unknown";
     const { observed, contacts } = node.servo;
     if (observed === "reverse" && contacts[0] === false && contacts[1] === true) return observed;
     if (observed === "normal" && contacts[0] === true && contacts[1] === false) return observed;
     return "unknown";
+  }
+
+  function yardMidThrow(yard) {
+    return yard.servo.commanded === "reverse" && yard.servo.position > 0 && yard.servo.position < 100;
+  }
+
+  function canClearXo3Jam(proof, tick) {
+    if (proof?.phase !== "checking" || proof.matching_ticks !== 0
+        || !proof.standstill_verified || !proof.yard.jammed) return false;
+    const { main, yard } = proof;
+    return main.servo.commanded === "reverse" && xo3Observation(main, tick) === "reverse"
+      && yard.online && yard.sample_tick === tick && yardMidThrow(yard)
+      && yard.servo.observed === "unknown" && yard.servo.contacts[0] === false && yard.servo.contacts[1] === false;
   }
 
   function canAcknowledgeXo3(proof, tick, hold) {
@@ -2969,7 +2989,7 @@
     strip.hidden = !proof;
     if (!proof) return;
     const positions = { normal: "Normal", reverse: "Reverse" };
-    const phase = proof.phase;
+    const phase = xo3DisplayPhase(proof);
     strip.dataset.phase = phase;
     for (const end of ["main", "yard"]) {
       const node = proof[end];
@@ -2993,9 +3013,11 @@
       setting: ["Setting crossover", "Waiting for both ends"],
       held: [frame.sessionRecovery ? "Yard offline" : "Recovery required",
         proof.standstill_verified ? "Stopped · restore yard Wi-Fi" : "Checking standstill"],
+      jammed: ["Yard drive jammed", canClearXo3Jam(proof, frame.tick)
+        ? "0/4 pairs · Clear yard jam" : "Awaiting fresh feedback"],
       checking: ["Checking feedback", `${proof.matching_ticks} of 4 fresh pairs`],
       awaiting_acknowledgement: canAcknowledgeXo3(proof, frame.tick, frame.sessionRecovery)
-        ? ["Both ends proved", "Acknowledge XO3 in the cab"] : ["Recovery required", "Awaiting fresh feedback"],
+        ? ["Both ends proved", "4/4 pairs · Acknowledge XO3"] : ["Recovery required", "Awaiting fresh feedback"],
       released: ["Recovery complete", "Follow timetable signals"],
     }[phase] ?? ["Connection lost", "Waiting for live proof"];
     if (byId("xo3-status").textContent !== status) byId("xo3-status").textContent = status;
@@ -3876,8 +3898,16 @@
         || xo3?.phase !== "held" || xo3.yard.online;
       restartXo3.disabled = restartXo3.hidden || !xo3Ready;
       byId("xo3-restore").hidden = byId("xo3-stale").hidden = byId("xo3-ack").hidden = !xo3Hold;
-      byId("xo3-stale").disabled = !xo3Ready || !["held", "awaiting_acknowledgement"].includes(xo3.phase);
-      byId("xo3-restore").disabled = !xo3Ready || xo3.phase !== "held";
+      const offlineYard = online && xo3?.phase === "held" && !xo3.yard.online;
+      byId("xo3-restore").disabled = !xo3Ready || !offlineYard;
+      const jam = byId("xo3-jam");
+      jam.hidden = !offlineYard || xo3.yard.jammed || !yardMidThrow(xo3.yard);
+      jam.disabled = jam.hidden || !xo3Ready;
+      const clearableJam = xo3Ready && canClearXo3Jam(xo3, liveSnapshot.state.railway.tick);
+      byId("xo3-clear-jam").hidden = !online || xo3DisplayPhase(xo3) !== "jammed";
+      byId("xo3-clear-jam").disabled = !clearableJam;
+      byId("xo3-stale").disabled = !xo3Ready
+        || (!clearableJam && !["held", "awaiting_acknowledgement"].includes(xo3.phase));
       byId("xo3-ack").disabled = !xo3Ready || !canAcknowledgeXo3(xo3, liveSnapshot.state.railway.tick, sessionHold);
       startAwsDrill.hidden = !sessionCab || isFreightCab(sessionCab) || start.hidden;
       startAwsDrill.disabled = start.disabled || startAwsDrill.hidden;
@@ -4003,6 +4033,7 @@
         || liveSnapshot?.state.recovery_required !== snapshot.state.recovery_required
         || emergencyChanged || sessionRecoveryChanged
         || liveSnapshot?.state.xo3?.phase !== snapshot.state.xo3?.phase
+        || liveSnapshot?.state.xo3?.yard?.jammed !== snapshot.state.xo3?.yard?.jammed
         || liveSnapshot?.activity !== snapshot.activity;
       const previousEpoch = ownsCab() ? cabLease().epoch : null;
       if (runChanged || cabChanged) {
@@ -4236,6 +4267,8 @@
             start_xo3_drill: "XO3 drill started. Watch the two end contacts.",
             restart_xo3: "XO3 restored from checkpoint. Route locks retained.",
             restore_xo3_feedback: "Yard link restored. Checking both ends.",
+            reconnect_xo3_jammed: "Yard link restored. Drive jammed under lock.",
+            clear_xo3_jam: "Jam cleared. Checking both ends for four fresh pairs.",
             acknowledge_xo3: "XO3 recovery acknowledged.",
             start_aws_drill: "AWS drill started.",
             inject_session_fault: recoveryReason[parameters.fault] + " Movement held for recovery.",
@@ -4282,6 +4315,8 @@
             test_stale_xo3_feedback: "Stale XO3 feedback rejected.",
             restart_xo3: "Wait for 08317 to stop with the yard offline.",
             restore_xo3_feedback: "Wait for 08317 to stop under lock.",
+            reconnect_xo3_jammed: "Wait for 08317 to stop with the yard drive mid-throw.",
+            clear_xo3_jam: "Check standstill and both current XO3 readings.",
             acknowledge_xo3: "Check both point positions and standstill.",
             test_stale_siding_feedback: "Stale siding feedback rejected.",
             restore_siding_feedback: "Siding recovery requires fresh occupied feedback.",
@@ -4453,6 +4488,13 @@
       byId("xo3-start").addEventListener("click", () => command("start_xo3_drill"));
       byId("xo3-restart").addEventListener("click", () => command("restart_xo3"));
       byId("xo3-restore").addEventListener("click", () => command("restore_xo3_feedback"));
+      byId("xo3-jam").addEventListener("click", () => command("reconnect_xo3_jammed"));
+      byId("xo3-clear-jam").addEventListener("click", () => {
+        const proof = liveSnapshot?.state.xo3;
+        if (canClearXo3Jam(proof, liveSnapshot?.state.railway.tick)) {
+          void command("clear_xo3_jam", { epoch: proof.yard.epoch });
+        }
+      });
       byId("xo3-stale").addEventListener("click", () => command("test_stale_xo3_feedback"));
       byId("xo3-ack").addEventListener("click", () => {
         const proof = liveSnapshot?.state.xo3;

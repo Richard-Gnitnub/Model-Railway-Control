@@ -6,6 +6,7 @@ Use the [Actions package](start.md#run-the-headless-simulation). Run commands
 from the repository root.
 
 - [Prove both ends of XO3](#prove-both-ends-of-xo3)
+- [Reconnect with a jammed yard drive](#reconnect-with-a-jammed-yard-drive)
 - [Restart with the XO3 yard node offline](#restart-with-the-xo3-yard-node-offline)
 - [Recover a live Maryport session](#recover-a-live-maryport-session)
 - [Run the detector-loss drill](#run-the-detector-loss-drill)
@@ -41,6 +42,29 @@ After all eight movements finish, download the recording and use
 The [Rust tests](../tests/maryport_xo3_nodes.rs) challenge missing locks,
 altered readings and obsolete acknowledgements. [Browser checks](../tools/gui-checks/xo3.spec.mjs)
 cover the live cab and TV. The drill sends no physical Wi-Fi or DCC commands.
+
+## Reconnect with a jammed yard drive
+
+1. Choose **Start XO3 drill** in the [R13 cab](../README.md#run-maryport-r13).
+   Wait for the yard node to drop offline and 08317 to stop on Up East.
+2. Choose **Reconnect with jam**. The yard node comes online with its drive
+   stuck at 75% travel. Both end contacts are open. The TV shows Reverse
+   commanded, Unknown observed and zero matching pairs. The main end proves
+   Reverse. Workington shunt stays at Danger.
+3. Choose **Test stale XO3 feedback**. The controller rejects the reading.
+   All five locks still belong to 08317. The conflicting passenger route
+   remains unavailable.
+4. Choose **Clear yard jam** to free the simulated drive. Both readings expire.
+   Watch the count rise as both ends prove Reverse on four consecutive ticks.
+   A missing or mismatched pair resets the count.
+5. At 4/4, check that 08317 is still stopped at Danger. Choose
+   **Acknowledge XO3**. The train can now move. The controller keeps the
+   route locked until the tail clears. All eight movements can finish.
+
+If the server restarts from a [checkpoint](#restart-with-the-xo3-yard-node-offline)
+during the jam, the yard node returns offline. Choose **Restore yard Wi-Fi**
+to see the same blocked drive. Only fresh feedback can enable **Clear yard jam**.
+The controls affect the virtual railway only.
 
 ## Restart with the XO3 yard node offline
 

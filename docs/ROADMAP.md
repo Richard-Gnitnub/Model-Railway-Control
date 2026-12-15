@@ -6,11 +6,13 @@
 
 The [two-node XO3 drill](protection.md#prove-both-ends-of-xo3) covers a lost
 yard connection. The [restart drill](protection.md#restart-with-the-xo3-yard-node-offline)
-preserves the route through a controller restart during that outage.
+preserves the route through a controller restart during that outage. The
+[drive jam drill](protection.md#reconnect-with-a-jammed-yard-drive) holds
+08317 at Danger when the yard node reconnects with both contacts open.
 
 | Priority | Outcome | Acceptance |
 | --- | --- | --- |
-| Next proposal | Jam one XO3 drive after reconnecting | Keep Workington shunt at Danger while a node is online but fails to prove its position. Require fresh matching contacts and cab acknowledgement after the jam clears. |
+| Next proposal | Conflicting XO3 yard contacts | Simulate both contacts made at once. Show the contradiction on TV, retain all five locks and require four fresh matching pairs and cab acknowledgement after correction. |
 | Parked | [B08 bench](bench.md) | Review the actual equipment and wiring. Obtain separate approval before procurement or power. |
 
 The [progress table](PROGRESS.md) links completed work to its tests. The reference

@@ -30,6 +30,9 @@ pub enum Xo3Phase {
 #[serde(deny_unknown_fields)]
 pub struct Xo3End {
     pub online: bool,
+    /// Mechanical state survives loss of feedback and a controller restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub jammed: bool,
     pub epoch: u64,
     pub sample_tick: Option<u64>,
     pub servo: Servo,
@@ -39,6 +42,7 @@ impl Xo3End {
     fn normal() -> Self {
         Self {
             online: true,
+            jammed: false,
             epoch: 1,
             sample_tick: Some(0),
             servo: Servo::new(Indication::Normal),
@@ -79,15 +83,23 @@ impl Xo3End {
         true
     }
 
+    fn partway_to_reverse(&self) -> bool {
+        self.servo.commanded == Indication::Reverse && (1..100).contains(&self.servo.position)
+    }
+
     fn advance(&mut self, tick: u64) {
         if self.online {
-            self.servo.travel(false);
+            // The yard link fails three quarters through the throw. A jam
+            // arrests the drive there, but the live contacts still report.
+            if !self.jammed {
+                self.servo.travel(false);
+            }
             self.receive(tick, self.epoch, tick, self.servo.switches());
         }
     }
 
     pub(super) fn observed(&self, tick: u64) -> Option<PointPosition> {
-        if !self.online || self.sample_tick != Some(tick) {
+        if !self.online || self.jammed || self.sample_tick != Some(tick) {
             return None;
         }
         match self.servo.observed {
@@ -130,6 +142,26 @@ impl Xo3Snapshot {
             self.phase = Xo3Phase::Held;
             self.yard.online = false;
         }
+    }
+
+    fn begin_checking(&mut self) {
+        self.phase = Xo3Phase::Checking;
+        self.matching_ticks = 0;
+        self.yard.epoch += 1;
+        self.main.invalidate();
+        self.yard.invalidate();
+    }
+
+    pub(crate) fn jam_observed(&self, tick: u64) -> bool {
+        self.phase == Xo3Phase::Checking
+            && self.yard.jammed
+            && self.yard.online
+            && self.yard.sample_tick == Some(tick)
+            && self.yard.partway_to_reverse()
+            && self.yard.servo.observed == Indication::Unknown
+            && self.yard.servo.contacts == [Some(false), Some(false)]
+            && self.main.servo.commanded == Indication::Reverse
+            && self.main.observed(tick) == Some(PointPosition::Reverse)
     }
 
     fn both_reverse(&self, tick: u64) -> bool {
@@ -248,19 +280,37 @@ impl Session<'_> {
                 .is_some_and(|pair| pair.standstill_verified)
     }
 
-    pub(super) fn restore_xo3_feedback(&mut self) -> Outcome {
+    pub(super) fn restore_xo3_feedback(&mut self, jam: bool) -> Outcome {
         if !self.xo3_recovery_ready() {
             return Outcome::Unreconciled;
         }
         let pair = self.xo3.as_mut().expect("active XO3 exercise");
-        if pair.phase != Xo3Phase::Held {
+        if pair.phase != Xo3Phase::Held || pair.yard.online {
             return Outcome::Unreconciled;
         }
-        pair.phase = Xo3Phase::Checking;
+        if jam {
+            if pair.yard.jammed || !pair.yard.partway_to_reverse() {
+                return Outcome::Unreconciled;
+            }
+            pair.yard.jammed = true;
+        }
+        // Reconnecting after a restart cannot repair an existing jam.
         pair.yard.online = true;
-        pair.yard.epoch += 1;
-        pair.main.invalidate();
-        pair.yard.invalidate();
+        pair.begin_checking();
+        Outcome::Applied
+    }
+
+    pub(super) fn clear_xo3_jam(&mut self, epoch: u64) -> Outcome {
+        if !self.xo3_recovery_ready() {
+            return Outcome::Unreconciled;
+        }
+        let pair = self.xo3.as_mut().expect("active XO3 exercise");
+        if pair.yard.epoch != epoch || !pair.jam_observed(self.simulation.tick()) {
+            return Outcome::Unreconciled;
+        }
+        // Free the drive only. Its next tick must move it and sample both ends.
+        pair.yard.jammed = false;
+        pair.begin_checking();
         Outcome::Applied
     }
 
@@ -302,6 +352,37 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interrupted_pair_count_must_start_again_from_zero() {
+        let mut pair = Xo3Snapshot {
+            phase: Xo3Phase::Checking,
+            main: Xo3End::normal(),
+            yard: Xo3End::normal(),
+            standstill_verified: true,
+            matching_ticks: 0,
+        };
+        for end in [&mut pair.main, &mut pair.yard] {
+            end.target(Some(PointPosition::Reverse));
+            end.servo.position = 75;
+        }
+        for tick in 1..=3 {
+            pair.advance(tick, true);
+        }
+        assert_eq!(pair.matching_ticks, 3);
+        // A missed reading on the fourth tick must break the sequence.
+        pair.yard.online = false;
+        pair.advance(4, true);
+        assert_eq!(pair.matching_ticks, 0);
+        pair.yard.online = true;
+        for tick in 5..=7 {
+            pair.advance(tick, true);
+            assert_eq!(pair.phase, Xo3Phase::Checking);
+        }
+        pair.advance(8, true);
+        assert_eq!(pair.phase, Xo3Phase::AwaitingAcknowledgement);
+        assert_eq!(pair.matching_ticks, 4);
+    }
 
     #[test]
     fn point_evidence_requires_this_epoch_tick_and_one_made_contact() {
