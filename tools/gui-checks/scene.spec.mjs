@@ -56,6 +56,23 @@ test('R13 cab sliders change both displays and hold the clock while the shunter 
     await expect(cab.locator('#layout-weather-slider-value')).toHaveText('Rain');
     await expect(cab.locator('#layout-season-slider-value')).toHaveText('Winter');
     await expect(cab.locator('#layout-time-slider-value')).toHaveText('15:49');
+    // Keep the keyboard focus ring clear of the time scale and Hold button.
+    await expect(time).toBeFocused();
+    const tracks = await panel.getByRole('slider').evaluateAll(inputs =>
+      inputs.map(input => input.getBoundingClientRect().top));
+    expect(new Set(tracks).size).toBe(1);
+    const focus = await time.evaluate(input => {
+      const style = getComputedStyle(input);
+      const width = parseFloat(style.outlineWidth);
+      const edge = width + parseFloat(style.outlineOffset);
+      const track = input.getBoundingClientRect();
+      return {
+        visible: width > 0 && style.outlineStyle !== 'none',
+        clearOfButton: track.top - edge >= document.querySelector('#layout-clock-hold').getBoundingClientRect().bottom,
+        clearOfScale: track.bottom + edge <= input.nextElementSibling.getBoundingClientRect().top,
+      };
+    });
+    expect(focus).toEqual({ visible: true, clearOfButton: true, clearOfScale: true });
     await expect(cab.locator('#operator-qr')).toBeHidden();
     await expect(cab.locator('#operator-pair-link')).toBeHidden();
     await cab.screenshot({ path: fileURLToPath(new URL('../../target/displays/scene-sliders.png', import.meta.url)) });

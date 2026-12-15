@@ -151,10 +151,14 @@
     padding: 14px var(--space); display: grid; grid-template-columns: .8fr 1fr 1.55fr;
     gap: var(--space); min-width: 0;
   }
-  .scene-control { display: grid; grid-template-columns: 1fr auto; align-items: center; min-width: 0; }
+  .scene-control {
+    display: grid; grid-template-columns: 1fr auto; grid-template-rows: 34px 36px auto;
+    align-items: center; min-width: 0;
+  }
   .scene-control + .scene-control { border-left: 1px solid var(--line); padding-left: var(--space); }
   .scene-control label { font-size: .92rem; font-weight: 650; }
   .scene-control output { font-size: .94rem; font-weight: 650; color: var(--accent); }
+  .scene-control .clock-setting { display: flex; align-items: center; }
   #layout-time-slider-value { font: 650 1.1rem/1 var(--mono); color: var(--amber); }
   .scene-control input {
     --rail: linear-gradient(to right, var(--accent) var(--fill), #40536c var(--fill));
@@ -162,6 +166,7 @@
     appearance: none; background: var(--rail) center / 100% 6px no-repeat;
     cursor: pointer; touch-action: pan-y; accent-color: var(--accent);
   }
+  .scene-control input:focus-visible { outline-width: 2px; outline-offset: -3px; border-radius: 6px; }
   .scene-control input::-webkit-slider-thumb {
     appearance: none; width: 18px; height: 18px; border: 3px solid var(--panel);
     background: var(--white); border-radius: 50%; box-shadow: 0 0 0 1px #829ab6;
@@ -183,6 +188,7 @@
   }
   @media (max-width: 550px) {
     #scene-sliders { grid-template-columns: 1fr; }
+    .scene-control { grid-template-rows: minmax(40px, auto) 36px auto; }
     #scene-sliders .scene-control + .scene-control { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
     #layout-clock-hold { min-width: 6.8rem; min-height: 40px; padding-inline: 6px; margin-inline-start: 5px; }
   }
@@ -931,7 +937,7 @@
     </div>
     <div class="scene-control">
       <label for="layout-time-slider">Layout time</label>
-      <div><output for="layout-time-slider" id="layout-time-slider-value"></output><button type="button" id="layout-clock-hold" aria-pressed="false" title="Hold the clock while trains keep running" disabled>Hold time</button></div>
+      <div class="clock-setting"><output for="layout-time-slider" id="layout-time-slider-value"></output><button type="button" id="layout-clock-hold" aria-pressed="false" title="Hold the clock while trains keep running" disabled>Hold time</button></div>
       <input id="layout-time-slider" type="range" min="0" max="1439" step="1" disabled>
       <div class="scene-scale" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:59</span></div>
     </div>
