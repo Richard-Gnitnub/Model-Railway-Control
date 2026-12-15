@@ -6,10 +6,11 @@ const DAY: i128 = MINUTES_PER_DAY as i128;
 const DAYS_PER_400_YEARS: i128 = 146_097;
 
 /// Absolute UTC minutes from 1 January 2000, expressed at simulation tick zero.
-/// Changing the date moves this origin without changing the railway's tick.
+/// Edits move this origin without changing the railway's tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Calendar {
     origin: i128,
+    held_tick: Option<u64>,
 }
 
 impl Default for Calendar {
@@ -21,13 +22,29 @@ impl Default for Calendar {
         };
         Self {
             origin: i128::from(start.index()) * DAY + i128::from(START_MINUTE),
+            held_tick: None,
         }
     }
 }
 
 impl Calendar {
     fn utc(self, tick: u64) -> i128 {
-        self.origin + i128::from(tick) * i128::from(MINUTES_PER_TICK)
+        self.origin + i128::from(self.held_tick.unwrap_or(tick)) * i128::from(MINUTES_PER_TICK)
+    }
+
+    pub(super) fn held(self) -> bool {
+        self.held_tick.is_some()
+    }
+
+    pub(super) fn set_held(&mut self, held: bool, tick: u64) -> bool {
+        if held == self.held() {
+            return false;
+        }
+        // On release, skip elapsed railway ticks and resume at the same instant.
+        let instant = self.utc(tick);
+        self.held_tick = held.then_some(tick);
+        self.origin += instant - self.utc(tick);
+        true
     }
 
     pub(super) fn set_date(&mut self, date: &str, tick: u64) -> Result<bool, String> {
@@ -38,7 +55,22 @@ impl Calendar {
         if current == selected {
             return Ok(false);
         }
+        self.set_local_time(selected, minute, utc)
+    }
 
+    pub(super) fn set_time(&mut self, minute: u16, tick: u64) -> Result<bool, String> {
+        if u64::from(minute) >= MINUTES_PER_DAY {
+            return Err("Select a layout time from 00:00 to 23:59.".to_owned());
+        }
+        let utc = self.utc(tick);
+        let (date, current, _) = wall_time(utc);
+        if current == minute {
+            return Ok(false);
+        }
+        self.set_local_time(date, minute, utc)
+    }
+
+    fn set_local_time(&mut self, selected: Date, minute: u16, utc: i128) -> Result<bool, String> {
         // Only accept an instant that maps back to the requested local time.
         // Try BST first to choose the earlier occurrence in October's repeated hour.
         let local = i128::from(selected.index()) * DAY + i128::from(minute);
@@ -49,7 +81,7 @@ impl Calendar {
                 return Ok(true);
             }
         }
-        Err("The current layout time falls in the missing spring hour on this date.".to_owned())
+        Err("The selected layout time falls in the missing spring hour on this date.".to_owned())
     }
 
     /// The current clock and the four light events may have different UTC offsets
@@ -250,6 +282,24 @@ mod tests {
         let before = clock;
         assert!(!clock.set_date("2027-10-31", second).unwrap());
         assert_eq!(clock, before);
+    }
+
+    #[test]
+    fn releasing_a_long_hold_resumes_at_the_edited_instant() {
+        let mut clock = Calendar::default();
+        assert!(clock.set_held(true, 2));
+        assert!(clock.set_date("2026-03-29", 3).unwrap());
+        assert!(clock.set_time(50, 4).unwrap());
+        let held = clock.local_time(4);
+        assert_eq!((held.0.as_str(), held.1, held.2), ("2026-03-29", 50, 0));
+
+        // Even a hold longer than one Gregorian cycle must not add elapsed time.
+        let release = u64::MAX - 1;
+        assert!(!clock.set_held(true, release));
+        assert!(clock.set_held(false, release));
+        assert_eq!(clock.local_time(release), held);
+        let (date, minute, offset, ..) = clock.local_time(release + 1);
+        assert_eq!((date.as_str(), minute, offset), ("2026-03-29", 120, 60));
     }
 
     #[test]

@@ -20,7 +20,9 @@ Open the [cab](http://127.0.0.1:8814/cab) and [TV](http://127.0.0.1:8814/tv)
 on the same computer. Start the timetable in the cab. Watch 08317 propel
 the wagon through XO3 before the passenger takes the Up main.
 The [weather ribbon](docs/effects.md#maryport-weather-and-daylight) shows the
-cab’s operating date, weather and daylight times. Add `--layout-effects` for sound.
+cab’s operating date, weather and daylight times. Open [Sliders](docs/effects.md#try-a-scene-in-the-cab)
+to set the scene or hold the clock while trains run. Add `--layout-effects`
+for sound.
 
 Choose [Start XO3 drill](docs/protection.md#prove-both-ends-of-xo3) instead
 to practise a lost yard connection, or [restart with the yard offline](docs/protection.md#restart-with-the-xo3-yard-node-offline).

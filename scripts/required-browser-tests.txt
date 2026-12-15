@@ -32,3 +32,5 @@ xo3.spec.mjs | R13 XO3 separates the two end proofs, holds at Danger and release
 xo3.spec.mjs | R13 XO3 restart holds five locks at Danger until fresh proof and cab acknowledgement
 xo3.spec.mjs | R13 quick start shows the same running weather and daylight on cab and TV without extra flags
 xo3.spec.mjs | R13 still offers XO3 with explicit layout effects
+scene.spec.mjs | R13 cab sliders change both displays and hold the clock while the shunter moves
+scene.spec.mjs | phone time slider preserves a drag through polling and rejects the missing spring hour

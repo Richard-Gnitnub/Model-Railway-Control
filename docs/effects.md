@@ -66,10 +66,33 @@ ten-minute tick at or after each event.
 | Autumn | [21 September](https://sunrisealmanac.com/uk/england/maryport/2026/september/) BST | 06:21 | 06:58 | 19:15 | 19:51 |
 | Winter | [21 December](https://sunrisealmanac.com/uk/england/maryport/2026/december/) GMT | 07:50 | 08:35 | 15:49 | 16:34 |
 
+### Try a scene in the cab
+
+Open **Sliders** in the weather ribbon on the [R13 cab](http://127.0.0.1:8814/cab).
+The TV follows the cab. Drag to preview a value and release to apply it.
+The scene controls are also available when running with `--layout-effects`.
+
+| Control | What changes |
+| --- | --- |
+| Weather | Choose clear, rain or fog across Maryport. |
+| Season | Jump to the matching 2026 reference date above. Use **Operating date** for a specific day. |
+| Layout time | Select any local minute from 00:00 to 23:59. The gold part of the track shows daylight. Use the arrow keys for one-minute steps. |
+| Hold time | Keep the lighting and clock fixed while the timetable continues. **Resume time** advances ten minutes per tick from the selected time. |
+
+To check winter sunset, select **Winter** and **Hold time**. Set the time to
+15:48 and move one minute forward. The ribbon changes from **Day** to
+**Dusk** at 15:49. Closing the panel keeps the selection. A held clock stays
+marked **Time held** on both screens. Train movement, signal proof, cab
+timeouts and route locks still follow their normal rules.
+
+Time edits and clock holds replay and survive a saved-session restart.
+The clock refuses the missing spring hour. Selecting a new time in the
+repeated autumn hour uses its first occurrence. Selecting the current minute
+keeps its existing offset.
+
 Date and season changes replay and survive restart. Older recordings keep their
 original fixed or repeating seasonal times and omit unsupported controls. Keep
-the original checkpoint for rollback. Older executables can reject dated
-sessions.
+the original checkpoint for rollback. Older executables can reject sessions recorded with newer clock controls.
 
 ### Layout sound and radio
 

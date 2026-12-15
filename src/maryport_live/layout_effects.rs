@@ -150,6 +150,8 @@ pub struct LayoutCue {
 #[serde(deny_unknown_fields)]
 pub struct LayoutEffectsSnapshot {
     pub minute_of_day: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clock_held: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operating_date: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,7 +219,7 @@ impl MaryportLive<'_, '_> {
         Ok(Outcome::Applied)
     }
 
-    pub(super) fn set_operating_date(&mut self, date: String) -> Result<Outcome, String> {
+    pub(super) fn clock_input(&mut self, input: OperatingSessionInput) -> Result<Outcome, String> {
         let tick = self.state().railway.tick;
         let Some(effects) = &mut self.layout_effects else {
             return Ok(Outcome::NoAuthority);
@@ -225,10 +227,17 @@ impl MaryportLive<'_, '_> {
         let LayoutClock::Dated(calendar) = &mut effects.clock else {
             return Ok(Outcome::NoAuthority);
         };
-        if calendar.set_date(&date, tick)? {
+        let changed = match &input {
+            OperatingSessionInput::SetOperatingDate { date } => calendar.set_date(date, tick)?,
+            OperatingSessionInput::SetLayoutTime { minute_of_day } => {
+                calendar.set_time(*minute_of_day, tick)?
+            }
+            OperatingSessionInput::SetClockHeld { held } => calendar.set_held(*held, tick),
+            _ => return Err("Invalid layout clock input.".to_owned()),
+        };
+        if changed {
             effects.revision += 1;
-            self.operating_inputs
-                .push(OperatingSessionInput::SetOperatingDate { date });
+            self.operating_inputs.push(input);
         }
         Ok(Outcome::Applied)
     }
@@ -284,19 +293,19 @@ impl LayoutEffects {
         let mut operating_date = None;
         let mut utc_offset_minutes = None;
         let mut daylight_offset_minutes = None;
-        let (minute_of_day, daylight) = match &self.clock {
+        let (minute_of_day, daylight, clock_held) = match &self.clock {
             LayoutClock::Dated(calendar) => {
                 let (date, minute, offset, times, noon_offset) = calendar.local_time(tick);
                 operating_date = Some(date);
                 utc_offset_minutes = Some(offset);
                 daylight_offset_minutes = Some(noon_offset);
-                (minute, Some(times))
+                (minute, Some(times), calendar.held())
             }
             LayoutClock::Legacy(season) => {
                 let cycle = MINUTES_PER_DAY / MINUTES_PER_TICK;
                 let minute = (START_MINUTE + (tick % cycle) * MINUTES_PER_TICK) % MINUTES_PER_DAY;
                 let minute = u16::try_from(minute).expect("clock minute fits in u16");
-                (minute, season.map(LayoutSeason::daylight))
+                (minute, season.map(LayoutSeason::daylight), false)
             }
         };
         let lighting = match daylight {
@@ -311,6 +320,7 @@ impl LayoutEffects {
         };
         LayoutEffectsSnapshot {
             minute_of_day,
+            clock_held,
             operating_date,
             utc_offset_minutes,
             daylight_offset_minutes,
