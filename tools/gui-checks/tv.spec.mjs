@@ -198,6 +198,34 @@ test('TV plays a verified wagon set-out call once and drops it if proof changes 
   }
 });
 
+async function observeRadio(page, selector, reply, clipSeconds) {
+  await page.addInitScript(({ selector, reply, clipSeconds }) => {
+    const start = AudioBufferSourceNode.prototype.start;
+    window.radioStarts = [];
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      // A signalled timetable also plays short movement sounds.
+      if (clipSeconds && Math.abs(this.buffer.duration - clipSeconds) > 0.01) return start.apply(this, args);
+      const caption = document.querySelector(selector);
+      const began = this.context.currentTime;
+      const call = { duration: this.buffer.duration };
+      window.radioStarts.push(call);
+      const observer = new MutationObserver(() => {
+        if (caption.dataset.speaker === reply) {
+          call.reply = this.context.currentTime - began;
+          observer.disconnect();
+        }
+      });
+      observer.observe(caption, { attributeFilter: ['data-speaker'] });
+      this.addEventListener('ended', () => {
+        observer.disconnect();
+        call.ended = this.context.currentTime - began;
+      });
+      return start.apply(this, args);
+    };
+  }, { selector, reply, clipSeconds });
+  return () => page.evaluate(() => window.radioStarts);
+}
+
 async function checkYardCall(page, context, { clip, drill, startButton, cue, selector, reply }) {
   const directory = await mkdtemp(join(tmpdir(), 'maryport-radio-'));
   const pickup = clip === 'wagon_pickup';
@@ -209,29 +237,7 @@ async function checkYardCall(page, context, { clip, drill, startButton, cue, sel
     const { withVoice } = await buildRadioTV(directory, clip, 5 * 8000);
     live = await launchMaryport({ args: [drill], tickMs: 100 });
     const noErrors = expectNoBrowserErrors(page);
-    await page.addInitScript(({ selector, reply }) => {
-      const start = AudioBufferSourceNode.prototype.start;
-      window.radioStarts = [];
-      AudioBufferSourceNode.prototype.start = function (...args) {
-        const caption = document.querySelector(selector);
-        const began = this.context.currentTime;
-        const call = { duration: this.buffer.duration };
-        window.radioStarts.push(call);
-        const observer = new MutationObserver(() => {
-          if (caption.dataset.speaker === reply) {
-            call.reply = this.context.currentTime - began;
-            observer.disconnect();
-          }
-        });
-        observer.observe(caption, { attributeFilter: ['data-speaker'] });
-        this.addEventListener('ended', () => {
-          observer.disconnect();
-          call.ended = this.context.currentTime - began;
-        });
-        return start.apply(this, args);
-      };
-    }, { selector, reply });
-    const heard = () => page.evaluate(() => window.radioStarts);
+    const heard = await observeRadio(page, selector, reply);
     let frame = await live.state();
     await page.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
     await page.route('**/api/state', route => route.fulfill({ json: frame }));
@@ -357,6 +363,120 @@ test('R13 TV reports pickup once after the wagon clears the siding and the shunt
     clip: 'wagon_pickup', drill: '--wagon-pickup', startButton: 'Start wagon pickup',
     cue: 'pickup_call', selector: '#pickup-caption', reply: 'derek',
   });
+});
+
+test('R13 holds 08317 through a failed brake test and accepts only fresh application and release', async ({ page: tv, context }) => {
+  const directory = await mkdtemp(join(tmpdir(), 'maryport-brake-'));
+  let live;
+  try {
+    // Use the private recording's slot with a distinctive test WAV. Sound is
+    // advisory, so even playing the entire conversation must leave 08317 held.
+    await writeFile(join(directory, 'brake_test.reply_ms'), '1800\n');
+    const { withVoice } = await buildRadioTV(directory, 'brake_test', 5 * 8000);
+    const heard = await observeRadio(tv, '#brake-caption', 'nick', 5);
+    live = await launchMaryport({ args: ['--brake-test-drill'], tickMs: 150 });
+    expect(await live.state()).toMatchObject({ maryport_r13: true, brake_test_drill: true });
+    const cab = await context.newPage();
+    const checkTV = expectNoBrowserErrors(tv);
+    const checkCab = expectNoBrowserErrors(cab);
+    await tv.setViewportSize({ width: 1600, height: 900 });
+    await tv.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
+    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await tv.bringToFront();
+    await expect(tv.locator('#scenario-title')).toHaveText('Maryport R13');
+    const status = tv.locator('#brake-status');
+    const caption = tv.locator('#brake-caption');
+    await expect(status).toHaveText('Waiting for coupling');
+    await expect(caption).toBeHidden();
+    await expect(tv.locator('#brake-steps [data-confirmed]')).toHaveCount(0);
+    const geometry = await trackGeometry(tv);
+    const sidebar = await sidebarGeometry(tv);
+    const sound = tv.getByRole('button', { name: 'Layout sound' });
+    await sound.click();
+    await expect(sound).toHaveAttribute('aria-pressed', 'true');
+    await cab.getByRole('button', { name: 'Start brake-test drill' }).click();
+    await expect.poll(() => caption.getAttribute('data-speaker'), {
+      intervals: [100], timeout: 25000,
+    }).toBe('derek');
+    await expect(caption).toBeVisible();
+    await expect(caption).toContainText('Ready for the brake test?');
+    await expect(caption).toContainText('Standing still. Ready for the test.');
+    await expect(caption).toHaveAttribute('data-speaker', 'nick');
+    await tv.screenshot({ path: join(repository, 'target/displays/r13-brake-test.png') });
+    await expect.poll(async () => (await heard())[0]?.ended ?? 0, { timeout: 8000 }).toBeGreaterThan(4.5);
+    const [call] = await heard();
+    expect(call.reply).toBeGreaterThan(1.5);
+    expect(call.reply).toBeLessThan(2.6);
+
+    async function held(stage, text) {
+      await expect(tv.locator('#brake-test')).toHaveAttribute('data-stage', stage);
+      await expect(status).toHaveText(text);
+      await expect(tv.locator('#brake-lock')).toContainText('XO3 locked');
+      await expect(tv.locator('#pickup-caption')).toBeHidden();
+      expect(await trackGeometry(tv)).toEqual(geometry);
+      expect(await sidebarGeometry(tv)).toEqual(sidebar);
+      const snapshot = await live.state();
+      const { brake_test: proof, railway, leases } = snapshot.state;
+      expect(proof).toMatchObject({ locomotive: 'shunter', stage });
+      expect(railway.wagon_pickup).toMatchObject({ coupled: true });
+      expect(railway.locomotives.find(train => train.id === 'shunter')).toMatchObject({
+        block: 'goods-siding', active_route: 'shunt-to-siding', speed_mm_per_tick: 0,
+      });
+      expect(leases.shunter.requested_speed_mm_per_tick).toBe(0);
+      for (const key of ['block:goods-siding', 'point:xo3-yard', 'block:headshunt']) {
+        expect(railway.locks[key]).toMatchObject({ locomotive: 'shunter', route: 'shunt-to-siding' });
+      }
+      expect(snapshot.pickup_call).toBeUndefined();
+      return proof;
+    }
+
+    const first = await held('awaiting_application', 'Awaiting application');
+    await expect(tv.locator('#brake-steps [data-confirmed]')).toHaveText(['Coupled']);
+    // Damage only the observer's copy. The TV must drop the lock claim and
+    // crew caption if a status update loses evidence of the yard turnout.
+    const damaged = await live.state();
+    delete damaged.state.railway.locks['point:xo3-yard'];
+    damaged.revision++;
+    await tv.route('**/api/state', route => route.fulfill({ json: damaged }));
+    await expect(status).toHaveText('Feedback unavailable');
+    await expect(tv.locator('#brake-lock')).not.toContainText('XO3 locked');
+    await expect(caption).toBeHidden();
+    await tv.unroute('**/api/state');
+    await expect(status).toHaveText('Awaiting application');
+    await expect(cab.locator('#brake-controls')).toBeVisible();
+    await cab.locator('#brake-apply').click();
+    const applied = await held('awaiting_release', 'Awaiting release');
+    await expect(tv.locator('#brake-steps [data-confirmed]')).toHaveText(['Coupled', 'Applied']);
+    expect(applied.sample_id).toBeGreaterThan(first.sample_id);
+    await cab.locator('#brake-stale').click();
+    await expect(cab.locator('#live-feedback')).toContainText('Stale brake feedback');
+    expect(await held('awaiting_release', 'Awaiting release')).toEqual(applied);
+    await cab.locator('#brake-fail').click();
+    await held('failed', 'Brake test failed');
+    await expect(cab.locator('#brake-retry')).toBeEnabled();
+    await cab.screenshot({ path: join(repository, 'target/displays/r13-brake-failed-cab.png'), fullPage: true });
+    await cab.locator('#brake-retry').click();
+    const retry = await held('awaiting_application', 'Awaiting application');
+    expect(retry.test_id).not.toBe(first.test_id);
+    await cab.locator('#brake-apply').click();
+    await held('awaiting_release', 'Awaiting release');
+    await cab.locator('#brake-release').click();
+    await expect(status).toHaveText('Brake test passed');
+    await expect(tv.locator('#brake-steps [data-confirmed]')).toHaveText(['Coupled', 'Applied', 'Released']);
+    await expect(tv.locator('#pickup-caption')).toBeVisible({ timeout: 8000 });
+    const final = await live.state();
+    expect(final.state.brake_test.stage).toBe('passed');
+    expect(final.state.railway.occupancy['goods-siding']).toBeNull();
+    expect(final.pickup_call.kind).toBe('wagon_pickup');
+    expect(await heard()).toHaveLength(1);
+    expect(await trackGeometry(tv)).toEqual(geometry);
+    expect(await sidebarGeometry(tv)).toEqual(sidebar);
+    checkTV();
+    checkCab();
+  } finally {
+    await live?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('live TV keeps track geometry through tick growth and connection loss', async ({ page }) => {

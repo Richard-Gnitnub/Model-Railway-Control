@@ -7,6 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+mod brake_test;
 mod layout_effects;
 mod live_language;
 mod locomotive_cab;
@@ -14,6 +15,7 @@ mod pickup_radio;
 mod separation_radio;
 mod session_recovery;
 pub use crate::handover::{CabAws, CabReverser, SessionRecoveryReason};
+use crate::handover::{BrakeFeedback, BrakeTestMode};
 use layout_effects::LayoutEffects;
 pub use layout_effects::{
     LayoutCue, LayoutCueKind, LayoutDaylight, LayoutEffectsReport, LayoutEffectsSnapshot,
@@ -95,6 +97,18 @@ pub enum CabRequest {
         observed_revision: usize,
         source: LanguageSource,
         text: String,
+    },
+    SampleBrakeTest {
+        run_id: u64,
+        client: String,
+        test_id: usize,
+        sample_id: u64,
+        feedback: BrakeFeedback,
+    },
+    RetryBrakeTest {
+        run_id: u64,
+        client: String,
+        test_id: usize,
     },
     InjectSessionFault {
         run_id: u64,
@@ -236,6 +250,8 @@ impl CabRequest {
             | Self::SetSeason { run_id, client, .. }
             | Self::SetOperatingDate { run_id, client, .. }
             | Self::LanguageCommand { run_id, client, .. }
+            | Self::SampleBrakeTest { run_id, client, .. }
+            | Self::RetryBrakeTest { run_id, client, .. }
             | Self::InjectSessionFault { run_id, client, .. }
             | Self::SampleSessionRecovery { run_id, client, .. }
             | Self::AcknowledgeSessionRecovery { run_id, client, .. }
@@ -299,6 +315,8 @@ pub struct LiveSnapshot {
     pub siding_feedback_ready: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub wagon_pickup_drill: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub brake_test_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub train_separation_drill: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -407,7 +425,10 @@ pub fn replay_operating_session(
 fn verify_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<(OperatingSessionReport, LiveStatus), String> {
-    let pilot = if let Some(kind) = recorded.locomotive_cab {
+    let brake_test = recorded.handover.scenario.brake_test;
+    let pilot = if brake_test == Some(BrakeTestMode::Drill) {
+        MaryportPilot::BrakeTest
+    } else if let Some(kind) = recorded.locomotive_cab {
         MaryportPilot::LocomotiveCab(kind)
     } else if let Some(preset) = recorded.driving_physics {
         MaryportPilot::DrivingPhysics(preset)
@@ -423,8 +444,14 @@ fn verify_operating_session(
         live_language: recorded.live_language,
         session_recovery: recorded.session_recovery,
     };
-    let r13 = recorded.maryport_r13;
-    with_maryport_plan(1, None, Some(pilot), features, r13, |live| {
+    // R13 journals recorded before the brake-test drill have no proof events.
+    // Replay their original plan. New live sessions never select this variant.
+    let plan = match (recorded.maryport_r13, brake_test) {
+        (true, None) => Plan::LegacyR13,
+        (true, Some(_)) => Plan::R13,
+        (false, _) => Plan::R12,
+    };
+    with_plan(1, None, Some(pilot), features, plan, |live| {
         if let (Some(effects), Some(recorded_effects)) =
             (&mut live.layout_effects, &recorded.layout_effects)
         {
@@ -598,6 +625,7 @@ pub enum MaryportPilot {
     FalseClear,
     SidingRestart,
     WagonPickup,
+    BrakeTest,
     TrainSeparation,
     SeparationRecovery,
     OperatingSession,
@@ -745,12 +773,37 @@ pub fn with_maryport_live_features<T>(
     with_maryport_plan(run_id, rates, pilot, features, false, run)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Plan {
+    R12,
+    LegacyR13,
+    R13,
+}
+
 pub fn with_maryport_plan<T>(
+    run_id: u64,
+    rates: Option<BrakingRates>,
+    pilot: Option<MaryportPilot>,
+    features: LiveFeatures,
+    maryport_r13: bool,
+    run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let plan = if maryport_r13
+        || matches!(pilot, Some(MaryportPilot::WagonPickup | MaryportPilot::BrakeTest))
+    {
+        Plan::R13
+    } else {
+        Plan::R12
+    };
+    with_plan(run_id, rates, pilot, features, plan, run)
+}
+
+fn with_plan<T>(
     run_id: u64,
     mut rates: Option<BrakingRates>,
     pilot: Option<MaryportPilot>,
     features: LiveFeatures,
-    maryport_r13: bool,
+    plan: Plan,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let LiveFeatures {
@@ -758,6 +811,9 @@ pub fn with_maryport_plan<T>(
         live_language,
         session_recovery,
     } = features;
+    let brake_test_drill = pilot == Some(MaryportPilot::BrakeTest);
+    let layout_effects = layout_effects || brake_test_drill;
+    let maryport_r13 = plan != Plan::R12;
     let pilot = pilot.or_else(|| {
         (layout_effects || live_language || session_recovery)
             .then_some(MaryportPilot::SignalledTimetable)
@@ -771,7 +827,8 @@ pub fn with_maryport_plan<T>(
         Some(MaryportPilot::LocomotiveCab(kind)) => Some(kind),
         _ => None,
     };
-    let signalled_timetable = engine_driver_demo
+    let signalled_timetable = brake_test_drill
+        || engine_driver_demo
         || locomotive_cab.is_some()
         || driving_physics.is_some()
         || pilot == Some(MaryportPilot::SignalledTimetable);
@@ -821,8 +878,7 @@ pub fn with_maryport_plan<T>(
     } else {
         Vec::new()
     };
-    let maryport_r13 = maryport_r13 || pilot == Some(MaryportPilot::WagonPickup);
-    let plan = if maryport_r13 {
+    let fixture_json = if maryport_r13 {
         if signalled_timetable {
             let signal = route_signals
                 .iter_mut()
@@ -837,7 +893,7 @@ pub fn with_maryport_plan<T>(
         include_str!("../tests/fixtures/b11.json")
     };
     let mut fixture: ShuntingScenario =
-        serde_json::from_str(plan).map_err(|error| format!("invalid Maryport fixture: {error}"))?;
+        serde_json::from_str(fixture_json).map_err(|error| format!("invalid Maryport fixture: {error}"))?;
     let siding_restart_drill = pilot == Some(MaryportPilot::SidingRestart);
     let false_clear_drill = siding_restart_drill || pilot == Some(MaryportPilot::FalseClear);
     let separation_recovery_drill = pilot == Some(MaryportPilot::SeparationRecovery);
@@ -893,7 +949,15 @@ pub fn with_maryport_plan<T>(
             .ok_or("Maryport's driving physics needs a passenger locomotive")?;
         passenger.traction_profile = Some(profile);
     }
+    let brake_test = if plan != Plan::R13 || !(wagon_pickup_drill || operating_session) {
+        None
+    } else if brake_test_drill {
+        Some(BrakeTestMode::Drill)
+    } else {
+        Some(BrakeTestMode::Automatic)
+    };
     let scenario = HandoverScenario {
+        brake_test,
         schema_version: fixture.schema_version,
         handover: fixture.shunting,
         locomotives: fixture.locomotives,
@@ -960,6 +1024,7 @@ pub fn with_maryport_plan<T>(
                     engine_driver_demo,
                     locomotive_cab == Some(CabKind::DistributedFreight),
                     maryport_r13,
+                    brake_test.is_some(),
                 )
             }),
             operating_inputs: Vec::new(),
@@ -1007,7 +1072,7 @@ impl MaryportLive<'_, '_> {
             revision: self.revision(),
             status: self.status,
             state: state.clone(),
-            activity: self.activity,
+            activity: self.brake_test_activity().unwrap_or(self.activity),
             braking_pilot: self
                 .scenario
                 .locomotives
@@ -1022,6 +1087,7 @@ impl MaryportLive<'_, '_> {
                 && self.state().leases[PASSENGER].requested_speed_mm_per_tick == 0,
             siding_feedback_ready: self.siding_feedback_ready(),
             wagon_pickup_drill: self.wagon_pickup_drill,
+            brake_test_drill: self.scenario.brake_test == Some(BrakeTestMode::Drill),
             train_separation_drill: self.train_separation_drill,
             separation_call: self.separation_radio.cue().cloned(),
             pickup_call: self.pickup_radio.cue().cloned(),
@@ -1252,6 +1318,24 @@ impl MaryportLive<'_, '_> {
         }
         self.poll_cab_timeouts(now);
         match request {
+            CabRequest::SampleBrakeTest {
+                test_id,
+                sample_id,
+                feedback,
+                ..
+            } => {
+                return Ok(self.brake_test_input(
+                    locomotive,
+                    HandoverEvent::SampleBrakeTest {
+                        test_id,
+                        sample_id,
+                        feedback,
+                    },
+                ));
+            }
+            CabRequest::RetryBrakeTest { test_id, .. } => {
+                return Ok(self.brake_test_input(locomotive, HandoverEvent::RetryBrakeTest { test_id }));
+            }
             CabRequest::InjectSessionFault { fault, .. } => {
                 return Ok(self.inject_session_fault(fault));
             }
@@ -1580,6 +1664,9 @@ impl MaryportLive<'_, '_> {
     }
 
     fn tick_session(&mut self) {
+        if self.waiting_for_brake_feedback() {
+            return;
+        }
         let recovering = self.state().recovery_required;
         let emergency_stop = self.state().emergency_stop;
         let operating_session = self.operating_timetable.is_some();
@@ -1618,6 +1705,7 @@ impl MaryportLive<'_, '_> {
         if emergency_stop == Some(EmergencyStopState::Stopping)
             || signal_needs_sample
             || verify_siding_standstill
+            || (!recovering && emergency_stop.is_none() && self.automatic_brake_test_pending())
             || recovery_braking
             || (operating_session && !recovering && emergency_stop.is_none())
             || state.railway.locomotives.iter().any(|train| {
@@ -1639,6 +1727,7 @@ impl MaryportLive<'_, '_> {
             self.activity = "Both trains at standstill. Emergency stop awaits cab reset.";
         }
         if !recovering && emergency_stop.is_none() {
+            self.sample_virtual_brakes();
             if operating_session {
                 self.advance_operating_timetable();
             } else {
@@ -2076,6 +2165,7 @@ impl MaryportLive<'_, '_> {
                     .result
             }
             MovementKind::PickupWithdrawal => {
+                self.brake_test_ready()?;
                 self.record(HandoverEvent::WithdrawWagonPickup {
                     request: request(SHUNTER, route),
                 })
@@ -2222,7 +2312,9 @@ impl MaryportLive<'_, '_> {
                 self.activity = "Shunter at the wagon. Standstill observed under the pickup route.";
             }
             Some(WagonSetOut::AtPickupContact) => self.couple_for_pickup(),
-            Some(WagonSetOut::CoupledForPickup) => self.draw_out_wagon(),
+            Some(WagonSetOut::CoupledForPickup) if self.brake_test_ready().is_ok() => {
+                self.draw_out_wagon();
+            }
             Some(WagonSetOut::SeparationStopping) => self.prove_separation_hold(),
             Some(WagonSetOut::RemovingWagon | WagonSetOut::ResumingWithdrawal)
                 if self.arrived(SHUNTER, HEADSHUNT)
@@ -2602,6 +2694,12 @@ impl MaryportLive<'_, '_> {
     }
 
     fn accepts_control_event(&self, event: &HandoverEvent) -> bool {
+        if matches!(
+            event,
+            HandoverEvent::SampleBrakeTest { .. } | HandoverEvent::RetryBrakeTest { .. }
+        ) {
+            return self.scenario.brake_test == Some(BrakeTestMode::Drill);
+        }
         if self.locomotive_cab.is_none() {
             return is_control_event(event);
         }

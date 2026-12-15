@@ -28,6 +28,14 @@ impl MaryportLive<'_, '_> {
     pub(super) fn operating_timetable_snapshot(&self) -> Option<OperatingTimetableSnapshot> {
         let timetable = self.operating_timetable.as_ref()?;
         let mut snapshot = timetable.snapshot(self.state().railway.tick);
+        if let Some(reason) = self.brake_test_activity()
+            && let Some(movement) = snapshot.movements.iter_mut().find(|movement| {
+                movement.route == super::SIDING_TO_HEADSHUNT
+                    && movement.status == MovementStatus::Waiting
+            })
+        {
+            movement.wait_reason = Some(reason.to_owned());
+        }
         if self.session_recovery {
             let blocked = snapshot
                 .movements

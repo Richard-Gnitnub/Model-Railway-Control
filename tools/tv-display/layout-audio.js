@@ -3,7 +3,11 @@
 
   const radioClips = /*__RADIO_CLIPS__*/ {};
   const replyTimes = /*__RADIO_REPLIES__*/ {};
-  const replySpeakers = { train_separation: "john", wagon_pickup: "derek" };
+  const crews = {
+    brake_test: { first: "derek", reply: "nick", fraction: 0.55 },
+    train_separation: { first: "nick", reply: "john", fraction: 0.8 },
+    wagon_pickup: { first: "nick", reply: "derek", fraction: 0.7 },
+  };
   const durations = { departure: 0.72, passing: 0.52, arrival: 0.76 };
 
   function noiseGenerator() {
@@ -161,22 +165,22 @@
       play(motionBuffers.get(key), 0.46, pan);
     }
 
-    function playRadio(cue) {
+    function playRadio(cue, timed = true) {
       const buffer = decodedClips.get(cue.kind);
       if (!buffer || (radio && cue.kind !== "signal_at_danger")) return;
       stop(radio);
       const note = play(buffer, 0.43, 0, [["highpass", 320], ["lowpass", 3700]]);
       radio = note;
       note.kind = cue.kind;
-      const hasReply = Object.hasOwn(replySpeakers, cue.kind);
-      if (hasReply || cue.kind === "signal_at_danger") note.incidentId = cue.id;
-      if (hasReply) {
-        onSpeaker(cue.kind, "nick");
+      const crew = timed && crews[cue.kind];
+      if (crew || cue.kind === "signal_at_danger") note.incidentId = cue.id;
+      if (crew) {
+        onSpeaker(cue.kind, crew.first);
         const durationMs = buffer.duration * 1000;
         const offset = replyTimes[cue.kind];
         const replyMs = offset && offset < durationMs
-          ? offset : durationMs * (cue.kind === "wagon_pickup" ? 0.7 : 0.8);
-        note.replyTimer = setTimeout(() => onSpeaker(cue.kind, replySpeakers[cue.kind]), replyMs);
+          ? offset : durationMs * crew.fraction;
+        note.replyTimer = setTimeout(() => onSpeaker(cue.kind, crew.reply), replyMs);
       }
       note.source.onended = () => {
         disconnect(note);
@@ -276,7 +280,10 @@
       const call = fresh.find((cue) => cue.kind === "signal_at_danger")
         ?? fresh.find((cue) => cue.kind === "train_separation")
         ?? fresh.find((cue) => cue.kind === "brake_test");
-      if (call) playRadio(call);
+      // At faster simulation speeds the earlier set-out exchange can
+      // still be playing. Keep the brake call only while its proof holds.
+      if (call?.kind === "brake_test" && scene.brakeDrill && radio && decodedClips.has(call.kind)) pendingCrew = call;
+      else if (call) playRadio(call, call.kind !== "brake_test" || Boolean(scene.brakeDrill));
       playPendingCrew();
     }
 

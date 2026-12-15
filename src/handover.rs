@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+mod brake_test;
 mod cab_controls;
 mod route_signals;
 mod session_recovery;
 
+pub use brake_test::{BrakeFeedback, BrakeTestMode, BrakeTestObservation, BrakeTestStage};
 use cab_controls::CabControls;
 pub use cab_controls::{CabAws, CabControlsObservation, CabReverser};
 use route_signals::RouteSignal;
@@ -43,6 +45,8 @@ pub struct HandoverScenario {
     pub point_proof: Option<PointProofConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wagon: Option<WagonConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brake_test: Option<BrakeTestMode>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub separation_recovery: bool,
 }
@@ -87,6 +91,14 @@ pub enum HandoverEvent {
     },
     CoupleWagon {
         locomotive: String,
+    },
+    SampleBrakeTest {
+        test_id: usize,
+        sample_id: u64,
+        feedback: BrakeFeedback,
+    },
+    RetryBrakeTest {
+        test_id: usize,
     },
     WithdrawWagonPickup {
         request: RouteRequest,
@@ -323,6 +335,8 @@ pub struct HandoverState {
     pub siding_recovery: Option<SidingRecoveryObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub separation_recovery: Option<SeparationRecoveryObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brake_test: Option<BrakeTestObservation>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cab_controls: BTreeMap<String, CabControlsObservation>,
 }
@@ -456,6 +470,9 @@ pub fn with_session<T>(
     validate_schema_version(scenario.schema_version)?;
     validate_roster(scenario)?;
     let wagon = scenario.wagon.as_ref();
+    if scenario.brake_test.is_some() && wagon.is_none() {
+        return Err("A pickup brake test requires a wagon.".to_owned());
+    }
     with_wagon_simulation(
         &scenario.handover,
         &scenario.locomotives,
@@ -532,6 +549,8 @@ pub fn with_session<T>(
                 siding_recovery: None,
                 separation_recovery_enabled: scenario.separation_recovery,
                 separation_recovery: None,
+                brake_test_required: scenario.brake_test.is_some(),
+                brake_test: None,
                 session_recovery: SessionRecovery::default(),
             };
             session.observe_route_signals();
@@ -617,6 +636,8 @@ pub struct Session<'a> {
     siding_recovery: Option<SidingRecovery>,
     separation_recovery_enabled: bool,
     separation_recovery: Option<SeparationRecovery>,
+    brake_test_required: bool,
+    brake_test: Option<BrakeTestObservation>,
     session_recovery: SessionRecovery,
 }
 
@@ -693,6 +714,7 @@ impl Session<'_> {
             .collect();
         HandoverState {
             railway: self.simulation.state(),
+            brake_test: self.brake_test.clone(),
             cab_controls: self
                 .cab_controls
                 .iter()
@@ -807,12 +829,20 @@ impl Session<'_> {
             }
             HandoverEvent::UncoupleWagon { locomotive } => Some(self.uncouple_wagon(locomotive)),
             HandoverEvent::CoupleWagon { locomotive } => Some(self.couple_wagon(locomotive)),
+            HandoverEvent::SampleBrakeTest {
+                test_id,
+                sample_id,
+                feedback,
+            } => Some(self.sample_brake_test(*test_id, *sample_id, *feedback)),
+            HandoverEvent::RetryBrakeTest { test_id } => Some(self.retry_brake_test(*test_id)),
             HandoverEvent::WithdrawWagonPickup { request } => {
-                route_decisions.push(self.reserve(
-                    request,
-                    RouteMovement::WagonWithdrawal,
-                    &mut effects,
-                ));
+                let decision = self.reserve(request, RouteMovement::WagonWithdrawal, &mut effects);
+                if decision.result == ShuntingResult::Granted
+                    && let Some(test) = &mut self.brake_test
+                {
+                    test.withdrawn = true;
+                }
+                route_decisions.push(decision);
                 None
             }
             HandoverEvent::TrainSeparated { locomotive } => {
@@ -938,6 +968,7 @@ impl Session<'_> {
         };
         self.observe_route_signals();
         self.protect_movements(&mut effects);
+        self.reconcile_brake_test();
         HandoverStep {
             sequence: self.sequence,
             route_decisions,
@@ -1332,6 +1363,11 @@ impl Session<'_> {
                 RouteMovement::WagonPickup => {
                     self.simulation.reserve_wagon_pickup(request, start_stopped)
                 }
+                RouteMovement::WagonWithdrawal
+                    if !self.brake_test_permits_withdrawal(&request.locomotive) =>
+                {
+                    Err(ShuntingResult::LocomotiveBusy)
+                }
                 RouteMovement::WagonWithdrawal => self
                     .simulation
                     .withdraw_wagon_pickup(request, start_stopped)
@@ -1430,6 +1466,9 @@ impl Session<'_> {
         }
 
         if self.simulation.couple_wagon(locomotive) {
+            if self.brake_test_required {
+                self.begin_brake_test(locomotive);
+            }
             Outcome::Applied
         } else {
             Outcome::Unreconciled
@@ -1559,7 +1598,7 @@ impl Session<'_> {
     }
 
     fn acquire(&mut self, locomotive: &str, client: &str) -> Outcome {
-        let recovery_required = self.recovery_required();
+        let recovery_required = self.recovery_required() || self.brake_test_holds(locomotive);
         let Some(lease) = self.leases.get_mut(locomotive) else {
             return Outcome::UnknownLocomotive;
         };
@@ -2026,6 +2065,7 @@ impl Session<'_> {
                 return Outcome::EmergencyStopActive;
             }
             if self.recovery_required()
+                || self.brake_test_holds(locomotive)
                 || self.point_holds_movement(locomotive)
                 || self.detector_hold.as_ref().is_some_and(|hold| {
                     self.simulation.block_lock_owner(&hold.block) == Some(locomotive)
@@ -2087,6 +2127,7 @@ mod tests {
             route_signals: Vec::new(),
             point_proof: None,
             wagon: None,
+            brake_test: None,
             separation_recovery: false,
         }
     }
@@ -2379,6 +2420,150 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    fn at_r13_brake_test(run: impl FnOnce(&mut Session<'_>, usize, HandoverEvent)) {
+        let plan: ShuntingScenario =
+            serde_json::from_str(include_str!("../tests/fixtures/maryport-r13.json")).unwrap();
+        let mut scenario = wagon_scenario(80);
+        scenario.handover = plan.shunting;
+        scenario.locomotives = plan.locomotives;
+        scenario.brake_test = Some(BrakeTestMode::Drill);
+        let locomotive = "shunter".to_owned();
+        let reverse = HandoverEvent::Reverse {
+            locomotive: locomotive.clone(),
+        };
+        let request = |route: &str| RouteRequest {
+            locomotive: locomotive.clone(),
+            route: route.to_owned(),
+        };
+        let pickup = HandoverEvent::ReserveWagonPickup {
+            request: request("shunt-to-siding"),
+        };
+        let withdraw = HandoverEvent::WithdrawWagonPickup {
+            request: request("siding-to-headshunt"),
+        };
+        with_session(&scenario, |session| {
+            for (route, ticks) in [
+                (shunt("up-to-siding"), 26),
+                (shunt("siding-to-headshunt"), 14),
+                (pickup, 53),
+            ] {
+                session.apply(&reverse);
+                let grant = session.apply(&route);
+                assert_eq!(grant.route_decisions[0].result, ShuntingResult::Granted);
+                for _ in 0..ticks {
+                    session.apply(&HandoverEvent::Tick {});
+                }
+                if grant.route_decisions[0].route.as_deref() == Some("up-to-siding") {
+                    session.apply(&HandoverEvent::UncoupleWagon {
+                        locomotive: locomotive.clone(),
+                    });
+                }
+            }
+            let coupling = session.apply(&HandoverEvent::CoupleWagon { locomotive });
+            assert_eq!(coupling.outcome, Some(Outcome::Applied));
+            let test = coupling.state.brake_test.unwrap();
+            assert_eq!(test.stage, BrakeTestStage::AwaitingApplication);
+            assert_eq!(test.test_id, coupling.sequence);
+            run(session, test.test_id, withdraw);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn brake_sample(test_id: usize, sample_id: u64, feedback: BrakeFeedback) -> HandoverEvent {
+        HandoverEvent::SampleBrakeTest {
+            test_id,
+            sample_id,
+            feedback,
+        }
+    }
+
+    #[test]
+    fn direct_controls_and_invalid_feedback_cannot_bypass_the_brake_test() {
+        use BrakeFeedback::{Applied, Failed, Released};
+
+        at_r13_brake_test(|session, id, withdraw| {
+            let initial = session.state();
+            let acquire = HandoverEvent::Acquire {
+                locomotive: "shunter".to_owned(),
+                client: "cab".to_owned(),
+            };
+            let speed = HandoverEvent::AutoSpeed {
+                locomotive: "shunter".to_owned(),
+                epoch: initial.leases["shunter"].epoch,
+                speed_mm_per_tick: 1,
+            };
+            for event in [
+                acquire,
+                speed,
+                brake_sample(id, 1, Released),
+                brake_sample(id, 0, Applied),
+                brake_sample(id, 2, Applied),
+                brake_sample(id + 1, 1, Applied),
+            ] {
+                let refused = session.apply(&event);
+                assert_ne!(refused.outcome, Some(Outcome::Applied));
+                assert_eq!(refused.state, initial);
+                assert!(refused.commands.is_empty());
+            }
+            for event in [
+                brake_sample(id, 1, Applied),
+                brake_sample(id, 1, Released),
+                brake_sample(id, 2, Failed),
+                brake_sample(id, 3, Released),
+            ] {
+                session.apply(&event);
+                let denied = session.apply(&withdraw);
+                let result = denied.route_decisions[0].result;
+                assert_eq!(result, ShuntingResult::LocomotiveBusy);
+                assert_eq!(denied.state.railway, initial.railway);
+                assert!(denied.commands.is_empty());
+            }
+            let failed = session.state().brake_test.unwrap();
+            assert_eq!(failed.stage, BrakeTestStage::Failed);
+            let retry = session.apply(&HandoverEvent::RetryBrakeTest { test_id: id });
+            let new_id = retry.state.brake_test.unwrap().test_id;
+            assert_ne!(id, new_id);
+            session.apply(&brake_sample(new_id, 1, Applied));
+            let old = session.apply(&brake_sample(id, 2, Released));
+            assert_eq!(old.outcome, Some(Outcome::NoAuthority));
+            let pass = session.apply(&brake_sample(new_id, 2, Released));
+            assert_eq!(pass.state.brake_test.unwrap().stage, BrakeTestStage::Passed);
+            session.apply(&HandoverEvent::Tick {});
+            let grant = session.apply(&withdraw);
+            assert_eq!(grant.route_decisions[0].result, ShuntingResult::Granted);
+            assert!(grant.state.brake_test.unwrap().withdrawn);
+        });
+    }
+
+    #[test]
+    fn a_pass_expires_and_emergency_reset_does_not_restore_it() {
+        for emergency in [false, true] {
+            at_r13_brake_test(|session, id, withdraw| {
+                let locks = session.state().railway.locks;
+                session.apply(&brake_sample(id, 1, BrakeFeedback::Applied));
+                session.apply(&brake_sample(id, 2, BrakeFeedback::Released));
+                if emergency {
+                    let stop = session.apply(&HandoverEvent::EmergencyStop {});
+                    session.apply(&HandoverEvent::Tick {});
+                    let reset = session.apply(&HandoverEvent::ResetEmergencyStop {
+                        stop_id: stop.sequence,
+                    });
+                    assert_eq!(reset.outcome, Some(Outcome::Applied));
+                } else {
+                    session.apply(&HandoverEvent::Tick {});
+                    session.apply(&HandoverEvent::Tick {});
+                }
+                let denied = session.apply(&withdraw);
+                let test = denied.state.brake_test.unwrap();
+                assert_eq!(test.stage, BrakeTestStage::Interrupted);
+                assert!(test.passed_tick.is_none());
+                assert!(denied.commands.is_empty());
+                assert_eq!(denied.state.railway.locks, locks);
+            });
+        }
     }
 
     #[test]

@@ -176,7 +176,12 @@ struct MovementProgress {
 }
 
 impl OperatingTimetable {
-    pub(super) fn new(engine_driver_demo: bool, distributed_freight: bool, r13: bool) -> Self {
+    pub(super) fn new(
+        engine_driver_demo: bool,
+        distributed_freight: bool,
+        r13: bool,
+        brake_test: bool,
+    ) -> Self {
         let mut movements = MOVEMENTS.to_vec();
         if distributed_freight {
             movements[1].label = "Freight via Up main";
@@ -202,6 +207,16 @@ impl OperatingTimetable {
                 };
                 movement.due_tick += delay;
                 movement.due_arrival_tick += delay;
+                // R13 pickup starts at tick 49. Covering 3,146 mm at 60 mm/tick
+                // takes 53 ticks. Once coupled, brake proof determines departure.
+                if brake_test {
+                    const CONTACT: u64 = 49 + 53;
+                    match movement.kind {
+                        MovementKind::Pickup => movement.due_arrival_tick = CONTACT,
+                        MovementKind::PickupWithdrawal => movement.due_tick = CONTACT,
+                        _ => {}
+                    }
+                }
             }
             movements.sort_by_key(|movement| movement.due_tick);
         }
