@@ -14,7 +14,7 @@ mod locomotive_cab;
 mod pickup_radio;
 mod separation_radio;
 mod session_recovery;
-use crate::handover::{BrakeFeedback, BrakeTestMode};
+use crate::handover::{BrakeFeedback, BrakeTestMode, Xo3Phase};
 pub use crate::handover::{CabAws, CabReverser, SessionRecoveryReason};
 use layout_effects::LayoutEffects;
 pub use layout_effects::{
@@ -75,6 +75,24 @@ pub enum CabRequest {
     StartDrill {
         run_id: u64,
         client: String,
+    },
+    StartXo3Drill {
+        run_id: u64,
+        client: String,
+    },
+    TestStaleXo3Feedback {
+        run_id: u64,
+        client: String,
+    },
+    RestoreXo3Feedback {
+        run_id: u64,
+        client: String,
+    },
+    AcknowledgeXo3 {
+        run_id: u64,
+        client: String,
+        epoch: u64,
+        sample_tick: u64,
     },
     SetWeather {
         run_id: u64,
@@ -251,6 +269,10 @@ impl CabRequest {
         match self {
             Self::Start { run_id, client }
             | Self::StartDrill { run_id, client }
+            | Self::StartXo3Drill { run_id, client }
+            | Self::TestStaleXo3Feedback { run_id, client }
+            | Self::RestoreXo3Feedback { run_id, client }
+            | Self::AcknowledgeXo3 { run_id, client, .. }
             | Self::SetWeather { run_id, client, .. }
             | Self::SetSeason { run_id, client, .. }
             | Self::SetOperatingDate { run_id, client, .. }
@@ -340,6 +362,8 @@ pub struct LiveSnapshot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signalled_timetable: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub xo3_available: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub engine_driver_demo: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withrottle_cabs: Vec<String>,
@@ -390,6 +414,7 @@ pub struct OperatingSessionReport {
 pub enum OperatingSessionInput {
     Start,
     StartSignalDrill,
+    StartXo3Drill,
     StartAwsDrill,
     RestoreSignalProof,
     AcknowledgeSignalProof,
@@ -490,6 +515,11 @@ impl MaryportLive<'_, '_> {
                 OperatingSessionInput::Start => {
                     self.start(false)?;
                 }
+                OperatingSessionInput::StartXo3Drill if self.xo3_available() => {
+                    if self.start_xo3_drill() != Outcome::Applied {
+                        return Err("Invalid XO3 drill request.".to_owned());
+                    }
+                }
                 OperatingSessionInput::StartSignalDrill if self.is_signalled_timetable() => {
                     self.start(true)?;
                 }
@@ -562,6 +592,15 @@ fn is_brake_test_input(event: &HandoverEvent) -> bool {
     matches!(
         event,
         HandoverEvent::SampleBrakeTest { .. } | HandoverEvent::RetryBrakeTest { .. }
+    )
+}
+
+fn is_xo3_input(event: &HandoverEvent) -> bool {
+    matches!(
+        event,
+        HandoverEvent::RestoreXo3Feedback {}
+            | HandoverEvent::TestStaleXo3Feedback {}
+            | HandoverEvent::AcknowledgeXo3 { .. }
     )
 }
 
@@ -1092,6 +1131,7 @@ impl MaryportLive<'_, '_> {
             run_id: self.run_id,
             revision: self.revision(),
             status: self.status,
+            xo3_available: self.xo3_available(),
             state: state.clone(),
             activity: self.brake_test_activity().unwrap_or(self.activity),
             braking_pilot: self
@@ -1332,6 +1372,7 @@ impl MaryportLive<'_, '_> {
 
         match request {
             CabRequest::Start { .. } => return self.start(false),
+            CabRequest::StartXo3Drill { .. } => return Ok(self.start_xo3_drill()),
             CabRequest::SetWeather { weather, .. } => return Ok(self.set_weather(weather)),
             CabRequest::SetSeason { season, .. } => return self.set_season(season),
             CabRequest::SetOperatingDate { date, .. } => return self.set_operating_date(date),
@@ -1376,6 +1417,17 @@ impl MaryportLive<'_, '_> {
                 return Ok(
                     self.brake_test_input(locomotive, HandoverEvent::RetryBrakeTest { test_id })
                 );
+            }
+            CabRequest::TestStaleXo3Feedback { .. } => {
+                return Ok(self.xo3_command(HandoverEvent::TestStaleXo3Feedback {}));
+            }
+            CabRequest::RestoreXo3Feedback { .. } => {
+                return Ok(self.xo3_command(HandoverEvent::RestoreXo3Feedback {}));
+            }
+            CabRequest::AcknowledgeXo3 {
+                epoch, sample_tick, ..
+            } => {
+                return Ok(self.xo3_command(HandoverEvent::AcknowledgeXo3 { epoch, sample_tick }));
             }
             CabRequest::InjectSessionFault { fault, .. } => {
                 return Ok(self.inject_session_fault(fault));
@@ -1712,7 +1764,7 @@ impl MaryportLive<'_, '_> {
     }
 
     fn tick_session(&mut self) {
-        if self.waiting_for_brake_feedback() {
+        if self.waiting_for_brake_feedback() || self.xo3_waiting_for_cab() {
             return;
         }
         let recovering = self.state().recovery_required;
@@ -1766,7 +1818,15 @@ impl MaryportLive<'_, '_> {
                     || state.leases[&train.id].requested_speed_mm_per_tick != 0
             })
         {
+            let setting = self.xo3_phase() == Some(Xo3Phase::Setting);
             self.record(HandoverEvent::Tick {});
+            if setting && self.xo3_phase() == Some(Xo3Phase::Held) {
+                // Exercise the actual conflicting Up route under the retained
+                // reservation without dispatching the passenger early.
+                self.record(HandoverEvent::ReserveRoutes {
+                    requests: vec![request(PASSENGER, PASSENGER_UP)],
+                });
+            }
         }
         if !recovering {
             self.trigger_approach_drill();
@@ -2010,6 +2070,54 @@ impl MaryportLive<'_, '_> {
             debug_assert_eq!(loss.outcome, Some(Outcome::Applied));
             self.activity = activity;
         }
+    }
+
+    fn xo3_available(&self) -> bool {
+        self.status == LiveStatus::Ready
+            && self.maryport_r13
+            && self.is_signalled_timetable()
+            && !self.engine_driver_demo
+            && self.driving_physics.is_none()
+            && self.locomotive_cab.is_none()
+            && self.layout_effects.is_none()
+            && !self.live_language
+            && !self.session_recovery
+    }
+
+    fn start_xo3_drill(&mut self) -> Outcome {
+        if !self.xo3_available() {
+            return Outcome::NoAuthority;
+        }
+        let step = self.record(HandoverEvent::StartXo3Drill {});
+        if step.outcome != Some(Outcome::Applied) {
+            return Outcome::NoAuthority;
+        }
+        self.start_operating(OperatingSessionInput::StartXo3Drill);
+        Outcome::Applied
+    }
+
+    fn xo3_phase(&self) -> Option<Xo3Phase> {
+        self.state().xo3.as_ref().map(|nodes| nodes.phase)
+    }
+
+    fn xo3_waiting_for_cab(&self) -> bool {
+        self.state().emergency_stop != Some(EmergencyStopState::Stopping)
+            && self.state().xo3.as_ref().is_some_and(|nodes| {
+                nodes.standstill_verified
+                    && matches!(
+                        nodes.phase,
+                        Xo3Phase::Held | Xo3Phase::AwaitingAcknowledgement
+                    )
+            })
+    }
+
+    fn xo3_command(&mut self, event: HandoverEvent) -> Outcome {
+        if self.state().xo3.is_none() {
+            return Outcome::NoAuthority;
+        }
+        self.record_control(event)
+            .outcome
+            .expect("XO3 controls return an outcome")
     }
 
     fn is_signalled_timetable(&self) -> bool {
@@ -2761,6 +2869,9 @@ impl MaryportLive<'_, '_> {
     }
 
     fn accepts_control_event(&self, event: &HandoverEvent) -> bool {
+        if is_xo3_input(event) {
+            return self.state().xo3.is_some();
+        }
         if is_brake_test_input(event) {
             return self.scenario.brake_test == Some(BrakeTestMode::Drill);
         }
@@ -2817,9 +2928,11 @@ impl ThrottleSession for MaryportLive<'_, '_> {
     }
 
     fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep {
-        // A throttle cannot supply wagon evidence or acknowledge a retest.
+        // A throttle cannot supply recovery evidence or acknowledge proof.
         if self.status == LiveStatus::Running
             && !is_brake_test_input(&event)
+            && !is_xo3_input(&event)
+            && !matches!(event, HandoverEvent::StartXo3Drill {})
             && !matches!(event, HandoverEvent::AcknowledgeBrakeRetest { .. })
             && (self.operating_timetable.is_none() || self.accepts_control_event(&event))
         {

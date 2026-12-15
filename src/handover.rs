@@ -8,6 +8,7 @@ mod brake_test;
 mod cab_controls;
 mod route_signals;
 mod session_recovery;
+mod xo3;
 
 pub use brake_test::{BrakeFeedback, BrakeTestMode, BrakeTestObservation, BrakeTestStage};
 use cab_controls::CabControls;
@@ -18,6 +19,7 @@ pub use route_signals::{
 };
 use session_recovery::SessionRecovery;
 pub use session_recovery::{SessionRecoveryHold, SessionRecoveryReason};
+pub use xo3::{Xo3End, Xo3Phase, Xo3Snapshot};
 
 use crate::{
     passing_loop::{PointPosition, RouteRequest},
@@ -219,6 +221,13 @@ pub enum HandoverEvent {
     AcknowledgePointProof {
         point: String,
     },
+    StartXo3Drill {},
+    RestoreXo3Feedback {},
+    TestStaleXo3Feedback {},
+    AcknowledgeXo3 {
+        epoch: u64,
+        sample_tick: u64,
+    },
     RouteSignalFeedbackLost {
         signal: String,
     },
@@ -331,6 +340,8 @@ pub struct HandoverState {
     pub signal: Option<SignalObservation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub route_signals: Vec<RouteSignalObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xo3: Option<Xo3Snapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_proof: Option<PointProofObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -551,6 +562,7 @@ pub fn with_session<T>(
                     clear_sample_tick: None,
                 }),
                 route_signals,
+                xo3: None,
                 point_proof,
                 siding_detector: None,
                 siding_recovery: None,
@@ -638,6 +650,7 @@ pub struct Session<'a> {
     emergency_stop: Option<(usize, EmergencyStopState)>,
     signal: Option<Signal>,
     route_signals: Vec<RouteSignal>,
+    xo3: Option<Xo3Snapshot>,
     point_proof: Option<PointProof>,
     siding_detector: Option<SidingDetectorObservation>,
     siding_recovery: Option<SidingRecovery>,
@@ -753,6 +766,7 @@ impl Session<'_> {
                 }
             }),
             route_signals: self.route_signal_observations(),
+            xo3: self.xo3.clone(),
             point_proof: self
                 .point_proof
                 .as_ref()
@@ -964,6 +978,12 @@ impl Session<'_> {
             HandoverEvent::AcknowledgePointProof { point } => {
                 Some(self.acknowledge_point_proof(point))
             }
+            HandoverEvent::StartXo3Drill {} => Some(self.start_xo3_drill()),
+            HandoverEvent::RestoreXo3Feedback {} => Some(self.restore_xo3_feedback()),
+            HandoverEvent::TestStaleXo3Feedback {} => Some(self.test_stale_xo3_feedback()),
+            HandoverEvent::AcknowledgeXo3 { epoch, sample_tick } => {
+                Some(self.acknowledge_xo3(*epoch, *sample_tick))
+            }
             HandoverEvent::RouteSignalFeedbackLost { signal } => {
                 Some(self.lose_route_signal_feedback(signal))
             }
@@ -978,6 +998,7 @@ impl Session<'_> {
                 Some(self.reset_emergency_stop(*stop_id))
             }
         };
+        self.update_xo3(matches!(event, HandoverEvent::Tick {}));
         self.observe_route_signals();
         self.protect_movements(&mut effects);
         self.reconcile_brake_test();

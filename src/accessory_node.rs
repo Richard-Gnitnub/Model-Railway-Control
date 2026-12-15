@@ -106,7 +106,7 @@ pub struct Servo {
 }
 
 impl Servo {
-    fn new(home: Indication) -> Self {
+    pub(crate) fn new(home: Indication) -> Self {
         Self {
             commanded: home,
             observed: home,
@@ -115,7 +115,7 @@ impl Servo {
         }
     }
 
-    fn travel(&mut self, jammed: bool) {
+    pub(crate) fn travel(&mut self, jammed: bool) {
         if jammed && self.position == 50 {
             return;
         }
@@ -126,7 +126,7 @@ impl Servo {
         }
     }
 
-    fn read(&mut self, contacts: [Option<bool>; 2], ends: [Indication; 2]) {
+    pub(crate) fn read(&mut self, contacts: [Option<bool>; 2], ends: [Indication; 2]) {
         self.contacts = contacts;
         self.observed = match contacts {
             [Some(true), Some(false)] => ends[0],
@@ -136,7 +136,7 @@ impl Servo {
         };
     }
 
-    fn switches(&self) -> [Option<bool>; 2] {
+    pub(crate) fn switches(&self) -> [Option<bool>; 2] {
         [Some(self.position == 0), Some(self.position == 100)]
     }
 }

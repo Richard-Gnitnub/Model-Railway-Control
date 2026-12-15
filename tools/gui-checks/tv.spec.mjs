@@ -711,6 +711,13 @@ test('R13 restarts under lock between a brake retest pass and cab acknowledgemen
     await openDrill();
     await cab.getByRole('button', { name: 'Start brake-retest drill' }).click();
     await expect(restore).toBeEnabled({ timeout: 14000 });
+    // At 50 ms per tick a moving passenger can advance the simulation
+    // beyond the two-tick radio window between TV polls. Recouple with
+    // both trains stationary. Keep the live cue and its freshness rules.
+    await expect.poll(async () => {
+      const trains = (await live.state()).state.railway.locomotives;
+      return trains.find(train => train.id === 'passenger');
+    }).toMatchObject({ block: 'down-platform', active_route: null, speed_mm_per_tick: 0 });
     await restore.click();
     await cab.locator('#live-confirm-separation-contact').click();
     await cab.locator('#live-recouple-separated-wagon').click();
