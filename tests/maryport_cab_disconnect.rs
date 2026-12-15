@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use model_railway_control::{
     handover::{HandoverEvent, Outcome, Owner, SessionRecoveryReason},
     maryport_live::{
-        CabRequest, LiveFeatures, LiveStatus, MaryportLive, MaryportPilot, replay_operating_session,
-        with_maryport_live_features,
+        CabRequest, LiveFeatures, LiveStatus, MaryportLive, MaryportPilot,
+        replay_operating_session, with_maryport_live_features,
     },
 };
 
