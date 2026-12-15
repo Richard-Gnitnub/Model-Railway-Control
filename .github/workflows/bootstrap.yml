@@ -74,9 +74,11 @@ jobs:
       - name: Run extended virtual qualification and six fleet benchmarks
         if: steps.scope.outputs.extended == 'true'
         run: |
-          cargo test --release --locked --test maryport_qualification -- --ignored --nocapture --test-threads=1 \
+          cargo test --release --locked --test maryport_qualification -- --include-ignored --nocapture --test-threads=1 \
             2>&1 | tee target/evidence/qualification.log
-          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored' target/evidence/qualification.log
+          grep -F '"distinct_generated_inputs":10000' target/evidence/qualification.log
+          grep -F '"simulation_ticks":28800' target/evidence/qualification.log
+          grep -F '0 failed; 0 ignored; 0 measured; 0 filtered out' target/evidence/qualification.log
           python3 tools/benchmark-timetable.py target/release/model-railway-control \
             --trains 2 4 8 16 32 64 --output target/evidence/benchmark.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package the exact simulator and TV used for browser tests
