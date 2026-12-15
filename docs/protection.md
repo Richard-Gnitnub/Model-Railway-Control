@@ -1,0 +1,238 @@
+# Protection and recovery
+
+[Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
+
+Use the [Actions package](start.md#run-the-headless-simulation). Run commands
+from the repository root.
+
+- [Recover a live Maryport session](#recover-a-live-maryport-session)
+- [Run the detector-loss drill](#run-the-detector-loss-drill)
+- [Run the restart recovery drill](#run-the-restart-recovery-drill)
+- [Run the braking pilot](#run-the-braking-pilot)
+- [Run the emergency-stop drill](#run-the-emergency-stop-drill)
+- [Run the Up lift-out signal drill](#run-the-up-lift-out-signal-drill)
+- [Run the XO2 Up point-proof drill](#run-the-xo2-up-point-proof-drill)
+
+## Recover a live Maryport session
+
+Use the [TV bundle](start.md#watch-the-simulation-on-a-tv), then start the
+signalled simulator with a private checkpoint path.
+
+```sh
+mkdir -p target/maryport-recovery
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8876 800 --session-recovery --layout-effects \
+  --checkpoint target/maryport-recovery/session.json
+```
+
+Start from the [cab](http://127.0.0.1:8876/cab) and follow the
+[TV](http://127.0.0.1:8876/tv). In the cab you can inject a detector, point or
+virtual command-station fault. To rehearse a process failure, stop the simulator
+while the wagon is parked or a train is moving, then run the same command. The
+checkpoint restores the timetable, train positions, wagon occupancy and route
+locks. The TV shows **Recovery required** while movement is held.
+
+Request fresh virtual feedback from the cab. Acknowledge recovery once the cab
+shows standstill and valid station, detector and point proof. The timetable
+resumes from its retained progress. Download the finished replay to verify the
+hold, proof, acknowledgement and remaining movements. Keep the checkpoint with
+the same simulator options when restarting.
+
+A further session fault retires the earlier acknowledgement and its proof.
+Request another sample after standstill. A detector or point disagreement also
+invalidates the affected proof. If a Class 37 AWS warning or brake demand was
+pending, recover the suspended cab and acknowledge AWS before applying power or
+handing back. Old journals that depend on an invalid hold release can fail
+strict replay. Preserve the original recording for investigation.
+
+If the simulator refuses a checkpoint, preserve the file and check the startup
+error. Only one simulator can hold the checkpoint lock. The simulator reads the
+named file and ignores leftover temporary files. A missing file starts a new
+session. An unreadable or inconsistent file stops startup. If you restart after
+a successful poll, the new cab still needs a fresh poll and acknowledgement.
+
+## Run the detector-loss drill
+
+1. Start the local simulator and open the cab and TV views as above. Choose
+   **Start detector-loss drill** in the cab.
+2. As the passenger approaches the Up lift-out, the TV marks the span
+   **Unknown** and continues to show its route lock. The passenger stops short.
+   The shunter can finish its separate movement. The simulator also enforces the
+   detector boundary without a signal. Affected route locks survive arrival and
+   restart until reconciliation.
+3. Choose **Restore feedback** to take a fresh virtual detector sample. The cab
+   and TV show that acknowledgement is pending. The passenger stays stopped and
+   keeps its route.
+4. Choose **Acknowledge recovery** after the cab confirms the stop. The
+   passenger resumes automatically under automation. If a WiThrottle cab holds
+   the passenger lease, it can now command movement or return the train to
+   automation. Download the recording when the session completes.
+
+[Engine Driver](https://github.com/JMRI/EngineDriver) is the open-source Android
+WiThrottle cab for Maryport. Start the same simulator with the optional
+WiThrottle listener. The browser remains the operator control for detector
+recovery.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8766 650 127.0.0.1:12090
+```
+
+On an Android device connected over USB with ADB configured, run
+`adb reverse tcp:12090 tcp:12090` on the simulator computer. In Engine Driver,
+enter `127.0.0.1` and port `12090` manually. The roster exposes short address 3
+for the shunter and short address 4 for the passenger. Both cabs share the Rust
+controller's leases and route locks. The automated test drives WiThrottle over
+TCP and replays the result. Android app operation awaits a device check.
+[ADB port forwarding](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server),
+[Engine Driver connection instructions](https://enginedriver.mstevetodd.com/operation/operation.html#ip-address-and-port),
+[WiThrottle protocol](https://www.jmri.org/help/en/package/jmri/jmrit/withrottle/Protocol.shtml).
+
+## Run the restart recovery drill
+
+Use the packaged display, then run the simulator with a checkpoint file in an
+existing directory.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8770 650 127.0.0.1:12091 --checkpoint target/maryport-recovery.json
+```
+
+1. Open the [browser cab](http://127.0.0.1:8770/cab) and
+   [TV](http://127.0.0.1:8770/tv). Choose **Start detector-loss drill**. Wait
+   for the passenger to show **Stopped** and the Up lift-out to show
+   **Unknown**.
+2. Stop the simulator with Ctrl+C in its terminal. Rerun the same command. The
+   views reconnect and show **Recovery required** with the saved positions and
+   route locks. The controller invalidates the previous feedback sample and cab
+   leases.
+3. Choose **Restore feedback** in the browser cab, then **Acknowledge recovery**
+   once the trains are stopped. Automation can resume. Stock Engine Driver can
+   reconnect on port `12091` and acquire a new cab lease after acknowledgement.
+4. Download the recording when the session completes. Run
+   `target/release/model-railway-control replay maryport-live-report.json` to
+   verify the full session, including the restart.
+
+The checkpoint covers the active detector hold. The simulator validates the
+saved history against the built-in Maryport scenario before accepting
+connections. A corrupt save blocks startup. Acknowledgement removes the
+checkpoint.
+
+For Engine Driver over USB, forward this drill's port with
+`adb reverse tcp:12091 tcp:12091` and enter `127.0.0.1` and port `12091` in the
+app.
+
+## Run the braking pilot
+
+Use the packaged display. Start Maryport with a
+[passenger braking profile](../tests/fixtures/maryport-braking-profile.json).
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8773 650 127.0.0.1:12092 \
+  --braking-profile tests/fixtures/maryport-braking-profile.json
+```
+
+Open the [browser cab](http://127.0.0.1:8773/cab), choose
+**Start braking pilot**, and watch the [TV display](http://127.0.0.1:8773/tv).
+The passenger card shows requested and observed speeds. When the lift-out
+becomes **Unknown**, the requested speed drops to zero, **Braking** appears, and
+the train continues to slow under its route locks. Choose **Restore feedback**,
+then **Acknowledge recovery** once the stop is observed. Download the completed
+recording for `replay`.
+
+The two profile rates set the speed change per simulation tick. With the example
+profile, acceleration is 100 and braking is 120 mm/tick². The route via the Up
+lift-out is capped at 480 mm/tick to fit one observation tick plus the braking
+distance within the 1,200 mm detector-loss window. At that cap, the example
+stops 89 simulated mm short. The controller applies the same limit to automation
+and stock WiThrottle commands on port `12092`. For Engine Driver over USB,
+forward it with `adb reverse tcp:12092 tcp:12092`.
+
+The recording includes the profile. To run the pilot through the restart drill,
+add `--checkpoint target/maryport-braking-recovery.json` and use the same
+profile when restarting.
+
+## Run the emergency-stop drill
+
+Use the packaged display, then start with the passenger braking profile.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8776 800 127.0.0.1:12093 \
+  --braking-profile tests/fixtures/maryport-braking-profile.json
+```
+
+1. Open the [browser cab](http://127.0.0.1:8776/cab) and
+   [TV](http://127.0.0.1:8776/tv). Choose **Start session**.
+2. When the passenger leaves the platform and the shunter is still moving into
+   the goods siding, press **Emergency stop**. The red alert stays visible while
+   both trains stop. Their block and point locks stay held.
+3. Watch for verified standstill. Choose **Reset emergency stop**. Automation
+   can resume where route authority permits. A train under manual control waits
+   for a new throttle command. Any separate detector or restart hold still
+   requires its own recovery.
+4. Download the recording on completion. Use `replay` to verify the stop, held
+   locks, rejected commands and reset.
+
+Stock WiThrottle can continue to use port `12093`. The layout-wide stop and
+reset are browser cab actions. Positive speed requests, new leases and routes
+are inhibited while the latch is active. For Engine Driver over USB, forward the
+port with `adb reverse tcp:12093 tcp:12093`.
+
+The latch applies to the running virtual session. If a detector checkpoint is
+active at restart, the saved emergency stop remains latched and the controller
+verifies standstill again.
+
+## Run the Up lift-out signal drill
+
+Use the packaged display, then start the signal pilot.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8780 650 127.0.0.1:12094 --signal-pilot
+```
+
+1. Open the [browser cab](http://127.0.0.1:8780/cab) and
+   [TV](http://127.0.0.1:8780/tv). Choose **Start signal drill**. The Up
+   lift-out signal starts red. It clears once the passenger has its route
+   locked, the points align and fresh virtual feedback confirms the lift-out
+   clear.
+2. When detector feedback is lost on the approach, the signal returns to red and
+   the passenger brakes short under its route locks.
+3. Choose **Restore feedback** to take a fresh sample. The signal stays red
+   until standstill and **Acknowledge recovery**. It then clears for the
+   passenger and returns to red after the train passes.
+4. Download the recording when the session completes. Use `replay` to check the
+   signal aspects, stop and passage.
+
+The pilot uses the example braking profile. Supply `--braking-profile <file>` to
+use different rates. Stock Engine Driver uses the standard WiThrottle listener
+on port `12094`. For Android over USB, forward it with
+`adb reverse tcp:12094 tcp:12094`.
+
+## Run the XO2 Up point-proof drill
+
+Use the packaged display, then start the point-proof pilot. It uses the Up
+lift-out signal and example braking profile.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8783 650 127.0.0.1:12095 --point-proof-pilot
+```
+
+1. Open the [browser cab](http://127.0.0.1:8783/cab) and
+   [TV](http://127.0.0.1:8783/tv). Choose **Start point-proof drill**. XO2 Up is
+   commanded to reverse for the passenger route.
+2. On the approach, the simulated point reports normal. The TV shows both
+   positions and the signal goes red. The passenger brakes short with the route
+   locks held.
+3. Choose **Restore point feedback** to take a fresh matching sample. The signal
+   stays red. After verified standstill, choose **Acknowledge point recovery**.
+   The signal clears for passage when the rest of the route is proved.
+4. Download the completed recording. Use `replay` to check the disagreement,
+   stop, acknowledgement and passage.
+
+Stock Engine Driver uses standard WiThrottle on port `12095`. For Android over
+USB, forward it with `adb reverse tcp:12095 tcp:12095`. The browser cab provides
+the point recovery controls.
