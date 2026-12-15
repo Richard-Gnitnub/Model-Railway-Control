@@ -1320,3 +1320,143 @@ fn accessory_cab_replays_the_r13_request_and_rejections_without_other_session_co
     let tampered = serde_json::to_vec(&altered).unwrap();
     assert!(!replay(&tampered).status.success());
 }
+
+// Paired R13 runs. Hold the cab for six ticks on the first withdrawal only.
+// Compare control transfer alone, a slower speed and restoring pace before release.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Driving {
+    Automatic,
+    TransferOnly,
+    Step63,
+    Step63Then84,
+}
+
+fn r13_session(driving: Driving) -> OperatingSessionReport {
+    use model_railway_control::maryport_live::{LiveFeatures, with_maryport_plan};
+
+    let run_id = 13;
+    let pilot = Some(MaryportPilot::SignalledTimetable);
+    let features = LiveFeatures::default();
+    with_maryport_plan(run_id, None, pilot, features, true, |live| {
+        let mut now = Instant::now();
+        let client = CAB.to_owned();
+        let start = CabRequest::Start {
+            run_id,
+            client: client.clone(),
+        };
+        assert_eq!(live.command(start, now)?, Outcome::Applied);
+        let mut taken = false;
+        let mut held = None;
+        for _ in 0..300 {
+            now += Duration::from_millis(550);
+            live.tick(now);
+            let snapshot = live.snapshot();
+            let state = &snapshot.state;
+            let shunter = train(state, SHUNTER);
+            let passenger = train(state, PASSENGER);
+            let tick = state.railway.tick;
+            assert!(!state.recovery_required);
+            assert_eq!(state.leases[PASSENGER].owner, Owner::Automation);
+            if snapshot.status == LiveStatus::Complete {
+                assert_eq!(taken, driving != Driving::Automatic);
+                assert!(held.is_none());
+                return Ok(live.operating_session_report().unwrap());
+            }
+
+            if driving != Driving::Automatic
+                && !taken
+                && shunter.active_route.as_deref() == Some("siding-to-headshunt")
+                && passenger.active_route.as_deref() == Some(PASSENGER_UP)
+                && shunter.speed_mm_per_tick > 0
+                && passenger.speed_mm_per_tick > 0
+            {
+                let acquire = CabRequest::Acquire {
+                    run_id,
+                    client: client.clone(),
+                };
+                assert_eq!(live.command(acquire, now)?, Outcome::Acquired);
+                let acquired = live.snapshot();
+                assert_eq!(state.railway, acquired.state.railway);
+                taken = true;
+                held = Some((tick, acquired.state.leases[SHUNTER].epoch));
+            }
+            if let Some((begin, epoch)) = held {
+                let elapsed = tick - begin;
+                let step = match (elapsed, driving) {
+                    (0, Driving::Step63 | Driving::Step63Then84) => Some(63),
+                    (5, Driving::Step63Then84) => Some(84),
+                    _ => None,
+                };
+                if let Some(speed_step) = step {
+                    let speed = CabRequest::Speed {
+                        run_id,
+                        client: client.clone(),
+                        epoch,
+                        speed_step,
+                    };
+                    assert_eq!(live.command(speed, now)?, Outcome::Applied);
+                }
+                if elapsed == 6 {
+                    let release = CabRequest::Release {
+                        run_id,
+                        client: client.clone(),
+                        epoch,
+                    };
+                    assert!(shunter.speed_mm_per_tick > 0);
+                    assert_eq!(live.command(release, now)?, Outcome::Released);
+                    assert_eq!(live.snapshot().state.railway, state.railway);
+                    held = None;
+                }
+            }
+        }
+        panic!("R13 timetable failed to finish within 300 ticks");
+    })
+    .unwrap()
+}
+
+#[test]
+fn paired_r13_automatic_and_moving_cab_sessions() {
+    use model_railway_control::maryport_live::replay_operating_session;
+
+    let mut automatic = None;
+    for (name, driving) in [
+        ("automatic", Driving::Automatic),
+        ("transfer", Driving::TransferOnly),
+        ("manual", Driving::Step63),
+        ("restored", Driving::Step63Then84),
+    ] {
+        let report = r13_session(driving);
+        assert!(report.maryport_r13 && !report.engine_driver_demo);
+        let timetable = &report.operating_session;
+        assert_eq!(timetable.movements.len(), 8);
+        for row in &timetable.movements {
+            assert_eq!(row.status, MovementStatus::Completed);
+            assert!(row.departed_tick.unwrap() < row.arrived_tick.unwrap());
+        }
+        let end = &report.handover.steps.last().unwrap().state;
+        assert!(end.railway.locks.is_empty());
+        assert_eq!(train(end, PASSENGER).block, PLATFORM);
+        assert_eq!(train(end, SHUNTER).block, HEADSHUNT);
+        match driving {
+            Driving::Automatic => automatic = Some(timetable.clone()),
+            Driving::TransferOnly => assert_eq!(automatic.as_ref(), Some(timetable)),
+            Driving::Step63 | Driving::Step63Then84 => {
+                assert_moving_handover(&report.handover);
+            }
+        }
+
+        assert_eq!(report, r13_session(driving));
+        let mut bytes = serde_json::to_vec_pretty(&report).unwrap();
+        bytes.push(b'\n');
+        let replayed = replay(&bytes);
+        assert!(replayed.status.success());
+        assert!(replayed.stdout == bytes);
+        let directory = Path::new("target/evidence");
+        if directory.is_dir() {
+            std::fs::write(directory.join(format!("r13-{name}.json")), bytes).unwrap();
+        }
+        let mut forged = report;
+        forged.operating_session.movements[0].arrived_tick = Some(1);
+        assert!(replay_operating_session(&forged).is_err());
+    }
+}
