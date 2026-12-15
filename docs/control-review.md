@@ -42,6 +42,19 @@ Run these cases on every change. The extended suite applies the same lock checks
 
 The first test assumed the passenger would stop within two ticks. The [Up signal configuration](../tests/fixtures/maryport-timetable-signals.json) caps speed at 300 mm per tick and applies 120 mm per tick² of service braking. The regression checks 180, 60 and 0 mm per tick with the locks held. The live server polls cooperatively. A blocking read or checkpoint write can delay detection. These virtual tests establish no physical response bound.
 
+## Checkpoint recovery
+
+[PR #46](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/46) covers R02 §§7, 13 and 21. The [tests against the previous controller](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/49500277948) exposed seven failures. Both existing checkpoint formats remain in use.
+
+| Check | Required outcome |
+| --- | --- |
+| [Damaged files](../src/maryport_checkpoint/corruption.rs) | Refuse empty or truncated JSON, incompatible versions, invalid run IDs, reordered inputs, a missing event or lock and an unstarted timetable. Keep the rejected bytes intact. Retry the original on the same fresh controller. |
+| [Restore integrity](../tests/maryport_recovery_integrity.rs) | Verify the detector journal and restart hold before applying any event. A rejected restore leaves the session unchanged. A timetable with existing pre-start inputs cannot receive another journal. |
+| [Interrupted writes](../src/maryport_checkpoint/interruption.rs) | A partial write or failed rename leaves the destination intact. Once rename or removal succeeds, retry a failed directory sync without repeating the file operation. Linux tests force the sync error using a file descriptor that rejects it. |
+| [Two process restarts](../tests/maryport_operating_session_cli.rs) | Exclude a second writer. Ignore abandoned temporary files. Preserve the parked wagon, occupancy and locks. Reject old cab requests without rewriting the checkpoint. Require new proof and acknowledgement, finish the timetable and reopen its exact replay. |
+
+The server reports a storage error and stops. A directory sync failure leaves durability uncertain even when the new file is visible. These tests cover process interruption and injected I/O failures. They cannot establish power-loss durability or authenticate a replacement journal that replays consistently.
+
 ## Architecture and retained behaviour
 
 - [ADR-001](architecture/ADR-001.md) remains in force. The Rust writer owns route grants, occupancy, point proof, signal aspects, movement and lease epochs. [Text](../src/natural_language.rs) and [live transcripts](../src/maryport_live/live_language.rs) submit typed intents. No model or speech provider issues station commands. TV radio is a projection of verified events. Stock Engine Driver remains external.

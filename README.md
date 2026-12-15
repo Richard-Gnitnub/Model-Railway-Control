@@ -48,6 +48,7 @@ An open-source model railway controller for headless simulation, manual throttle
 | R02 control review | Virtual and offline checks | Faults invalidate stale proof. Lost feedback protects block entrances and route locks. Paired phones and Class 37 recovery retain separate cab authority. | [Findings and regression map](docs/control-review.md) · [Hosted checks](#verify) |
 | Maryport protection regressions | Virtual | Signals stay red when proof fails. Emergency and station holds need separate releases. XO3 stays locked until the tail clears. Restart retains routes granted through the cab. | [Signals](tests/maryport_timetable_signals_cli.rs) · [Emergency stops](tests/maryport_emergency_stop.rs) · [Route locks](tests/maryport_qualification.rs) · [Restart](tests/maryport_recovery_integrity.rs) |
 | Maryport cab disconnects | Virtual | The TV and dispatcher process cab loss between ticks. Old commands cannot renew a reconnected cab. Route locks stay held during braking. | [HTTP timeouts](src/maryport_http/timeouts.rs) · [Reconnects](tests/maryport_cab_disconnect.rs) · [Phone queue](src/maryport_http/phone.rs) · [WiThrottle](src/withrottle.rs) |
+| Maryport checkpoint recovery | Virtual | Reject damaged journals before changing the railway. An interrupted write preserves the last committed session. A second restart keeps the locks and requires fresh proof. | [Corruption](src/maryport_checkpoint/corruption.rs) · [Interrupted writes](src/maryport_checkpoint/interruption.rs) · [Process restarts](tests/maryport_operating_session_cli.rs) · [Evidence](docs/control-review.md#checkpoint-recovery) |
 
 ## Roadmap to the Afton Canyon demonstrations
 
@@ -337,6 +338,8 @@ Start from the [cab](http://127.0.0.1:8876/cab) and follow the [TV](http://127.0
 Request fresh virtual feedback from the cab. Acknowledge recovery once the cab shows standstill and valid station, detector and point proof. The timetable resumes from its retained progress. Download the finished replay to verify the hold, proof, acknowledgement and remaining movements. Keep the checkpoint with the same simulator options when restarting.
 
 A further session fault retires the earlier acknowledgement and its proof. Request another sample after standstill. A detector or point disagreement also invalidates the affected proof. If a Class 37 AWS warning or brake demand was pending, recover the suspended cab and acknowledge AWS before applying power or handing back. Old journals that depend on an invalid hold release can fail strict replay. Preserve the original recording for investigation.
+
+If the simulator refuses a checkpoint, preserve the file and check the startup error. Only one simulator can hold the checkpoint lock. The simulator reads the named file and ignores leftover temporary files. A missing file starts a new session. An unreadable or inconsistent file stops startup. If you restart after a successful poll, the new cab still needs a fresh poll and acknowledgement.
 
 ## Run the detector-loss drill
 

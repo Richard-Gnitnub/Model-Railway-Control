@@ -22,6 +22,7 @@ use std::os::unix::fs::OpenOptionsExt;
 
 const DETECTOR_VERSION: u32 = 1;
 const SESSION_VERSION: u32 = 2;
+pub(super) const RUN_ID_LIMIT: u64 = 1 << 53; // Browser JSON parses integers as Number.
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +40,25 @@ enum Recording {
 }
 
 impl SavedCheckpoint {
+    fn capture(live: &MaryportLive<'_, '_>, run_id: u64, operating: bool) -> Result<Self, String> {
+        let (version, recording) = if operating {
+            let report = live
+                .operating_session_report()
+                .ok_or("missing operating session checkpoint")?;
+            (SESSION_VERSION, Recording::Session(Box::new(report)))
+        } else {
+            (
+                DETECTOR_VERSION,
+                Recording::Detector(Box::new(live.report())),
+            )
+        };
+        Ok(Self {
+            version,
+            run_id,
+            recording,
+        })
+    }
+
     pub fn restore(self, live: &mut MaryportLive<'_, '_>) -> Result<(), String> {
         match (self.version, self.recording) {
             (DETECTOR_VERSION, Recording::Detector(recording)) => {
@@ -56,7 +76,8 @@ pub struct CheckpointStore {
     path: PathBuf,
     directory: File,
     _lock: File,
-    saved: Option<(u64, usize)>,
+    published: Option<(u64, usize)>,
+    directory_dirty: bool,
 }
 
 impl CheckpointStore {
@@ -79,7 +100,8 @@ impl CheckpointStore {
                 path: path.to_owned(),
                 directory,
                 _lock: lock,
-                saved: None,
+                published: None,
+                directory_dirty: false,
             })
         };
         open().map_err(|error| {
@@ -101,6 +123,9 @@ impl CheckpointStore {
             if !matches!(saved.version, DETECTOR_VERSION | SESSION_VERSION) {
                 return Err(io::Error::other("unsupported checkpoint version"));
             }
+            if !(1..RUN_ID_LIMIT).contains(&saved.run_id) {
+                return Err(io::Error::other("invalid checkpoint run ID"));
+            }
             Ok(Some(saved))
         };
         read().map_err(|error| {
@@ -114,40 +139,38 @@ impl CheckpointStore {
     pub fn sync(&mut self, live: &MaryportLive<'_, '_>) -> Result<(), String> {
         let operating = live.operating_checkpoint_revision();
         let checkpoint = operating.or_else(|| live.checkpoint_revision());
-        if checkpoint == self.saved {
-            return Ok(());
-        }
-        let result = if let Some((run_id, _)) = checkpoint {
-            let (version, recording) = if operating.is_some() {
-                let report = live
-                    .operating_session_report()
-                    .ok_or("missing operating session checkpoint")?;
-                (SESSION_VERSION, Recording::Session(Box::new(report)))
-            } else {
-                (
-                    DETECTOR_VERSION,
-                    Recording::Detector(Box::new(live.report())),
-                )
-            };
-            self.save(&SavedCheckpoint {
-                version,
-                run_id,
-                recording,
-            })
-        } else {
-            fs::remove_file(&self.path).and_then(|()| self.directory.sync_all())
-        };
-        result.map_err(|error| {
+        let commit_error = |error: io::Error| {
             format!(
                 "cannot commit Maryport checkpoint {}: {error}",
                 self.path.display()
             )
-        })?;
-        self.saved = checkpoint;
+        };
+        if checkpoint != self.published {
+            if let Some((run_id, _)) = checkpoint {
+                let saved = SavedCheckpoint::capture(live, run_id, operating.is_some())?;
+                self.replace(|writer| {
+                    serde_json::to_writer(writer, &saved)?;
+                    Ok(())
+                })
+                .map_err(commit_error)?;
+            } else {
+                fs::remove_file(&self.path).map_err(commit_error)?;
+            }
+            // Rename or unlink has taken effect even if the directory sync fails.
+            self.published = checkpoint;
+            self.directory_dirty = true;
+        }
+        if self.directory_dirty {
+            self.directory.sync_all().map_err(commit_error)?;
+            self.directory_dirty = false;
+        }
         Ok(())
     }
 
-    fn save(&self, saved: &SavedCheckpoint) -> io::Result<()> {
+    fn replace(
+        &self,
+        write: impl FnOnce(&mut BufWriter<&File>) -> io::Result<()>,
+    ) -> io::Result<()> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?;
@@ -158,11 +181,10 @@ impl CheckpointStore {
         let file = private_file().create_new(true).open(&temporary)?;
         let commit = || -> io::Result<()> {
             let mut writer = BufWriter::new(&file);
-            serde_json::to_writer(&mut writer, saved)?;
+            write(&mut writer)?;
             writer.flush()?;
             file.sync_all()?;
-            fs::rename(&temporary, &self.path)?;
-            self.directory.sync_all()
+            fs::rename(&temporary, &self.path)
         };
         let result = commit();
         if result.is_err() {

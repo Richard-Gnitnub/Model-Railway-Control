@@ -1,6 +1,10 @@
 //! Exercise storage failures before and after the directory entry changes.
 
-use std::{fs, time::Instant};
+use std::{
+    fs,
+    io::{self, Write},
+    time::Instant,
+};
 
 use model_railway_control::{
     handover::Outcome,
@@ -9,6 +13,12 @@ use model_railway_control::{
 
 use super::CheckpointStore;
 
+const FEATURES: LiveFeatures = LiveFeatures {
+    session_recovery: true,
+    layout_effects: false,
+    live_language: false,
+};
+
 fn with_session(
     name: &str,
     test: impl FnOnce(&mut CheckpointStore, &MaryportLive<'_, '_>) -> Result<(), String>,
@@ -16,11 +26,7 @@ fn with_session(
     let dir = std::env::temp_dir().join(format!("maryport-{name}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let mut store = CheckpointStore::open(&dir.join("session.json"))?;
-    let features = LiveFeatures {
-        session_recovery: true,
-        ..LiveFeatures::default()
-    };
-    let result = with_maryport_live_features(10, None, None, features, |live| {
+    let result = with_maryport_live_features(10, None, None, FEATURES, |live| {
         let start = CabRequest::Start {
             run_id: 10,
             client: "cab".into(),
@@ -31,6 +37,34 @@ fn with_session(
     drop(store);
     fs::remove_dir_all(dir).unwrap();
     result
+}
+
+#[test]
+fn interrupted_writer_preserves_the_committed_session_and_locks() -> Result<(), String> {
+    with_session("partial", |store, live| {
+        store.sync(live)?;
+        let committed = fs::read(&store.path).unwrap();
+        let locks = live.snapshot().state.railway.locks;
+        assert!(!locks.is_empty());
+        let result = store.replace(|writer| {
+            writer.write_all(&committed[..committed.len() / 2])?;
+            writer.flush()?;
+            Err(io::ErrorKind::Interrupted.into())
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(fs::read(&store.path).unwrap(), committed);
+        let files = fs::read_dir(store.path.parent().unwrap()).unwrap();
+        assert_eq!(files.count(), 2, "temporary file left behind");
+        with_maryport_live_features(11, None, None, FEATURES, |fresh| {
+            store.load()?.unwrap().restore(fresh)?;
+            let state = fresh.snapshot().state;
+            assert_eq!(state.railway.locks, locks);
+            assert!(!state.session_recovery.unwrap().ready());
+            store.sync(fresh)?;
+            assert_eq!(store.load()?.unwrap().run_id, 11);
+            Ok(())
+        })
+    })
 }
 
 #[test]

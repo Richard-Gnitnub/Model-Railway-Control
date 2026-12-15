@@ -10,7 +10,7 @@ use crate::{
 
 use super::{
     LayoutRadioPolicy, LiveStatus, MaryportLive, OperatingSessionInput, OperatingSessionReport,
-    replay_operating_session,
+    verify_operating_session,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -122,7 +122,10 @@ impl MaryportLive<'_, '_> {
         &mut self,
         recorded: &OperatingSessionReport,
     ) -> Result<(), String> {
-        if !self.session_recovery || !recorded.session_recovery || self.status != LiveStatus::Ready
+        if !self.session_recovery
+            || !recorded.session_recovery
+            || self.status != LiveStatus::Ready
+            || !self.operating_inputs.is_empty()
         {
             return Err(
                 "Whole-session checkpoints require a fresh recovery-enabled timetable.".to_owned(),
@@ -161,7 +164,10 @@ impl MaryportLive<'_, '_> {
                 "Checkpoint does not match the configured Maryport operating session.".to_owned(),
             );
         }
-        replay_operating_session(recorded)?;
+        let (_, status) = verify_operating_session(recorded)?;
+        if status == LiveStatus::Ready {
+            return Err("Checkpoint contains an unstarted timetable.".to_owned());
+        }
         if let (Some(effects), Some(radio_policy)) = (&mut self.layout_effects, recorded_radio) {
             effects.set_radio_policy(radio_policy);
         }
@@ -244,6 +250,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use crate::handover::{Owner, replay_handover};
+    use crate::maryport_live::replay_operating_session;
     use crate::maryport_schedule::{PASSENGER, SHUNTER};
 
     use super::super::{CAB_TIMEOUT, CabRequest, LiveFeatures, with_maryport_live_features};
