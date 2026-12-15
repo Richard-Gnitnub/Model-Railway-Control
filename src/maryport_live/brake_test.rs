@@ -34,7 +34,11 @@ impl MaryportLive<'_, '_> {
         if test.withdrawn || state.recovery_required || state.emergency_stop.is_some() {
             return None;
         }
-        Some(self.brake_test_ready().err().unwrap_or("Brake test passed. Awaiting withdrawal"))
+        Some(
+            self.brake_test_ready()
+                .err()
+                .unwrap_or("Brake test passed. Awaiting withdrawal"),
+        )
     }
 
     // Avoid filling the checkpoint with idle ticks while awaiting the operator.
@@ -44,9 +48,10 @@ impl MaryportLive<'_, '_> {
         self.scenario.brake_test == Some(BrakeTestMode::Drill)
             && state.emergency_stop.is_none()
             && !state.recovery_required
-            && state.brake_test.as_ref().is_some_and(|test| {
-                !test.withdrawn && test.stage != BrakeTestStage::Passed
-            })
+            && state
+                .brake_test
+                .as_ref()
+                .is_some_and(|test| !test.withdrawn && test.stage != BrakeTestStage::Passed)
             && self
                 .operating_timetable
                 .as_ref()
@@ -55,7 +60,11 @@ impl MaryportLive<'_, '_> {
 
     pub(super) fn automatic_brake_test_pending(&self) -> bool {
         self.scenario.brake_test == Some(BrakeTestMode::Automatic)
-            && self.state().brake_test.as_ref().is_some_and(|test| !test.withdrawn)
+            && self
+                .state()
+                .brake_test
+                .as_ref()
+                .is_some_and(|test| !test.withdrawn)
     }
 
     pub(super) fn sample_virtual_brakes(&mut self) {

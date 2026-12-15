@@ -30,7 +30,12 @@ fn held(state: &HandoverState, expected: BrakeTestStage) -> usize {
     let test = state.brake_test.as_ref().unwrap();
     assert_eq!(test.stage, expected);
     assert!(!test.withdrawn);
-    let train = state.railway.locomotives.iter().find(|t| t.id == "shunter").unwrap();
+    let train = state
+        .railway
+        .locomotives
+        .iter()
+        .find(|t| t.id == "shunter")
+        .unwrap();
     assert_eq!(train.active_route.as_deref(), Some("shunt-to-siding"));
     assert_eq!(train.block, "goods-siding");
     assert_eq!(train.speed_mm_per_tick, 0);
@@ -51,7 +56,10 @@ fn reach_coupling(live: &mut MaryportLive<'_, '_>) -> usize {
         run_id: ready.run_id,
         client: CLIENT.to_owned(),
     };
-    assert_eq!(live.command(start, Instant::now()).unwrap(), Outcome::Applied);
+    assert_eq!(
+        live.command(start, Instant::now()).unwrap(),
+        Outcome::Applied
+    );
     for _ in 0..180 {
         live.tick(Instant::now());
         let snapshot = live.snapshot();
@@ -63,7 +71,12 @@ fn reach_coupling(live: &mut MaryportLive<'_, '_>) -> usize {
     panic!("R13 failed to reach the coupled stop")
 }
 
-fn sample(live: &mut MaryportLive<'_, '_>, test_id: usize, sample_id: u64, feedback: BrakeFeedback) -> Outcome {
+fn sample(
+    live: &mut MaryportLive<'_, '_>,
+    test_id: usize,
+    sample_id: u64,
+    feedback: BrakeFeedback,
+) -> Outcome {
     let request = CabRequest::SampleBrakeTest {
         client: CLIENT.to_owned(),
         run_id: live.snapshot().run_id,
@@ -80,16 +93,25 @@ fn retry(live: &mut MaryportLive<'_, '_>, test_id: usize) -> usize {
         run_id: live.snapshot().run_id,
         test_id,
     };
-    assert_eq!(live.command(request, Instant::now()).unwrap(), Outcome::Applied);
+    assert_eq!(
+        live.command(request, Instant::now()).unwrap(),
+        Outcome::Applied
+    );
     let fresh = held(&live.snapshot().state, BrakeTestStage::AwaitingApplication);
     assert_ne!(fresh, test_id);
     fresh
 }
 
 fn finish(live: &mut MaryportLive<'_, '_>, id: usize) -> OperatingSessionReport {
-    assert_eq!(sample(live, id, 1, BrakeFeedback::Applied), Outcome::Applied);
+    assert_eq!(
+        sample(live, id, 1, BrakeFeedback::Applied),
+        Outcome::Applied
+    );
     held(&live.snapshot().state, BrakeTestStage::AwaitingRelease);
-    assert_eq!(sample(live, id, 2, BrakeFeedback::Released), Outcome::Applied);
+    assert_eq!(
+        sample(live, id, 2, BrakeFeedback::Released),
+        Outcome::Applied
+    );
     held(&live.snapshot().state, BrakeTestStage::Passed);
     for _ in 0..80 {
         live.tick(Instant::now());
@@ -99,19 +121,35 @@ fn finish(live: &mut MaryportLive<'_, '_>, id: usize) -> OperatingSessionReport 
     }
     let finished = live.snapshot();
     assert_eq!(finished.status, LiveStatus::Complete);
-    assert_eq!(finished.pickup_call.unwrap().kind, LayoutCueKind::WagonPickup);
+    assert_eq!(
+        finished.pickup_call.unwrap().kind,
+        LayoutCueKind::WagonPickup
+    );
     assert!(finished.state.railway.locks.is_empty());
     assert_eq!(finished.state.railway.occupancy["goods-siding"], None);
-    assert_eq!(finished.state.railway.occupancy["down-platform"].as_deref(), Some("passenger"));
+    assert_eq!(
+        finished.state.railway.occupancy["down-platform"].as_deref(),
+        Some("passenger")
+    );
     let report = live.operating_session_report().unwrap();
     let cues = &report.layout_effects.as_ref().unwrap().cues;
-    let calls = cues.iter().filter(|cue| cue.kind == LayoutCueKind::BrakeTest).collect::<Vec<_>>();
+    let calls = cues
+        .iter()
+        .filter(|cue| cue.kind == LayoutCueKind::BrakeTest)
+        .collect::<Vec<_>>();
     assert_eq!(calls.len(), 1);
     let events = &report.handover.scenario.events;
-    assert!(matches!(events[calls[0].sequence - 1], HandoverEvent::CoupleWagon { .. }));
-    let transfers = events.iter().enumerate().filter_map(|(i, event)| {
-        matches!(event, HandoverEvent::WithdrawWagonPickup { .. }).then_some(i)
-    }).collect::<Vec<_>>();
+    assert!(matches!(
+        events[calls[0].sequence - 1],
+        HandoverEvent::CoupleWagon { .. }
+    ));
+    let transfers = events
+        .iter()
+        .enumerate()
+        .filter_map(|(i, event)| {
+            matches!(event, HandoverEvent::WithdrawWagonPickup { .. }).then_some(i)
+        })
+        .collect::<Vec<_>>();
     assert_eq!(transfers.len(), 1);
     let at = transfers[0];
     let before = &report.handover.steps[at - 1].state;
@@ -126,31 +164,54 @@ fn finish(live: &mut MaryportLive<'_, '_>, id: usize) -> OperatingSessionReport 
 
 #[test]
 fn fresh_brakes_are_required_even_when_the_passenger_and_radio_finish() {
-    let run = || drill(1, |live| {
-        let id = reach_coupling(live);
-        assert_eq!(sample(live, id, 1, BrakeFeedback::Applied), Outcome::Applied);
-        assert_eq!(sample(live, id, 1, BrakeFeedback::Released), Outcome::Unreconciled);
-        held(&live.snapshot().state, BrakeTestStage::AwaitingRelease);
-        assert_eq!(sample(live, id, 2, BrakeFeedback::Failed), Outcome::Applied);
-        for _ in 0..300 {
-            live.tick(Instant::now());
-        }
-        held(&live.snapshot().state, BrakeTestStage::Failed);
-        assert!(live.snapshot().pickup_call.is_none());
-        let failed = live.operating_session_report().unwrap();
-        assert_eq!(failed, replay_operating_session(&failed)?);
-        let next = retry(live, id);
-        assert_eq!(sample(live, id, 1, BrakeFeedback::Applied), Outcome::NoAuthority);
-        Ok(finish(live, next))
-    });
+    let run = || {
+        drill(1, |live| {
+            let id = reach_coupling(live);
+            assert_eq!(
+                sample(live, id, 1, BrakeFeedback::Applied),
+                Outcome::Applied
+            );
+            assert_eq!(
+                sample(live, id, 1, BrakeFeedback::Released),
+                Outcome::Unreconciled
+            );
+            held(&live.snapshot().state, BrakeTestStage::AwaitingRelease);
+            assert_eq!(sample(live, id, 2, BrakeFeedback::Failed), Outcome::Applied);
+            for _ in 0..300 {
+                live.tick(Instant::now());
+            }
+            held(&live.snapshot().state, BrakeTestStage::Failed);
+            assert!(live.snapshot().pickup_call.is_none());
+            let failed = live.operating_session_report().unwrap();
+            assert_eq!(failed, replay_operating_session(&failed)?);
+            let next = retry(live, id);
+            assert_eq!(
+                sample(live, id, 1, BrakeFeedback::Applied),
+                Outcome::NoAuthority
+            );
+            Ok(finish(live, next))
+        })
+    };
     let report = run();
     let bytes = serde_json::to_vec(&report).unwrap();
     assert_eq!(bytes, serde_json::to_vec(&run()).unwrap());
 
     let mut altered = report.clone();
-    let last = altered.inputs.iter().rposition(|input| matches!(input,
-        OperatingSessionInput::Control { event: HandoverEvent::SampleBrakeTest { feedback: BrakeFeedback::Released, .. } }
-    )).unwrap();
+    let last = altered
+        .inputs
+        .iter()
+        .rposition(|input| {
+            matches!(
+                input,
+                OperatingSessionInput::Control {
+                    event: HandoverEvent::SampleBrakeTest {
+                        feedback: BrakeFeedback::Released,
+                        ..
+                    }
+                }
+            )
+        })
+        .unwrap();
     altered.inputs.remove(last);
     assert!(replay_operating_session(&altered).is_err());
     let mut altered = report;
@@ -162,8 +223,14 @@ fn fresh_brakes_are_required_even_when_the_passenger_and_radio_finish() {
 fn restart_before_lock_transfer_retires_even_a_passed_test() {
     let saved = drill(1, |live| {
         let id = reach_coupling(live);
-        assert_eq!(sample(live, id, 1, BrakeFeedback::Applied), Outcome::Applied);
-        assert_eq!(sample(live, id, 2, BrakeFeedback::Released), Outcome::Applied);
+        assert_eq!(
+            sample(live, id, 1, BrakeFeedback::Applied),
+            Outcome::Applied
+        );
+        assert_eq!(
+            sample(live, id, 2, BrakeFeedback::Released),
+            Outcome::Applied
+        );
         held(&live.snapshot().state, BrakeTestStage::Passed);
         Ok(live.operating_session_report().unwrap())
     });
@@ -199,23 +266,45 @@ fn restart_before_lock_transfer_retires_even_a_passed_test() {
 
 #[test]
 fn automatic_pickup_observes_each_phase_on_a_separate_tick() {
-    with_maryport_live_features(1, None, Some(MaryportPilot::WagonPickup), LiveFeatures::default(), |live| {
-        live.command(CabRequest::Start { run_id: 1, client: CLIENT.to_owned() }, Instant::now())?;
-        for _ in 0..180 {
-            live.tick(Instant::now());
-        }
-        let report = live.report();
-        let samples = report.scenario.events.iter().zip(&report.steps).filter_map(|(event,step)| {
-            if let HandoverEvent::SampleBrakeTest { feedback, .. } = event {
-                Some((*feedback, step.state.railway.tick))
-            } else {
-                None
+    with_maryport_live_features(
+        1,
+        None,
+        Some(MaryportPilot::WagonPickup),
+        LiveFeatures::default(),
+        |live| {
+            live.command(
+                CabRequest::Start {
+                    run_id: 1,
+                    client: CLIENT.to_owned(),
+                },
+                Instant::now(),
+            )?;
+            for _ in 0..180 {
+                live.tick(Instant::now());
             }
-        }).collect::<Vec<_>>();
-        // R13 reference pickup reaches contact at 94. Coupling itself supplies no brake proof.
-        assert_eq!(samples, [(BrakeFeedback::Applied, 95), (BrakeFeedback::Released, 96)]);
-        assert_eq!(live.snapshot().status, LiveStatus::Complete);
-        assert_eq!(report, replay_handover(&report)?);
-        Ok(())
-    }).unwrap();
+            let report = live.report();
+            let samples = report
+                .scenario
+                .events
+                .iter()
+                .zip(&report.steps)
+                .filter_map(|(event, step)| {
+                    if let HandoverEvent::SampleBrakeTest { feedback, .. } = event {
+                        Some((*feedback, step.state.railway.tick))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            // R13 reference pickup reaches contact at 94. Coupling itself supplies no brake proof.
+            assert_eq!(
+                samples,
+                [(BrakeFeedback::Applied, 95), (BrakeFeedback::Released, 96)]
+            );
+            assert_eq!(live.snapshot().status, LiveStatus::Complete);
+            assert_eq!(report, replay_handover(&report)?);
+            Ok(())
+        },
+    )
+    .unwrap();
 }

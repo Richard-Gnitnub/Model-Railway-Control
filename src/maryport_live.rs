@@ -14,8 +14,8 @@ mod locomotive_cab;
 mod pickup_radio;
 mod separation_radio;
 mod session_recovery;
-pub use crate::handover::{CabAws, CabReverser, SessionRecoveryReason};
 use crate::handover::{BrakeFeedback, BrakeTestMode};
+pub use crate::handover::{CabAws, CabReverser, SessionRecoveryReason};
 use layout_effects::LayoutEffects;
 pub use layout_effects::{
     LayoutCue, LayoutCueKind, LayoutDaylight, LayoutEffectsReport, LayoutEffectsSnapshot,
@@ -789,8 +789,10 @@ pub fn with_maryport_plan<T>(
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let plan = if maryport_r13
-        || matches!(pilot, Some(MaryportPilot::WagonPickup | MaryportPilot::BrakeTest))
-    {
+        || matches!(
+            pilot,
+            Some(MaryportPilot::WagonPickup | MaryportPilot::BrakeTest)
+        ) {
         Plan::R13
     } else {
         Plan::R12
@@ -892,8 +894,8 @@ fn with_plan<T>(
     } else {
         include_str!("../tests/fixtures/b11.json")
     };
-    let mut fixture: ShuntingScenario =
-        serde_json::from_str(fixture_json).map_err(|error| format!("invalid Maryport fixture: {error}"))?;
+    let mut fixture: ShuntingScenario = serde_json::from_str(fixture_json)
+        .map_err(|error| format!("invalid Maryport fixture: {error}"))?;
     let siding_restart_drill = pilot == Some(MaryportPilot::SidingRestart);
     let false_clear_drill = siding_restart_drill || pilot == Some(MaryportPilot::FalseClear);
     let separation_recovery_drill = pilot == Some(MaryportPilot::SeparationRecovery);
@@ -1334,7 +1336,9 @@ impl MaryportLive<'_, '_> {
                 ));
             }
             CabRequest::RetryBrakeTest { test_id, .. } => {
-                return Ok(self.brake_test_input(locomotive, HandoverEvent::RetryBrakeTest { test_id }));
+                return Ok(
+                    self.brake_test_input(locomotive, HandoverEvent::RetryBrakeTest { test_id })
+                );
             }
             CabRequest::InjectSessionFault { fault, .. } => {
                 return Ok(self.inject_session_fault(fault));
