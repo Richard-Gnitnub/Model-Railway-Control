@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 mod layout_effects;
 mod live_language;
 mod locomotive_cab;
+mod separation_radio;
 mod session_recovery;
 pub use crate::handover::{CabAws, CabReverser, SessionRecoveryReason};
 use layout_effects::LayoutEffects;
@@ -19,6 +20,7 @@ pub use layout_effects::{
 };
 pub use live_language::{LanguageReply, LanguageSource, LiveLanguageOutcome, LiveLanguageRefusal};
 pub use locomotive_cab::{CabKind, LocomotiveCabSnapshot};
+use separation_radio::SeparationRadio;
 pub use session_recovery::SessionRecoverySnapshot;
 
 use crate::{
@@ -297,6 +299,8 @@ pub struct LiveSnapshot {
     pub wagon_pickup_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub train_separation_drill: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separation_call: Option<LayoutCue>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separation_recovery_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -633,6 +637,7 @@ pub struct MaryportLive<'track, 'run> {
     siding_restart_drill: bool,
     wagon_pickup_drill: bool,
     train_separation_drill: bool,
+    separation_radio: SeparationRadio,
     separation_recovery_drill: bool,
     engine_driver_demo: bool,
     driving_physics: Option<PhysicsPreset>,
@@ -896,6 +901,7 @@ pub fn with_maryport_live_features<T>(
             siding_restart_drill,
             wagon_pickup_drill,
             train_separation_drill,
+            separation_radio: SeparationRadio::default(),
             separation_recovery_drill,
             engine_driver_demo,
             driving_physics,
@@ -969,6 +975,7 @@ impl MaryportLive<'_, '_> {
             siding_feedback_ready: self.siding_feedback_ready(),
             wagon_pickup_drill: self.wagon_pickup_drill,
             train_separation_drill: self.train_separation_drill,
+            separation_call: self.separation_radio.cue().cloned(),
             separation_recovery_drill: self.separation_recovery_drill,
             signalled_timetable: self.is_signalled_timetable(),
             engine_driver_demo: self.engine_driver_demo,
@@ -2454,6 +2461,9 @@ impl MaryportLive<'_, '_> {
             None
         };
         let step = self.session.apply(&event);
+        if self.train_separation_drill {
+            self.separation_radio.observe(&event, &step);
+        }
         if let Some(environment) = &mut self.layout_effects {
             let previous = self.steps.last().map_or(&self.initial, |step| &step.state);
             environment.observe(previous, &step, &event);
