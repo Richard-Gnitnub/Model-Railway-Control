@@ -683,3 +683,84 @@ fn alert_for(outcome: Option<Outcome>) -> &'static str {
         _ => "Throttle request denied",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        handover::replay_handover,
+        maryport_live::{CabRequest, with_maryport_live},
+    };
+
+    #[test]
+    fn expired_throttle_discards_queued_heartbeat_speed_and_release() -> Result<(), String> {
+        with_maryport_live(1, |live| {
+            let start = CabRequest::Start {
+                run_id: 1,
+                client: "desk".into(),
+            };
+            let now = Instant::now();
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            for _ in 0..5 {
+                live.tick(now);
+            }
+            let address = "127.0.0.1:0".parse().unwrap();
+            let mut gateway = Gateway::bind(address, live.roster(), live.locomotives())?;
+            let mut cab = TcpStream::connect(gateway.local_addr().unwrap()).unwrap();
+            cab.set_nodelay(true).unwrap();
+            cab.write_all(b"M0+S3<;>Eshunter\n").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while live.throttle_state().leases["shunter"].owner != Owner::Manual {
+                assert!(Instant::now() < deadline, "acquisition timed out");
+                gateway.poll(live)?;
+                thread::yield_now();
+            }
+            let moving = live.throttle_state();
+            let owner = &moving.leases["shunter"];
+            assert_eq!(moving.railway.locomotives[0].id, "shunter");
+            assert!(moving.railway.locomotives[0].speed_mm_per_tick > 0);
+            assert!(moving.railway.locks.contains_key("point:xo3-yard"));
+            let first = live.report().steps.len();
+
+            // Prove all frames are waiting on the socket before expiring the lease.
+            let frames = b"*\nM0A*<;>V63\nM0-*<;>r\n";
+            cab.write_all(frames).unwrap();
+            let client = &mut gateway.clients[0];
+            let mut bytes = [0; 128];
+            loop {
+                match client.stream.peek(&mut bytes) {
+                    Ok(n) if &bytes[..n] == frames => break,
+                    Ok(0) => panic!("cab closed before expiry"),
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                    Err(error) => panic!("WiThrottle peek failed: {error}"),
+                }
+                assert!(Instant::now() < deadline, "frames not queued");
+                thread::yield_now();
+            }
+            client.activity = Instant::now() - HEARTBEAT;
+            gateway.poll(live)?;
+            assert!(gateway.clients.is_empty());
+            let suspended = live.throttle_state();
+            let lease = &suspended.leases["shunter"];
+            assert_eq!(lease.owner, Owner::Suspended);
+            assert!(lease.epoch > owner.epoch);
+            assert_eq!(lease.requested_speed_mm_per_tick, 0);
+            assert_eq!(suspended.railway.locks, moving.railway.locks);
+            let report = live.report();
+            assert_eq!(
+                report.scenario.events[first..],
+                [HandoverEvent::Disconnect {
+                    client: owner.client.clone().unwrap(),
+                }]
+            );
+            live.tick(now);
+            let stopped = live.throttle_state();
+            assert_eq!(stopped.railway.locomotives[0].speed_mm_per_tick, 0);
+            assert_eq!(stopped.railway.locks, moving.railway.locks);
+            let report = live.report();
+            assert_eq!(replay_handover(&report)?, report);
+            Ok(())
+        })
+    }
+}

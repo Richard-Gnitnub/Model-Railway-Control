@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use crate::maryport_checkpoint::CheckpointStore;
 
 mod phone;
+#[cfg(test)]
+mod timeouts;
 use phone::PhoneStation;
 
 const HEADER_LIMIT: usize = 8192;
@@ -685,7 +687,7 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
-    fn test_server() -> Server {
+    pub(super) fn test_server() -> Server {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let phone =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
