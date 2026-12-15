@@ -171,7 +171,10 @@ fn undated_seasonal_sessions_repeat_the_preset_after_midnight() -> Result<(), St
         let change = date(2, "2026-09-23");
         assert_eq!(live.command(change, now)?, Outcome::NoAuthority);
         assert_eq!(live.command(layout_time(2, 0), now)?, Outcome::NoAuthority);
-        assert_eq!(live.command(clock_hold(2, true), now)?, Outcome::NoAuthority);
+        assert_eq!(
+            live.command(clock_hold(2, true), now)?,
+            Outcome::NoAuthority
+        );
         let restored = live.operating_session_report().unwrap();
         assert_eq!(restored.layout_effects, saved.layout_effects);
         assert_eq!(replay_operating_session(&restored)?, restored);
