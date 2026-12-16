@@ -32,6 +32,14 @@ A missing, skipped or failed coverage job blocks the merge. GitHub Actions
 measures the candidate and a separate export of the base using the same pinned
 nightly, LLVM tools and locked dependencies. The release uses stable Rust.
 
+The [README badge](rust-coverage.svg) shows the percentage of instrumented
+Rust lines covered across the repository, rounded to one decimal place.
+The coverage job generates the SVG from the candidate counts and checks
+the committed copy. If the badge changes, copy `rust-coverage.svg` from
+that run’s coverage artifact into `docs/` and commit it with the change.
+This uses the repository’s own code and requires no external badge service
+or write token.
+
 - A pull request compares the proposed merge with its first parent. GitHub's
   reported base must match that parent.
 - A push to main compares with the previous main commit. Scheduled and manual

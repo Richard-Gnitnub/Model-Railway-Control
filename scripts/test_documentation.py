@@ -1,5 +1,6 @@
-"""Check handbook links, milestones and the Maryport signal drawings in CI."""
+"""Check handbook links, milestones and the Maryport drawings in CI."""
 
+from math import dist
 from pathlib import Path
 import re
 import unittest
@@ -228,6 +229,147 @@ class MaryportCabStudyC(MaryportCabStudy):
                     self.assert_siting()
 
 
+class MaryportDrawings(unittest.TestCase):
+    def test_readme_badge_and_self_contained_artwork(self):
+        self.assertIn("[![Rust line coverage](docs/rust-coverage.svg)](docs/verification.md#mandatory-coverage)",
+                      (ROOT / "README.md").read_text())
+        for file in ("maryport-r13-camera.svg", "architecture/system.svg", "rust-coverage.svg"):
+            with self.subTest(file=file):
+                root = ET.parse(ROOT / "docs" / file).getroot()
+                self.assertTrue(root.get("viewBox"))
+                ids = [node.get("id") for node in root.iter() if node.get("id")]
+                self.assertEqual(len(set(ids)), len(ids))
+                for ref in root.iter(SVG + "use"):
+                    self.assertIn(ref.get(HREF), {"#" + key for key in ids})
+                for key in root.get("aria-labelledby", "").split():
+                    self.assertIn(key, ids)
+
+    def element(self, root, tag, key):
+        matches = root.findall(f".//{SVG}{tag}[@id='{key}']")
+        self.assertEqual(len(matches), 1, key)
+        return matches[0]
+
+    def assert_architecture(self, drawing):
+        # Retain the original README's control paths, including return paths.
+        lanes = {
+            "virtual": "cab-core plan-core core-sim sim-core core-tv core-log log-core",
+            "bench": "core-station station-core power-station station-rail rail-monitor monitor-station",
+            "proposed": "station-nodes nodes-gear gear-nodes",
+        }
+        for lane, links in lanes.items():
+            self.element(drawing, "marker", "arrow-" + lane)
+            for key in links.split():
+                for endpoint in key.split("-"):
+                    self.element(drawing, "g", endpoint)
+                path = self.element(drawing, "path", key)
+                self.assertTrue(path.get("d"), key)
+                self.assertIn(lane, path.get("class", "").split(), key)
+                self.assertEqual(path.get("marker-end"), f"url(#arrow-{lane})", key)
+
+    def test_architecture_and_readme(self):
+        self.assertRegex((ROOT / "README.md").read_text(), r"!\[[^\]]+\]\(docs/architecture/system\.svg\)")
+        self.assert_architecture(ET.parse(ROOT / "docs/architecture/system.svg").getroot())
+
+    def test_rejects_missing_or_live_bench_feedback(self):
+        drawing = ET.parse(ROOT / "docs/architecture/system.svg").getroot()
+        feedback = self.element(drawing, "path", "monitor-station")
+        feedback.set("class", "virtual")
+        feedback.set("marker-end", "url(#arrow-virtual)")
+        with self.assertRaises(AssertionError):
+            self.assert_architecture(drawing)
+        feedback.clear()
+        with self.assertRaises(AssertionError):
+            self.assert_architecture(drawing)
+
+    def camera_map(self):
+        drawing = ET.parse(ROOT / "docs/maryport-r13-camera.svg").getroot()
+        return self.element(drawing, "g", "map")
+
+    def assert_coverage(self, plan):
+        def points(shape):
+            return [tuple(map(float, pair.split(","))) for pair in shape.get("points").split()]
+
+        def rect(key):
+            shape = self.element(plan, "rect", key)
+            return tuple(float(shape.get(k)) for k in ("x", "y", "width", "height"))
+
+        def position(key):
+            mark = self.element(plan, "use", key)
+            self.assertEqual(mark.get(HREF), "#lens" if key.startswith("camera-") else "#spot")
+            return float(mark.get("x")), float(mark.get("y"))
+
+        def in_field(key, camera, location):
+            x, y, w, h = fields[camera]
+            px, py = location
+            self.assertTrue(x <= px <= x + w and y <= py <= y + h, (key, location))
+
+        # Always compare against the cab drawing, never the overlay's own rails.
+        cab = ET.parse(ROOT / "tools/tv-display/maryport-r13.svg").getroot()
+        track = {}
+        for tag in ("polyline", "polygon"):
+            for shape in cab.iter(SVG + tag):
+                key = shape.get("id")
+                track[key] = points(shape)
+                self.assertEqual(points(self.element(plan, tag, key)), track[key], key)
+
+        fields = {"A": (0, 250, 1350, 1800), "B": (770, 0, 1800, 1350),
+                  "C": (1990, 250, 1350, 1800), "D": (1540, 1400, 1800, 1350)}
+        for camera, (x, y, w, h) in fields.items():
+            self.assertEqual(rect("field-" + camera), fields[camera])
+            self.assertEqual(position("camera-" + camera), (x + w / 2, y + h / 2))
+        self.assertEqual(rect("blind-return"), (0, 2050, 1540, 700))
+
+        # A1 is MS48 at 3200 mm along Down East. A4 is short of the headshunt end.
+        east = track["down-east"]
+        remaining = sum(dist(a, b) for a, b in zip(east, east[1:])) * 3200 / 4763
+        for a, b in zip(east, east[1:]):
+            length = dist(a, b)
+            if remaining <= length:
+                ms48 = tuple(x + (y - x) * remaining / length for x, y in zip(a, b))
+                break
+            remaining -= length
+        else:
+            self.fail("MS48 missing from Down East")
+        spots = {
+            "A1": ms48, "A2": track["xo3-lead"][0], "A3": track["xo3-lead"][-1],
+            "A4": (307, 1930.03), "A5": track["down-t1-xo1"][0], "A6": track["xo1-lead"][-1],
+            "B1": track["down-platform"][0], "B2": track["down-platform"][-1],
+            "B3": (2390.53, 445.97), "C1": track["down-t2-xo2"][0], "C2": track["xo2-lead"][-1],
+            "C3": track["down-ne-liftout"][0], "D1": track["up-ne-liftout"][-1],
+        }
+        for key, expected in spots.items():
+            actual = position(key)
+            self.assertLessEqual(dist(expected, actual), 1, key)
+            in_field(key, key[0], actual)
+
+        for key, camera, block in (
+            ("L1", "A", "goods-siding"), ("L2", "B", "goods-siding"), ("L3", "A", "headshunt"),
+            ("L4", "B", "down-platform"), ("L5", "D", "down-ne-liftout"), ("L6", "D", "up-ne-liftout"),
+        ):
+            line = self.element(plan, "polyline", key)
+            self.assertEqual(line.get("data-camera"), camera, key)
+            section = points(line)
+            self.assertGreaterEqual(len(section), 2, key)
+            rail = track[block]
+            self.assertTrue(any(rail[i:i + len(section)] in (section, section[::-1])
+                                for i in range(len(rail))), key)
+            for location in section:
+                in_field(key, camera, location)
+
+    def test_camera_coverage_on_r13(self):
+        self.assert_coverage(self.camera_map())
+
+    def test_rejects_missing_or_misplaced_ms48_spot(self):
+        plan = self.camera_map()
+        spot = self.element(plan, "use", "A1")
+        spot.set("x", "235")  # Near the adjacent Up road, still inside camera A.
+        with self.assertRaises(AssertionError):
+            self.assert_coverage(plan)
+        spot.clear()
+        with self.assertRaises(AssertionError):
+            self.assert_coverage(plan)
+
+
 class Handbook(unittest.TestCase):
     def assert_signal_plan(self, plan):
         # The Up and Down trial at 8553051, with all seven signals at Stop.
@@ -285,7 +427,8 @@ class Handbook(unittest.TestCase):
                     if page == home:
                         destinations.add(link.partition("#")[0])
         for target in ("start.md", "ROADMAP.md", "PROGRESS.md", "architecture/README.md", CAB_STUDY.name,
-                       CAB_STUDY_C.name, "accessories/README.md", "accessories/B08-BOM-R02.xlsx"):
+                       CAB_STUDY_C.name, "accessories/README.md", "accessories/B08-BOM-R02.xlsx",
+                       "maryport-r13-camera.svg", "camera-study.md"):
             self.assertIn("docs/" + target, destinations)
 
     def test_broken_link_and_moved_heading_are_detected(self):

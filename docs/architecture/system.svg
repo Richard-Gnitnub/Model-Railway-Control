@@ -1,0 +1,295 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1600" height="1080" style="max-width:100%;height:auto" viewBox="0 0 1600 1080" role="img" aria-labelledby="title description">
+  <title id="title">Maryport R13 · System architecture</title>
+  <desc id="description">The browser cab, Engine Driver and timetable submit requests to the Rust controller.
+    It owns route locks and movement authority, drives the virtual railway, receives observations,
+    sends state to the TV and records events for replay and recovery. The parked B08 bench has one
+    EX-CSB1 feeding four sections and receiving supervised feedback. Proposed Wi-Fi nodes would
+    drive points and semaphores and read independent contacts. Only virtual paths are solid.</desc>
+  <defs>
+    <style>
+      text { font-family:"DejaVu Sans",sans-serif; font-size:23px; fill:#112f40 }
+      .mid { text-anchor:middle }
+      .label { font-size:28px; font-weight:bold; letter-spacing:-.7px }
+      .caption { font-size:21px; font-weight:bold; letter-spacing:2px }
+      .white { fill:#fffdf6 }
+      .virtual,.bench,.proposed { fill:none; stroke-width:5 }
+      .virtual { stroke:#007968 }
+      .bench { stroke:#ae4e14; stroke-dasharray:11 7 }
+      .proposed { stroke:#365caa; stroke-dasharray:11 7 }
+      .v,.b,.p { font-weight:bold; font-size:21px }
+      .v { fill:#006a5f }
+      .b { fill:#904117 }
+      .p { fill:#294e96 }
+      .icon { stroke:#102e40; stroke-width:4; stroke-linejoin:round; stroke-linecap:round; fill:none }
+    </style>
+    <marker id="arrow-virtual" markerUnits="userSpaceOnUse" markerWidth="19" markerHeight="20" refX="18" refY="10" orient="auto">
+      <path fill="#007968" d="M0 0L19 10 0 20Z"/>
+    </marker>
+    <marker id="arrow-bench" markerUnits="userSpaceOnUse" markerWidth="19" markerHeight="20" refX="18" refY="10" orient="auto">
+      <path fill="#ae4e14" d="M0 0L19 10 0 20Z"/>
+    </marker>
+    <marker id="arrow-proposed" markerUnits="userSpaceOnUse" markerWidth="19" markerHeight="20" refX="18" refY="10" orient="auto">
+      <path fill="#365caa" d="M0 0L19 10 0 20Z"/>
+    </marker>
+    <linearGradient id="coast">
+      <stop stop-color="#102d40"/>
+      <stop offset=".28" stop-color="#124158"/>
+      <stop offset=".69" stop-color="#49afad"/>
+      <stop offset="1" stop-color="#a3dec8"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#267e9e"/>
+      <stop offset="1" stop-color="#115878"/>
+    </linearGradient>
+    <g id="wheel">
+      <circle r="22" fill="#10202b" stroke="#a2b5b2" stroke-width="3"/>
+      <circle r="15" fill="#3c5360"/>
+      <path d="M-13 0H13M0-13V13M-9-9L9 9M9-9L-9 9" stroke="#203543" stroke-width="5"/>
+      <circle r="5" fill="#e4e6d5"/>
+    </g>
+    <g id="semaphore">
+      <path d="M-6 150V4H5V150" fill="#fffae1" stroke="#112f40" stroke-width="3"/>
+      <path d="M-6 119H5V150H-6ZM-11 7V0H10V7Z" fill="#102e40"/>
+      <path d="M8 39H24V150M9 49H24M9 63H24M9 77H24M9 91H24M9 105H24M9 119H24M9 133H24" fill="none" stroke="#102e40" stroke-width="3"/>
+      <path d="M-91 12H0V31H-91Z" fill="#ee4938" stroke="#102e40" stroke-width="3"/>
+      <path d="M-68 13H-56V30H-68Z" fill="white"/>
+      <path d="M-8 9H27V31L12 46H-8Z" fill="#102e40"/>
+      <circle cx="15" cy="21" r="7" fill="#f94d38" stroke="#fff6d4" stroke-width="2"/>
+      <circle cy="22" r="3" fill="white"/>
+      <circle cx="4" cy="36" r="5" fill="#38747c"/>
+      <path d="M-2 43L-12 88H9" stroke="#102e40" stroke-width="3" fill="none"/>
+    </g>
+  </defs>
+
+  <!-- The train is the simulation node. The two links below its rails terminate at the controller. -->
+  <g id="sim">
+    <rect width="1600" height="202" fill="url(#coast)"/>
+    <circle cx="1350" cy="103" r="81" fill="#ffd076"/>
+    <path fill="#ecf4d6" opacity=".81" d="M1110 54H1283L1250 48H1190L1174 43H1130ZM1330 78H1530L1499 68H1426L1398 73H1368Z"/>
+    <path fill="#43968e" d="M946 137L1090 108 1154 114 1200 99 1273 117 1328 110 1387 114 1422 102 1456 103 1540 83 1600 72V160H948Z"/>
+    <path fill="#257987" d="M950 125H1600V184H950Z"/>
+    <path stroke="#91d7c2" stroke-width="3" d="M1285 133H1380M1330 139H1402M1228 146H1346M1103 135H1150M1430 143H1530"/>
+    <path fill="#12445b" d="M960 182L1120 155 1201 165 1390 158 1477 135H1600V194H960Z"/>
+    <g transform="translate(1490 62)">
+      <path d="M-16 74L-10 9H10L16 74" fill="#ffeecb"/>
+      <path fill="#bc4934" d="M-12 27H12L14 45H-14Z"/>
+      <path fill="#18394b" d="M-15-3L0-17 15-3ZM-14 6H14V12H-14ZM-4 58H4V74H-4Z"/>
+      <path fill="#ffe997" d="M-9-3H9V6H-9Z"/>
+    </g>
+    <path fill="none" stroke="#163d4c" stroke-width="3.5" d="M1131 31Q1142 30 1148 38Q1152 29 1164 27M1191 21Q1198 20 1203 25Q1206 18 1215 18"/>
+    <use xlink:href="#semaphore" x="643" y="40"/>
+    <path fill="#0d2738" d="M0 183H1600V202H0Z"/>
+    <path stroke="#e5ede0" stroke-width="4" d="M461 184H1600"/>
+    <path stroke="#5a8087" stroke-dasharray="20 12" stroke-width="7" d="M465 193H1600"/>
+    <!-- 08 shunter with outside coupling rods -->
+    <g id="shunter-08317" transform="translate(706 26)">
+      <path fill="#142b3a" d="M0 107H301V119H0ZM10 100H290V124H10ZM55 124H249V145H55ZM202 32V14H219V32Z"/>
+      <path fill="#071d2b" d="M0 102H7V124H0ZM295 102H302V124H295ZM196 12H224V18H196Z"/>
+      <use xlink:href="#wheel" x="82" y="132"/><use xlink:href="#wheel" x="150" y="132"/><use xlink:href="#wheel" x="218" y="132"/>
+      <path stroke="#9c422b" stroke-width="10" d="M63 142H229"/>
+      <path stroke="#ffa778" stroke-width="4" d="M63 140H230"/>
+      <g fill="#f5e5b9"><circle cx="82" cy="142" r="5"/><circle cx="150" cy="142" r="5"/><circle cx="218" cy="142" r="5"/></g>
+      <path fill="url(#blue)" stroke="#0c3345" stroke-width="3" d="M26 105V24L39 20H188V31H249V105Z"/>
+      <path fill="#193749" d="M24 32H52V98H24Z"/>
+      <path stroke="#72969e" stroke-width="3" stroke-dasharray="2 4" d="M32 34V94M39 34V94M46 34V94"/>
+      <path stroke="#123f54" stroke-width="3" d="M63 35V99M93 35V99M123 35V99M153 35V99M183 35V99"/>
+      <path stroke="#57a1af" stroke-width="16" stroke-dasharray="2 4" d="M78 41V88M108 41V88M138 41V88M168 41V88"/>
+      <path fill="#166688" stroke="#102f40" stroke-width="3" d="M233 102V10L282 7V102Z"/>
+      <path fill="#112b39" d="M223 11Q248-2 288 4V12ZM239 18H277V53H239Z"/>
+      <path fill="#96d8d5" d="M243 22H254V49H243ZM259 22H273V49H259Z"/>
+      <path fill="#e7fcdb" d="M260 23H272L260 39Z"/>
+      <path d="M44 102V44H18V102M220 45V103M287 103V55" stroke="#ffdb67" stroke-width="4" fill="none"/>
+      <path fill="#f1b323" d="M16 22H25V100H16ZM282 11H288V102H282Z"/>
+      <path stroke="#18313c" stroke-width="9" stroke-dasharray="8 8" d="M20 26V94"/>
+      <path fill="#ce4637" d="M10 102H291V109H10Z"/>
+      <path stroke="#bdcbc4" fill="none" stroke-width="3" d="M32 111V149H54V111M32 126H54M32 137H54M250 111V149H272V111M250 126H272M250 137H272"/>
+      <text x="193" y="73" class="white" style="font-size:15px;font-weight:bold">08 317</text>
+    </g>
+    <g id="wagon" transform="translate(1008 69)">
+      <use xlink:href="#wheel" transform="translate(59 98) scale(.67)"/>
+      <use xlink:href="#wheel" transform="translate(186 98) scale(.67)"/>
+      <path fill="#102738" d="M0 64H247V76H0ZM12 64H235V87H12ZM28 87H215V97H28Z"/>
+      <path fill="#ac5330" stroke="#3b3231" stroke-width="4" d="M19 5H227V72H19Z"/>
+      <path stroke="#7a3b2d" stroke-width="2" d="M19 20H227M19 33H227M19 46H227M19 59H227"/>
+      <path fill="none" stroke="#e59358" stroke-width="5" d="M21 70L87 7V70M225 70L159 7V70M99 6V69M147 6V69M18 8H228"/>
+      <path fill="#402e26" d="M94 32H151V40H94Z"/>
+    </g>
+    <text x="53" y="55" class="caption" style="fill:#84e8cb">MARYPORT  /  R13</text>
+    <text x="48" y="114" class="white" style="font-size:50px;font-weight:bold;letter-spacing:-1.7px">Virtual railway</text>
+    <text x="53" y="157" class="white" style="font-size:27px">Trains, points and signals</text>
+  </g>
+
+  <rect y="202" width="1600" height="356" fill="#f9fcf7"/>
+  <rect y="558" width="1160" height="522" fill="#fff1d9"/>
+  <rect x="1160" y="558" width="440" height="522" fill="#e6f0fc"/>
+  <path d="M0 558H1160" stroke="#ec9b46" stroke-width="4"/>
+  <path d="M1160 558H1600" stroke="#779bd6" stroke-width="4"/>
+  <text x="52" y="613" class="label" style="fill:#93471b">B08 bench · parked</text>
+  <text x="1380" y="613" class="mid label" style="fill:#274886">Proposed expansion</text>
+
+  <!-- A separate path for each direction keeps the source and receiver unambiguous. -->
+  <g id="links">
+    <path id="cab-core" class="virtual" d="M377 344H543" marker-end="url(#arrow-virtual)"/>
+    <path id="plan-core" class="virtual" d="M377 470H543" marker-end="url(#arrow-virtual)"/>
+    <path id="core-sim" class="virtual" d="M732 282V207" marker-end="url(#arrow-virtual)"/>
+    <path id="sim-core" class="virtual" d="M868 202V277" marker-end="url(#arrow-virtual)"/>
+    <path id="core-tv" class="virtual" d="M1052 344H1262" marker-end="url(#arrow-virtual)"/>
+    <path id="core-log" class="virtual" d="M1052 451H1262" marker-end="url(#arrow-virtual)"/>
+    <path id="log-core" class="virtual" d="M1265 485H1057" marker-end="url(#arrow-virtual)"/>
+
+    <path id="core-station" class="bench" d="M732 516V659" marker-end="url(#arrow-bench)"/>
+    <path id="station-core" class="bench" d="M868 664V521" marker-end="url(#arrow-bench)"/>
+    <path id="power-station" class="bench" d="M377 705H543" marker-end="url(#arrow-bench)"/>
+    <path id="station-rail" class="bench" d="M548 768H486Q461 768 461 793V839Q461 866 434 866H224Q197 866 197 893V931" marker-end="url(#arrow-bench)"/>
+    <path id="rail-monitor" class="bench" d="M377 980H543" marker-end="url(#arrow-bench)"/>
+    <path id="monitor-station" class="bench" d="M800 920V810" marker-end="url(#arrow-bench)"/>
+
+    <path id="station-nodes" class="proposed" d="M1052 734H1220" marker-end="url(#arrow-proposed)"/>
+    <path id="nodes-gear" class="proposed" d="M1350 790V929" marker-end="url(#arrow-proposed)"/>
+    <path id="gear-nodes" class="proposed" d="M1410 933V794" marker-end="url(#arrow-proposed)"/>
+    <g class="mid">
+      <text x="460" y="324" class="v">Requests</text>
+      <text x="460" y="450" class="v">Requests</text>
+      <text x="1155" y="324" class="v">Observed state</text>
+      <text x="1155" y="435" class="v">Events</text>
+      <text x="1155" y="515" class="v">Recovery</text>
+      <text x="460" y="684" class="b">Power</text>
+      <text x="330" y="846" class="b">DCC</text>
+      <text x="460" y="958" class="b">Detection</text>
+      <text x="1136" y="713" class="p">Wi-Fi</text>
+    </g>
+    <text x="707" y="248" class="v" text-anchor="end">Commands</text>
+    <text x="891" y="248" class="v">Feedback</text>
+    <text x="707" y="614" class="b" text-anchor="end">Commands</text>
+    <text x="891" y="614" class="b">Reports</text>
+    <text x="825" y="856" class="b">Supervised</text>
+    <text x="825" y="883" class="b">feedback</text>
+    <text x="1327" y="868" class="p" text-anchor="end">Servo pulses</text>
+    <text x="1433" y="868" class="p">End contacts</text>
+  </g>
+
+  <g id="core" class="mid">
+    <path d="M548 312L578 282H1022L1052 312V486L1022 516H578L548 486Z" fill="#11354a"/>
+    <path d="M559 317L583 293H1017L1041 317V481L1017 505H583L559 481Z" stroke="#55cbb5" stroke-width="2" fill="none"/>
+    <g transform="translate(800 336)" stroke="#73e4c6" stroke-width="6" fill="none">
+      <path d="M-153-5H-47M47-5H153M-153 10H-47M47 10H153"/>
+      <path d="M-15 0V-11A15 15 0 0 1 15-11V0"/>
+      <rect x="-26" y="-4" width="52" height="35" rx="6" fill="#73e4c6" stroke="none"/>
+      <path d="M0 10V21" stroke="#11354a"/><circle cy="10" r="5" fill="#11354a" stroke="none"/>
+    </g>
+    <text x="800" y="421" class="white" style="font-size:42px;font-weight:bold;letter-spacing:-1px">Rust controller</text>
+    <text x="800" y="457" class="white" style="font-size:25px">Route locks and</text>
+    <text x="800" y="487" class="white" style="font-size:25px">movement authority</text>
+  </g>
+  <g id="cab">
+    <g class="icon" transform="translate(52 302)">
+      <rect width="72" height="80" rx="10" fill="#153c4d"/>
+      <rect x="9" y="8" width="54" height="18" rx="3" fill="#6ce1c3" stroke="none"/>
+      <path d="M16 17H41M49 17H54"/>
+      <circle cx="36" cy="52" r="21" fill="#f4faf0"/>
+      <path d="M36 52L47 41" stroke="#017d71" stroke-width="6"/>
+      <circle cx="36" cy="52" r="3" fill="#112f40"/>
+    </g>
+    <text x="148" y="334" class="label">Browser cab</text>
+    <text x="148" y="367">Engine Driver</text>
+  </g>
+  <g id="plan">
+    <g class="icon" transform="translate(53 426)">
+      <rect y="3" width="70" height="79" rx="6" fill="#fff"/>
+      <path d="M2 20H68V6H2Z" fill="#27b89c" stroke="none"/>
+      <path d="M0 22H70M16 0V11M54 0V11M12 37H17M27 37H55M12 52H17M27 52H40M12 67H17M27 67H37"/>
+      <circle cx="60" cy="66" r="19" fill="#ffd065"/>
+      <path d="M60 55V66L67 71"/>
+    </g>
+    <text x="148" y="445" class="label">Timetable</text>
+    <text x="148" y="478">Validated text</text>
+    <text x="148" y="508">or voice</text>
+  </g>
+  <g id="tv">
+    <g class="icon" transform="translate(1280 310)">
+      <rect width="77" height="55" rx="5" fill="#123143"/>
+      <path d="M8 8H69V47H8Z" fill="#235a6a" stroke="none"/>
+      <path stroke="#75e6b9" d="M11 22H33L49 37H65M33 22H66"/>
+      <circle cx="54" cy="16" r="4" fill="#ffc041" stroke="none"/>
+      <path d="M39 56V65M19 66H59"/>
+    </g>
+    <text x="1378" y="315" class="label">TV display</text>
+    <text x="1378" y="348">Sound, lighting</text>
+    <text x="1378" y="378">and weather</text>
+  </g>
+  <g id="log">
+    <g class="icon" transform="translate(1282 426)">
+      <rect x="15" width="53" height="73" rx="5" fill="#35bca1"/>
+      <rect y="12" width="55" height="72" rx="5" fill="#fff"/>
+      <path d="M13 27H42M13 39H41M13 51H25"/>
+      <path d="M37 59A19 19 0 1 1 38 81M37 45V59H51" stroke="#007968" stroke-width="6"/>
+    </g>
+    <text x="1378" y="458" class="label">Replay</text>
+    <text x="1378" y="491">and checkpoints</text>
+  </g>
+
+  <g id="power">
+    <g class="icon" transform="translate(50 669)">
+      <path fill="#ffe5a7" d="M0 30H78V78H0Z"/>
+      <path d="M30 14H48V35H30Z" fill="#764d41"/>
+      <rect x="12" width="54" height="22" rx="8" fill="#eb5330"/>
+      <path d="M22 7H46" stroke="#ffad76" stroke-width="3"/>
+      <path d="M45 39L26 56H39L35 71 54 51H41Z" fill="#182e37" stroke="none"/>
+    </g>
+    <text x="148" y="698" class="label">Supply</text>
+    <text x="148" y="730">Physical cut-out</text>
+  </g>
+  <g id="station">
+    <rect x="548" y="664" width="504" height="141" rx="14" fill="#ffc060" stroke="#8b421e" stroke-width="3"/>
+    <g class="icon" transform="translate(580 693)">
+      <rect width="96" height="82" rx="6" fill="#164a52"/>
+      <rect x="26" y="11" width="44" height="44" rx="4" fill="#d4eddd"/>
+      <path d="M8 12V57M88 12V57" stroke="#ffbd5a" stroke-width="7" stroke-dasharray="3 5"/>
+      <path d="M36 24H59M36 32H59M36 40H48" stroke-width="3"/>
+      <path d="M9 68H87" stroke="#4acba4" stroke-width="15" stroke-linecap="butt"/>
+      <path d="M13 68H84" stroke-width="7" stroke-dasharray="1 14"/>
+    </g>
+    <text x="701" y="726" class="label">DCC-EX adapter</text>
+    <text x="701" y="763">EX-CSB1 station</text>
+  </g>
+  <g id="rail">
+    <g transform="translate(56 936)">
+      <path d="M0 17H75M0 43H75" stroke="#213849" stroke-width="7"/>
+      <path d="M8 31H76" stroke="#8e6346" stroke-width="54" stroke-dasharray="8 10"/>
+      <path d="M0 17H77M0 43H77" stroke="#1a3647" stroke-width="6"/>
+      <path d="M0 16H77M0 42H77" stroke="#a7c7c7" stroke-width="2"/>
+    </g>
+    <text x="148" y="969" class="label">Isolated track</text>
+    <text x="148" y="1002">Four sections</text>
+  </g>
+  <g id="monitor">
+    <g class="icon" transform="translate(576 946)">
+      <rect width="97" height="72" rx="9" fill="#17374a"/>
+      <path d="M8 15H89M8 35H89M8 55H89M24 8V64M48 8V64M72 8V64" stroke="#346579" stroke-width="2"/>
+      <path d="M9 46H23V25H43V46H62V25H88" stroke="#ffc05c" stroke-width="5"/>
+      <circle cx="86" cy="59" r="3" fill="#73e4c6" stroke="none"/>
+    </g>
+    <text x="700" y="970" class="label">BD4N · Pico 2</text>
+    <text x="700" y="1004">Power monitor</text>
+  </g>
+
+  <g id="nodes" class="mid">
+    <g class="icon" transform="translate(1380 651)">
+      <rect x="-45" y="-6" width="90" height="54" rx="5" fill="#305b97"/>
+      <path d="M-37 2H39M-37 40H39" stroke-width="6" stroke-dasharray="1 9" stroke="#ffe1a2"/>
+      <path d="M-19 9H14V34H-19Z" fill="#d4e7ee" stroke="none"/>
+      <path d="M20 9H36V15H26V22H36V28H26V34" stroke="#fbd284" stroke-width="3"/>
+      <path d="M-49 12H-30V32H-49Z" fill="#e4ebf7"/>
+    </g>
+    <text x="1380" y="739" class="label">Local nodes</text>
+    <text x="1380" y="774">CSB1 or ESP32</text>
+  </g>
+  <g id="gear">
+    <use xlink:href="#semaphore" transform="translate(1280 925) scale(.74)"/>
+    <path d="M1192 1037H1317" stroke="#102e40" stroke-width="5"/>
+    <text x="1330" y="958" class="label">Points and</text>
+    <text x="1330" y="992">semaphore arms</text>
+    <text x="1330" y="1025">9 g servos</text>
+  </g>
+</svg>
