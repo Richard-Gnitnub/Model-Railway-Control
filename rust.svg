@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="208" height="26" viewBox="0 0 208 26" role="img" aria-labelledby="title">
+  <title id="title">Rust line coverage 93.4%</title>
+  <rect width="208" height="26" rx="5" fill="#112f40"/>
+  <path d="M148 0h55q5 0 5 5v16q0 5 -5 5h-55Z" fill="#65dec1"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="12" font-weight="bold" text-anchor="middle">
+    <text x="74" y="17.5" fill="white">Rust line coverage</text>
+    <text x="178" y="17.5" fill="#112f40">93.4%</text>
+  </g>
+</svg>
