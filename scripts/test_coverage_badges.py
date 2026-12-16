@@ -21,6 +21,14 @@ class CoverageBadges(unittest.TestCase):
             "JAVASCRIPT": '{"covered": 7, "total": 12}',
             "CSS": '{"covered": 0, "total": 8}',
         }
+        self.pr = {
+            "number": 69, "sha": "cd" * 20, "run_id": 123, "run_attempt": 1,
+            "lines": {
+                "rust": {"covered": 3, "total": 4},
+                "javascript": {"covered": 2, "total": 9},
+                "css": {"covered": 9, "total": 9},
+            },
+        }
 
     def test_distinct_counts_and_run_provenance(self):
         markdown = render(self.env, self.output)
@@ -31,6 +39,8 @@ class CoverageBadges(unittest.TestCase):
         self.assertIn("https://github.com/example/Maryport/actions/runs/4321/attempts/2", markdown)
         data = json.loads((self.output / "summary.json").read_text())
         self.assertEqual((data["sha"], data["run_id"], data["run_attempt"]), ("ab" * 20, 4321, 2))
+        self.assertNotIn("pull_request", data)
+        self.assertNotIn("post_merge_lines", data)
         for label, value in (("Rust", "66.7%"), ("JavaScript", "58.3%"), ("CSS", "0.0%")):
             lines = data["lines"][label.lower()]
             self.assertEqual(lines, json.loads(self.env[label.upper()]))
@@ -40,6 +50,42 @@ class CoverageBadges(unittest.TestCase):
             self.assertEqual(root.findtext(ns + "title"), f"{label} line coverage {value}")
             self.assertEqual([node.text for node in root.iter(ns + "text")],
                              [f"{label} line coverage", value])
+
+    def test_merged_badges_use_pr_lines_even_when_push_measurements_differ(self):
+        markdown = render(self.env, self.output, self.pr)
+        data = json.loads((self.output / "summary.json").read_text())
+        self.assertEqual(data["lines"], self.pr["lines"])
+        self.assertEqual(data["pull_request"], {
+            "number": 69, "sha": "cd" * 20, "run_id": 123, "run_attempt": 1,
+        })
+        self.assertEqual((data["sha"], data["run_id"], data["run_attempt"]), ("ab" * 20, 4321, 2))
+        for path in ("pull/69", "actions/runs/123/attempts/1", "commit/" + "ab" * 20,
+                     "actions/runs/4321/attempts/2"):
+            self.assertIn(f"(https://github.com/example/Maryport/{path})", markdown)
+        for label, value in (("Rust", "75.0%"), ("JavaScript", "22.2%"), ("CSS", "100.0%")):
+            key = label.lower()
+            self.assertEqual(data["post_merge_lines"][key], json.loads(self.env[label.upper()]))
+            lines = self.pr["lines"][key]
+            self.assertIn(f"| {label} | {lines['covered']} | {lines['total']} | {value} |", markdown)
+            badge = ET.parse(self.output / f"{key}.svg")
+            self.assertEqual([t.text for t in badge.iter("{http://www.w3.org/2000/svg}text")],
+                             [f"{label} line coverage", value])
+
+    def test_invalid_pr_evidence_never_falls_back_to_push_counts(self):
+        lines = self.pr["lines"]
+        for broken in ([], {}, self.pr | {"title": "private"}, self.pr | {"number": True},
+                       self.pr | {"sha": "AB" * 20}, self.pr | {"sha": None},
+                       self.pr | {"run_id": "123"}, self.pr | {"run_attempt": 0},
+                       self.pr | {"lines": {"rust": lines["rust"]}},
+                       self.pr | {"lines": lines | {"extra": lines["rust"]}},
+                       self.pr | {"lines": lines | {"css": {"covered": 10, "total": 9}}},
+                       self.pr | {"lines": lines | {"rust": lines["rust"] | {"url": "private"}}}):
+            with self.subTest(source=broken), self.assertRaises(ValueError):
+                render(self.env, self.output, broken)
+            self.assertFalse(self.output.exists())
+        with self.assertRaises(ValueError):
+            render(self.env | {"RUST": "{}"}, self.output, self.pr)
+        self.assertFalse(self.output.exists())
 
     def test_missing_or_corrupt_inputs_never_publish_a_partial_set(self):
         for key in self.env:

@@ -107,11 +107,20 @@ individual files and missed lines. Actions retains that report, its JSON
 summary and the `badges-<sha>` preview for 30 days.
 
 Pull requests show their proposed merge results in the Actions summary.
-Only a successful push run on the current tip of `main` can update the
-public badges. The final job publishes all three SVGs and their evidence
-together on `coverage-badges`. It uses the built-in GitHub token and runs
-no project scripts. Failed checks leave the previous set in place.
-GitHub may briefly cache the images.
+After merge, Actions measures `main` again. Browser scheduling can change
+which lines run. The public badges always use the **PR measurements**
+and keep the second set in `summary.json` under `post_merge_lines`.
+
+The [read-only check](../scripts/pr_coverage.py) finds the successful PR run,
+matches the tested parents and Git tree, checks the artifact digest and
+reads only the line counts from its JSON summary. It regenerates all three
+SVGs on `main`. A missing or expired preview, mismatched tree or failed
+check leaves the previous badges in place.
+
+Only a successful push run at the current tip of `main` can update
+`coverage-badges`. The final job publishes the SVGs and both sets of
+evidence together. It uses the built-in GitHub token and runs no project
+scripts. GitHub may briefly cache the images.
 
 ### Qualify the virtual release
 
