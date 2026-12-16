@@ -136,5 +136,23 @@
     "accept": "r13-study-c.spec.mjs | R13 Study C returns MS48 to Stop on passing the post with XO1 still locked",
     "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
     "replay": "tests/maryport_study_c.rs | ms48_replay_rejects_a_forged_clear_or_changed_post"
+  },
+  {
+    "requirement": "Keep MS18, MS47 and discs 32 and 33 at Stop in the timetable. On isolated authorised moves replace each one as the front passes by 1 mm, with its route still locked.",
+    "accept": "tests/maryport_study_c.rs | study_c_unbooked_signals_replace_on_passage_and_replay",
+    "reject": "tests/maryport_study_c.rs | study_c_replay_rejects_a_retained_clear_on_each_unbooked_route",
+    "replay": "tests/maryport_study_c.rs | study_c_unbooked_signals_replace_on_passage_and_replay"
+  },
+  {
+    "requirement": "In Study C draw each stem at the actual passing point across display sizes. Keep the two separate indications on each shared ground post.",
+    "accept": "r13-signal-posts.spec.mjs | R13 Study C anchors all twelve signals to the rail at the passing point",
+    "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
+    "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
+  },
+  {
+    "requirement": "Show Stop on cab and TV on the first frame past each booked signal. Reject a false clear behind the train even after the protected block becomes empty.",
+    "accept": "r13-study-c.spec.mjs | R13 Study C returns every booked boundary signal to Stop at passage on cab and TV",
+    "reject": "r13-study-c.spec.mjs | R13 Study C rejects a green behind the train after the protected block clears",
+    "replay": "tests/maryport_up_down.rs | manual_goods_replaces_each_signal_at_the_leading_end"
   }
 ]

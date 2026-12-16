@@ -145,6 +145,66 @@ fn study_c_keeps_manual_goods_and_both_lift_out_locks() {
     check_manual_run(report, 13, "r13-study-c-manual.json");
 }
 
+#[test]
+fn manual_goods_replaces_each_signal_at_the_leading_end() {
+    let report = drive_goods(MaryportPilot::StudyC);
+    let mut before = &report.handover.initial;
+    let mut replaced = Vec::new();
+    for step in &report.handover.steps {
+        let after = &step.state;
+        for old in &before.route_signals {
+            if old.aspect == SignalAspect::Red && !old.restricted {
+                continue;
+            }
+            assert_eq!(old.restricted, old.id == "goods-entry");
+            if old.restricted {
+                assert_eq!(old.aspect, SignalAspect::Red);
+            }
+            let new = after.route_signals.iter().find(|s| s.id == old.id).unwrap();
+            let front = train(before, &old.locomotive);
+            let next = train(after, &old.locomotive);
+            let passed = front.block == old.approach_block
+                && if old.id == "ms48" {
+                    front.position_mm <= 3200 && next.position_mm > 3200
+                } else {
+                    next.block != front.block
+                };
+            let stop = new.aspect == SignalAspect::Red && !new.restricted;
+            assert_eq!(stop, passed, "{} at tick {}", old.id, after.railway.tick);
+            if passed {
+                assert!(!new.holds_movement);
+                let key = format!("block:{}", old.protected_block);
+                assert_eq!(after.railway.locks[&key], before.railway.locks[&key]);
+                replaced.push(old.id.as_str());
+            }
+        }
+        before = after;
+    }
+    // The separate restricted pickup ends at the siding. It never shows green.
+    assert_eq!(
+        replaced,
+        [
+            "workington-shunt",
+            "platform-up",
+            "goods-exit",
+            "up-lift-out",
+            "ms14",
+            "down-circuit",
+            "down-lift-out",
+            "goods-entry",
+            "ms48",
+            "platform-up",
+            "up-lift-out",
+            "ms14",
+            "goods-exit",
+            "down-circuit",
+            "down-lift-out",
+            "ms48",
+        ]
+    );
+    assert!(replay_operating_session(&report).unwrap() == report);
+}
+
 fn check_manual_run(report: OperatingSessionReport, signals: usize, filename: &str) {
     assert!(report.up_down);
     let moves = &report.operating_session.movements;
