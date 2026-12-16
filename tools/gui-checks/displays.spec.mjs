@@ -164,6 +164,14 @@ test('R13 keeps both train names and equal scales from phone to Full HD', async 
     await visit(page, pathToFileURL(displayPath).href);
     await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
     await checkNorth(page);
+    // ResizeObserver sizes the backing store after the labels appear. A click
+    // before that first resize changes the button but paints no track.
+    await expect.poll(() => page.locator('#diagram').evaluate(canvas => {
+      const { width, height } = canvas.getBoundingClientRect();
+      return width > 1 && height > 1 && canvas.hasAttribute('width') && canvas.hasAttribute('height')
+        && canvas.width === Math.round(width * devicePixelRatio)
+        && canvas.height === Math.round(height * devicePixelRatio);
+    })).toBe(true);
     // Observe one real redraw, including the canvas transform and CSS sizing.
     const { span, depth, captions } = await page.locator('#diagram').evaluate(canvas => {
       const ctx = canvas.getContext('2d');
@@ -192,6 +200,7 @@ test('R13 keeps both train names and equal scales from phone to Full HD', async 
         delete ctx.lineTo;
       }
       // Up west has the largest left-to-right span of any single stroke.
+      if (!paths.length) throw new Error('Details did not redraw the R13 track');
       const across = path => path.at(-1)[0] - path[0][0];
       const up = paths.sort((a, b) => across(b) - across(a))[0];
       return { span: across(up), depth: up[0][1] - Math.min(...up.map(([, y]) => y)), captions };

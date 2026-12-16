@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { mergeCoverage, totals } from './coverage-report.mjs';
+import { createReport, mergeCoverage, totals } from './coverage-report.mjs';
 
 const file = (sourcePath, covered, total) => ({ sourcePath, summary: { lines: { covered, total } } });
 const files = [
@@ -28,4 +31,27 @@ test('Missing tests, repeated evidence and lost CSS cannot qualify an otherwise 
   await assert.rejects(mergeCoverage(report, ids, [cab, { ...gear, entries: gear.entries.slice(0, 1) }]), /Incomplete/);
   const extra = { ...gear, entries: [...gear.entries, { url: 'https://example.org/?invite=private' }] };
   await assert.rejects(mergeCoverage(report, ids, [cab, extra]), /unrecognised/);
+});
+
+test('Monocart merges shared lines once and keeps a wholly unused stylesheet in the denominator', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'maryport-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const js = name => {
+    const source = 'const ' + name + ' = 1;';
+    return { url: name + '.js', source, functions: [{ functionName: '', isBlockCoverage: true,
+      ranges: [{ startOffset: 0, endOffset: source.length, count: 1 }] }] };
+  };
+  const css = (name, used) => {
+    const text = '.' + name + ' { color: green; }';
+    return { url: name + '.css', text, ranges: used ? [{ start: 0, end: text.length }] : [] };
+  };
+  const monitor = () => [js('monitor'), { ...js('audio'), url: 'layout-audio.js' }, css('monitor', true)];
+  const records = [
+    { id: 'cab.spec.mjs | cab', entries: monitor() },
+    { id: 'tv.spec.mjs | TV', entries: monitor() },
+    { id: 'accessory.spec.mjs | drill', entries: [js('accessory'), css('accessory', false)] },
+  ];
+  const counts = await mergeCoverage(createReport(directory), records.map(r => r.id), records);
+  assert.deepEqual(counts, { javascript: { covered: 3, total: 3 }, css: { covered: 1, total: 2 } });
+  assert.ok(statSync(join(directory, 'index.html')).size > 0);
 });

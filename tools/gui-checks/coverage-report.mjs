@@ -47,16 +47,20 @@ function* results(directory) {
   }
 }
 
+export function createReport(outputDir) {
+  return MCR({
+    name: 'Maryport · Browser coverage', outputDir, reports: ['v8'], inline: true,
+    sourcePath: path => basename(path), cleanCache: true, v8Ignore: false,
+  });
+}
+
 if (import.meta.main) {
   const target = fileURLToPath(new URL('../../target/', import.meta.url));
   const outputDir = join(target, 'ui-coverage');
   // Both drawing studies exercise static SVGs. The badges measure the runtime UIs.
   const cases = JSON.parse(readFileSync(join(target, 'browser.json'), 'utf8'))
     .filter(id => !id.startsWith('maryport-study.spec.mjs | '));
-  const report = MCR({
-    name: 'Maryport · Browser coverage', outputDir, reports: ['v8'], inline: true,
-    sourcePath: path => basename(path), cleanCache: true, v8Ignore: false,
-  });
+  const report = createReport(outputDir);
   const lines = await mergeCoverage(report, cases, results(join(target, 'gui-checks')));
   const summary = { commit: process.env.GITHUB_SHA, cases, sources: sourceNames, lines };
   writeFileSync(join(outputDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
