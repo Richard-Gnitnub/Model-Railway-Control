@@ -1,10 +1,12 @@
 # Model Railway Control
 
+[![Rust line coverage](docs/rust-coverage.svg)](docs/verification.md#mandatory-coverage)
+
 Run passenger and goods trains on a virtual Maryport railway. Watch the
 timetable on a TV, take over a moving train and hand it back to automation.
 The Rust controller keeps the route locked when the driver changes.
 
-[Progress and tests](docs/PROGRESS.md) · [What’s next](docs/ROADMAP.md) · [Hardware concept](docs/accessories/README.md)
+[Progress and tests](docs/PROGRESS.md) · [What’s next](docs/ROADMAP.md) · [System architecture](#system-architecture) · [Hardware concept](docs/accessories/README.md) · [R13 cameras](docs/camera-study.md)
 
 ## Run Maryport R13
 
@@ -172,30 +174,20 @@ original route directions.
 
 ## System architecture
 
-```mermaid
-flowchart TB
-    Cab["Browser cab · Engine Driver"] -->|Requests| Core
-    Plan["Timetable · validated text or voice"] -->|Requests| Core
-    Core["Rust controller · route locks and movement authority"]
-    Core <-->|Commands and feedback| Sim["Virtual trains, points and signals"]
-    Core -->|Observed state| TV["TV · sound · lighting · weather"]
-    Core <-->|Events and recovery| Log["Replay and checkpoints"]
-    Core -.->|B08 parked| Station["DCC-EX adapter · EX-CSB1"]
-    Station -.->|Reports| Core
-    Power["Supply · physical cut-out"] -.-> Station
-    Station -.->|DCC| Rail["Isolated track · four sections"]
-    Station -.->|Proposed Wi-Fi| Nodes["Local CSB1 or ESP32 nodes"]
-    Nodes -.->|Servo pulses| Gear["Points and semaphore arms"]
-    Gear -.->|End contacts| Nodes
-    Rail -.->|Detection| Monitor["BD4N · Pico 2 · power monitor"]
-    Monitor -.->|Supervised feedback| Station
-```
+![Maryport control paths from cab and timetable through the Rust controller to the virtual railway, parked bench and proposed accessory nodes](docs/architecture/system.svg)
 
 Solid lines show the virtual system. Dashed lines show the parked bench and
 proposed expansion. One command station supplies the rails. Local nodes would
 drive the 9 g servos and read independent position switches. JMRI is optional.
 
 [Control paths](docs/architecture/README.md) · [Hardware drawings](docs/accessories/README.md) · [Editable B08 BOM](docs/accessories/B08-BOM-R02.xlsx)
+
+### Pelmet cameras at Maryport
+
+The [R13 coverage plan](docs/maryport-r13-camera.svg) shows four proposed
+camera positions and a blind stretch of the Workington return. The
+[detector guide](docs/camera-study.md) identifies six places where video
+could save an infrared sensor and explains which checks stay independent.
 
 ## Operator guides
 

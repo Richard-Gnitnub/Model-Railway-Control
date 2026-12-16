@@ -221,6 +221,7 @@ jobs:
             coverage-tests.log
             coverage-base-tests.log
             coverage-policy.md
+            rust-coverage.svg
           if-no-files-found: error
           retention-days: 30
 

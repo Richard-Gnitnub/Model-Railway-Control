@@ -64,6 +64,27 @@ def count(files, name, metric):
     return hit, total
 
 
+def check_badge(candidate, root):
+    """Save the measured badge even when the checked-in copy needs updating."""
+    hit, total = count(candidate, "Repository", "lines")
+    value = f"{hit / total:.1%}"
+    badge = f"""<svg xmlns="http://www.w3.org/2000/svg" width="208" height="26" viewBox="0 0 208 26" role="img" aria-labelledby="title">
+  <title id="title">Rust line coverage {value}</title>
+  <rect width="208" height="26" rx="5" fill="#112f40"/>
+  <path d="M148 0H203Q208 0 208 5V21Q208 26 203 26H148Z" fill="#65dec1"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="12" font-weight="bold" text-anchor="middle">
+    <text x="74" y="17.5" fill="white">Rust line coverage</text>
+    <text x="178" y="17.5" fill="#112f40">{value}</text>
+  </g>
+</svg>
+"""
+    (root / "rust-coverage.svg").write_text(badge, encoding="utf-8")
+    source = root / "docs/rust-coverage.svg"
+    if not source.is_file() or source.read_text(encoding="utf-8") != badge:
+        raise ValueError(f"Rust line coverage is {value}. Copy rust-coverage.svg from the "
+                         "coverage artifact to docs/rust-coverage.svg and commit it.")
+
+
 def compare(base, candidate):
     failures = []
     print("| Scope | Metric | Base | Candidate | Covered / total |")
@@ -178,3 +199,4 @@ if __name__ == "__main__":
         if name in SHARED:
             check_changed_branches(name, (base / name).read_text(), path.read_text(), item["branches"])
     protect_tests(evidence(base), evidence(head), changed)
+    check_badge(candidate, head)
