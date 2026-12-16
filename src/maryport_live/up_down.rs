@@ -18,8 +18,8 @@ pub(super) fn configure(scenario: &mut HandoverScenario) -> Result<(), String> {
     // Down route must never silently repair a missing or crossed entry.
     north_stops::check_entries(scenario, false)?;
     let source = include_str!("../../tests/fixtures/maryport-r13-down.json");
-    let down: ShuntingRoute = serde_json::from_str(source)
-        .map_err(|error| format!("Invalid R13 Down route: {error}"))?;
+    let down: ShuntingRoute =
+        serde_json::from_str(source).map_err(|error| format!("Invalid R13 Down route: {error}"))?;
     let route = scenario
         .handover
         .routes
