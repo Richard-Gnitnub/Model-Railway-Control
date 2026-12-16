@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit, reload } from './coverage-fixture.mjs';
 import { launchMaryport } from './support.mjs';
 
 const settings = { args: ['--r13-platform-loop'], tickMs: 100 };
@@ -40,7 +40,7 @@ async function drive(cab) {
 // MS47 can clear and return to Stop between two browser polls. Feed the
 // exact recorded states back through each screen without racing the clock.
 async function replay(cab, live, manual) {
-  await cab.goto(live.origin + '/cab');
+  await visit(cab, live.origin + '/cab');
   await expect(cab.locator('#scenario-description')).toContainText('Platform loop');
   if (manual) await drive(cab);
   else await cab.locator('#live-start').click();
@@ -58,7 +58,7 @@ async function replay(cab, live, manual) {
   let frame = completed;
   let revision = completed.revision;
   await cab.context().route('**/api/state', route => route.fulfill({ json: frame }));
-  await Promise.all([cab.reload(), tv.goto(live.origin + '/tv')]);
+  await Promise.all([reload(cab), visit(tv, live.origin + '/tv')]);
   function show(state, changes = {}) {
     frame = { ...completed, revision: ++revision, status: 'running', state,
       operating_session: { ...completed.operating_session, tick: state.railway.tick }, ...changes };

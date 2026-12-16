@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, visit } from './coverage-fixture.mjs';
 import { launchMaryport } from './support.mjs';
 
 // A train may cover the exact foot of a signal. Observe the lines the
@@ -53,7 +53,7 @@ test('R13 Study C anchors all twelve signals to the rail at the passing point', 
   try {
     for (const [view, width, height] of [['cab', 1280, 800], ['tv', 1366, 768], ['tv', 1920, 1080]]) {
       await page.setViewportSize({ width, height });
-      await page.goto(live.origin + '/' + view);
+      await visit(page, live.origin + '/' + view);
       await expect(page.locator('#signal-targets button')).toHaveCount(12);
       const missing = await page.locator('#diagram').evaluate((canvas, posts) => {
         const map = canvas.getBoundingClientRect();

@@ -3,14 +3,14 @@
 from contextlib import redirect_stdout
 from fractions import Fraction
 from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-import xml.etree.ElementTree as ET
 
 from coverage_policy import (
-    GROUPS, LOCKS, SHARED, TARGET, check_badge, check_changed_branches,
-    compare, measurements, protect_tests,
+    GROUPS, LOCKS, SHARED, TARGET, check_changed_branches, compare,
+    export_rust_lines, measurements, protect_tests,
 )
 
 
@@ -55,27 +55,19 @@ class CoveragePolicy(unittest.TestCase):
         candidate = results()
         candidate["Repository"]["lines"] = dict(covered=2, count=3)
         with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "docs").mkdir()
-            source = root / "docs/rust-coverage.svg"
-            artifact = root / "rust-coverage.svg"
-            with self.assertRaisesRegex(ValueError, r"66\.7%"):
-                check_badge(candidate, root)
-            svg = ET.parse(artifact).getroot()
-            ns = "{http://www.w3.org/2000/svg}"
-            self.assertEqual(svg.findtext(ns + "title"), "Rust line coverage 66.7%")
-            self.assertEqual([node.text for node in svg.iter(ns + "text")],
-                             ["Rust line coverage", "66.7%"])
-            source.write_text(artifact.read_text().replace(">66.7%</text>", ">99.9%</text>"))
-            with self.assertRaisesRegex(ValueError, r"66\.7%"):
-                check_badge(candidate, root)
-            source.write_bytes(artifact.read_bytes())
-            check_badge(candidate, root)
-            candidate["Repository"]["lines"] = dict(covered=7, count=12)
-            with self.assertRaisesRegex(ValueError, r"58\.3%"):
-                check_badge(candidate, root)
-            self.assertIn("58.3%", artifact.read_text())
-            self.assertIn("66.7%", source.read_text())
+            output = Path(directory) / "step-output"
+            output.write_text("other=preserved\n")
+            export_rust_lines(candidate, output)
+            other, line = output.read_text().splitlines()
+            self.assertEqual(other, "other=preserved")
+            self.assertTrue(line.startswith("rust="))
+            self.assertEqual(json.loads(line[5:]), {"covered": 2, "total": 3})
+            # Missing or corrupt measurements cannot fall back to a previous SVG.
+            (Path(directory) / "rust-coverage.svg").write_text("<svg>99.9%</svg>")
+            for broken in ({}, {"Repository": summary() | {"lines": dict(covered=4, count=3)}}):
+                with self.assertRaises(ValueError):
+                    export_rust_lines(broken, output)
+            self.assertEqual(output.read_text().splitlines(), [other, line])
 
     def test_neither_group_can_mask_an_individual_failure(self):
         for names in GROUPS.values():

@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit, reload, closePage } from './coverage-fixture.mjs';
 import { launchMaryport } from './support.mjs';
 
 const settings = { args: ['--r13-study-c'], tickMs: 180 };
@@ -158,7 +158,7 @@ test('R13 Study C keeps MS48 just below 34B on the outer Down approach', async (
   try {
     for (const [view, width, height] of [['tv', 1920, 1080], ['tv', 1366, 768], ['cab', 1280, 800]]) {
       await page.setViewportSize({ width, height });
-      await page.goto(live.origin + '/' + view);
+      await visit(page, live.origin + '/' + view);
       const home = head(page, 'ms48');
       await expect(home).toHaveAccessibleName(names.ms48);
       for (const detailed of [false, true]) {
@@ -192,7 +192,7 @@ test('R13 Study C returns MS48 to Stop on passing the post with XO1 still locked
   const post = await postLocation(page);
   const live = await launchMaryport(settings);
   try {
-    await page.goto(live.origin + '/cab');
+    await visit(page, live.origin + '/cab');
     await page.locator('#live-start').click();
     await expect(row(page, 'ms48')).toHaveAttribute('data-aspect', 'green', { timeout: 20_000 });
 
@@ -223,7 +223,7 @@ test('R13 Study C returns MS48 to Stop on passing the post with XO1 still locked
     for (const [view, width, height] of [['tv', 1920, 1080], ['cab', 1280, 800]]) {
       frame = before;
       await page.setViewportSize({ width, height });
-      await page.goto(live.origin + '/' + view);
+      await visit(page, live.origin + '/' + view);
       await head(page, 'ms48').focus();
       const tip = page.locator('#signal-tip');
       for (const [stage, snapshot, aspect, detail] of [
@@ -258,7 +258,7 @@ test('R13 Study C names twelve heads and runs both opposing lift-out entries on 
       const errors = [];
       for (const page of [tv, cab]) page.on('pageerror', error => errors.push(error.message));
       await tv.setViewportSize({ width: 1920, height: 1080 });
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       for (const page of [tv, cab]) await checkPlan(page);
       await expect(tv.locator('#manual-goods')).toBeHidden();
       await expect(cab.locator('#live-start')).toHaveText('Start signalled timetable');
@@ -306,7 +306,7 @@ test('R13 Study C names twelve heads and runs both opposing lift-out entries on 
 // Browser polling can miss a short crossing. Play the controller's exact
 // adjacent states back through the normal cab and TV polling path.
 async function passageReplay(cab, live) {
-  await cab.goto(live.origin + '/cab');
+  await visit(cab, live.origin + '/cab');
   await cab.locator('#live-start').click();
   await expect.poll(async () => (await live.state()).status, { timeout: 30_000 }).toBe('complete');
   const response = await cab.request.get(live.origin + '/api/replay');
@@ -343,7 +343,7 @@ test('R13 Study C returns every booked boundary signal to Stop at passage on cab
       const { states, show } = await passageReplay(cab, live);
       const tv = await context.newPage();
       await tv.setViewportSize({ width: 1920, height: 1080 });
-      await tv.goto(live.origin + '/tv');
+      await visit(tv, live.origin + '/tv');
       // Use the leading end, independently of the reported aspect. MS45's
       // train can cross the entire 43 mm turnout in one tick.
       for (const [id, approach, count] of [
@@ -414,7 +414,7 @@ test('R13 Study C shows discs 35 and 36 for manual shunts and keeps pickup separ
   test.setTimeout(70_000);
   const live = await launchMaryport(settings);
   try {
-    await cab.goto(live.origin + '/cab');
+    await visit(cab, live.origin + '/cab');
     const guidance = cab.locator('#manual-guidance');
     const release = cab.locator('#live-release');
     await expect(cab.locator('#manual-goods')).toHaveText('Start manual goods');
@@ -464,14 +464,14 @@ test('R13 Study C rejects missing, crossed and falsely cleared signals', async (
   try {
     // Freeze a genuine clearance before corrupting individual fields in the
     // browser's copy. A train must never inherit a stale invitation to shunt.
-    await page.goto(live.origin + '/cab');
+    await visit(page, live.origin + '/cab');
     await placeOrders(page, ['start', 'face_siding', 'set_out']);
     const take = page.locator('#live-acquire');
     await expect(take).toBeEnabled();
     const cleared = await live.state();
     let frame = cleared;
     await page.route('**/api/state', route => route.fulfill({ json: frame }));
-    await page.reload();
+    await reload(page);
     await head(page, 'workington-shunt').tap();
     const tip = page.locator('#signal-tip');
     await expect(tip).toContainText('Disc · Shunt');
@@ -511,7 +511,7 @@ test('R13 Study C rejects missing, crossed and falsely cleared signals', async (
       await expect(take).toBeEnabled();
     }
   } finally {
-    await page.close();
+    await closePage(page);
     await live.close();
   }
 });

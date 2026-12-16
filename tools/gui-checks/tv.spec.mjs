@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit, closePage } from './coverage-fixture.mjs';
 import { binaryPath, displayPath, launchMaryport } from './support.mjs';
 
 const run = promisify(execFile);
@@ -51,7 +51,7 @@ test('standalone replay changes scenarios and plays without network requests', a
     return route.abort();
   });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto(pathToFileURL(displayPath).href);
+  await visit(page, pathToFileURL(displayPath).href);
   await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
   await page.getByRole('combobox', { name: 'Scenario' }).selectOption({ label: 'Maryport R12' });
   await expect(page.locator('#scenario-title')).toHaveText('Maryport R12');
@@ -140,7 +140,7 @@ test('TV plays a verified wagon set-out call once and drops it if proof changes 
     try {
       const noErrors = expectNoBrowserErrors(page);
       const cab = await context.newPage();
-      await cab.goto(`${live.origin}/cab`);
+      await visit(cab, `${live.origin}/cab`);
       await cab.getByRole('button', { name: 'Start signalled timetable', exact: true }).click();
       let parked;
       await expect.poll(async () => {
@@ -154,7 +154,7 @@ test('TV plays a verified wagon set-out call once and drops it if proof changes 
       let frame = { ...parked, layout_effects: { ...parked.layout_effects, cues: [] } };
       await page.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
       await page.route('**/api/state', route => route.fulfill({ json: frame }));
-      await page.goto(`${live.origin}/tv`);
+      await visit(page, `${live.origin}/tv`);
       const sound = page.getByRole('button', { name: 'Layout sound' });
       await sound.click();
       await expect(sound).toHaveAttribute('aria-pressed', 'true');
@@ -247,8 +247,8 @@ async function checkYardCall(page, context, { clip, drill, startButton, cue, sel
     await page.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
     await page.route('**/api/state', route => route.fulfill({ json: frame }));
     const cab = await context.newPage();
-    await cab.goto(`${live.origin}/cab`);
-    await page.goto(`${live.origin}/tv`);
+    await visit(cab, `${live.origin}/cab`);
+    await visit(page, `${live.origin}/tv`);
     await page.bringToFront();
     if (pickup) {
       expect(frame.maryport_r13).toBe(true);
@@ -346,7 +346,7 @@ async function checkYardCall(page, context, { clip, drill, startButton, cue, sel
     noErrors();
 
     const stock = await context.newPage();
-    await stock.goto(`${live.origin}/tv`);
+    await visit(stock, `${live.origin}/tv`);
     await expect(stock.locator(selector)).toBeVisible();
     await expect(stock.locator('#captions-only')).toBeVisible();
     await expect(stock.locator('#layout-sound')).toBeHidden();
@@ -386,7 +386,7 @@ test('R13 holds 08317 through a failed brake test and accepts only fresh applica
     const checkCab = expectNoBrowserErrors(cab);
     await tv.setViewportSize({ width: 1600, height: 900 });
     await tv.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
-    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
     await tv.bringToFront();
     await expect(tv.locator('#scenario-title')).toHaveText('Maryport R13');
     const status = tv.locator('#brake-status');
@@ -500,7 +500,7 @@ test('R13 recoupling needs a new brake pass and a separate cab acknowledgement',
     const checkCab = expectNoBrowserErrors(cab);
     await tv.setViewportSize({ width: 1600, height: 900 });
     await tv.route('**/tv', route => route.fulfill({ path: withVoice, contentType: 'text/html' }));
-    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
     await tv.bringToFront();
     await expect(tv.locator('#scenario-title')).toHaveText('Maryport R13');
     const status = tv.locator('#brake-status');
@@ -701,7 +701,7 @@ test('R13 restarts under lock between a brake retest pass and cab acknowledgemen
     const retry = cab.locator('#brake-retry');
     async function openDrill() {
       live = await launchMaryport(options);
-      await Promise.all([cab.goto(live.origin + '/cab'), tv.goto(live.origin + '/tv')]);
+      await Promise.all([visit(cab, live.origin + '/cab'), visit(tv, live.origin + '/tv')]);
       await tv.bringToFront();
       const sound = tv.getByRole('button', { name: 'Layout sound' });
       await sound.click();
@@ -769,10 +769,10 @@ test('R13 restarts under lock between a brake retest pass and cab acknowledgemen
     const map = await trackGeometry(tv);
     const scaled = await browser.newPage({ viewport: hd, deviceScaleFactor: 2 });
     try {
-      await scaled.goto(live.origin + '/tv');
+      await visit(scaled, live.origin + '/tv');
       await captureRestartTV(scaled, '4k-scaled', 3840, 2160);
     } finally {
-      await scaled.close();
+      await closePage(scaled);
     }
 
     await cab.locator('#live-test-stale-siding-feedback').click();
@@ -850,7 +850,7 @@ test('live TV keeps track geometry through tick growth and connection loss', asy
         },
       } });
     });
-    await page.goto(`${live.origin}/tv`);
+    await visit(page, `${live.origin}/tv`);
     await expect(page.getByRole('button', { name: 'Pair phone' })).toBeVisible();
     await expect(page.locator('#replay-controls')).toBeHidden();
     await expect(page.locator('#cab-panel')).toBeHidden();
@@ -908,7 +908,7 @@ test('live TV keeps the right column fixed through signal proof loss and emergen
     const routeSignal = state => state.state.route_signals.find(signal => signal.id === 'up-lift-out');
     const ready = await live.state();
     const cab = await context.newPage();
-    await cab.goto(`${live.origin}/cab`);
+    await visit(cab, `${live.origin}/cab`);
     await cab.getByRole('button', { name: 'Start signal protection drill' }).click();
     let running, held, stopped;
     await expect.poll(async () => {
@@ -929,7 +929,7 @@ test('live TV keeps the right column fixed through signal proof loss and emergen
     // renderer without clock or browser timing affecting the layout comparison.
     let frame = ready;
     await page.route('**/api/state', route => route.fulfill({ json: frame }));
-    await page.goto(`${live.origin}/tv`);
+    await visit(page, `${live.origin}/tv`);
     const tick = page.locator('#tick');
     const signal = page.locator('[data-signal="up-lift-out"]');
     const proof = signal.locator('small');
@@ -987,8 +987,8 @@ test('TV shows an emergency stop under locks and stays read-only', async ({ page
       if (request.method() !== 'GET') commands.push(request.method());
     });
     const cab = await context.newPage();
-    await page.goto(`${live.origin}/tv`);
-    await cab.goto(`${live.origin}/cab`);
+    await visit(page, `${live.origin}/tv`);
+    await visit(cab, `${live.origin}/cab`);
     await cab.getByRole('button', { name: 'Start signalled timetable' }).click();
     const alert = page.getByRole('alert').filter({ hasText: 'Emergency stop active' });
     await expect(alert).toBeHidden();

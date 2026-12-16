@@ -4,6 +4,7 @@
 
 - [Verify](#verify)
 - [Mandatory coverage](#mandatory-coverage)
+- [Coverage badges](#coverage-badges)
 - [Rehearse the reference sequences](#rehearse-the-reference-sequences)
 
 ## Verify
@@ -31,14 +32,6 @@ empty or skipped cases. [Review and evidence map](control-review.md)
 A missing, skipped or failed coverage job blocks the merge. GitHub Actions
 measures the candidate and a separate export of the base using the same pinned
 nightly, LLVM tools and locked dependencies. The release uses stable Rust.
-
-The [README badge](rust-coverage.svg) shows the percentage of instrumented
-Rust lines covered across the repository, rounded to one decimal place.
-The coverage job generates the SVG from the candidate counts and checks
-the committed copy. If the badge changes, copy `rust-coverage.svg` from
-that run’s coverage artifact into `docs/` and commit it with the change.
-This uses the repository’s own code and requires no external badge service
-or write token.
 
 - A pull request compares the proposed merge with its first parent. GitHub's
   reported base must match that parent.
@@ -87,6 +80,48 @@ restart, jam, conflicting contacts, proof loss after Proceed and the
 Reviewers check that the assertions
 exercise the stated behaviour, including the failed condition and its repair.
 
+### Coverage badges
+
+The [README](../README.md) shows three line coverage percentages. Select
+any badge to see [the measured commit, run and line counts](https://github.com/Richard-Gnitnub/Model-Railway-Control/tree/coverage-badges).
+Each percentage divides covered lines by total lines for that language
+and rounds once to one decimal place.
+
+| Badge | What the run measures |
+| --- | --- |
+| Rust | LLVM counts instrumented lines exercised by Rust tests across the repository. The [coverage policy](#mandatory-coverage) also checks branches. |
+| JavaScript | Monocart merges V8 execution ranges from Chromium for the TV, cab, phone, replay, layout audio and accessory drill. |
+| CSS | Monocart counts lines in styles Chromium used across the same browser tests. A used rule can still render incorrectly. |
+
+The [collector](../tools/gui-checks/coverage-sources.mjs) matches inline
+scripts and styles to the checked-in sources. It strips generated audio
+data and discards session URLs, pairing details and replay data. Shared
+sources count once across views. The two standalone SVG studies have
+their own browser assertions and contribute no runtime code.
+
+The [report](../tools/gui-checks/coverage-report.mjs) must account for every
+runtime test in the browser XML and all five UI sources. Missing, duplicate
+or invalid results block **Bootstrap checks**. UI coverage has no percentage
+floor. Open `index.html` from the run’s `ui-coverage-<sha>` artifact to inspect
+individual files and missed lines. Actions retains that report, its JSON
+summary and the `badges-<sha>` preview for 30 days.
+
+Pull requests show their proposed merge results in the Actions summary.
+After merge, Actions measures `main` again. Browser scheduling can change
+which lines run. The public badges always use the **PR measurements**
+and keep the second set in `summary.json` under `post_merge_lines`.
+
+The [read-only check](../scripts/pr_coverage.py) finds the successful PR run,
+matches the tested parents and Git tree, checks the artifact digest and
+reads only the line counts from its JSON summary. It regenerates all three
+SVGs on `main`. A missing or expired preview, mismatched tree or failed
+check leaves the previous badges in place.
+
+Only a successful push run at the current tip of `main` can update
+`coverage-badges`. The final job publishes the SVGs and both sets of
+evidence together. It uses the built-in GitHub token and runs no project
+scripts. GitHub may briefly cache the images.
+
 ### Qualify the virtual release
 
 The generated corpus varies train profiles, request order and contention. The
@@ -131,7 +166,7 @@ continuity, toggle Details on a paused frame and verify alerts and locks during
 signal failure.
 
 The browser job checks the package hashes and runs Playwright against the same
-executable and display. The runner uses Node.js 20 or newer, the locked test
+executable and display. The runner uses Node.js 22.18 or newer, the locked test
 dependencies and Chromium. The commands below document the test entry points.
 
 ```sh

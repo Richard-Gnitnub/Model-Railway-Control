@@ -81,7 +81,7 @@ class RegressionReport(unittest.TestCase):
             with self.assertRaises(ValueError):
                 browser_count(suite.replace("/>", f"><{tag}/></testcase>", 1), required)
         # The count can stay the same while a feature loses its only check.
-        for body in ("", tv, tv + tv, tv + cab.replace("weather", "sound")):
+        for body in ("", tv, tv + tv, tv + cab + tv, tv + cab.replace("weather", "sound")):
             with self.assertRaises(ValueError):
                 browser_count(f"<testsuite>{body}</testsuite>", required)
 

@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit } from './coverage-fixture.mjs';
 import { launchMaryport } from './support.mjs';
 
 const args = ['--maryport-r13', '--signalled-timetable'];
@@ -17,7 +17,7 @@ test('R13 cab sliders change both displays and hold the clock while the shunter 
     const tv = await context.newPage();
     await tv.setViewportSize({ width: 1920, height: 1080 });
     await cab.setViewportSize({ width: 1600, height: 900 });
-    await Promise.all([cab.goto(live.origin + '/cab'), tv.goto(live.origin + '/tv')]);
+    await Promise.all([visit(cab, live.origin + '/cab'), visit(tv, live.origin + '/tv')]);
     await expect(tv.locator('#layout-clock')).toHaveText('16:30');
     await expect(tv.locator('#scene-sliders-toggle')).toBeHidden();
     await expect(tv.locator('#scene-sliders')).toBeHidden();
@@ -106,7 +106,7 @@ test('phone time slider preserves a drag through polling and rejects the missing
   const live = await launchMaryport({ args });
   try {
     await cab.setViewportSize({ width: 390, height: 844 });
-    await cab.goto(live.origin + '/cab');
+    await visit(cab, live.origin + '/cab');
     const date = cab.locator('#layout-date');
     await date.fill('2026-03-29');
     await date.blur();
@@ -164,7 +164,7 @@ test('a manual cab heartbeat preserves a weather drag under five route locks', a
   const reply = action => cab.waitForResponse(response => response.url().endsWith('/api/cab')
     && response.request().postDataJSON().action === action, { timeout: 8000 });
   try {
-    await cab.goto(live.origin + '/cab');
+    await visit(cab, live.origin + '/cab');
     await cab.locator('#scene-sliders-toggle').click();
     await cab.locator('#live-start').click();
     const [takeover] = await Promise.all([reply('acquire'), cab.locator('#live-acquire').click()]);

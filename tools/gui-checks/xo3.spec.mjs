@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit } from './coverage-fixture.mjs';
 import { launchMaryport } from './support.mjs';
 
 const hd = { width: 1920, height: 1080 };
@@ -99,7 +99,7 @@ test('R13 quick start shows the same running weather and daylight on cab and TV 
     try {
       const cab = await context.newPage();
       await tv.setViewportSize(uhd);
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       await bothRibbons(tv, cab, spring, '16:30');
       const ready = await geometry(tv);
       await expect(tv.locator('#layout-sound')).toBeHidden();
@@ -117,7 +117,7 @@ test('R13 still offers XO3 with explicit layout effects', async ({ page: tv, con
   try {
     const cab = await context.newPage();
     await tv.setViewportSize(hd);
-    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
     await expect(tv.locator('#layout-sound')).toBeVisible();
     await press(cab, '#xo3-start', 'start_xo3_drill');
     await expect(tv.locator('#xo3-main-observed')).toHaveText('Reverse');
@@ -164,7 +164,7 @@ test('R13 XO3 separates the two end proofs, holds at Danger and releases only af
     for (const page of [cab, tv]) page.on('pageerror', error => errors.push(error.message));
     try {
       await tv.setViewportSize(hd);
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       await expect(tv.locator('#scenario-title')).toHaveText('Maryport R13');
       await expect(tv.locator('#xo3-start')).toBeHidden();
       await bothRibbons(tv, cab, spring, '16:30');
@@ -268,7 +268,7 @@ test('R13 XO3 restart holds five locks at Danger until fresh proof and cab ackno
     const ack = cab.locator('#xo3-ack');
     try {
       await tv.setViewportSize(hd);
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       await bothRibbons(tv, cab, spring, '16:30');
       const ready = await geometry(tv);
       await cab.locator('#layout-weather').selectOption('rain');
@@ -413,7 +413,7 @@ for (const fault of [
     const ack = cab.locator('#xo3-ack');
     try {
       await tv.setViewportSize(hd);
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       await bothRibbons(tv, cab, spring, '16:30');
       const ready = await geometry(tv);
       await press(cab, '#xo3-start', 'start_xo3_drill');
@@ -538,7 +538,7 @@ test('R13 XO3 loses proof after Proceed and stops short under five locks until f
     const shunter = snapshot => snapshot.state.railway.locomotives.find(train => train.id === 'shunter');
     try {
       await tv.setViewportSize(hd);
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       await bothRibbons(tv, cab, spring, '16:30');
       const ready = await geometry(tv);
       await press(cab, '#xo3-start', 'start_xo3_drill');
@@ -660,7 +660,7 @@ test('R13 XO3 restarts during braking and holds at Danger for fresh proof and a 
     const alert = tv.locator('#session-recovery-alert');
     try {
       await tv.setViewportSize(hd);
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       await cab.locator('#layout-weather').selectOption('rain');
       await expect(tv.locator('#layout-conditions')).toHaveText('Day · Rain');
       await cab.locator('#layout-season').selectOption('summer');

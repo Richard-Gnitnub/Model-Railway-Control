@@ -231,9 +231,13 @@ class MaryportCabStudyC(MaryportCabStudy):
 
 class MaryportDrawings(unittest.TestCase):
     def test_readme_badge_and_self_contained_artwork(self):
-        self.assertIn("[![Rust line coverage](docs/rust-coverage.svg)](docs/verification.md#mandatory-coverage)",
-                      (ROOT / "README.md").read_text())
-        for file in ("maryport-r13-camera.svg", "architecture/system.svg", "rust-coverage.svg"):
+        home = (ROOT / "README.md").read_text()
+        repo = "Richard-Gnitnub/Model-Railway-Control"
+        for name in ("Rust", "JavaScript", "CSS"):
+            image = f"https://raw.githubusercontent.com/{repo}/coverage-badges/{name.lower()}.svg"
+            report = f"https://github.com/{repo}/tree/coverage-badges"
+            self.assertIn(f"[![{name} line coverage]({image})]({report})", home)
+        for file in ("maryport-r13-camera.svg", "architecture/system.svg"):
             with self.subTest(file=file):
                 root = ET.parse(ROOT / "docs" / file).getroot()
                 self.assertTrue(root.get("viewBox"))

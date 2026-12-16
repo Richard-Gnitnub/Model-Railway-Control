@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit } from './coverage-fixture.mjs';
 import { binaryPath, launchMaryport } from './support.mjs';
 
 const tickMs = 550;
@@ -108,7 +108,7 @@ test('R13 local cab calls and drives all four goods moves while the passenger ru
 
     try {
       await tv.setViewportSize({ width: 1920, height: 1080 });
-      await Promise.all([cab.goto(live.origin + '/cab'), tv.goto(live.origin + '/tv')]);
+      await Promise.all([visit(cab, live.origin + '/cab'), visit(tv, live.origin + '/tv')]);
       await expect(tv.locator('#manual-goods')).toBeHidden();
       await expect(cab.locator('#live-start')).toBeEnabled();
       await expect(order).toHaveText('Start manual goods');
