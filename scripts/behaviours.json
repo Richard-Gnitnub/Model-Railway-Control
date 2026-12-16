@@ -106,5 +106,11 @@
     "accept": "r13-study-c.spec.mjs | R13 Study C names twelve heads and runs both opposing lift-out entries on cab and TV",
     "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
     "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
+  },
+  {
+    "requirement": "Show MS48 on the outer Down approach just below both 34B discs in the Study C cab and TV. Keep the lamp, focus area and tooltip together and reject missing or crossed Down home protection.",
+    "accept": "r13-study-c.spec.mjs | R13 Study C keeps MS48 just below 34B on the outer Down approach",
+    "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
+    "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
   }
 ]

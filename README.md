@@ -41,6 +41,10 @@ Both lift-out roads have entry protection only. The homes protect the
 station approaches beyond the lift-out. R13 uses two running aspects and
 retains its own point settings and speed limits.
 
+On the Study C diagram, look just below discs 32 and 35 at 34B for
+MS48 on the outer Down line. Its indication follows the protected block
+boundary at XO1 Down, further along the approach.
+
 Compare the model with [Maryport cab study C](docs/maryport-cab-view-c.svg).
 It follows the Carlisle-bound train past the station and shows which
 signals face the cab. Select a timestamp in the SVG to see the footage.

@@ -2134,15 +2134,37 @@
       context.restore();
       markers.push({ signal, marker: { left: cx - step, right: cx + step, top: center - step, bottom: center + step } });
     }
+    return { x: cx, bottom: cy + 2 * step };
   }
 
-  function paintSignal(signal, tracks, widthUnit, captions, compact = false, r13 = false, study = false) {
-    const bearing = signalBearing(signal, tracks);
+  // MS48 stands on the outer Down approach just below the two discs at
+  // 34B. Follow the rail at this scale, including where it starts to curve.
+  // The controller still protects the same entrance at XO1 Down.
+  function downHomeBearing(tracks, post34B) {
+    const rail = tracks.find(track => track.id === "down-east").screen;
+    const y = post34B.bottom + 23; // clear the head, approach chevron and focus outline
+    for (let i = 1; i < rail.length; i++) {
+      const [x0, y0] = rail[i - 1];
+      const [x1, y1] = rail[i];
+      if (y0 < y || y1 >= y) continue;
+      const x = x0 + (x1 - x0) * (y - y0) / (y1 - y0);
+      const span = Math.hypot(x1 - x0, y1 - y0);
+      return { x, y, dx: (x1 - x0) / span, dy: (y1 - y0) / span };
+    }
+    return null;
+  }
+
+  function paintSignal(signal, tracks, widthUnit, captions, compact = false, r13 = false, post34B = null) {
+    const study = post34B !== null;
+    const downHome = study && signal.id === "ms48";
+    const bearing = downHome ? downHomeBearing(tracks, post34B) : signalBearing(signal, tracks);
     if (!bearing) return null;
     const { x, y, dx, dy, span } = bearing;
-    const upstream = compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
+    const upstream = downHome ? 0 : compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
       : Math.max(10, widthUnit * 2.6);
-    const offset = study && ["ms14", "ms18"].includes(signal.id) ? Math.max(20, widthUnit * 8)
+    // Keep the home slightly outside the disc column, even on the curve.
+    const offset = downHome ? Math.min(Math.max(14, x - post34B.x + 6), x - 14) / -dy
+      : study && ["ms14", "ms18"].includes(signal.id) ? Math.max(20, widthUnit * 8)
       : compact ? Math.max(14, widthUnit * 4.3) : Math.max(15, widthUnit * 4);
     const anchor = [x - dx * upstream, y - dy * upstream];
     const radius = compact ? Math.max(3, Math.min(5, widthUnit * .72)) : Math.max(3, Math.min(6, widthUnit * .95));
@@ -2454,14 +2476,15 @@
     }
 
     const markers = [];
+    let post34B = null;
     if (frame.studyC) {
       const find = id => frame.routeSignals.find(s => s.id === id);
-      paintDiscPost([find("disc-32"), find("workington-shunt")], tracks, widthUnit, captions, markers);
+      post34B = paintDiscPost([find("disc-32"), find("workington-shunt")], tracks, widthUnit, captions, markers);
       paintDiscPost([find("goods-exit"), find("disc-33")], tracks, widthUnit, captions, markers);
     }
     for (const signal of [frame.signal, ...(frame.routeSignals ?? []), ...(frame.northEntries ?? [])]) {
       if (!signal || (frame.studyC && studyC[signal.id].kind)) continue;
-      const marker = paintSignal(signal, tracks, widthUnit, captions, signal !== frame.signal, frame.r13Signals, frame.studyC);
+      const marker = paintSignal(signal, tracks, widthUnit, captions, signal !== frame.signal, frame.r13Signals, post34B);
       if (!marker) continue;
       captions.push(marker);
       markers.push({ signal, marker });
@@ -3272,8 +3295,12 @@
     }
     const left = target.offsetLeft + (target.offsetWidth - signalTip.offsetWidth) / 2;
     const above = target.offsetTop - signalTip.offsetHeight - 8;
-    signalTip.style.left = Math.max(4, Math.min(left, viewport.width - signalTip.offsetWidth - 4)) + "px";
-    signalTip.style.top = (above > 3 ? above : target.offsetTop + target.offsetHeight + 8) + "px";
+    const below = target.offsetTop + target.offsetHeight + 8;
+    const beside = id === "ms48" && below + signalTip.offsetHeight > viewport.height;
+    const preferred = beside ? target.offsetLeft + target.offsetWidth + 42 : left;
+    const top = beside ? viewport.height - signalTip.offsetHeight - 4 : id === "ms48" || above <= 3 ? below : above;
+    signalTip.style.left = Math.max(4, Math.min(preferred, viewport.width - signalTip.offsetWidth - 4)) + "px";
+    signalTip.style.top = top + "px";
   }
 
   function hideSignalTip() {

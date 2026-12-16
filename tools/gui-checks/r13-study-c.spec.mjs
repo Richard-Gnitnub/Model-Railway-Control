@@ -95,6 +95,62 @@ async function checkPlan(page) {
   expect(north.x).toBeGreaterThan(east.x);
 }
 
+// Sample the canvas inside the interactive target. Moving only the button
+// must not leave the actual lamp behind at the station throat.
+async function downHomeLamp(page, aspect) {
+  const lit = await head(page, 'ms48').evaluate(button => {
+    const canvas = document.querySelector('#diagram');
+    const map = canvas.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    const sx = canvas.width / map.width;
+    const sy = canvas.height / map.height;
+    const pixels = canvas.getContext('2d').getImageData(
+      (box.left - map.left) * sx, (box.top - map.top) * sy, box.width * sx, box.height * sy).data;
+    const lamps = new Set();
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      if (r > 220 && g < 135 && b < 160) lamps.add('red');
+      if (r < 135 && g > 210 && b < 180) lamps.add('green');
+    }
+    return [...lamps];
+  });
+  expect(lit).toEqual([aspect]);
+}
+
+test('R13 Study C keeps MS48 just below 34B on the outer Down approach', async ({ page }) => {
+  const live = await launchMaryport(settings);
+  try {
+    for (const [view, width, height] of [['tv', 1920, 1080], ['tv', 1366, 768], ['cab', 1280, 800]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(live.origin + '/' + view);
+      const home = head(page, 'ms48');
+      await expect(home).toHaveAccessibleName(names.ms48);
+      for (const detailed of [false, true]) {
+        if (detailed) await page.locator('#diagram-detail').click();
+        await home.hover();
+        const tip = page.locator('#signal-tip');
+        await expect(tip.locator('strong')).toHaveText(names.ms48);
+        await expect(tip).toContainText('From Workington to the platform via T1 · Red · Stop');
+        const box = await home.boundingBox();
+        const lower = await head(page, 'workington-shunt').boundingBox();
+        const gap = box.y - (lower.y + lower.height);
+        const outside = lower.x + lower.width / 2 - (box.x + box.width / 2);
+        expect(gap).toBeGreaterThan(0);
+        expect(gap).toBeLessThan(lower.height);
+        expect(outside).toBeGreaterThan(0);
+        expect(outside).toBeLessThan(lower.width);
+        const tooltip = await tip.boundingBox();
+        expect(tooltip.y > lower.y + lower.height || tooltip.x > lower.x + lower.width).toBeTruthy();
+        await downHomeLamp(page, 'red');
+        if (!detailed) await page.locator('#layout-map').screenshot({ path: capture(`ms48-${view}-${width}`) });
+      }
+    }
+    expect((await live.state()).operating_session.tick).toBe(0);
+  } finally {
+    await live.close();
+  }
+});
+
 test('R13 Study C names twelve heads and runs both opposing lift-out entries on cab and TV',
   async ({ page: tv, context }) => {
     test.setTimeout(65_000);
@@ -130,6 +186,13 @@ test('R13 Study C names twelve heads and runs both opposing lift-out entries on 
         }
         await tv.screenshot({ path: capture(road + '-tv') });
         await expect(tv.locator('#signal-tip')).toContainText('Red · Stop');
+        if (road === 'down') {
+          await head(tv, 'ms48').focus();
+          await expect(tv.locator('#signal-tip')).toContainText('Green · Proceed');
+          await downHomeLamp(tv, 'green');
+          await expect(tv.locator('#signal-tip')).toContainText('Red · Stop', { timeout: 10_000 });
+          await downHomeLamp(tv, 'red');
+        }
       }
       await expect.poll(async () => (await live.state()).status, { timeout: 35_000 }).toBe('complete');
       for (const page of [tv, cab]) {
@@ -224,6 +287,8 @@ test('R13 Study C rejects missing, crossed and falsely cleared signals', async (
     for (const fault of [
       { study_c: undefined }, { up_down: undefined },
       withSignals(signals.filter(s => s.id !== 'ms14')),
+      withSignals(signals.filter(s => s.id !== 'ms48')),
+      withSignals(replace('ms48', { approach_block: 'up-east' })),
       withSignals(signals.filter(s => s.id !== 'up-lift-out')),
       withSignals([...signals, exit]),
       withSignals(replace('down-lift-out', { approach_block: 'down-east' })),
