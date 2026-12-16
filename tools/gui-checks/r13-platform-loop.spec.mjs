@@ -23,11 +23,17 @@ async function drive(cab) {
     }
     await cab.locator('#live-acquire').click();
     await cab.locator('#live-speed').fill(String(step));
-    await cab.locator('#live-apply-speed').click();
-    const release = cab.locator('#live-release');
-    await expect(release).toBeDisabled();
-    await expect(release).toBeEnabled({ timeout: 15_000 });
-    await release.click();
+    // Release is also enabled *before* the first throttle demand. Wait
+    // for the accepted demand before looking for the end of this move.
+    const [response] = await Promise.all([
+      cab.waitForResponse(r => r.url().endsWith('/api/cab') && r.request().postDataJSON()?.action === 'speed'),
+      cab.locator('#live-apply-speed').click(),
+    ]);
+    const { outcome, snapshot } = await response.json();
+    expect(outcome).toBe('applied');
+    expect(snapshot.state.leases.shunter.owner).toBe('manual');
+    expect(snapshot.state.leases.shunter.requested_speed_mm_per_tick).toBeGreaterThan(0);
+    await cab.locator('#live-release').click({ timeout: 15_000 });
   }
 }
 
@@ -48,12 +54,14 @@ async function replay(cab, live, manual) {
   const tv = await cab.context().newPage();
   await tv.setViewportSize({ width: 1920, height: 1080 });
   const both = check => Promise.all([cab, tv].map(check));
-  let frame = await live.state();
+  const completed = await live.state();
+  let frame = completed;
+  let revision = completed.revision;
   await cab.context().route('**/api/state', route => route.fulfill({ json: frame }));
   await Promise.all([cab.reload(), tv.goto(live.origin + '/tv')]);
   function show(state, changes = {}) {
-    frame = { ...frame, revision: frame.revision + 1, status: 'running', state,
-      operating_session: { ...frame.operating_session, tick: state.railway.tick }, ...changes };
+    frame = { ...completed, revision: ++revision, status: 'running', state,
+      operating_session: { ...completed.operating_session, tick: state.railway.tick }, ...changes };
   }
   return { states, show, both };
 }
