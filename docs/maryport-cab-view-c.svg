@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" height="100%" viewBox="0 0 1600 1130" role="group" aria-labelledby="title description">
   <title id="title">Maryport · Study C · Ground discs at points 34</title>
-  <desc id="description">The cab travels left to right on the Down Through. At the Carlisle end, the platform and the through road each have a signal facing the cab. Only the through road clears. Three opposing running signals show grey backs. Two pairs of ground discs control shunts at the siding crossover. Study C places the two posts close to their respective point toes. The diagram combines views taken at different times. Distances are illustrative.</desc>
+  <desc id="description">The cab travels left to right on the Down Through. At the Carlisle end, the platform and the through road each have a signal facing the cab. Only the through road clears. Three opposing running signals show grey backs. Two pairs of ground discs control shunts at the siding crossover. From the Up Main, 32 continues towards the station and 35 crosses to the Up siding. From the siding, 36 leads into the headshunt and 33 crosses to the Up Main towards Workington. The diagram combines views taken at different times. Distances are illustrative.</desc>
   <defs>
     <style>
       text { font-family: 'DejaVu Sans',sans-serif; font-size:20px; fill:#142f42 }
@@ -16,7 +16,23 @@
       .route {fill:none;stroke-linejoin:round;stroke-width:8;stroke-linecap:round}
       .back {fill:#bac8d0; stroke:#526d7b;stroke-width:2.3;stroke-linejoin:round}
       a:hover text, a:focus text {fill:#ab441c}
+      .shunt {outline:none}
+      .straight {color:#007068}
+      .across {color:#a34a16}
+      .lever, .number {font-weight:700;font-size:17px;text-anchor:middle}
+      .lever, .badge {fill:currentColor}
+      .number {fill:white}
+      .level {font-weight:700}
+      .row, .hit {fill:transparent}
+      .trace, .ring {opacity:0;pointer-events:none;fill:none;stroke:#e8a000;stroke-width:4}
+      .trace {stroke:#ffcb48;stroke-width:6;stroke-linejoin:round}
+      .shunt:hover .trace, .shunt:hover .ring,
+      #disc-routes:not(:hover) .shunt:focus .trace, #disc-routes:not(:hover) .shunt:focus .ring {opacity:1}
+      .shunt:hover .row, #disc-routes:not(:hover) .shunt:focus .row {fill:white;stroke:currentColor;stroke-width:2}
     </style>
+    <marker id="shunt-arrow" viewBox="0 0 24 24" refX="19" refY="12" markerWidth="26" markerHeight="26" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M2 2L22 12L2 22L7 12Z" fill="#ffcb48" stroke="#183649" stroke-width="1.8"/>
+    </marker>
     <g id="black">
       <rect x="-16" y="-25" width="32" height="50" rx="12" fill="#122e3e"/>
       <circle cy="-10" r="7" fill="#3d5362"/><circle cy="10" r="7" fill="#3d5362"/>
@@ -46,7 +62,7 @@
   </defs>
   <rect width="1600" height="1130" fill="#fffefa"/>
   <rect width="1600" height="126" fill="#122f43"/>
-  <text x="48" y="39" class="cap" style="fill:#86ded4">MARYPORT   /   PROTOTYPE STUDY C   /   DISC POSITIONS AT POINTS 34</text>
+  <text x="48" y="39" class="cap" style="fill:#86ded4">MARYPORT   /   PROTOTYPE STUDY C   /   GROUND SEMAPHORE ROUTES AT POINTS 34</text>
   <text x="47" y="93" class="title">Maryport signals and shunting routes</text>
   <text x="1550" y="51" class="end" style="fill:white;font-weight:700;font-size:23px">Workington to Carlisle</text>
   <text x="1550" y="88" class="end" style="fill:#c6dbe8">Ben Elias   ·   Driver’s eye view   ·   2:02:10–2:05:35</text>
@@ -152,40 +168,87 @@
     <text x="1071" y="770" class="detail">Direction of shunt past the discs</text>
   </g>
   <g id="up-through-discs">
-    <title>32 and 35 · Up Main ground discs approaching 34B · faces towards the camera</title>
+    <title>Up Main at 34B · top 32, bottom 35 · faces towards the camera</title>
     <path class="post" d="M249 582V645"/>
-    <use xlink:href="#disc" x="249" y="611"/><use xlink:href="#disc" x="249" y="639"/>
-    <text x="216" y="638" class="end name">32 / 35 · faces</text>
+    <use xlink:href="#disc" x="249" y="611" aria-labelledby="name-32"/>
+    <use xlink:href="#disc" x="249" y="639" aria-labelledby="name-35"/>
+    <text x="216" y="638" class="end name">Faces to cab</text>
     <a xlink:href="https://www.youtube.com/watch?v=eGzymMjiMzs&amp;t=7362s"><text x="216" y="664" class="time end">2:02:42</text></a>
     <path d="M76 604H213" stroke="#a55019" stroke-width="3" stroke-dasharray="6 4"/>
     <path d="M201 596L214 604L201 612" fill="none" stroke="#a55019" stroke-width="3"/>
   </g>
   <g id="up-siding-discs">
-    <title>33 and 36 · Up siding ground discs approaching 34A · backs towards the camera</title>
+    <title>Up siding at 34A · top 36, bottom 33 · backs towards the camera</title>
     <path class="post" d="M508 695V754"/>
-    <use xlink:href="#disc-rear" x="508" y="696"/><use xlink:href="#disc-rear" x="508" y="724"/>
-    <text x="541" y="712" class="name">33 / 36 · backs</text>
-    <a xlink:href="https://www.youtube.com/watch?v=eGzymMjiMzs&amp;t=7368s"><text x="750" y="712" class="time">2:02:48</text></a>
+    <use xlink:href="#disc-rear" x="508" y="696" aria-labelledby="name-36"/>
+    <use xlink:href="#disc-rear" x="508" y="724" aria-labelledby="name-33"/>
+    <text x="541" y="712" class="name">Backs to cab</text>
+    <a xlink:href="https://www.youtube.com/watch?v=eGzymMjiMzs&amp;t=7368s"><text x="740" y="712" class="time">2:02:48</text></a>
     <path d="M818 733H543" stroke="#a55019" stroke-width="3" stroke-dasharray="6 4"/>
     <path d="M555 725L542 733L555 741" fill="none" stroke="#a55019" stroke-width="3"/>
   </g>
   <rect y="828" width="1600" height="189" fill="#eef3f5"/>
   <path class="rule" d="M787 852V990"/>
-  <text x="48" y="868" class="cap">32 / 35   ·   FROM THE UP MAIN AT 34B</text>
-  <text x="48" y="905">At 34B a shunt can continue along the Up line</text>
-  <text x="48" y="934">or cross into the Up siding. There is no direct route</text>
-  <text x="48" y="963">to the headshunt from this approach.</text>
-  <text x="832" y="868" class="cap">33 / 36   ·   FROM THE UP SIDING AT 34A</text>
-  <text x="832" y="905">The shunter can draw into the headshunt or cross</text>
-  <text x="832" y="934">onto the Up Main. The two white bars are visible</text>
-  <text x="832" y="963">from behind as the filming train reaches the bridge.</text>
+  <text x="48" y="868" class="cap">FROM THE UP MAIN AT 34B</text>
+  <text x="832" y="868" class="cap">FROM THE UP SIDING AT 34A</text>
+  <g id="disc-routes">
+    <g id="route-32" class="shunt straight" role="group" tabindex="0" aria-labelledby="name-32">
+      <title id="name-32">32 · Top disc at 34B · Along the Up Main towards the station</title>
+      <path class="trace" d="M249 579H363" marker-end="url(#shunt-arrow)"/>
+      <circle class="ring" cx="249" cy="611" r="15"/>
+      <rect class="hit" x="234" y="597" width="63" height="28"/>
+      <text class="lever" x="280" y="617">32</text>
+      <rect class="row" x="36" y="886" width="710" height="46" rx="5"/>
+      <circle class="badge" cx="64" cy="909" r="19"/>
+      <text class="number" x="64" y="915">32</text>
+      <text class="level" x="99" y="916">Top</text>
+      <text class="destination" x="207" y="916">Along the Up Main towards the station</text>
+    </g>
+    <g id="route-35" class="shunt across" role="group" tabindex="0" aria-labelledby="name-35">
+      <title id="name-35">35 · Bottom disc at 34B · Across to the Up siding</title>
+      <path class="trace" d="M249 579H302L455 757H835" marker-end="url(#shunt-arrow)"/>
+      <circle class="ring" cx="249" cy="639" r="15"/>
+      <rect class="hit" x="234" y="625" width="63" height="28"/>
+      <text class="lever" x="280" y="645">35</text>
+      <rect class="row" x="36" y="938" width="710" height="46" rx="5"/>
+      <circle class="badge" cx="64" cy="961" r="19"/>
+      <text class="number" x="64" y="967">35</text>
+      <text class="level" x="99" y="968">Bottom</text>
+      <text class="destination" x="207" y="968">Across to the Up siding</text>
+    </g>
+    <g id="route-36" class="shunt straight" role="group" tabindex="0" aria-labelledby="name-36">
+      <title id="name-36">36 · Top disc at 34A · Straight into the headshunt</title>
+      <path class="trace" d="M508 757H115" marker-end="url(#shunt-arrow)"/>
+      <circle class="ring" cx="508" cy="696" r="15"/>
+      <rect class="hit" x="460" y="682" width="63" height="28"/>
+      <text class="lever" x="477" y="702">36</text>
+      <rect class="row" x="830" y="886" width="710" height="46" rx="5"/>
+      <circle class="badge" cx="858" cy="909" r="19"/>
+      <text class="number" x="858" y="915">36</text>
+      <text class="level" x="893" y="916">Top</text>
+      <text class="destination" x="1001" y="916">Straight into the headshunt</text>
+    </g>
+    <g id="route-33" class="shunt across" role="group" tabindex="0" aria-labelledby="name-33">
+      <title id="name-33">33 · Bottom disc at 34A · Across to the Up Main towards Workington</title>
+      <path class="trace" d="M508 757H455L302 579H102" marker-end="url(#shunt-arrow)"/>
+      <circle class="ring" cx="508" cy="724" r="15"/>
+      <rect class="hit" x="460" y="710" width="63" height="28"/>
+      <text class="lever" x="477" y="730">33</text>
+      <rect class="row" x="830" y="938" width="710" height="46" rx="5"/>
+      <circle class="badge" cx="858" cy="961" r="19"/>
+      <text class="number" x="858" y="967">33</text>
+      <text class="level" x="893" y="968">Bottom</text>
+      <text class="destination" x="1001" y="968">Across to the Up Main towards Workington</text>
+    </g>
+  </g>
   <rect y="1017" width="1600" height="113" fill="#122f43"/>
-  <text x="48" y="1047" style="font-size:16px;fill:white">Reconstruction from the cab video and 1992 box diagram. Each pair lists two lever numbers without assigning them to the upper or lower disc.</text>
-  <text x="48" y="1078" style="font-size:16px;fill:#c8dae8">Network Rail lists “Up Siding Exit PLS” as MT33. The disc numbers here are historic. Routes inferred from track layout. Distances are illustrative.</text>
+  <text x="48" y="1047" style="font-size:17px;fill:white">Hover over a disc or use Tab to trace its route. At both ends the top disc reads straight ahead and the bottom disc reads across.</text>
+  <text x="48" y="1078" style="font-size:16px;fill:#c8dae8">Lever assignments are inferred from the 1992 diagram. Network Rail lists “Up Siding Exit PLS” as MT33. Distances are illustrative.</text>
   <g style="text-decoration:underline">
     <a xlink:href="https://www.flickr.com/photos/ingythewingy/55213733969/"><text x="48" y="1107" class="time" style="fill:#8fded4">Station diagram</text></a>
     <a xlink:href="https://www.flickr.com/photos/ingythewingy/55212596867/"><text x="291" y="1107" class="time" style="fill:#8fded4">Siding diagram</text></a>
     <a xlink:href="https://sacuksprodnrdigital0001.blob.core.windows.net/sectional-appendix/Sectional%20Appendix%20full%20PDFs%20December%2026/London%20North%20Western%20%28North%29%20Sectional%20Appendix%20December%202026.pdf#page=32"><text x="522" y="1107" class="time" style="fill:#8fded4">Network Rail · Up signals</text></a>
     <a xlink:href="https://sacuksprodnrdigital0001.blob.core.windows.net/sectional-appendix/Sectional%20Appendix%20full%20PDFs%20December%2026/London%20North%20Western%20%28North%29%20Sectional%20Appendix%20December%202026.pdf#page=68"><text x="855" y="1107" class="time" style="fill:#8fded4">Network Rail · platform and siding</text></a>
+    <a xlink:href="https://irp.cdn-website.com/f2221c2e/files/uploaded/RS521%20Iss%206.pdf#page=36"><text x="1250" y="1107" class="time" style="fill:#8fded4">RSSB · disc order</text></a>
   </g>
 </svg>

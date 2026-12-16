@@ -43,6 +43,7 @@ def check_link(source, destination):
 
 class MaryportCabStudy(unittest.TestCase):
     study = CAB_STUDY
+    disc_labels = ("32 / 35 · faces", "33 / 36 · backs")
 
     def setUp(self):
         self.plan = ET.parse(self.study).getroot()
@@ -85,9 +86,8 @@ class MaryportCabStudy(unittest.TestCase):
             self.assertEqual([c.get("fill") for c in self.group(key).findall(f"{SVG}circle")], [colour])
 
     def assert_disc_pairs(self):
-        # Lever pairs from the 1992 diagram. No individual upper/lower assignment.
-        faces = self.assert_signal("up-through-discs", "32 / 35 · faces", ["#disc"] * 2, 7362)
-        backs = self.assert_signal("up-siding-discs", "33 / 36 · backs", ["#disc-rear"] * 2, 7368)
+        faces = self.assert_signal("up-through-discs", self.disc_labels[0], ["#disc"] * 2, 7362)
+        backs = self.assert_signal("up-siding-discs", self.disc_labels[1], ["#disc-rear"] * 2, 7368)
         for upper, lower in (faces, backs):
             self.assertEqual(upper.get("x"), lower.get("x"))
             self.assertLess(float(upper.get("y")), float(lower.get("y")))
@@ -124,6 +124,67 @@ class MaryportCabStudy(unittest.TestCase):
 
 class MaryportCabStudyC(MaryportCabStudy):
     study = CAB_STUDY_C
+    disc_labels = ("Faces to cab", "Backs to cab")
+
+    def assert_disc_routes(self):
+        # Agreed model assignments in physical top-to-bottom order on each post.
+        # The 34A pair is seen from behind. Its top disc still reads to the headshunt.
+        heads = self.group("up-through-discs").findall(f"{SVG}use")
+        heads += self.group("up-siding-discs").findall(f"{SVG}use")
+        routes = self.group("disc-routes").findall(f"{SVG}g")
+        self.assertIsNotNone(self.plan.find(f"{SVG}defs/{SVG}marker[@id='shunt-arrow']"))
+        expected = [
+            ("32", "Top", "34B", "Along the Up Main towards the station", "M249 579H363"),
+            ("35", "Bottom", "34B", "Across to the Up siding", "M249 579H302L455 757H835"),
+            ("36", "Top", "34A", "Straight into the headshunt", "M508 757H115"),
+            ("33", "Bottom", "34A", "Across to the Up Main towards Workington", "M508 757H455L302 579H102"),
+        ]
+        self.assertEqual(len(heads), len(expected))
+        self.assertEqual(len(routes), len(expected))
+        for head, row, (number, level, point, destination, path) in zip(heads, routes, expected):
+            self.assertEqual(head.get("aria-labelledby"), f"name-{number}")
+            self.assertEqual(row.get("id"), f"route-{number}")
+            self.assertEqual(row.get("aria-labelledby"), f"name-{number}")
+            ring = row.find(f"{SVG}circle[@class='ring']")
+            self.assertIsNotNone(ring)
+            self.assertEqual((ring.get("cx"), ring.get("cy")), (head.get("x"), head.get("y")))
+            self.assertEqual(row.findtext(f"{SVG}title[@id='name-{number}']"),
+                             f"{number} · {level} disc at {point} · {destination}")
+            labels = [(t.get("class"), t.text) for t in row.findall(f"{SVG}text")]
+            self.assertEqual(labels, [("lever", number), ("number", number), ("level", level),
+                                      ("destination", destination)])
+            trace = row.find(f"{SVG}path[@class='trace']")
+            self.assertIsNotNone(trace)
+            self.assertEqual(trace.get("d"), path, number)
+            self.assertEqual(trace.get("marker-end"), "url(#shunt-arrow)")
+
+    def test_ground_semaphore_routes(self):
+        self.assert_disc_routes()
+
+    def test_rejects_missing_shunt(self):
+        routes = self.group("disc-routes")
+        routes.remove(routes.find(f"{SVG}g[@id='route-35']"))
+        with self.assertRaises(AssertionError):
+            self.assert_disc_routes()
+
+    def test_rejects_swapped_siding_levers(self):
+        top, bottom = self.group("up-siding-discs").findall(f"{SVG}use")
+        top.set("aria-labelledby", "name-33")
+        bottom.set("aria-labelledby", "name-36")
+        with self.assertRaises(AssertionError):
+            self.assert_disc_routes()
+
+    def test_rejects_headshunt_label_on_main_line_exit(self):
+        row = self.group("disc-routes").find(f"{SVG}g[@id='route-33']")
+        row.find(f"{SVG}text[@class='destination']").text = "Straight into the headshunt"
+        with self.assertRaises(AssertionError):
+            self.assert_disc_routes()
+
+    def test_rejects_straight_trace_for_siding_entry(self):
+        row = self.group("disc-routes").find(f"{SVG}g[@id='route-35']")
+        row.find(f"{SVG}path[@class='trace']").set("d", "M249 579H363")
+        with self.assertRaises(AssertionError):
+            self.assert_disc_routes()
 
     def assert_siting(self):
         # Owner-approved study C coordinates in SVG units. No surveyed distances.

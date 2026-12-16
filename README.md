@@ -31,10 +31,12 @@ references. Use the names to match signals to the cab.
 Compare the model with [Maryport cab study C](docs/maryport-cab-view-c.svg).
 It follows the Carlisle-bound train past the station and shows which
 signals face the cab. Select a timestamp in the SVG to see the footage.
-Study C moves both ground signals closer to points 34A and 34B.
+Hover over a ground disc or tab through the four shunts to trace each route.
+At 34B, 32 continues along the Up Main and 35 crosses to the Up siding.
+At 34A, 36 leads to the headshunt and 33 crosses to the Up Main.
+These lever assignments follow our reading of the [1992 box diagram](https://www.flickr.com/photos/ingythewingy/55212596867/).
 [Study B](docs/maryport-cab-view-b.svg) preserves the earlier positions.
-The ground signal numbers come from the [1992 box diagram](https://www.flickr.com/photos/ingythewingy/55212596867/).
-Their positions are schematic. The study is separate from the seven signals in R13.
+Both studies are schematic and separate from the seven signals in R13.
 
 ### Earlier timetable
 

@@ -45,3 +45,4 @@ r13-signal-display.spec.mjs | R13 shows the goods ground signal and independent 
 r13-signal-display.spec.mjs | R13 missing or damaged north stops show unavailable and R12 keeps its original signals
 r13-up-down.spec.mjs | R13 names every signal and shows only opposing lift-out entries on cab and TV
 r13-up-down.spec.mjs | R13 drops stale tooltip aspects for a missing entry or a forged exit
+maryport-study.spec.mjs | Study C traces all four ground semaphore routes by disc and keyboard
