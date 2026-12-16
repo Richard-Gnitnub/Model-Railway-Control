@@ -25,11 +25,11 @@ fn advance(live: &mut MaryportLive<'_, '_>, now: &mut Instant, ticks: u64) {
     }
 }
 
-fn drive_goods() -> OperatingSessionReport {
+fn drive_goods(plan: MaryportPilot) -> OperatingSessionReport {
     use GoodsAction::*;
 
     let run_id = 13;
-    let pilot = Some(MaryportPilot::UpDown);
+    let pilot = Some(plan);
     let features = LiveFeatures::default();
     with_maryport_plan(run_id, None, pilot, features, true, |live| {
         let initial = live.snapshot();
@@ -133,7 +133,19 @@ fn check_entry(state: &HandoverState, deck: &str) {
 
 #[test]
 fn manual_goods_keeps_opposite_passenger_entries_under_lock() {
-    let report = drive_goods();
+    let report = drive_goods(MaryportPilot::UpDown);
+    assert!(!report.study_c);
+    check_manual_run(report, 7, "r13-up-down.json");
+}
+
+#[test]
+fn study_c_keeps_manual_goods_and_both_lift_out_locks() {
+    let report = drive_goods(MaryportPilot::StudyC);
+    assert!(report.study_c);
+    check_manual_run(report, 13, "r13-study-c-manual.json");
+}
+
+fn check_manual_run(report: OperatingSessionReport, signals: usize, filename: &str) {
     assert!(report.up_down);
     let moves = &report.operating_session.movements;
     assert_eq!(moves.len(), 8);
@@ -154,7 +166,7 @@ fn manual_goods_keeps_opposite_passenger_entries_under_lock() {
     for (event, step) in journal.scenario.events.iter().zip(&journal.steps) {
         let after = &step.state;
         assert_eq!(after.leases[PASSENGER].owner, Owner::Automation);
-        assert_eq!(after.route_signals.len(), 7);
+        assert_eq!(after.route_signals.len(), signals);
         let goods = train(after, SHUNTER);
         if goods.speed_mm_per_tick > 0 {
             assert_eq!(after.leases[SHUNTER].owner, Owner::Manual);
@@ -210,13 +222,13 @@ fn manual_goods_keeps_opposite_passenger_entries_under_lock() {
     if directory.is_dir() {
         let mut bytes = serde_json::to_vec_pretty(&report).unwrap();
         bytes.push(b'\n');
-        std::fs::write(directory.join("r13-up-down.json"), bytes).unwrap();
+        std::fs::write(directory.join(filename), bytes).unwrap();
     }
 }
 
 #[test]
 fn replay_rejects_a_missing_turnback_or_damaged_down_entry() {
-    let mut report = drive_goods();
+    let mut report = drive_goods(MaryportPilot::UpDown);
     let mut missing = report.clone();
     let events = &mut missing.handover.scenario.events;
     let turn = HandoverEvent::Reverse {

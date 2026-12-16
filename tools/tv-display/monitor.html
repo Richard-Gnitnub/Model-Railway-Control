@@ -401,6 +401,15 @@
   .route-signal[data-kind="ground"][data-aspect="green"] .signal-aspect::before,
   .key.ground { background: var(--signal-red); height: 7px; width: 7px; border: none; border-radius: 50%; margin-right: 9px; box-shadow: 9px 0 var(--white); }
   .route-signal[data-kind="ground"][data-aspect="green"] .signal-aspect::before { background: var(--white); box-shadow: 7px 7px var(--white); transform: translateY(-3px); }
+  .route-signal[data-kind="disc"]:is([data-aspect="red"], [data-aspect="green"]) .signal-aspect::before,
+  .key.disc {
+    width: 13px; height: 13px; border: none; border-radius: 50%;
+    background: linear-gradient(#fffefa 36%, #be332e 36% 64%, #fffefa 64%);
+  }
+  .route-signal[data-kind="disc"][data-aspect="green"] .signal-aspect::before,
+  .key.disc.off { transform: rotate(45deg); }
+  .route-signal[data-kind="pickup"] { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+  .route-signal[data-kind="pickup"] .signal-aspect::before { display: none; }
   #north-stops { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding-top: 6px; color: var(--muted); font-size: .86em; }
   #north-stops strong { color: var(--signal-red); }
   #manual-guidance { grid-column: 1 / -1; margin: 0; color: var(--white); background: var(--raised); padding: 9px 12px; border-left: 3px solid var(--accent); border-radius: 4px; }
@@ -770,6 +779,12 @@
   #surface[data-mode="tv"] .route-signal-head .signal-aspect { padding-block: 2px; }
   #surface[data-mode="tv"] .route-signal-head .signal-aspect { gap: 4px; white-space: nowrap; font-size: clamp(.68rem, .85vw, .95rem); }
   #surface[data-mode="tv"] .route-signal small { block-size: 2lh; overflow-y: auto; scrollbar-gutter: stable; }
+  #surface[data-study-c][data-mode="tv"] .route-signal-head {
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  #surface[data-study-c][data-mode="tv"] .route-signal-head strong { font-size: .92rem; }
+  #surface[data-study-c][data-mode="tv"] .signal-aspect { font-size: .84rem; }
+  #surface[data-study-c][data-mode="tv"] .route-signal small { font-size: .84rem; }
   @media (min-width: 901px) {
     #surface[data-mode="tv"] { block-size: 100dvh; grid-template-rows: auto minmax(0, 1fr); }
     #surface[data-mode="tv"] .side { min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; }
@@ -1090,6 +1105,7 @@
         <span id="wagon-key" hidden><i class="key wagon" aria-hidden="true"></i>Wagon</span>
         <span id="route-signal-key" hidden><i class="key signal" aria-hidden="true"></i>Signal</span>
         <span id="ground-key" hidden><i class="key ground" aria-hidden="true"></i>Ground stop</span>
+        <span id="disc-key" hidden><i class="key disc" aria-hidden="true"></i>Stop <i class="key disc off" aria-hidden="true"></i>Shunt</span>
         <span id="approach-key" hidden><b aria-hidden="true">›</b>Approach</span>
         <span id="source"></span>
       </div>
@@ -1553,6 +1569,101 @@
     return valid ? pair : [];
   }
 
+  // The panel pairs Up and Down running signals, then the two posts at
+  // points 34. Each post reads top to bottom from the approaching cab.
+  const studyC = {
+    ms14: {
+      name: "MS14 · Up home", label: "MS14 · Up home", movement: "From Carlisle via XO2 to Down West",
+      route: "passenger-via-up", from: "up-north", to: "xo2-lead",
+    },
+    ms48: {
+      name: "MS48 · Down home", label: "MS48 · Down home", movement: "From Workington to the platform via T1",
+      route: "passenger-via-down", from: "down-east", to: "down-t1-xo1",
+    },
+    ms18: {
+      name: "MS18 · Up Through starter", label: "MS18 · Up through", movement: "Up Through towards Workington",
+      route: "up-through", from: "up-west", to: "up-xo1-xo3",
+    },
+    "down-circuit": {
+      name: "MS45 · Down Through starter", label: "MS45 · Down through", movement: "Down Through towards Carlisle",
+      route: "passenger-via-down", from: "down-west", to: "down-t2-xo2",
+    },
+    "platform-up": {
+      name: "MS31 · Up platform starter", label: "MS31 · Up platform", movement: "Platform towards Workington",
+      route: "passenger-via-up", from: "down-platform", to: "down-platform-south",
+    },
+    ms47: {
+      name: "MS47 · Down platform starter", label: "MS47 · Down platform", movement: "Platform towards Carlisle",
+      route: "down-from-platform", from: "down-platform", to: "down-platform-north",
+    },
+    "up-lift-out": {
+      name: "Up lift-out entry", label: "Up lift-out", movement: "Up lift-out from East",
+      route: "passenger-via-up", from: "up-east", to: "up-ne-liftout",
+    },
+    "down-lift-out": {
+      name: "Down lift-out entry", label: "Down lift-out", movement: "Down lift-out from North",
+      route: "passenger-via-down", from: "down-north", to: "down-ne-liftout",
+    },
+    "disc-32": {
+      name: "32 · Top disc at 34B", label: "32 · Up Main", movement: "Along the Up Main towards the station",
+      kind: "disc", route: "up-main-shunt", from: "up-east", to: "up-xo1-xo3",
+    },
+    "goods-exit": {
+      name: "36 · Top disc at 34A", label: "36 · Headshunt", movement: "Straight into the headshunt",
+      kind: "disc", route: "siding-to-headshunt", from: "goods-siding", to: "headshunt",
+    },
+    "workington-shunt": {
+      name: "35 · Bottom disc at 34B", label: "35 · To siding", movement: "Across to the Up siding",
+      kind: "disc", route: "up-to-siding", from: "up-east", to: "xo3-lead",
+    },
+    "disc-33": {
+      name: "33 · Bottom disc at 34A", label: "33 · To main", movement: "Across to the Up Main towards Workington",
+      kind: "disc", route: "siding-to-up", from: "goods-siding", to: "xo3-lead",
+    },
+    "goods-entry": {
+      name: "Pickup protection", label: "Pickup from headshunt", movement: "Restricted return to the wagon in the siding",
+      kind: "pickup", route: "shunt-to-siding", from: "headshunt", to: "goods-siding",
+    },
+  };
+
+  // Refuse to attach a Study C name or indication to a different movement.
+  // The controller alone sets the aspect. A stale or incomplete frame takes
+  // the normal lost-connection path, including any open tooltip.
+  function checkStudyC(snapshot) {
+    const { railway, route_signals: signals } = snapshot.state;
+    if (snapshot.study_c !== true) {
+      if ((liveSnapshot?.study_c && liveSnapshot.run_id === snapshot.run_id)
+          || signals?.some(s => ["ms14", "ms48", "ms18", "ms47", "disc-32", "disc-33"].includes(s.id))) {
+        throw new Error("Missing Study C identification");
+      }
+      return;
+    }
+    const valid = ([id, spec]) => {
+      const s = signals.find(item => item.id === id);
+      if (!s || s.route !== spec.route || s.approach_block !== spec.from || s.protected_block !== spec.to
+          || s.locomotive !== (spec.kind ? "shunter" : "passenger") || !Array.isArray(s.points)) return false;
+      if (s.aspect === "red" && s.restricted === false) return true;
+      const route = liveScenario(snapshot).metadata.routes[s.route];
+      const locked = key => railway.locks[key]?.route === s.route && railway.locks[key].locomotive === s.locomotive;
+      const points = Object.keys(railway.locks).filter(key => key.startsWith("point:") && locked(key));
+      const indication = spec.kind === "pickup" ? s.restricted === true && s.aspect === "red"
+        && railway.wagon?.block === spec.to && railway.wagon.attached_to === null
+        : s.restricted === false && s.aspect === "green" && s.clear_sample_tick === railway.tick
+        && railway.occupancy[spec.to] === null;
+      return indication && s.proof === "ready" && s.holds_movement === false
+        && route && route.blocks.every(block => locked("block:" + block))
+        && points.length > 0 && points.length === s.points.length
+        && points.every(key => s.points.some(p => "point:" + p.id === key
+          && p.observed === p.commanded && p.commanded === railway.points[p.id]))
+        && railway.locomotives.some(t => t.id === s.locomotive && t.active_route === s.route);
+    };
+    if (snapshot.maryport_r13 !== true || snapshot.up_down !== true || snapshot.signalled_timetable !== true
+        || snapshot.north_stops != null || snapshot.state.signal != null || !Array.isArray(signals)
+        || signals.length !== Object.keys(studyC).length || !Object.entries(studyC).every(valid)) {
+      throw new Error("Invalid Study C signals");
+    }
+  }
+
   function liveFrameFrom(snapshot) {
     const {
       railway, leases, detector_hold: detector, recovery_required: recoveryRequired,
@@ -1654,10 +1765,12 @@
     const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
     return {
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, xo3, xo3StopMarginMm,
-      upDown: snapshot.up_down === true,
+      upDown: snapshot.up_down === true, studyC: snapshot.study_c === true,
       r13Signals: Boolean(snapshot.maryport_r13 && snapshot.signalled_timetable),
       northEntries: northEntries(snapshot),
-      detector, recoveryRequired, emergencyStop, signal, routeSignals, pointProof, sidingRecovery, sidingRestartReady,
+      detector, recoveryRequired, emergencyStop, signal,
+      routeSignals: snapshot.study_c === true ? Object.keys(studyC).map(id => routeSignals.find(s => s.id === id)) : routeSignals,
+      pointProof, sidingRecovery, sidingRestartReady,
       // The timetable's set-out reading proves the call. The detector comparison
       // panel belongs to the dedicated feedback drills.
       sidingDetector: snapshot.train_separation_drill || operatingSession ? null : sidingDetector,
@@ -1946,7 +2059,7 @@
       && signal.approach_block === "goods-siding" && signal.protected_block === "headshunt";
   }
 
-  function paintSignal(signal, tracks, widthUnit, captions, compact = false, r13 = false) {
+  function signalBearing(signal, tracks) {
     if (!signal) return null;
     const approach = tracks.find((block) => block.id === signal.approach_block)?.screen;
     const protectedPath = tracks.find((block) => block.id === signal.protected_block)?.screen;
@@ -1962,9 +2075,72 @@
     if (!span) return null;
     const dx = (x - fromX) / span;
     const dy = (y - fromY) / span;
+    return { x, y, dx, dy, span };
+  }
+
+  function paintApproach(dx, dy, length) {
+    const tip = [dx * length, dy * length];
+    const side = n => [tip[0] - 3 * dx + n * dy, tip[1] - 3 * dy - n * dx];
+    strokePath([side(3), tip, side(-3)], "#081e32", 4);
+    strokePath([side(3), tip, side(-3)], "#d5e9fa", 1.8);
+  }
+
+  function paintDiscPost(pair, tracks, widthUnit, captions, markers) {
+    // Both discs face the same approach. Put a single stem on the approach
+    // side of the points, preserving separate hit areas and indications.
+    const { x, y, dx, dy } = signalBearing(pair[0], tracks);
+    const radius = Math.max(8.5, Math.min(12, 3 * widthUnit));
+    const step = radius + 3;
+    const side = dy < 0 && x > 7 * radius ? -1 : 1;
+    const anchor = [x - dx * radius, y - dy * radius];
+    const cx = anchor[0] + side * 3 * radius;
+    const cy = anchor[1];
+    const labelX = cx + side * (radius + 11);
+    context.save();
+    strokePath([anchor, [cx, cy]], "#7996a7", 2);
+    strokePath([[cx, cy - step], [cx, cy + step]], "#7996a7", 3);
+    context.translate(cx, cy);
+    paintApproach(dx, dy, 2 * step + 5);
+    context.restore();
+    captions.push({
+      left: Math.min(cx - step, labelX - 10), right: Math.max(cx + step, labelX + 10),
+      top: cy - 2 * step - 6, bottom: cy + 2 * step + 6,
+    });
+    for (const [index, signal] of pair.entries()) {
+      const center = cy + (index ? step : -step);
+      const unavailable = signal.aspect === "unavailable";
+      context.save();
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.font = "700 " + Math.round(radius + 3) + "px " + diagramFont;
+      context.fillStyle = "#d5e9fa";
+      context.fillText(studyC[signal.id].name.split(" ")[0], labelX, center);
+      context.translate(cx, center);
+      context.beginPath();
+      context.arc(0, 0, radius, 0, Math.PI * 2);
+      context.strokeStyle = "#081e32";
+      context.lineWidth = 3;
+      context.stroke();
+      context.fillStyle = unavailable ? "#496373" : "#fffefa";
+      context.fill();
+      if (!unavailable) {
+        if (signal.aspect === "green") context.rotate(Math.PI / 4);
+        context.lineCap = "butt";
+        strokePath([[1 - radius, 0], [radius - 1, 0]], "#be332e", 4);
+      }
+      context.restore();
+      markers.push({ signal, marker: { left: cx - step, right: cx + step, top: center - step, bottom: center + step } });
+    }
+  }
+
+  function paintSignal(signal, tracks, widthUnit, captions, compact = false, r13 = false, study = false) {
+    const bearing = signalBearing(signal, tracks);
+    if (!bearing) return null;
+    const { x, y, dx, dy, span } = bearing;
     const upstream = compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
       : Math.max(10, widthUnit * 2.6);
-    const offset = compact ? Math.max(14, widthUnit * 4.3) : Math.max(15, widthUnit * 4);
+    const offset = study && ["ms14", "ms18"].includes(signal.id) ? Math.max(20, widthUnit * 8)
+      : compact ? Math.max(14, widthUnit * 4.3) : Math.max(15, widthUnit * 4);
     const anchor = [x - dx * upstream, y - dy * upstream];
     const radius = compact ? Math.max(3, Math.min(5, widthUnit * .72)) : Math.max(3, Math.min(6, widthUnit * .95));
     const ground = r13 && groundSignal(signal);
@@ -1975,6 +2151,7 @@
     // Keep stems outside the double track. The Up road is on the inside
     // of both curves, but the two ends face opposite directions.
     const preferred = r13 && (signal.id === "up-north-stop"
+      || (study && ["ms14", "ms18", "platform-up"].includes(signal.id))
       || (signal.id === "down-lift-out" && signal.approach_block === "down-east")) ? -1 : 1;
     const positions = (compact ? [[0, 1], [3, 1], [0, -1], [3, -1], [5, 1], [5, -1], [0, 1.7], [0, -1.7]]
       : [0, 3, 5, 7, 9].map((step) => [step, 1])).map(([steps, direction]) => {
@@ -2034,13 +2211,7 @@
       lamp(0, -gap, signal.aspect === "red" ? "#ff626f" : dark);
       lamp(0, gap, signal.aspect === "green" ? "#61f38d" : dark);
     }
-    if (r13) {
-      // The chevron shows the direction of approach, independent of the aspect.
-      const tip = [dx * arrow, dy * arrow];
-      const side = n => [tip[0] - 3 * dx + n * dy, tip[1] - 3 * dy - n * dx];
-      strokePath([side(3), tip, side(-3)], "#081e32", 4);
-      strokePath([side(3), tip, side(-3)], "#d5e9fa", 1.8);
-    }
+    if (r13) paintApproach(dx, dy, arrow);
     if (signal.restricted && signal.aspect !== "unavailable") {
       context.fillStyle = "#fff5dc";
       context.beginPath();
@@ -2085,7 +2256,7 @@
     const detailed = !maryportPanel || byId("diagram-detail").getAttribute("aria-pressed") === "true";
     const trackBed = maryportPanel ? "#081e32" : defaultTrackBed;
     const padX = width > 550 ? 24 : 10;
-    const padY = height > 350 ? 16 : 10;
+    const padY = height > 350 || frame.studyC ? 16 : 10;
     // The R13 SVG and every overlay use one centred, undistorted millimetre frame.
     const plan = scenario.plan;
     const scale = plan && Math.min((width - padX * 2) / plan.width, (height - padY * 2) / plan.height);
@@ -2280,9 +2451,14 @@
     }
 
     const markers = [];
+    if (frame.studyC) {
+      const find = id => frame.routeSignals.find(s => s.id === id);
+      paintDiscPost([find("disc-32"), find("workington-shunt")], tracks, widthUnit, captions, markers);
+      paintDiscPost([find("goods-exit"), find("disc-33")], tracks, widthUnit, captions, markers);
+    }
     for (const signal of [frame.signal, ...(frame.routeSignals ?? []), ...(frame.northEntries ?? [])]) {
-      if (!signal) continue;
-      const marker = paintSignal(signal, tracks, widthUnit, captions, signal !== frame.signal, frame.r13Signals);
+      if (!signal || (frame.studyC && studyC[signal.id].kind)) continue;
+      const marker = paintSignal(signal, tracks, widthUnit, captions, signal !== frame.signal, frame.r13Signals, frame.studyC);
       if (!marker) continue;
       captions.push(marker);
       markers.push({ signal, marker });
@@ -2846,6 +3022,7 @@
       ? "Take over the moving shunter in Engine Driver before the passenger departs."
       : frame.locomotiveCab ? "Live locomotive control on the signalled Maryport timetable."
       : frame.drivingPhysics ? "Live traction and braking on the signalled Maryport timetable."
+      : frame.studyC ? "Study C · Lift-out entries · Up from East · Down from North"
       : frame.upDown ? "Lift-out entries · Up from East · Down from North"
       : frame.operatingSession
       ? "Live timetable with passenger services and goods shunting." : scenario.description ?? "";
@@ -2858,7 +3035,8 @@
     elements["joint-key"].hidden = !scenario.joins?.length;
     elements["wagon-key"].hidden = !frame.wagon;
     elements["route-signal-key"].hidden = !frame.routeSignals?.length;
-    byId("ground-key").hidden = !frame.r13Signals;
+    byId("ground-key").hidden = !frame.r13Signals || frame.studyC;
+    byId("disc-key").hidden = !frame.studyC;
     byId("approach-key").hidden = !frame.r13Signals;
     elements["unknown-key"].hidden = frame.detector?.status !== "unknown";
     elements.tick.value = frame.tick;
@@ -3026,6 +3204,14 @@
   }
 
   function signalDescription(scenario, frame, signal) {
+    if (frame.studyC) {
+      const { name, movement: route, kind } = studyC[signal.id];
+      const aspect = signal.restricted ? "Restricted pickup"
+        : signal.aspect === "unavailable" ? "Unavailable"
+        : kind === "disc" ? (signal.aspect === "green" ? "Disc · Shunt" : "Disc · Stop")
+        : kind === "pickup" ? "Stop" : signal.aspect === "green" ? "Green · Proceed" : "Red · Stop";
+      return { name, route, aspect };
+    }
     const from = displayLabel(signal.approach_block, scenario.blocks);
     const to = displayLabel(signal.protected_block, scenario.blocks);
     const ground = frame.r13Signals && groundSignal(signal);
@@ -3175,13 +3361,16 @@
       row.toggleAttribute("data-restricted", signal.restricted);
       const [heading, detail] = row.children;
       const [name, aspect] = heading.children;
-      const { ground, route: label, name: signalName, aspect: signalAspect } = signalDescription(scenario, frame, signal);
-      row.dataset.kind = ground ? "ground" : "running";
+      const { ground, route, name: signalName, aspect: signalAspect } = signalDescription(scenario, frame, signal);
+      const spec = frame.studyC && studyC[signal.id];
+      const label = spec ? spec.label : route;
+      row.dataset.kind = spec ? spec.kind ?? "running" : ground ? "ground" : "running";
       if (name.textContent !== label) name.textContent = label;
       const checks = signal.points.map(point => displayLabel(point.id, scenario.points)).join(", ");
-      name.title = signalName + (checks ? " · Route checks " + checks : "");
-      name.setAttribute("aria-label", label + ". " + name.title);
-      if (aspect.textContent !== signalAspect) aspect.textContent = signalAspect;
+      name.title = signalName + (spec ? " · " + route : "") + (checks ? " · Route checks " + checks : "");
+      name.setAttribute("aria-label", spec ? name.title : label + ". " + name.title);
+      const indication = spec && isTv ? signalAspect.split(" · ").at(-1) : signalAspect;
+      if (aspect.textContent !== indication) aspect.textContent = indication;
 
       const approachSpeed = signal.approach_speed_mm_per_tick;
       const limit = signal.effective_speed_limit_mm_per_tick;
@@ -4080,10 +4269,15 @@
         const resume = train.speed_mm_per_tick === 0 && lease.requested_speed_mm_per_tick === 0
           && lease.speed_limit_mm_per_tick > 0;
         const distance = train.position_mm.toLocaleString("en-GB");
-        return "Entry signal at XO3 behind · " + distance + " mm to stop at the end of the siding. "
+        const passed = liveSnapshot.study_c ? "Disc 35 behind" : "Entry signal at XO3 behind";
+        return passed + " · " + distance + " mm to stop at the end of the siding. "
           + (resume ? "Choose a speed and press Set throttle to finish the move." : "Wait for the automatic stop.");
       }
       if (entry.restricted) return "Restricted pickup · the simulator stops at wagon contact.";
+      if (liveSnapshot.study_c && entry.aspect === "green" && studyC[entry.id].kind === "disc") {
+        const disc = studyC[entry.id];
+        return disc.name + " · Shunt · " + disc.movement + ".";
+      }
       if (entry.aspect === "green" && groundSignal(entry)) {
         return "Ground signal · two diagonal whites for the shunt to the headshunt.";
       }
@@ -4368,6 +4562,7 @@
     }
 
     function applySnapshot(snapshot) {
+      checkStudyC(snapshot);
       const wasOnline = online;
       const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
       const cabChanged = selectedCab(liveSnapshot) !== selectedCab(snapshot);
@@ -4394,7 +4589,7 @@
       const effects = snapshot.layout_effects;
       const previousEffects = liveSnapshot?.layout_effects;
       const layoutChanged = !liveSnapshot || liveSnapshot.maryport_r13 !== snapshot.maryport_r13
-        || liveSnapshot.up_down !== snapshot.up_down;
+        || liveSnapshot.up_down !== snapshot.up_down || liveSnapshot.study_c !== snapshot.study_c;
       const changed = runChanged
         || layoutChanged
         || cabChanged
@@ -4464,6 +4659,7 @@
       if (changed || !liveFrame || !wasOnline) liveFrame = liveFrameFrom(snapshot);
       if (layoutChanged) {
         elements.surface.toggleAttribute("data-maryport-r13", Boolean(snapshot.maryport_r13));
+        elements.surface.toggleAttribute("data-study-c", snapshot.study_c === true);
         document.title = liveScenario(snapshot).title + " · " + viewTitle;
       }
       if (signallingModeChanged || Boolean(liveSnapshot?.state.signal) !== signalDrill || Boolean(liveSnapshot?.state.point_proof) !== pointDrill

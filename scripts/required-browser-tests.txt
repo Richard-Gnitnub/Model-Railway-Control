@@ -46,3 +46,6 @@ r13-signal-display.spec.mjs | R13 missing or damaged north stops show unavailabl
 r13-up-down.spec.mjs | R13 names every signal and shows only opposing lift-out entries on cab and TV
 r13-up-down.spec.mjs | R13 drops stale tooltip aspects for a missing entry or a forged exit
 maryport-study.spec.mjs | Study C traces all four ground semaphore routes by disc and keyboard
+r13-study-c.spec.mjs | R13 Study C names twelve heads and runs both opposing lift-out entries on cab and TV
+r13-study-c.spec.mjs | R13 Study C shows discs 35 and 36 for manual shunts and keeps pickup separate
+r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals

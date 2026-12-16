@@ -8,25 +8,38 @@ The Rust controller keeps the route locked when the driver changes.
 
 ## Run Maryport R13
 
-For the **Up and Down trial** on this experiment branch, use its matching
-simulator and display package. Launch the local cab with
+For **Study C** on this experiment branch, use the matching simulator and
+display package. Launch the local cab with
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
-  127.0.0.1:8895 550 --r13-up-down
+  127.0.0.1:8896 550 --r13-study-c
 ```
 
-Open the [trial cab](http://127.0.0.1:8895/cab) or [TV](http://127.0.0.1:8895/tv).
+Open the [Study C cab](http://127.0.0.1:8896/cab) or [TV](http://127.0.0.1:8896/tv).
 Choose **Start manual goods** to drive 08317. **Start signalled timetable**
 also automates the goods job. Both choices run the passenger automatically.
 The simulated passenger changes ends at rest at Down West and the platform.
 The trial uses the original track geometry and assumes a reversible train.
 
-The [R13 signalling plan](docs/maryport-r13-signals.svg) shows all seven
-signals at the start of the trial, the movements they control and the point
-settings each route checks. Open the SVG directly in a browser and hover
-over a signal or use Tab to trace its movement. Numbers 01–07 are drawing
-references. Use the names to match signals to the cab.
+Hover, tap or focus a signal for its name, route and current indication.
+The six running signals, four ground discs and two lift-out entries follow
+the controller. A horizontal red stripe means Stop. A diagonal stripe
+authorises a shunt on that disc's route.
+
+| Movement | Signals in running order |
+| --- | --- |
+| Up from the platform | MS31, Up lift-out entry from East, MS14 at the Carlisle end of the station |
+| Down from Down West | MS45, Down lift-out entry from North, MS48 on the approach from Workington |
+| Set out the wagon | Bottom disc 35 at 34B into the Up siding |
+| Withdraw with or without the wagon | Top disc 36 at 34A into the headshunt |
+| Return to collect the wagon | The panel shows a separate restricted pickup into the occupied siding |
+
+MS18 on the Up Through, MS47 at the Down end of the platform and discs
+32 and 33 stay at Stop. This timetable never requests those four routes.
+Both lift-out roads have entry protection only. The homes protect the
+station approaches beyond the lift-out. R13 uses two running aspects and
+retains its own point settings and speed limits.
 
 Compare the model with [Maryport cab study C](docs/maryport-cab-view-c.svg).
 It follows the Carlisle-bound train past the station and shows which
@@ -36,7 +49,13 @@ At 34B, 32 continues along the Up Main and 35 crosses to the Up siding.
 At 34A, 36 leads to the headshunt and 33 crosses to the Up Main.
 These lever assignments follow our reading of the [1992 box diagram](https://www.flickr.com/photos/ingythewingy/55212596867/).
 [Study B](docs/maryport-cab-view-b.svg) preserves the earlier positions.
-Both studies are schematic and separate from the seven signals in R13.
+
+### Previous Up and Down trial
+
+Use `127.0.0.1:8895 550 --r13-up-down` in the launch command for the
+earlier [seven-signal plan](docs/maryport-r13-signals.svg). Hover over a
+signal in the SVG or use Tab to trace its route. Numbers 01–07 are drawing
+references. Recordings retain the plan used for that run.
 
 ### Earlier timetable
 

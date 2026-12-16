@@ -16,6 +16,7 @@ mod north_stops;
 mod pickup_radio;
 mod separation_radio;
 mod session_recovery;
+mod study_c;
 mod up_down;
 use crate::handover::{BrakeFeedback, BrakeTestMode, Xo3Phase};
 pub use crate::handover::{CabAws, CabReverser, SessionRecoveryReason};
@@ -429,6 +430,8 @@ pub struct LiveSnapshot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub up_down: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub study_c: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separation_recovery_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signalled_timetable: bool,
@@ -463,6 +466,8 @@ pub struct OperatingSessionReport {
     pub maryport_r13: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub up_down: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub study_c: bool,
     pub inputs: Vec<OperatingSessionInput>,
     pub handover: HandoverReport,
     pub operating_session: OperatingTimetableSnapshot,
@@ -543,7 +548,9 @@ fn verify_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<(OperatingSessionReport, LiveStatus), String> {
     let brake_test = recorded.handover.scenario.brake_test;
-    let pilot = if recorded.up_down {
+    let pilot = if recorded.study_c {
+        MaryportPilot::StudyC
+    } else if recorded.up_down {
         MaryportPilot::UpDown
     } else if brake_test == Some(BrakeTestMode::Drill) {
         MaryportPilot::BrakeTest
@@ -793,6 +800,7 @@ pub enum MaryportPilot {
     OperatingSession,
     SignalledTimetable,
     UpDown,
+    StudyC,
     EngineDriverDemo,
     DrivingPhysics(PhysicsPreset),
     LocomotiveCab(CabKind),
@@ -841,6 +849,7 @@ pub struct MaryportLive<'track, 'run> {
     pickup_radio: PickupRadio,
     maryport_r13: bool,
     up_down: bool,
+    study_c: bool,
     north_stops: Option<[NorthStop; 2]>,
     separation_recovery_drill: bool,
     engine_driver_demo: bool,
@@ -1003,7 +1012,8 @@ fn with_plan<T>(
         Some(MaryportPilot::LocomotiveCab(kind)) => Some(kind),
         _ => None,
     };
-    let up_down = pilot == Some(MaryportPilot::UpDown);
+    let study_c = pilot == Some(MaryportPilot::StudyC);
+    let up_down = study_c || pilot == Some(MaryportPilot::UpDown);
     if up_down {
         up_down::check_options(plan, features)?;
     }
@@ -1171,6 +1181,9 @@ fn with_plan<T>(
     };
     let north_stops = if up_down {
         up_down::configure(&mut scenario)?;
+        if study_c {
+            study_c::configure(&mut scenario)?;
+        }
         None
     } else if maryport_r13 && signalled_timetable {
         Some(north_stops::configure(&scenario)?)
@@ -1205,6 +1218,7 @@ fn with_plan<T>(
             pickup_radio: PickupRadio::new(shunter_length),
             maryport_r13,
             up_down,
+            study_c,
             north_stops,
             separation_recovery_drill,
             engine_driver_demo,
@@ -1295,6 +1309,7 @@ impl MaryportLive<'_, '_> {
             pickup_call: self.pickup_radio.cue().cloned(),
             maryport_r13: self.maryport_r13,
             up_down: self.up_down,
+            study_c: self.study_c,
             separation_recovery_drill: self.separation_recovery_drill,
             signalled_timetable: self.is_signalled_timetable(),
             engine_driver_demo: self.engine_driver_demo,
@@ -1330,6 +1345,7 @@ impl MaryportLive<'_, '_> {
         Some(OperatingSessionReport {
             maryport_r13: self.maryport_r13,
             up_down: self.up_down,
+            study_c: self.study_c,
             inputs: self.operating_inputs.clone(),
             handover: self.report(),
             operating_session: timetable,

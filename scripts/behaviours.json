@@ -82,5 +82,29 @@
     "accept": "r13-up-down.spec.mjs | R13 names every signal and shows only opposing lift-out entries on cab and TV",
     "reject": "r13-up-down.spec.mjs | R13 drops stale tooltip aspects for a missing entry or a forged exit",
     "replay": "tests/maryport_up_down.rs | manual_goods_keeps_opposite_passenger_entries_under_lock"
+  },
+  {
+    "requirement": "In Study C, book MS31, MS14, MS45 and MS48 with the opposing lift-out entries. Stop under the retained lock if either home or deck entry loses proof.",
+    "accept": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays",
+    "reject": "tests/maryport_study_c.rs | loss_at_either_home_or_lift_out_stops_the_passenger_under_lock",
+    "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
+  },
+  {
+    "requirement": "Keep independent point requirements for both routes from each double disc and the two unbooked starters. Reject missing protection and replay with swapped levers.",
+    "accept": "src/lib.rs | maryport_live::study_c::tests::study_c_starters_and_discs_prove_the_correct_point_ends",
+    "reject": "src/lib.rs | maryport_live::study_c::tests::reject_incomplete_or_crossed_study_c_source",
+    "replay": "tests/maryport_study_c.rs | replay_rejects_missing_or_misassigned_authority"
+  },
+  {
+    "requirement": "Keep both passenger directions automatic under Study C with a manual goods job. Disc 35 leads into the siding, 36 to the headshunt and a separate restricted pickup protects the return.",
+    "accept": "r13-study-c.spec.mjs | R13 Study C shows discs 35 and 36 for manual shunts and keeps pickup separate",
+    "reject": "tests/maryport_study_c.rs | replay_rejects_missing_or_misassigned_authority",
+    "replay": "tests/maryport_up_down.rs | study_c_keeps_manual_goods_and_both_lift_out_locks"
+  },
+  {
+    "requirement": "Show twelve named signals in the Study C cab and TV including only the Up East and Down North deck entries. Discard misleading indications on damaged frames.",
+    "accept": "r13-study-c.spec.mjs | R13 Study C names twelve heads and runs both opposing lift-out entries on cab and TV",
+    "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
+    "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
   }
 ]

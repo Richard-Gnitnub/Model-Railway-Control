@@ -52,7 +52,7 @@ Usage:
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
       [--operator-station <private-ip:port>] [--maryport-r13] [--layout-effects] [--live-language] [--session-recovery]
-      [--operating-session | --signalled-timetable | --r13-up-down | --engine-driver-demo |
+      [--operating-session | --signalled-timetable | --r13-up-down | --r13-study-c | --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
        --false-clear-drill | --siding-restart-drill | --wagon-pickup | --brake-test-drill | --train-separation-drill |
@@ -365,6 +365,10 @@ fn run() -> Result<(), String> {
                         maryport_r13 = true;
                         pilot = Some(MaryportPilot::UpDown);
                     }
+                    flag if flag == "--r13-study-c" && pilot.is_none() => {
+                        maryport_r13 = true;
+                        pilot = Some(MaryportPilot::StudyC);
+                    }
                     flag if flag == "--engine-driver-demo" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::EngineDriverDemo);
                     }
@@ -429,7 +433,7 @@ fn run() -> Result<(), String> {
                     _ => return Err(format!("invalid Maryport options\n{USAGE}")),
                 }
             }
-            if pilot == Some(MaryportPilot::UpDown)
+            if matches!(pilot, Some(MaryportPilot::UpDown | MaryportPilot::StudyC))
                 && (operator_address.is_some()
                     || withrottle.is_some()
                     || live_language
@@ -437,7 +441,7 @@ fn run() -> Result<(), String> {
                     || checkpoint.is_some()
                     || braking_profile.is_some())
             {
-                return Err("--r13-up-down uses the local signalled cab only".to_owned());
+                return Err("R13 opposing routes use the local signalled cab only".to_owned());
             }
             if operator_address.is_some() || layout_effects || live_language || session_recovery {
                 match pilot {
@@ -445,6 +449,7 @@ fn run() -> Result<(), String> {
                     Some(
                         MaryportPilot::SignalledTimetable
                         | MaryportPilot::UpDown
+                        | MaryportPilot::StudyC
                         | MaryportPilot::BrakeTest
                         | MaryportPilot::EngineDriverDemo
                         | MaryportPilot::DrivingPhysics(_)
