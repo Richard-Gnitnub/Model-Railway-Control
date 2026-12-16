@@ -14,6 +14,7 @@ mod locomotive_cab;
 mod manual_goods;
 mod north_stops;
 mod pickup_radio;
+mod platform_loop;
 mod separation_radio;
 mod session_recovery;
 mod study_c;
@@ -432,6 +433,8 @@ pub struct LiveSnapshot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub study_c: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub platform_loop: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separation_recovery_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signalled_timetable: bool,
@@ -468,6 +471,8 @@ pub struct OperatingSessionReport {
     pub up_down: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub study_c: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub platform_loop: bool,
     pub inputs: Vec<OperatingSessionInput>,
     pub handover: HandoverReport,
     pub operating_session: OperatingTimetableSnapshot,
@@ -548,7 +553,9 @@ fn verify_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<(OperatingSessionReport, LiveStatus), String> {
     let brake_test = recorded.handover.scenario.brake_test;
-    let pilot = if recorded.study_c {
+    let pilot = if recorded.platform_loop {
+        MaryportPilot::PlatformLoop
+    } else if recorded.study_c {
         MaryportPilot::StudyC
     } else if recorded.up_down {
         MaryportPilot::UpDown
@@ -802,6 +809,7 @@ pub enum MaryportPilot {
     SignalledTimetable,
     UpDown,
     StudyC,
+    PlatformLoop,
     EngineDriverDemo,
     DrivingPhysics(PhysicsPreset),
     LocomotiveCab(CabKind),
@@ -851,6 +859,7 @@ pub struct MaryportLive<'track, 'run> {
     maryport_r13: bool,
     up_down: bool,
     study_c: bool,
+    platform_loop: bool,
     north_stops: Option<[NorthStop; 2]>,
     separation_recovery_drill: bool,
     engine_driver_demo: bool,
@@ -1014,7 +1023,8 @@ fn with_plan<T>(
         Some(MaryportPilot::LocomotiveCab(kind)) => Some(kind),
         _ => None,
     };
-    let study_c = pilot == Some(MaryportPilot::StudyC);
+    let platform_loop = pilot == Some(MaryportPilot::PlatformLoop);
+    let study_c = platform_loop || pilot == Some(MaryportPilot::StudyC);
     let up_down = study_c || pilot == Some(MaryportPilot::UpDown);
     if up_down {
         up_down::check_options(plan, features)?;
@@ -1183,7 +1193,10 @@ fn with_plan<T>(
     };
     let north_stops = if up_down {
         up_down::configure(&mut scenario)?;
-        if study_c {
+        if platform_loop {
+            study_c::configure(&mut scenario, None)?;
+            platform_loop::configure(&mut scenario)?;
+        } else if study_c {
             study_c::configure(&mut scenario, source)?;
         }
         None
@@ -1221,6 +1234,7 @@ fn with_plan<T>(
             maryport_r13,
             up_down,
             study_c,
+            platform_loop,
             north_stops,
             separation_recovery_drill,
             engine_driver_demo,
@@ -1229,12 +1243,16 @@ fn with_plan<T>(
             aws_drill_armed: false,
             physics_stop: None,
             operating_timetable: operating_session.then(|| {
-                OperatingTimetable::new(
+                let mut table = OperatingTimetable::new(
                     engine_driver_demo,
                     locomotive_cab == Some(CabKind::DistributedFreight),
                     maryport_r13,
                     brake_test.is_some(),
-                )
+                );
+                if platform_loop {
+                    table.use_platform_loop();
+                }
+                table
             }),
             operating_inputs: Vec::new(),
             goods_mode: GoodsMode::Booked,
@@ -1312,6 +1330,7 @@ impl MaryportLive<'_, '_> {
             maryport_r13: self.maryport_r13,
             up_down: self.up_down,
             study_c: self.study_c,
+            platform_loop: self.platform_loop,
             separation_recovery_drill: self.separation_recovery_drill,
             signalled_timetable: self.is_signalled_timetable(),
             engine_driver_demo: self.engine_driver_demo,
@@ -1348,6 +1367,7 @@ impl MaryportLive<'_, '_> {
             maryport_r13: self.maryport_r13,
             up_down: self.up_down,
             study_c: self.study_c,
+            platform_loop: self.platform_loop,
             inputs: self.operating_inputs.clone(),
             handover: self.report(),
             operating_session: timetable,
@@ -2062,8 +2082,9 @@ impl MaryportLive<'_, '_> {
             if first_fault_sample || (offline && (yard_online || first_sample)) {
                 // Exercise the actual conflicting Up route under the retained
                 // reservation without dispatching the passenger early.
+                let route = self.departure_route(PASSENGER_UP);
                 self.record(HandoverEvent::ReserveRoutes {
-                    requests: vec![request(PASSENGER, PASSENGER_UP)],
+                    requests: vec![request(PASSENGER, route)],
                 });
             }
         }
@@ -2488,6 +2509,9 @@ impl MaryportLive<'_, '_> {
     }
 
     fn operating_arrival(&mut self, movement: &Movement, owner: Owner) -> bool {
+        if self.platform_loop && movement.locomotive == PASSENGER {
+            self.continue_platform_run(movement.route, owner);
+        }
         if movement.kind == MovementKind::Pickup {
             if self.goods_mode != GoodsMode::Booked {
                 return false;
@@ -2556,6 +2580,7 @@ impl MaryportLive<'_, '_> {
                 if self.up_down {
                     self.face_passenger_route(route)?;
                 }
+                let route = self.departure_route(route);
                 self.record(HandoverEvent::ReserveRoutes {
                     requests: vec![request(movement.locomotive, route)],
                 })

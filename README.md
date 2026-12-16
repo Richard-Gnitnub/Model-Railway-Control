@@ -8,8 +8,36 @@ The Rust controller keeps the route locked when the driver changes.
 
 ## Run Maryport R13
 
-For **Study C** on this experiment branch, use the matching simulator and
-display package. Launch the local cab with
+### Passenger stops in the platform loop
+
+Use the matching simulator and display package for this timetable.
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8901 550 --r13-platform-loop
+```
+
+Open the [cab](http://127.0.0.1:8901/cab) and [TV](http://127.0.0.1:8901/tv).
+Choose **Start manual goods** to drive 08317. The passenger and all
+Study C signals operate automatically. **Start signalled timetable**
+also automates the four goods moves.
+
+Both Up trips leave under MS31 and return via MS14, XO2 and the reverse
+road at T2 into the platform loop. Both Down trips leave under MS47 and
+return via MS48 and T1 to the same platform. MS45 and MS18 stay at Stop.
+Allow three ticks for each platform turnround. The passenger changes
+ends only at rest in the platform.
+
+Each passenger trip uses two separately locked routes. The train stops
+fully inside Up East or Down North before the lift-out. The controller
+then requests the onward route in the same direction and waits for entry
+proof. The timetable records a single trip ending at the platform. This
+preserves both lift-out entry signals and avoids visiting a block twice
+under one authority. Older recordings keep their original routes and times.
+
+### Earlier Study C timetable
+
+To reproduce the earlier Down Through reversal, use
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
@@ -97,8 +125,8 @@ or [restart while 08317 brakes](docs/protection.md#restart-while-braking-for-xo3
 
 ### Drive the R13 goods job
 
-On this experiment branch use the matching simulator and TV package from a
-successful branch run. Launch [Study C](#run-maryport-r13) with `--r13-study-c`.
+Use the matching simulator and TV package from a successful run.
+Launch the [platform timetable](#run-maryport-r13) with `--r13-platform-loop`.
 In the local cab select **Start manual goods**. The passenger follows
 the timetable. The signals and interlocking remain automatic. Each goods
 order needs an operator request. Use the local cab without the phone station,

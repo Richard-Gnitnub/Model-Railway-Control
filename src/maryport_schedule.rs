@@ -236,6 +236,18 @@ impl OperatingTimetable {
         }
     }
 
+    pub(super) fn use_platform_loop(&mut self) {
+        for movement in &mut self.movements {
+            if movement.locomotive == PASSENGER {
+                movement.destination = "down-platform";
+                // Give both changes of ends the existing platform dwell.
+                if movement.route == PASSENGER_DOWN {
+                    movement.dwell_ticks = 3;
+                }
+            }
+        }
+    }
+
     pub(super) fn movements(&self) -> &[Movement] {
         &self.movements
     }

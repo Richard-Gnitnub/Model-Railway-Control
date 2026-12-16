@@ -592,6 +592,13 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
                 **metadata["routes"],
                 down["id"]: {"blocks": down["blocks"], "directions": route_facing(down["blocks"], fixture_track)},
             }
+            # Each platform circuit has separate departing and returning routes.
+            # Keep the old route shapes for sessions using Down West.
+            loop = json.loads((fixtures / "maryport-r13-platform.json").read_text(encoding="utf-8"))
+            metadata["platformLoopRoutes"] = metadata["routes"] | {
+                route["id"]: {"blocks": route["blocks"], "directions": route_facing(route["blocks"], fixture_track)}
+                for route in loop
+            }
             display["plan"] = R13_PLAN
             display["landmarks"] = [
                 {"label": "Workington", "at": (205, 30)},

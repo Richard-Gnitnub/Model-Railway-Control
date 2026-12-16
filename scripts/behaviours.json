@@ -154,5 +154,17 @@
     "accept": "r13-study-c.spec.mjs | R13 Study C returns every booked boundary signal to Stop at passage on cab and TV",
     "reject": "r13-study-c.spec.mjs | R13 Study C rejects a green behind the train after the protected block clears",
     "replay": "tests/maryport_up_down.rs | manual_goods_replaces_each_signal_at_the_leading_end"
+  },
+  {
+    "requirement": "On the R13 platform timetable all four passenger trips must arrive in the platform loop and change ends there only. Protect departures with MS31 and MS47, keeping MS18 and MS45 at Stop.",
+    "accept": "tests/maryport_platform_loop.rs | platform_loop_uses_both_platform_starters_and_reverses_only_at_the_platform",
+    "reject": "tests/maryport_platform_loop.rs | platform_loop_replay_rejects_through_road_and_false_clear",
+    "replay": "tests/maryport_platform_loop.rs | platform_loop_keeps_passenger_automatic_with_manual_goods"
+  },
+  {
+    "requirement": "Show the same platform routing and starter indications in the cab and on TV during manual goods. Reject a through-road clearance or stale platform route.",
+    "accept": "r13-platform-loop.spec.mjs | R13 platform loop shows platform turnbacks and MS47 on cab and TV during manual goods",
+    "reject": "r13-platform-loop.spec.mjs | R13 platform loop rejects stale routes and false departures on cab and TV",
+    "replay": "tests/maryport_platform_loop.rs | platform_loop_keeps_passenger_automatic_with_manual_goods"
   }
 ]

@@ -57,6 +57,7 @@ impl MaryportLive<'_, '_> {
     pub(super) fn face_passenger_route(&mut self, route: &str) -> Result<(), &'static str> {
         let (origin, facing) = match route {
             PASSENGER_UP => ("down-platform", BlockEnd::A),
+            PASSENGER_DOWN if self.platform_loop => ("down-platform", BlockEnd::B),
             PASSENGER_DOWN => ("down-west", BlockEnd::B),
             _ => return Err("Unknown passenger route"),
         };
