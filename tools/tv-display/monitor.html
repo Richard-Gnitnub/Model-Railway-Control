@@ -387,8 +387,8 @@
   .route-signal[data-kind="ground"][data-aspect="green"] .signal-aspect { color: var(--white); }
   .route-signal[data-kind="ground"][data-aspect="red"] .signal-aspect::before,
   .route-signal[data-kind="ground"][data-aspect="green"] .signal-aspect::before,
-  .key.ground { background: var(--white); height: 7px; width: 7px; border: none; border-radius: 50%; margin-right: 9px; box-shadow: 9px 0 var(--signal-red); }
-  .route-signal[data-kind="ground"][data-aspect="green"] .signal-aspect::before { box-shadow: 7px -7px var(--white); }
+  .key.ground { background: var(--signal-red); height: 7px; width: 7px; border: none; border-radius: 50%; margin-right: 9px; box-shadow: 9px 0 var(--white); }
+  .route-signal[data-kind="ground"][data-aspect="green"] .signal-aspect::before { background: var(--white); box-shadow: 7px 7px var(--white); transform: translateY(-3px); }
   #north-stops { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding-top: 6px; color: var(--muted); font-size: .86em; }
   #north-stops strong { color: var(--signal-red); }
   #manual-guidance { grid-column: 1 / -1; margin: 0; color: var(--white); background: var(--raised); padding: 9px 12px; border-left: 3px solid var(--accent); border-radius: 4px; }
@@ -1938,8 +1938,12 @@
     const halfHeight = ground ? halfWidth : radius * 2 + 5;
     const arrow = r13 ? Math.min(halfWidth / (Math.abs(dx) || 1e-6),
       halfHeight / (Math.abs(dy) || 1e-6)) + 5 : 0;
+    // Keep stems outside the double track. The Up road is on the inside
+    // of both curves, but the two ends face opposite directions.
+    const preferred = r13 && ["up-north-stop", "down-lift-out"].includes(signal.id) ? -1 : 1;
     const positions = (compact ? [[0, 1], [3, 1], [0, -1], [3, -1], [5, 1], [5, -1], [0, 1.7], [0, -1.7]]
-      : [0, 3, 5, 7, 9].map((step) => [step, 1])).map(([steps, side]) => {
+      : [0, 3, 5, 7, 9].map((step) => [step, 1])).map(([steps, direction]) => {
+      const side = preferred * direction;
       const cx = anchor[0] + dy * offset * side - dx * steps * radius;
       const cy = anchor[1] - dx * offset * side - dy * steps * radius;
       return {
@@ -1962,11 +1966,11 @@
     context.translate(...center);
     context.beginPath();
     if (ground) {
-      context.moveTo(-halfWidth, 0);
+      context.moveTo(halfWidth, 0);
       context.lineTo(0, -halfHeight);
-      context.lineTo(halfWidth, -halfHeight);
-      context.lineTo(halfWidth, halfHeight);
+      context.lineTo(-halfWidth, -halfHeight);
       context.lineTo(-halfWidth, halfHeight);
+      context.lineTo(halfWidth, halfHeight);
       context.closePath();
     } else {
       context.roundRect(-halfWidth, -halfHeight, halfWidth * 2, halfHeight * 2, 4);
@@ -1988,9 +1992,9 @@
       // A common white lamp, with horizontal red for Stop or diagonal white for shunting.
       const stop = signal.aspect === "red";
       const shunt = signal.aspect === "green";
-      lamp(-gap, gap, stop || shunt ? "#fff5dc" : dark);
-      lamp(gap, gap, stop ? "#ff626f" : dark);
-      lamp(gap, -gap, shunt ? "#fff5dc" : dark);
+      lamp(gap, gap, stop || shunt ? "#fff5dc" : dark);
+      lamp(-gap, gap, stop ? "#ff626f" : dark);
+      lamp(-gap, -gap, shunt ? "#fff5dc" : dark);
     } else {
       lamp(0, -gap, signal.aspect === "red" ? "#ff626f" : dark);
       lamp(0, gap, signal.aspect === "green" ? "#61f38d" : dark);
@@ -3006,7 +3010,7 @@
       return;
     }
     if (panel.children.length === 2) return;
-    panel.replaceChildren("North lift-out entries", ...entries.map(signal => {
+    panel.replaceChildren("North lift-out", ...entries.map(signal => {
       const item = document.createElement("strong");
       item.dataset.northStop = signal.id;
       item.dataset.aspect = signal.aspect;
@@ -3037,8 +3041,15 @@
       row.dataset.kind = ground ? "ground" : "running";
       const approach = displayLabel(signal.approach_block, scenario.blocks);
       const protectedBlock = displayLabel(signal.protected_block, scenario.blocks);
-      const label = approach + " to " + protectedBlock;
+      const label = frame.northEntries != null && signal.id === "up-lift-out" ? "Up lift-out from East"
+        : frame.northEntries != null && signal.id === "down-lift-out" ? "Down lift-out from East"
+        : approach + " to " + protectedBlock;
       if (name.textContent !== label) name.textContent = label;
+      if (frame.northEntries != null) {
+        const checks = signal.points.map(point => displayLabel(point.id, scenario.points)).join(", ");
+        name.title = "Route checks " + checks;
+        name.setAttribute("aria-label", label + ". " + name.title);
+      }
       const signalAspect = signal.restricted ? "Red · Call-on"
         : ground ? ({ red: "Ground · Stop", green: "Ground · Shunt" }[signal.aspect] ?? "Unavailable")
         : ({ red: "Red · Stop", green: "Green · Proceed" }[signal.aspect] ?? "Unavailable");
@@ -3923,13 +3934,19 @@
       const entry = signals?.find(s => s.locomotive === train.id && s.route === train.active_route);
       if (entry?.holds_movement) return "Signal holding 08317. Check the signal panel.";
       const route = liveScenario(liveSnapshot).metadata.routes[train.active_route];
-      const locked = key => railway.locks[key]?.route === train.active_route && railway.locks[key].locomotive === train.id;
-      if (!entry || entry.proof !== "ready" || !route || !route.blocks.every(id => locked("block:" + id))
-          || !entry.points.length || !entry.points.every(point => locked("point:" + point.id) && point.commanded === point.observed)) {
+      const locked = key => railway.locks?.[key]?.route === train.active_route && railway.locks[key].locomotive === train.id;
+      const opening = train.active_route === "up-to-siding";
+      const expected = opening ? ["xo3-main", "xo3-yard"] : ["xo3-yard"];
+      const position = opening ? "reverse" : "normal";
+      if (entry?.proof !== "ready" || entry.holds_movement !== false || !route
+          || !route.blocks.every(id => locked("block:" + id))
+          || !Array.isArray(entry.points) || entry.points.length !== expected.length
+          || !expected.every(id => locked("point:" + id) && entry.points.some(point =>
+            point?.id === id && point.commanded === position && point.observed === position))) {
         return "Check the route and signal proof.";
       }
       if (atWagon) return "At the wagon. Release cab, then choose Couple wagon.";
-      if (train.active_route === "up-to-siding" && train.block === "goods-siding" && train.facing === "a"
+      if (opening && train.block === "goods-siding" && train.facing === "a"
           && entry.id === "workington-shunt" && entry.aspect === "red"
           && railway.wagon?.leading && railway.wagon.attached_to === train.id && train.position_mm > 0) {
         const resume = train.speed_mm_per_tick === 0 && lease.requested_speed_mm_per_tick === 0
@@ -4202,8 +4219,8 @@
           ? "08317 held for the brake test"
         : manualGoods && own && atWagon ? "Wagon contact. Release cab to couple."
         : manualGoods && own && !train.active_route ? "Stopped. Release cab to continue."
-        : manualGoods && own && observed === 0 && reconciled && maxStep !== null ? "Cab held. Maximum step " + maxStep + "."
-        : manualGoods && own ? "Manual control. Release cab at standstill."
+        : manualGoods && own && observed === 0 && reconciled && maxStep !== null ? "Manual cab. Maximum step " + maxStep + "."
+        : manualGoods && own ? "Manual control. Finish the move before release."
         : own ? (locomotiveCab || reconciled ? "Manual control held here" : "Waiting for speed confirmation")
         : lease?.owner === "manual" ? "Cab held by another client"
         : recoverable ? "Stopped after cab disconnect"

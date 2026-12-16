@@ -64,7 +64,7 @@ mark locked track. One entrance signal can cover several locked points.
 | Approach | Indication |
 | --- | --- |
 | Up East via XO3 | The entry signal returns to red behind 08317. While propelling in the siding, the cab shows the distance from the leading wagon to its booked stop. If you pause early, finish this move before uncoupling. |
-| Goods siding towards headshunt | The ground position light shows white and red side by side for Stop and two diagonal whites for a shunting movement. |
+| Goods siding towards headshunt | The ground position light shows red on the left and white on the right for Stop. Two diagonal whites permit the shunt. |
 | Headshunt towards siding | A separate signal shows a restricted call-on to collect the parked wagon. |
 | Lift-out from East | Separate running signals protect the Up and Down entries. Each requires proof on its own route. |
 | Lift-out from North | Both opposing entry signals are fixed at Stop. The two booked crossings run from East to North. Changing the permitted direction requires a separately proved route. |

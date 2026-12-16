@@ -10,6 +10,30 @@ const northStops = [
   { id: 'down-north-stop', approach_block: 'down-north', protected_block: 'down-ne-liftout', aspect: 'red' },
 ];
 
+// Follow the housing through layout changes. Read the finished pixels, so a
+// mirrored, missing or obscured lamp fails even when the text panel is right.
+function locateGroundHead() {
+  const arc = CanvasRenderingContext2D.prototype.arc;
+  CanvasRenderingContext2D.prototype.arc = function (x, y, radius, ...rest) {
+    if (this.canvas.id === 'diagram' && radius >= 3
+        && Math.abs(x) === radius + 1 && Math.abs(y) === radius + 1) {
+      const { a, d, e, f } = this.getTransform();
+      window.groundHead = { cx: e, cy: f, dx: Math.abs(a * x), dy: Math.abs(d * y) };
+    }
+    return arc.call(this, x, y, radius, ...rest);
+  };
+}
+
+async function groundLamps(page) {
+  return page.locator('#diagram').evaluate(canvas => {
+    if (!window.groundHead) return null;
+    const { cx, cy, dx, dy } = window.groundHead;
+    const ctx = canvas.getContext('2d');
+    const rgb = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3);
+    return { upperLeft: rgb(cx - dx, cy - dy), red: rgb(cx - dx, cy + dy), common: rgb(cx + dx, cy + dy) };
+  });
+}
+
 async function expectNorthStops(page) {
   const panel = page.locator('#north-stops');
   await expect(panel).toBeVisible();
@@ -61,6 +85,22 @@ test('R13 distinguishes a paused set-out past XO3 from the protected stop', asyn
     await expect(order).toBeHidden();
     await cab.screenshot({ path: capture('paused-set-out-cab'), fullPage: true });
 
+    // Alter only the observations seen by this cab. Never change authority.
+    for (const [alter, warning] of [
+      [signal => { signal.holds_movement = true; }, 'Signal holding'],
+      [signal => { signal.points.pop(); }, 'Check the route'],
+      [signal => { signal.points[1].observed = 'normal'; }, 'Check the route'],
+    ]) {
+      await cab.route('**/api/state', async route => {
+        const response = await route.fetch();
+        const view = await response.json();
+        alter(view.state.route_signals.find(s => s.id === 'workington-shunt'));
+        await route.fulfill({ response, json: view });
+      });
+      await expect(guidance).toContainText(warning);
+      await cab.unroute('**/api/state');
+      await expect(guidance).toContainText('Set throttle');
+    }
     await drive();
     await expect.poll(async () => shunter(await live.state()).active_route, { timeout: 8_000 }).toBeNull();
     const arrived = await live.state();
@@ -79,20 +119,38 @@ test('R13 shows the goods ground signal and independent north stops during east 
     const live = await launchMaryport(settings);
     try {
       const cab = await context.newPage();
+      await tv.addInitScript(locateGroundHead);
       await tv.setViewportSize({ width: 1920, height: 1080 });
       await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
       const exit = tv.locator('[data-signal="goods-exit"]');
       const entry = tv.locator('[data-signal="goods-entry"]');
       await expect(exit).toHaveAttribute('data-kind', 'ground');
       await expect(exit).toContainText('Ground · Stop');
+      const dark = [43, 65, 75], white = [255, 245, 220];
+      await expect.poll(() => groundLamps(tv)).toEqual({ upperLeft: dark, red: [255, 98, 111], common: white });
       await expectNorthStops(tv);
       await expectNorthStops(cab);
       const ready = await live.state();
+      const proofs = {
+        'workington-shunt': ['xo3-main', 'xo3-yard'],
+        'goods-entry': ['xo3-yard'],
+        'goods-exit': ['xo3-yard'],
+        'platform-up': ['t1', 't2', 'xo1-down', 'xo1-up', 'xo2-down', 'xo2-up', 'xo3-main'],
+        'down-circuit': ['t1', 't2', 'xo1-down', 'xo2-down'],
+      };
+      proofs['up-lift-out'] = proofs['platform-up'];
+      proofs['down-lift-out'] = proofs['down-circuit'];
+      expect(ready.state.route_signals).toHaveLength(7);
+      for (const [id, points] of Object.entries(proofs)) {
+        const signal = ready.state.route_signals.find(s => s.id === id);
+        expect(signal.points.map(point => point.id).sort()).toEqual(points);
+      }
       expect(ready.north_stops).toHaveLength(2);
       for (const stop of northStops) expect(ready.north_stops).toContainEqual(expect.objectContaining(stop));
 
       await cab.locator('#live-start').click();
       await expect(exit).toContainText('Ground · Shunt', { timeout: 16_000 });
+      await expect.poll(() => groundLamps(tv)).toEqual({ upperLeft: white, red: dark, common: white });
       await expect(entry).toHaveAttribute('data-aspect', 'red');
       await expect(tv.locator('[data-signal="up-lift-out"]')).toHaveAttribute('data-aspect', 'green');
       await expectNorthStops(tv);
