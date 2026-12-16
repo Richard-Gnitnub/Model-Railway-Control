@@ -27,6 +27,11 @@ The six running signals, four ground discs and two lift-out entries follow
 the controller. A horizontal red stripe means Stop. A diagonal stripe
 authorises a shunt on that disc's route.
 
+Watch where the signal stem meets the rail. The signal returns to Stop
+on the first tick after the leading end passes that point. A propelling
+move counts from the front of the wagon. The other disc on a double
+post stays at Stop. The train keeps its route lock as it continues.
+
 | Movement | Signals in running order |
 | --- | --- |
 | Up from the platform | MS31, Up lift-out entry from East, MS14 at the Carlisle end of the station |

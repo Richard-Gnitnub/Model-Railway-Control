@@ -13,7 +13,8 @@ use model_railway_control::{
         CabRequest, LiveFeatures, LiveStatus, MaryportPilot, OperatingSessionReport,
         replay_operating_session, with_maryport_plan,
     },
-    shunting::ShuntingObservation,
+    passing_loop::RouteRequest,
+    shunting::{BlockEnd, ShuntingObservation, ShuntingResult},
     timetable::MovementStatus,
 };
 
@@ -175,6 +176,153 @@ fn study_c_proves_each_booked_crossing_and_replays() {
         let mut bytes = serde_json::to_vec_pretty(&report).unwrap();
         bytes.push(b'\n');
         std::fs::write(directory.join("r13-study-c.json"), bytes).unwrap();
+    }
+}
+
+// These routes are deliberately absent from the live timetable. Use its
+// complete Study C interlocking, changing only the starting berths needed
+// for a single isolated movement. Keep the wagon coupled to the shunter.
+fn unbooked_passage(id: &str) -> (HandoverReport, usize) {
+    let pilot = Some(MaryportPilot::StudyC);
+    let features = LiveFeatures::default();
+    let mut trial = with_maryport_plan(1, None, pilot, features, true, |live| {
+        Ok(live.report().scenario)
+    })
+    .unwrap();
+    let mut place = |loco: &str, block: &str, facing| {
+        let trains = &mut trial.locomotives;
+        let train = trains.iter_mut().find(|t| t.id == loco).unwrap();
+        train.start_block = block.into();
+        train.start_facing = facing;
+    };
+    // Independent remaining distances after reversing at the far end
+    // of the approach. The passenger is 1,174 mm and the shunt is 260 mm.
+    let (loco, route, distance) = match id {
+        "ms18" => {
+            place("passenger", "up-west", BlockEnd::B);
+            place("shunter", "goods-siding", BlockEnd::A);
+            ("passenger", "up-through", 3770 - 1174)
+        }
+        "ms47" => ("passenger", "down-from-platform", 1250 - 1174),
+        "disc-32" => ("shunter", "up-main-shunt", 3486 - 260),
+        "disc-33" => {
+            place("shunter", "goods-siding", BlockEnd::A);
+            ("shunter", "siding-to-up", 2280 - 260)
+        }
+        _ => panic!("unexpected signal {id}"),
+    };
+    let request = RouteRequest {
+        locomotive: loco.into(),
+        route: route.into(),
+    };
+    let speed = |speed_mm_per_tick| HandoverEvent::AutoSpeed {
+        locomotive: loco.into(),
+        epoch: 0,
+        speed_mm_per_tick,
+    };
+    trial.events = vec![
+        HandoverEvent::Reverse {
+            locomotive: loco.into(),
+        },
+        HandoverEvent::ReserveRoutes {
+            requests: vec![request],
+        },
+        speed(100),
+    ];
+    for _ in 0..distance / 100 {
+        trial.events.push(HandoverEvent::Tick {});
+    }
+    // Bring the leading end exactly to the post, then pass it by 1 mm.
+    trial.events.push(speed(distance % 100));
+    trial.events.push(HandoverEvent::Tick {});
+    trial.events.push(speed(1));
+    let crossing = trial.events.len();
+    trial.events.push(HandoverEvent::Tick {});
+    trial.events.push(speed(100));
+    for _ in 0..50 {
+        trial.events.push(HandoverEvent::Tick {});
+    }
+    let journal = simulate_handover(trial).unwrap();
+    let decision = |i: usize| journal.steps[i].route_decisions[0].result;
+    assert_eq!(decision(0), ShuntingResult::Reversed, "{id}");
+    assert_eq!(decision(1), ShuntingResult::Granted, "{id}");
+    let head = signal(&journal.steps[1].state, id);
+    assert_eq!(head.route, route);
+    assert_eq!(head.locomotive, loco);
+    (journal, crossing)
+}
+
+#[test]
+fn study_c_unbooked_signals_replace_on_passage_and_replay() {
+    let mut passages = serde_json::Map::new();
+    let main = "up-xo1-xo3";
+    let north = "down-platform-north";
+    let siding = "goods-siding";
+    // Coordinates run from end A, even for a train moving towards A.
+    for (id, from, exit, into, first, berth) in [
+        ("ms18", "up-west", 0, main, 1, "up-east"),
+        ("ms47", "down-platform", 1250, north, 1, "down-north"),
+        ("disc-32", "up-east", 3486, main, 343, main),
+        ("disc-33", siding, 2280, "xo3-lead", 558, "up-east"),
+    ] {
+        let (journal, crossing) = unbooked_passage(id);
+        let before = &journal.steps[crossing - 1].state;
+        let after = &journal.steps[crossing].state;
+        let head = signal(before, id);
+        let loco = &head.locomotive;
+        let prior = train(before, loco);
+        let next = train(after, loco);
+        let facing = if exit == 0 { BlockEnd::A } else { BlockEnd::B };
+        assert_eq!(prior.facing, facing);
+        assert_eq!(prior.block, from);
+        assert_eq!(prior.position_mm, exit);
+        assert_eq!(next.block, into);
+        assert_eq!(next.position_mm, first);
+        assert_eq!(after.railway.tick, before.railway.tick + 1);
+        check_proved_route(after, signal(after, id));
+        assert_eq!(after.railway.locks, before.railway.locks);
+        let booked = &journal.steps[1].state.railway.locks;
+        for (i, step) in journal.steps.iter().enumerate().skip(1) {
+            let state = &step.state;
+            let front = train(state, loco);
+            assert_eq!(state.route_signals.len(), 13);
+            if let Some(route) = &front.active_route {
+                assert_eq!(route, &head.route);
+                assert_eq!(&state.railway.locks, booked);
+            } else {
+                assert_eq!(front.block, berth);
+                assert_eq!(front.speed_mm_per_tick, 0);
+                assert!(state.railway.locks.is_empty());
+            }
+            for s in &state.route_signals {
+                if s.id == id && i < crossing {
+                    check_authority(state, s);
+                } else {
+                    assert_eq!(s.aspect, SignalAspect::Red, "{} at step {i}", s.id);
+                    assert!(!s.restricted);
+                }
+            }
+        }
+        assert!(journal.steps.last().unwrap().state.railway.locks.is_empty());
+        assert!(replay_handover(&journal).unwrap() == journal);
+        passages.insert(id.into(), serde_json::json!([before, after]));
+    }
+    let directory = Path::new("target/evidence");
+    if directory.is_dir() {
+        let bytes = serde_json::to_vec_pretty(&passages).unwrap();
+        std::fs::write(directory.join("r13-study-c-unbooked.json"), bytes).unwrap();
+    }
+}
+
+#[test]
+fn study_c_replay_rejects_a_retained_clear_on_each_unbooked_route() {
+    for id in ["ms18", "ms47", "disc-32", "disc-33"] {
+        let (mut journal, crossing) = unbooked_passage(id);
+        let heads = &mut journal.steps[crossing].state.route_signals;
+        let head = heads.iter_mut().find(|s| s.id == id).unwrap();
+        assert_eq!(head.aspect, SignalAspect::Red);
+        head.aspect = SignalAspect::Green;
+        assert!(replay_handover(&journal).is_err(), "{id}");
     }
 }
 

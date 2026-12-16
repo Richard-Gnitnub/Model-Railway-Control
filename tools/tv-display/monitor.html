@@ -1629,13 +1629,14 @@
     },
   };
 
-  // A train can still hold every lock after passing MS48. Down East runs
-  // from end A to B, so the reported nose and post share one coordinate.
+  // A route can remain locked after the train clears the protected block.
+  // A fresh clear sample behind the train cannot authorise another pass.
   function approachingPost(train, signal, route) {
-    if (signal.post_distance_mm === undefined) return true;
     const block = route.blocks.indexOf(train.block);
     const approach = route.blocks.indexOf(signal.approach_block);
-    if (block !== approach) return block >= 0 && block < approach;
+    if (block < 0 || block > approach) return false;
+    if (block < approach || signal.post_distance_mm === undefined) return true;
+    // MS48 stands inside Down East. The nose and post are measured from A.
     return train.facing === "b" && Number.isInteger(train.position_mm)
       && train.position_mm >= 0 && train.position_mm <= signal.post_distance_mm;
   }
@@ -2102,18 +2103,17 @@
   }
 
   function paintDiscPost(pair, tracks, widthUnit, captions, markers) {
-    // Both discs face the same approach. Put a single stem on the approach
-    // side of the points, preserving separate hit areas and indications.
+    // Both discs protect the same boundary. Offset the housing for
+    // legibility, keeping the foot of the shared stem on the turnout.
     const { x, y, dx, dy } = signalBearing(pair[0], tracks);
     const radius = Math.max(8.5, Math.min(12, 3 * widthUnit));
     const step = radius + 3;
     const side = dy < 0 && x > 7 * radius ? -1 : 1;
-    const anchor = [x - dx * radius, y - dy * radius];
-    const cx = anchor[0] + side * 3 * radius;
-    const cy = anchor[1];
+    const cx = x - dx * radius + side * 3 * radius;
+    const cy = y - dy * radius;
     const labelX = cx + side * (radius + 11);
     context.save();
-    strokePath([anchor, [cx, cy]], "#7996a7", 2);
+    strokePath([[x, y], [cx, cy]], "#7996a7", 2);
     strokePath([[cx, cy - step], [cx, cy + step]], "#7996a7", 3);
     context.translate(cx, cy);
     paintApproach(dx, dy, 2 * step + 5);
@@ -2203,7 +2203,8 @@
     const candidates = compact ? positions.filter(visible) : positions;
     const { center, area } = candidates.find(({ area }) => !captions.some((caption) => overlaps(area, caption)))
       ?? candidates[0] ?? positions[0];
-    strokePath([anchor, center], "#55717c", 2);
+    // Label avoidance moves the housing, never the Study C passing point.
+    strokePath([study ? [x, y] : anchor, center], "#55717c", 2);
     context.save();
     context.translate(...center);
     context.beginPath();

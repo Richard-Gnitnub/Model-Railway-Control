@@ -51,3 +51,6 @@ r13-study-c.spec.mjs | R13 Study C shows discs 35 and 36 for manual shunts and k
 r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals
 r13-study-c.spec.mjs | R13 Study C keeps MS48 just below 34B on the outer Down approach
 r13-study-c.spec.mjs | R13 Study C returns MS48 to Stop on passing the post with XO1 still locked
+r13-signal-posts.spec.mjs | R13 Study C anchors all twelve signals to the rail at the passing point
+r13-study-c.spec.mjs | R13 Study C returns every booked boundary signal to Stop at passage on cab and TV
+r13-study-c.spec.mjs | R13 Study C rejects a green behind the train after the protected block clears

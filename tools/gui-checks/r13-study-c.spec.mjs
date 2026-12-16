@@ -97,8 +97,8 @@ async function checkPlan(page) {
 
 // Sample the canvas inside the interactive target. Moving only the button
 // must not leave the actual lamp behind at the station throat.
-async function downHomeLamp(page, aspect) {
-  const lit = await head(page, 'ms48').evaluate(button => {
+async function lamp(page, id, aspect) {
+  const lit = await head(page, id).evaluate(button => {
     const canvas = document.querySelector('#diagram');
     const map = canvas.getBoundingClientRect();
     const box = button.getBoundingClientRect();
@@ -114,7 +114,7 @@ async function downHomeLamp(page, aspect) {
     }
     return [...lamps];
   });
-  expect(lit).toEqual(aspect === 'unavailable' ? [] : [aspect]);
+  expect(lit, id).toEqual(aspect === 'unavailable' ? [] : [aspect]);
 }
 
 // Locate the post independently on the accepted SVG using the browser's
@@ -177,7 +177,7 @@ test('R13 Study C keeps MS48 just below 34B on the outer Down approach', async (
         expect(outside).toBeLessThan(lower.width);
         const tooltip = await tip.boundingBox();
         expect(tooltip.y > lower.y + lower.height || tooltip.x > lower.x + lower.width).toBeTruthy();
-        await downHomeLamp(page, 'red');
+        await lamp(page, 'ms48', 'red');
         await atPost(page, post, 'stem');
         if (!detailed) await page.locator('#layout-map').screenshot({ path: capture(`ms48-${view}-${width}`) });
       }
@@ -232,7 +232,7 @@ test('R13 Study C returns MS48 to Stop on passing the post with XO1 still locked
         frame = snapshot;
         await expect(tip).toContainText(detail);
         await expect(row(page, 'ms48')).toHaveAttribute('data-aspect', aspect);
-        await downHomeLamp(page, aspect);
+        await lamp(page, 'ms48', aspect);
         await atPost(page, post, stage === 'before' ? 'stem' : 'passenger');
         await page.locator('#layout-map').screenshot({ path: capture(`ms48-${stage}-${view}`) });
       }
@@ -242,7 +242,7 @@ test('R13 Study C returns MS48 to Stop on passing the post with XO1 still locked
       home(frame).aspect = 'green';
       await expect(tip).toContainText('Unavailable');
       await expect(row(page, 'ms48')).toHaveAttribute('data-aspect', 'unavailable');
-      await downHomeLamp(page, 'unavailable');
+      await lamp(page, 'ms48', 'unavailable');
     }
   } finally {
     await live.close();
@@ -287,9 +287,9 @@ test('R13 Study C names twelve heads and runs both opposing lift-out entries on 
         if (road === 'down') {
           await head(tv, 'ms48').focus();
           await expect(tv.locator('#signal-tip')).toContainText('Green · Proceed');
-          await downHomeLamp(tv, 'green');
+          await lamp(tv, 'ms48', 'green');
           await expect(tv.locator('#signal-tip')).toContainText('Red · Stop', { timeout: 10_000 });
-          await downHomeLamp(tv, 'red');
+          await lamp(tv, 'ms48', 'red');
         }
       }
       await expect.poll(async () => (await live.state()).status, { timeout: 35_000 }).toBe('complete');
@@ -302,6 +302,105 @@ test('R13 Study C names twelve heads and runs both opposing lift-out entries on 
       await live.close();
     }
   });
+
+// Browser polling can miss a short crossing. Play the controller's exact
+// adjacent states back through the normal cab and TV polling path.
+async function passageReplay(cab, live) {
+  await cab.goto(live.origin + '/cab');
+  await cab.locator('#live-start').click();
+  await expect.poll(async () => (await live.state()).status, { timeout: 30_000 }).toBe('complete');
+  const response = await cab.request.get(live.origin + '/api/replay');
+  expect(response.ok()).toBe(true);
+  const { handover } = await response.json();
+  const states = handover.steps.map(step => step.state);
+  let frame = await live.state();
+  await cab.context().route('**/api/state', route => route.fulfill({ json: frame }));
+  function show(state) {
+    frame = { ...frame, revision: frame.revision + 1, status: 'running', state,
+      operating_session: { ...frame.operating_session, tick: state.railway.tick } };
+  }
+  return { states, show };
+}
+
+async function checkIndication(page, id, aspect) {
+  await expect(row(page, id)).toHaveAttribute('data-aspect', aspect);
+  await head(page, id).focus();
+  const tip = page.locator('#signal-tip');
+  await expect(tip.locator('strong')).toHaveText(names[id]);
+  const detail = aspect === 'unavailable' ? 'Unavailable'
+    : aspect === 'red' ? 'Stop' : routes[id] ? 'Shunt' : 'Proceed';
+  await expect(tip).toContainText(detail);
+  await expect(row(page, id).locator('.signal-aspect')).toContainText(detail);
+  if (routes[id]) await stripe(page, id, detail);
+  else await lamp(page, id, aspect);
+}
+
+test('R13 Study C returns every booked boundary signal to Stop at passage on cab and TV',
+  async ({ page: cab, context }) => {
+    test.setTimeout(70_000);
+    const live = await launchMaryport({ ...settings, tickMs: 100 });
+    try {
+      const { states, show } = await passageReplay(cab, live);
+      const tv = await context.newPage();
+      await tv.setViewportSize({ width: 1920, height: 1080 });
+      await tv.goto(live.origin + '/tv');
+      // Use the leading end, independently of the reported aspect. MS45's
+      // train can cross the entire 43 mm turnout in one tick.
+      for (const [id, approach, count] of [
+        ['workington-shunt', 'up-east', 1], ['goods-exit', 'goods-siding', 2],
+        ['platform-up', 'down-platform', 2], ['up-lift-out', 'up-east', 2],
+        ['ms14', 'up-north', 2], ['down-circuit', 'down-west', 2], ['down-lift-out', 'down-north', 2],
+      ]) {
+        const train = routes[id] ? 'shunter' : 'passenger';
+        const block = state => state.railway.locomotives.find(loco => loco.id === train).block;
+        let passes = 0;
+        for (let i = 1; i < states.length; i++) {
+          const before = states[i - 1], after = states[i];
+          if (block(before) !== approach || block(after) === approach) continue;
+          expect(after.railway.tick).toBe(before.railway.tick + 1);
+          for (const [state, aspect] of [[before, 'green'], [after, 'red']]) {
+            const signal = state.route_signals.find(s => s.id === id);
+            expect(signal, id).toMatchObject({ aspect, holds_movement: false, restricted: false });
+            expect(state.railway.locks['block:' + signal.protected_block].locomotive).toBe(train);
+            show(state);
+            await Promise.all([cab, tv].map(async page => {
+              await expect(page.locator('#tick')).toHaveText(String(state.railway.tick));
+              await checkIndication(page, id, aspect);
+            }));
+          }
+          passes++;
+        }
+        expect(passes, id).toBe(count);
+      }
+    } finally {
+      await live.close();
+    }
+  });
+
+test('R13 Study C rejects a green behind the train after the protected block clears', async ({ page }) => {
+  const live = await launchMaryport({ ...settings, tickMs: 100 });
+  try {
+    const { states, show } = await passageReplay(page, live);
+    for (const [id, tick] of [['workington-shunt', 26], ['platform-up', 40]]) {
+      // The tail is clear of the protected block but the route remains
+      // locked. Changing only the aspect must never invite a second move.
+      const state = states.find(s => s.railway.tick === tick);
+      const damaged = structuredClone(state);
+      const signal = damaged.route_signals.find(s => s.id === id);
+      expect(signal).toMatchObject({ aspect: 'red', proof: 'ready', clear_sample_tick: tick });
+      expect(state.railway.occupancy[signal.protected_block]).toBeNull();
+      expect(state.railway.locks['block:' + signal.protected_block].route).toBe(signal.route);
+      show(state);
+      await expect(page.locator('#tick')).toHaveText(String(tick));
+      await checkIndication(page, id, 'red');
+      signal.aspect = 'green';
+      show(damaged);
+      await checkIndication(page, id, 'unavailable');
+    }
+  } finally {
+    await live.close();
+  }
+});
 
 async function placeOrders(cab, orders) {
   const order = cab.locator('#manual-goods');
