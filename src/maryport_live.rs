@@ -585,7 +585,8 @@ fn verify_operating_session(
     {
         return Err("Weather-only recordings require a dated R13 timetable.".to_owned());
     }
-    with_plan(1, None, Some(pilot), features, plan, |live| {
+    let source = Some(&recorded.handover.scenario);
+    with_plan(1, None, Some(pilot), features, plan, source, |live| {
         if let (Some(effects), Some(recorded_effects)) =
             (&mut live.layout_effects, &recorded.layout_effects)
         {
@@ -975,7 +976,7 @@ pub fn with_maryport_plan<T>(
     };
     // New signalled R13 sessions share one weather report even without sound.
     // Replay calls with_plan directly to preserve journals without a clock.
-    with_plan(run_id, rates, pilot, features, plan, |live| {
+    with_plan(run_id, rates, pilot, features, plan, None, |live| {
         if live.maryport_r13 && live.is_signalled_timetable() && live.layout_effects.is_none() {
             live.layout_effects = Some(LayoutEffects::weather_only());
         }
@@ -989,6 +990,7 @@ fn with_plan<T>(
     pilot: Option<MaryportPilot>,
     features: LiveFeatures,
     plan: Plan,
+    source: Option<&HandoverScenario>,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let LiveFeatures {
@@ -1182,7 +1184,7 @@ fn with_plan<T>(
     let north_stops = if up_down {
         up_down::configure(&mut scenario)?;
         if study_c {
-            study_c::configure(&mut scenario)?;
+            study_c::configure(&mut scenario, source)?;
         }
         None
     } else if maryport_r13 && signalled_timetable {

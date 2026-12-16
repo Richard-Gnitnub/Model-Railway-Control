@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::{Effects, Outcome, Session, SignalAspect, Xo3Phase, Xo3Snapshot};
 use crate::{
     passing_loop::{PointPosition, RouteRequest},
-    shunting::{ShuntingResult, Simulation},
+    shunting::{ShuntingResult, SignalApproach, Simulation},
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -16,6 +16,10 @@ pub struct RouteSignalConfig {
     pub locomotive: String,
     pub approach_block: String,
     pub protected_block: String,
+    /// Distance from approach entry in the direction of travel. If omitted,
+    /// the post stands at the entrance to the protected block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_distance_mm: Option<u32>,
     pub approach_speed_mm_per_tick: u32,
     pub braking_mm_per_tick_squared: u32,
 }
@@ -28,6 +32,8 @@ pub struct RouteSignalObservation {
     pub locomotive: String,
     pub approach_block: String,
     pub protected_block: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_distance_mm: Option<u32>,
     pub aspect: SignalAspect,
     pub restricted: bool,
     pub holds_movement: bool,
@@ -56,6 +62,7 @@ pub struct RouteSignalPointObservation {
 
 pub(super) struct RouteSignal {
     config: RouteSignalConfig,
+    post_mm: Option<u64>,
     proof: RouteSignalProof,
     sample: Option<Sample>,
 }
@@ -121,8 +128,19 @@ impl RouteSignal {
                 )) {
                     return Err(format!("duplicate route signal entrance: {}", config.id));
                 }
+                let post_mm = if let Some(distance) = config.post_distance_mm {
+                    let route = &config.route;
+                    let block = &config.approach_block;
+                    let Some(post) = simulation.signal_post(route, block, distance) else {
+                        return Err(format!("signal {} post must be inside {block}", config.id));
+                    };
+                    Some(post)
+                } else {
+                    None
+                };
                 Ok(Self {
                     config: config.clone(),
+                    post_mm,
                     proof: RouteSignalProof::Ready,
                     sample: None,
                 })
@@ -134,12 +152,13 @@ impl RouteSignal {
         self.config.route == request.route && self.config.locomotive == request.locomotive
     }
 
-    fn boundary(&self, simulation: &Simulation<'_>) -> Option<u64> {
-        simulation.approaching_signal(
+    fn boundary(&self, simulation: &Simulation<'_>) -> Option<SignalApproach> {
+        simulation.signal_approach(
             &self.config.locomotive,
             &self.config.route,
             &self.config.approach_block,
             &self.config.protected_block,
+            self.post_mm,
         )
     }
 
@@ -340,7 +359,7 @@ impl Session<'_> {
             .filter_map(|signal| {
                 let boundary = signal.boundary(&self.simulation)?;
                 (self.authorized_entrance(signal) == EntranceObservation::Unproved)
-                    .then(|| (signal.config.locomotive.clone(), boundary))
+                    .then(|| (signal.config.locomotive.clone(), boundary.stop_mm))
             })
             .collect()
     }
@@ -374,25 +393,29 @@ impl Session<'_> {
             .iter()
             .map(|signal| {
                 let config = &signal.config;
-                let approaching = signal.boundary(&self.simulation).is_some();
+                let boundary = signal.boundary(&self.simulation);
+                let approaching = boundary.is_some();
                 let entrance = if approaching {
                     self.authorized_entrance(signal)
                 } else {
                     EntranceObservation::Unproved
                 };
                 let holds_movement = approaching && entrance == EntranceObservation::Unproved;
+                // Replacing the lamp behind a train does not revoke its route.
+                let passed = boundary.is_some_and(|approach| approach.passed_post);
                 RouteSignalObservation {
                     id: config.id.clone(),
                     route: config.route.clone(),
                     locomotive: config.locomotive.clone(),
                     approach_block: config.approach_block.clone(),
                     protected_block: config.protected_block.clone(),
-                    aspect: if entrance == EntranceObservation::Clear {
+                    post_distance_mm: config.post_distance_mm,
+                    aspect: if !passed && entrance == EntranceObservation::Clear {
                         SignalAspect::Green
                     } else {
                         SignalAspect::Red
                     },
-                    restricted: entrance == EntranceObservation::ParkedPickupWagon,
+                    restricted: !passed && entrance == EntranceObservation::ParkedPickupWagon,
                     holds_movement,
                     clear_sample_tick: signal.sample.as_ref().and_then(|sample| {
                         (sample.entrance == EntranceObservation::Clear).then_some(sample.tick)

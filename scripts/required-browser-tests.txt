@@ -50,3 +50,4 @@ r13-study-c.spec.mjs | R13 Study C names twelve heads and runs both opposing lif
 r13-study-c.spec.mjs | R13 Study C shows discs 35 and 36 for manual shunts and keeps pickup separate
 r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals
 r13-study-c.spec.mjs | R13 Study C keeps MS48 just below 34B on the outer Down approach
+r13-study-c.spec.mjs | R13 Study C returns MS48 to Stop on passing the post with XO1 still locked

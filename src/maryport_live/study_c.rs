@@ -20,12 +20,16 @@ fn signal(
         locomotive: locomotive.into(),
         approach_block: from.into(),
         protected_block: to.into(),
+        post_distance_mm: None,
         approach_speed_mm_per_tick: speed,
         braking_mm_per_tick_squared: braking,
     }
 }
 
-pub(super) fn configure(scenario: &mut HandoverScenario) -> Result<(), String> {
+pub(super) fn configure(
+    scenario: &mut HandoverScenario,
+    source: Option<&HandoverScenario>,
+) -> Result<(), String> {
     let running = (PASSENGER, 360, 120);
     let main_shunt = (SHUNTER, 180, 80);
     let siding_shunt = (SHUNTER, 160, 80);
@@ -70,9 +74,22 @@ pub(super) fn configure(scenario: &mut HandoverScenario) -> Result<(), String> {
 
     // Both homes protect the first turnout after leaving the lift-out.
     // The deck itself retains its original two independent entry signals.
+    let mut home = signal("ms48", PASSENGER_DOWN, "down-east", "down-t1-xo1", running);
+    // Early Study C recordings replaced MS48 at XO1. Only replay can
+    // select that plan. Never take a replacement distance from the journal.
+    let at_xo1 = source.is_some_and(|scenario| {
+        scenario
+            .route_signals
+            .iter()
+            .any(|s| s.id == "ms48" && s.post_distance_mm.is_none())
+    });
+    if !at_xo1 {
+        // Model position on Down East, just below the two discs at 34B.
+        home.post_distance_mm = Some(3_200);
+    }
     signals.extend([
         signal("ms14", PASSENGER_UP, "up-north", "xo2-lead", running),
-        signal("ms48", PASSENGER_DOWN, "down-east", "down-t1-xo1", running),
+        home,
     ]);
 
     // Define the other four roads through their actual points. No movement
@@ -117,19 +134,20 @@ mod tests {
         })
         .unwrap();
         for (index, signal) in original.route_signals.iter().enumerate() {
+            let id = &signal.id;
             let mut absent = original.clone();
             absent.route_signals.remove(index);
-            assert!(configure(&mut absent).is_err(), "missing {}", signal.id);
+            assert!(configure(&mut absent, None).is_err(), "missing {id}");
             let mut crossed = original.clone();
             crossed.route_signals[index].protected_block = "up-west".into();
-            assert!(configure(&mut crossed).is_err(), "crossed {}", signal.id);
+            assert!(configure(&mut crossed, None).is_err(), "crossed {id}");
         }
         let mut extra = original;
         extra.handover.routes.push(ShuntingRoute {
             id: "extra".into(),
             blocks: vec!["up-north".into(), "up-ne-liftout".into()],
         });
-        assert!(configure(&mut extra).is_err());
+        assert!(configure(&mut extra, None).is_err());
     }
 
     #[test]

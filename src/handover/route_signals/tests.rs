@@ -1,7 +1,7 @@
 use super::*;
 use crate::handover::Outcome::{Applied, NoAuthority, Unreconciled};
 use crate::handover::xo3::recovery_tests::{r13, reserve_opening};
-use crate::handover::{PointProofConfig, with_session};
+use crate::handover::{HandoverEvent, PointProofConfig, with_session};
 
 const SIGNAL: &str = "workington-shunt";
 
@@ -11,6 +11,51 @@ fn workington(session: &Session<'_>) -> RouteSignalObservation {
         .into_iter()
         .find(|signal| signal.id == SIGNAL)
         .unwrap()
+}
+
+#[test]
+fn a_post_inside_the_approach_replaces_only_after_the_leading_end_passes() {
+    let mut scenario = r13();
+    let signals = &mut scenario.route_signals;
+    let signal = signals.iter_mut().find(|s| s.id == SIGNAL).unwrap();
+    // The reversed shunter and wagon start 260 mm into Up East. Use a
+    // different post and speed from MS48 to distinguish distance from time.
+    signal.post_distance_mm = Some(261);
+    with_session(&scenario, |s| {
+        reserve_opening(s);
+        let locks = s.simulation.state().locks;
+        let crawl = HandoverEvent::AutoSpeed {
+            locomotive: "shunter".into(),
+            epoch: 0,
+            speed_mm_per_tick: 1,
+        };
+        assert_eq!(s.apply(&crawl).outcome, Some(Applied));
+        use SignalAspect::{Green, Red};
+        for (position, aspect) in [(260, Green), (261, Green), (262, Red)] {
+            let train = s.simulation.control_observation("shunter").unwrap();
+            assert_eq!(train.observation.position_mm, position);
+            let head = workington(s);
+            assert_eq!(head.post_distance_mm, Some(261));
+            assert_eq!(head.aspect, aspect);
+            assert!(!head.holds_movement);
+            assert_eq!(s.simulation.state().locks, locks);
+            s.apply(&HandoverEvent::Tick {});
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn reject_posts_at_or_outside_the_approach_ends() {
+    for distance in [0, 3_486, 3_487, u32::MAX] {
+        let mut scenario = r13();
+        let signals = &mut scenario.route_signals;
+        let signal = signals.iter_mut().find(|s| s.id == SIGNAL).unwrap();
+        signal.post_distance_mm = Some(distance);
+        let error = with_session(&scenario, |_| Ok(())).unwrap_err();
+        assert!(error.contains("post must be inside up-east"));
+    }
 }
 
 #[test]

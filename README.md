@@ -42,8 +42,11 @@ station approaches beyond the lift-out. R13 uses two running aspects and
 retains its own point settings and speed limits.
 
 On the Study C diagram, look just below discs 32 and 35 at 34B for
-MS48 on the outer Down line. Its indication follows the protected block
-boundary at XO1 Down, further along the approach.
+MS48 on the outer Down line. It returns to red as the front of the train
+passes the post, 3,200 mm into Down East in the model. The train continues
+under its existing route lock. If proof is lost before the post the train
+stops short of MS48. If proof is lost between MS48 and XO1 the train stops
+short of XO1. Older recordings replay with the original change at XO1.
 
 Compare the model with [Maryport cab study C](docs/maryport-cab-view-c.svg).
 It follows the Carlisle-bound train past the station and shows which

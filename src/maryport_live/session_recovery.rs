@@ -286,7 +286,7 @@ mod tests {
         };
         let pilot = Some(MaryportPilot::SignalledTimetable);
         // Recreate the old launch with no clock or layout audio.
-        let saved = with_plan(1, None, pilot, features, Plan::R13, |live| {
+        let saved = with_plan(1, None, pilot, features, Plan::R13, None, |live| {
             assert_eq!(live.start_xo3_drill(), Outcome::Applied);
             for _ in 0..10 {
                 live.tick(Instant::now());
