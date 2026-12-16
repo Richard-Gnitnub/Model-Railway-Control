@@ -784,7 +784,10 @@
   }
   #surface[data-study-c][data-mode="tv"] .route-signal-head strong { font-size: .92rem; }
   #surface[data-study-c][data-mode="tv"] .signal-aspect { font-size: .84rem; }
-  #surface[data-study-c][data-mode="tv"] .route-signal small { font-size: .84rem; }
+  #surface[data-study-c][data-mode="tv"] .route-signal { padding-block: 2px; }
+  #surface[data-study-c][data-mode="tv"] .route-signal small {
+    font-size: .84rem; block-size: auto; max-block-size: 2lh; scrollbar-gutter: auto;
+  }
   @media (min-width: 901px) {
     #surface[data-mode="tv"] { block-size: 100dvh; grid-template-rows: auto minmax(0, 1fr); }
     #surface[data-mode="tv"] .side { min-block-size: 0; overflow-y: auto; scrollbar-gutter: stable; }
@@ -3253,6 +3256,20 @@
     signalTip.firstElementChild.textContent = target.getAttribute("aria-label");
     signalTip.lastElementChild.textContent = target.dataset.detail;
     signalTip.hidden = false;
+    // Leave both discs and their lever numbers visible. On a narrow
+    // diagram place the tooltip above or below the whole post.
+    const id = target.dataset.head;
+    if (liveFrame?.studyC && studyC[id]?.kind === "disc") {
+      const lower = id === "workington-shunt" || id === "disc-33";
+      const top = target.offsetTop - (lower ? target.offsetHeight : 0);
+      const right = target.offsetLeft + target.offsetWidth + 42;
+      const beside = right + signalTip.offsetWidth + 4 <= viewport.width;
+      const above = top - signalTip.offsetHeight - 8;
+      signalTip.style.left = (beside ? right : 4) + "px";
+      signalTip.style.top = (beside ? target.offsetTop + (target.offsetHeight - signalTip.offsetHeight) / 2
+        : above >= 4 ? above : top + 2 * target.offsetHeight + 8) + "px";
+      return;
+    }
     const left = target.offsetLeft + (target.offsetWidth - signalTip.offsetWidth) / 2;
     const above = target.offsetTop - signalTip.offsetHeight - 8;
     signalTip.style.left = Math.max(4, Math.min(left, viewport.width - signalTip.offsetWidth - 4)) + "px";
@@ -3395,9 +3412,11 @@
       // The XO3 panel already shows both contacts. Keep this two-line
       // signal cell readable without scrolling while the shunter is held.
       const compact = frame.xo3 && signal.id === "workington-shunt" && signal.holds_movement;
-      const visible = compact ? [intervention, "Limit " + limit + " mm/tick"].filter(Boolean).join(" · ") : summary;
+      const tvLimit = spec && isTv && limit != null && !intervention && !proof && pointSummary;
+      const visible = compact ? [intervention, "Limit " + limit + " mm/tick"].filter(Boolean).join(" · ")
+        : tvLimit ? `Limit ${limit} mm/tick · ${points.length} proved` : summary;
       if (detail.textContent !== visible) detail.textContent = visible;
-      detail.title = compact ? summary : disagreeing.length > 1 ? disagreeing.map(pointStatus).join(" · ") : "";
+      detail.title = compact || tvLimit ? summary : disagreeing.length > 1 ? disagreeing.map(pointStatus).join(" · ") : "";
     });
   }
 

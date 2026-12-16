@@ -86,8 +86,8 @@ or [restart while 08317 brakes](docs/protection.md#restart-while-braking-for-xo3
 ### Drive the R13 goods job
 
 On this experiment branch use the matching simulator and TV package from a
-successful branch run. Start the signalled R13 timetable with the command
-above. In the local cab select **Start manual goods**. The passenger follows
+successful branch run. Launch [Study C](#run-maryport-r13) with `--r13-study-c`.
+In the local cab select **Start manual goods**. The passenger follows
 the timetable. The signals and interlocking remain automatic. Each goods
 order needs an operator request. Use the local cab without the phone station,
 checkpoint recovery or a separate drill.
@@ -116,15 +116,16 @@ mark locked track. One entrance signal can cover several locked points.
 
 | Approach | Indication |
 | --- | --- |
-| Up East via XO3 | The entry signal returns to red behind 08317. While propelling in the siding, the cab shows the distance from the leading wagon to its booked stop. If you pause early, finish this move before uncoupling. |
-| Goods siding towards headshunt | The ground position light shows red on the left and white on the right for Stop. Two diagonal whites permit the shunt. |
-| Headshunt towards siding | A separate signal shows a restricted call-on to collect the parked wagon. |
+| Up East via XO3 | Disc 35 returns to Stop behind 08317. While propelling in the siding, the cab shows the distance from the leading wagon to its booked stop. If you pause early, finish this move before uncoupling. |
+| Goods siding towards headshunt | Look for a diagonal stripe on disc 36. Disc 33 stays horizontal. |
+| Headshunt towards siding | The pickup indication in the panel shows a restricted call-on to collect the parked wagon. |
 | Up lift-out entry | The Up train enters from East and leaves at North. |
 | Down lift-out entry | The Down train enters from North and leaves at East. |
 
-The ground symbol uses the [earlier British position light convention](https://railsigns.uk/sect4page4.html).
-The Up and Down trial has two lift-out signals, one at each entrance.
-It rejects missing, crossed or extra signals on the span. The earlier
+In the previous Up and Down trial the [ground position light](https://railsigns.uk/sect4page4.html)
+shows red and white for Stop and two diagonal whites for a shunt.
+Study C and that trial both reject missing, crossed or extra signals on
+the span. The earlier
 `--maryport-r13 --signalled-timetable` comparison retains both East
 entries and the two fixed North stops. Existing recordings keep their
 original route directions.

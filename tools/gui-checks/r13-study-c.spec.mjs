@@ -83,6 +83,9 @@ async function checkPlan(page) {
     await page.keyboard.press('Tab');
     await expect(head(page, bottom)).toBeFocused();
     await expect(tip.locator('strong')).toHaveText(names[bottom]);
+    const box = await tip.boundingBox();
+    expect(box.x >= a.x + a.width || box.x + box.width <= a.x ||
+      box.y + box.height <= a.y || box.y >= b.y + b.height, top).toBeTruthy();
     await page.keyboard.press('Escape');
     await expect(tip).toBeHidden();
   }
@@ -117,6 +120,13 @@ test('R13 Study C names twelve heads and runs both opposing lift-out entries on 
         for (const page of [tv, cab]) {
           await expect(row(page, home)).toHaveAttribute('data-aspect', 'green');
           await expect(row(page, id)).toHaveAttribute('data-aspect', 'green');
+        }
+        if (road === 'up') {
+          // Both routes locked. The two trains and the complete signal bank
+          // must fit together on a 1080p TV without scrolling the side panel.
+          await expect(row(tv, 'goods-exit')).toHaveAttribute('data-aspect', 'green');
+          await expect(tv.locator('#route-signals')).toBeInViewport({ ratio: .99 });
+          await expect(tv.locator('#trains')).toBeInViewport({ ratio: .99 });
         }
         await tv.screenshot({ path: capture(road + '-tv') });
         await expect(tv.locator('#signal-tip')).toContainText('Red · Stop');
