@@ -1,12 +1,16 @@
-"""Check the handbook's local links and the stable milestone index in CI."""
+"""Check handbook links, the milestone index and the R13 signal plan in CI."""
 
 from pathlib import Path
 import re
 import unittest
 from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SIGNAL_PLAN = ROOT / "docs/maryport-r13-signals.svg"
+SVG = "{http://www.w3.org/2000/svg}"
+HREF = "{http://www.w3.org/1999/xlink}href"
 
 
 def prose(path):
@@ -36,6 +40,50 @@ def check_link(source, destination):
 
 
 class Handbook(unittest.TestCase):
+    def assert_signal_plan(self, plan):
+        # The Up and Down trial at 8553051, with all seven signals at Stop.
+        for symbol in ("stop", "ground-stop"):
+            self.assertIsNotNone(plan.find(f".//*[@id='{symbol}']"))
+        entries = []
+        for group in plan.iter(f"{SVG}g"):
+            if "signal" not in group.get("class", "").split():
+                continue
+            name = group.findtext(f"{SVG}title")
+            self.assertEqual(group.findtext(f".//{SVG}text[@class='name']"), name)
+            heads = group.findall(f".//{SVG}use[@class='head']")
+            self.assertEqual(len(heads), 1, name)
+            entries.append((group.get("id"), name, group.get("data-approach"),
+                            group.get("data-protected"), heads[0].get(HREF)))
+        self.assertCountEqual(entries, [
+            ("platform-up", "Up platform starter", "down-platform", "down-platform-south", "#stop"),
+            ("up-lift-out", "Up lift-out entry", "up-east", "up-ne-liftout", "#stop"),
+            ("down-circuit", "Down main starter", "down-west", "down-t2-xo2", "#stop"),
+            ("down-lift-out", "Down lift-out entry", "down-north", "down-ne-liftout", "#stop"),
+            ("workington-shunt", "Workington shunt", "up-east", "xo3-lead", "#stop"),
+            ("goods-entry", "Goods siding entry", "headshunt", "goods-siding", "#stop"),
+            ("goods-exit", "Headshunt ground signal", "goods-siding", "headshunt", "#ground-stop"),
+        ])
+
+    def test_r13_signal_plan(self):
+        self.assert_signal_plan(ET.parse(SIGNAL_PLAN).getroot())
+
+    def test_r13_rejects_missing_or_reversed_down_entry(self):
+        plan = ET.parse(SIGNAL_PLAN).getroot()
+        down = plan.find(".//*[@id='down-lift-out']")
+        down.set("data-approach", "down-east")
+        with self.assertRaises(AssertionError):
+            self.assert_signal_plan(plan)
+        down.clear()
+        with self.assertRaises(AssertionError):
+            self.assert_signal_plan(plan)
+
+    def test_r13_rejects_colour_light_in_place_of_ground_signal(self):
+        plan = ET.parse(SIGNAL_PLAN).getroot()
+        exit_head = plan.find(f".//*[@id='goods-exit']//{SVG}use[@class='head']")
+        exit_head.set(HREF, "#stop")
+        with self.assertRaises(AssertionError):
+            self.assert_signal_plan(plan)
+
     def test_local_links_and_navigation(self):
         home = ROOT / "README.md"
         pages = [home, ROOT / "CONTRIBUTING.md", *ROOT.glob("docs/**/*.md")]

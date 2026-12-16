@@ -22,6 +22,12 @@ also automates the goods job. Both choices run the passenger automatically.
 The simulated passenger changes ends at rest at Down West and the platform.
 The trial uses the original track geometry and assumes a reversible train.
 
+The [R13 signalling plan](docs/maryport-r13-signals.svg) shows all seven
+signals at the start of the trial, the movements they control and the point
+settings each route checks. Open the SVG directly in a browser and hover
+over a signal or use Tab to trace its movement. Numbers 01–07 are drawing
+references. Use the names to match signals to the cab.
+
 ### Earlier timetable
 
 On Linux x86-64, [install the simulator and TV bundle](docs/start.md) from a
