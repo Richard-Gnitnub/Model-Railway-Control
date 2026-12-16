@@ -3298,15 +3298,24 @@
         : above >= 4 ? above : top + 2 * target.offsetHeight + 8) + "px";
       return;
     }
-    // Leave the approaching train and the post visible together.
-    const outside = target.offsetLeft - signalTip.offsetWidth - 12;
-    if (id === "ms48" && outside >= 4 && target.offsetTop + signalTip.offsetHeight < viewport.height) {
-      signalTip.style.left = outside + "px";
-      signalTip.style.top = target.offsetTop + "px";
-      return;
+    // On TV leave room for the passenger caption outside the curve. The
+    // cab has less margin, so use the space inside the loop above the post.
+    const above = target.offsetTop - signalTip.offsetHeight - 8;
+    if (id === "ms48") {
+      const outside = target.offsetLeft - signalTip.offsetWidth;
+      const inside = target.offsetLeft + target.offsetWidth + 64;
+      if (outside >= 16 && target.offsetTop + signalTip.offsetHeight < viewport.height) {
+        signalTip.style.left = Math.max(4, outside - 72) + "px";
+        signalTip.style.top = target.offsetTop + "px";
+        return;
+      }
+      if (inside + signalTip.offsetWidth + 4 <= viewport.width) {
+        signalTip.style.left = inside + "px";
+        signalTip.style.top = Math.max(4, above) + "px";
+        return;
+      }
     }
     const left = target.offsetLeft + (target.offsetWidth - signalTip.offsetWidth) / 2;
-    const above = target.offsetTop - signalTip.offsetHeight - 8;
     const below = target.offsetTop + target.offsetHeight + 8;
     const beside = id === "ms48" && below + signalTip.offsetHeight > viewport.height;
     const preferred = beside ? target.offsetLeft + target.offsetWidth + 42 : left;

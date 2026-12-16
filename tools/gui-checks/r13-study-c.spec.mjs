@@ -129,10 +129,19 @@ async function postLocation(page) {
 
 async function atPost(page, post, expected) {
   const found = await page.locator('#diagram').evaluate((canvas, { post, expected }) => {
-    const { width, height } = canvas.getBoundingClientRect();
+    const { left, top, width, height } = canvas.getBoundingClientRect();
     const scale = Math.min((width - 48) / 3340, (height - 32) / 2750);
-    const x = (width / 2 + (post.x - 1670) * scale) * devicePixelRatio;
-    const y = (height / 2 + (post.y - 1375) * scale) * devicePixelRatio;
+    const px = width / 2 + (post.x - 1670) * scale;
+    const py = height / 2 + (post.y - 1375) * scale;
+    // Canvas pixels alone cannot tell us when a floating tooltip hides
+    // the passing train. Keep the rail clear on both sides of the stem.
+    const tip = document.querySelector('#signal-tip').getBoundingClientRect();
+    if (left + px + 8 > tip.left && left + px - 8 < tip.right
+        && top + py + 24 > tip.top && top + py - 24 < tip.bottom) {
+      throw new Error('MS48 tooltip obscures passage at the post');
+    }
+    const x = px * devicePixelRatio;
+    const y = py * devicePixelRatio;
     const pixels = canvas.getContext('2d').getImageData(Math.round(x) - 3, Math.round(y) - 3, 6, 6).data;
     const color = expected === 'stem' ? [85, 113, 124] : [131, 198, 255];
     for (let i = 0; i < pixels.length; i += 4) {
