@@ -1,0 +1,30 @@
+[
+  {
+    "id": "platform-to-up-east",
+    "blocks": [
+      "down-platform", "down-platform-south", "down-t1-xo1", "xo1-lead", "up-xo1-xo3", "up-east"
+    ]
+  },
+  {
+    "id": "passenger-via-up",
+    "blocks": [
+      "up-east", "up-ne-liftout", "up-north", "xo2-lead", "down-t2-xo2",
+      "down-platform-north", "down-platform"
+    ]
+  },
+  {
+    "id": "down-from-platform",
+    "blocks": ["down-platform", "down-platform-north", "down-t2-xo2", "down-north"]
+  },
+  {
+    "id": "passenger-via-down",
+    "blocks": [
+      "down-north", "down-ne-liftout", "down-east", "down-t1-xo1",
+      "down-platform-south", "down-platform"
+    ]
+  },
+  {
+    "id": "down-through",
+    "blocks": ["down-west", "down-t2-xo2", "down-north"]
+  }
+]

@@ -54,3 +54,5 @@ r13-study-c.spec.mjs | R13 Study C returns MS48 to Stop on passing the post with
 r13-signal-posts.spec.mjs | R13 Study C anchors all twelve signals to the rail at the passing point
 r13-study-c.spec.mjs | R13 Study C returns every booked boundary signal to Stop at passage on cab and TV
 r13-study-c.spec.mjs | R13 Study C rejects a green behind the train after the protected block clears
+r13-platform-loop.spec.mjs | R13 platform loop shows platform turnbacks and MS47 on cab and TV during manual goods
+r13-platform-loop.spec.mjs | R13 platform loop rejects stale routes and false departures on cab and TV

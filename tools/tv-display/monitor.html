@@ -1400,6 +1400,9 @@
           blocks: passenger.blocks.map(block => block.id === "down-ne-liftout"
             ? { ...block, label: "Down lift-out" } : block),
         };
+        liveLayouts[id].platformLoop = {
+          ...liveLayouts[id].upDown, metadata: { ...metadata, routes: metadata.platformLoopRoutes },
+        };
       }
     }
   } catch {
@@ -1448,6 +1451,7 @@
   const isFreightCab = (cab) => cab?.kind === "distributed_freight";
   const liveScenario = (snapshot) => {
     const layout = liveLayouts[snapshot?.maryport_r13 === true ? "R13" : "B11"];
+    if (snapshot?.platform_loop === true) return layout.platformLoop;
     if (snapshot?.up_down) return layout.upDown;
     return isFreightCab(snapshot?.locomotive_cab) ? layout.freight : layout.passenger;
   };
@@ -1629,6 +1633,19 @@
     },
   };
 
+  // Only this timetable brings the Up train back into the platform at T2.
+  // MS47 starts the Down train. MS45 protects the unused through road.
+  const platformSignals = {
+    ...studyC,
+    ms14: { ...studyC.ms14, movement: "From Carlisle via XO2 and T2 to the platform" },
+    "platform-up": { ...studyC["platform-up"], route: "platform-to-up-east" },
+    "down-circuit": { ...studyC["down-circuit"], route: "down-through" },
+  };
+  const platformTurnout = {
+    "platform-to-up-east": "t1", "passenger-via-up": "t2",
+    "down-from-platform": "t2", "passenger-via-down": "t1",
+  };
+
   // A route can remain locked after the train clears the protected block.
   // A fresh clear sample behind the train cannot authorise another pass.
   function approachingPost(train, signal, route) {
@@ -1646,6 +1663,15 @@
   // the normal lost-connection path, including any open tooltip.
   function checkStudyC(snapshot) {
     const { railway, route_signals: signals } = snapshot.state;
+    const loop = snapshot.platform_loop === true;
+    const sameRun = liveSnapshot?.run_id === snapshot.run_id;
+    if (sameRun && (liveSnapshot?.platform_loop === true) !== loop) {
+      throw new Error("Platform timetable changed during this run");
+    }
+    if (loop && (snapshot.study_c !== true || !liveScenario(snapshot)?.metadata.routes
+        || (sameRun && snapshot.revision < liveSnapshot.revision))) {
+      throw new Error("Invalid platform timetable frame");
+    }
     if (snapshot.study_c !== true) {
       if ((liveSnapshot?.study_c && liveSnapshot.run_id === snapshot.run_id)
           || signals?.some(s => ["ms14", "ms48", "ms18", "ms47", "disc-32", "disc-33"].includes(s.id))) {
@@ -1653,12 +1679,17 @@
       }
       return;
     }
+    const plan = loop ? platformSignals : studyC;
     const valid = ([id, spec]) => {
       const s = signals.find(item => item.id === id);
       if (!s || s.route !== spec.route || s.approach_block !== spec.from || s.protected_block !== spec.to
           || s.post_distance_mm !== spec.postDistanceMm
           || s.locomotive !== (spec.kind ? "shunter" : "passenger") || !Array.isArray(s.points)) return false;
       if (s.aspect === "red" && s.restricted === false) return true;
+      // Matching commanded and observed positions on a through road cannot
+      // prove a platform movement. Neither through starter is booked here.
+      if (loop && !spec.kind && !s.points.some(p =>
+        p.id === platformTurnout[s.route] && p.commanded === "reverse")) return false;
       const route = liveScenario(snapshot).metadata.routes[s.route];
       const locked = key => railway.locks[key]?.route === s.route && railway.locks[key].locomotive === s.locomotive;
       const points = Object.keys(railway.locks).filter(key => key.startsWith("point:") && locked(key));
@@ -1676,7 +1707,7 @@
     };
     if (snapshot.maryport_r13 !== true || snapshot.up_down !== true || snapshot.signalled_timetable !== true
         || snapshot.north_stops != null || snapshot.state.signal != null || !Array.isArray(signals)
-        || signals.length !== Object.keys(studyC).length || !Object.entries(studyC).every(valid)) {
+        || signals.length !== Object.keys(plan).length || !Object.entries(plan).every(valid)) {
       throw new Error("Invalid Study C signals");
     }
   }
@@ -1783,6 +1814,7 @@
     return {
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, xo3, xo3StopMarginMm,
       upDown: snapshot.up_down === true, studyC: snapshot.study_c === true,
+      platformLoop: snapshot.platform_loop === true,
       r13Signals: Boolean(snapshot.maryport_r13 && snapshot.signalled_timetable),
       northEntries: northEntries(snapshot),
       detector, recoveryRequired, emergencyStop, signal,
@@ -3054,6 +3086,7 @@
       ? "Take over the moving shunter in Engine Driver before the passenger departs."
       : frame.locomotiveCab ? "Live locomotive control on the signalled Maryport timetable."
       : frame.drivingPhysics ? "Live traction and braking on the signalled Maryport timetable."
+      : frame.platformLoop ? "Study C · Platform loop · Up from East · Down from North"
       : frame.studyC ? "Study C · Lift-out entries · Up from East · Down from North"
       : frame.upDown ? "Lift-out entries · Up from East · Down from North"
       : frame.operatingSession
@@ -3237,7 +3270,7 @@
 
   function signalDescription(scenario, frame, signal) {
     if (frame.studyC) {
-      const { name, movement: route, kind } = studyC[signal.id];
+      const { name, movement: route, kind } = (frame.platformLoop ? platformSignals : studyC)[signal.id];
       const aspect = signal.restricted ? "Restricted pickup"
         : signal.aspect === "unavailable" ? "Unavailable"
         : kind === "disc" ? (signal.aspect === "green" ? "Disc · Shunt" : "Disc · Stop")
@@ -4657,6 +4690,7 @@
       const effects = snapshot.layout_effects;
       const previousEffects = liveSnapshot?.layout_effects;
       const layoutChanged = !liveSnapshot || liveSnapshot.maryport_r13 !== snapshot.maryport_r13
+        || liveSnapshot.platform_loop !== snapshot.platform_loop
         || liveSnapshot.up_down !== snapshot.up_down || liveSnapshot.study_c !== snapshot.study_c;
       const changed = runChanged
         || layoutChanged
