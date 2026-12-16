@@ -114,10 +114,46 @@ async function downHomeLamp(page, aspect) {
     }
     return [...lamps];
   });
-  expect(lit).toEqual([aspect]);
+  expect(lit).toEqual(aspect === 'unavailable' ? [] : [aspect]);
+}
+
+// Locate the post independently on the accepted SVG using the browser's
+// length measurement. Both the stem and the passing train must touch it.
+async function postLocation(page) {
+  await page.goto(new URL('../tv-display/maryport-r13.svg', import.meta.url).href);
+  return page.locator('#down-east').evaluate(rail => {
+    const { x, y } = rail.getPointAtLength(rail.getTotalLength() * 3200 / 4763);
+    return { x, y };
+  });
+}
+
+async function atPost(page, post, expected) {
+  const found = await page.locator('#diagram').evaluate((canvas, { post, expected }) => {
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    const scale = Math.min((width - 48) / 3340, (height - 32) / 2750);
+    const px = width / 2 + (post.x - 1670) * scale;
+    const py = height / 2 + (post.y - 1375) * scale;
+    // Canvas pixels alone cannot tell us when a floating tooltip hides
+    // the passing train. Keep the rail clear on both sides of the stem.
+    const tip = document.querySelector('#signal-tip').getBoundingClientRect();
+    if (left + px + 8 > tip.left && left + px - 8 < tip.right
+        && top + py + 24 > tip.top && top + py - 24 < tip.bottom) {
+      throw new Error('MS48 tooltip obscures passage at the post');
+    }
+    const x = px * devicePixelRatio;
+    const y = py * devicePixelRatio;
+    const pixels = canvas.getContext('2d').getImageData(Math.round(x) - 3, Math.round(y) - 3, 6, 6).data;
+    const color = expected === 'stem' ? [85, 113, 124] : [131, 198, 255];
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (color.every((value, channel) => Math.abs(pixels[i + channel] - value) < 12)) return true;
+    }
+    return false;
+  }, { post, expected });
+  expect(found, expected + ' at MS48').toBe(true);
 }
 
 test('R13 Study C keeps MS48 just below 34B on the outer Down approach', async ({ page }) => {
+  const post = await postLocation(page);
   const live = await launchMaryport(settings);
   try {
     for (const [view, width, height] of [['tv', 1920, 1080], ['tv', 1366, 768], ['cab', 1280, 800]]) {
@@ -142,10 +178,72 @@ test('R13 Study C keeps MS48 just below 34B on the outer Down approach', async (
         const tooltip = await tip.boundingBox();
         expect(tooltip.y > lower.y + lower.height || tooltip.x > lower.x + lower.width).toBeTruthy();
         await downHomeLamp(page, 'red');
+        await atPost(page, post, 'stem');
         if (!detailed) await page.locator('#layout-map').screenshot({ path: capture(`ms48-${view}-${width}`) });
       }
     }
     expect((await live.state()).operating_session.tick).toBe(0);
+  } finally {
+    await live.close();
+  }
+});
+
+test('R13 Study C returns MS48 to Stop on passing the post with XO1 still locked', async ({ page }) => {
+  const post = await postLocation(page);
+  const live = await launchMaryport(settings);
+  try {
+    await page.goto(live.origin + '/cab');
+    await page.locator('#live-start').click();
+    await expect(row(page, 'ms48')).toHaveAttribute('data-aspect', 'green', { timeout: 20_000 });
+
+    // Capture two consecutive controller frames, then let each screen paint
+    // them at its own pace. The normal browser poll can skip a short tick.
+    let before, after;
+    await expect.poll(async () => {
+      const next = await live.state();
+      const front = next.state.railway.locomotives.find(t => t.id === 'passenger');
+      if (front.block !== 'down-east') return false;
+      if (front.position_mm === 2980) before = next;
+      if (front.position_mm === 3280 && before
+          && next.state.railway.tick === before.state.railway.tick + 1) after = next;
+      return Boolean(after);
+    }, { intervals: [35], timeout: 21_000 }).toBe(true);
+    const home = snapshot => snapshot.state.route_signals.find(s => s.id === 'ms48');
+    const lock = { locomotive: 'passenger', route: 'passenger-via-down' };
+    for (const [snapshot, aspect] of [[before, 'green'], [after, 'red']]) {
+      expect(home(snapshot)).toMatchObject({ post_distance_mm: 3200, aspect, holds_movement: false });
+      const { locks, occupancy } = snapshot.state.railway;
+      expect(locks['block:down-t1-xo1']).toMatchObject(lock);
+      expect(locks['point:xo1-down']).toMatchObject(lock);
+      expect(occupancy['down-t1-xo1']).toBeNull();
+    }
+
+    let frame = before;
+    await page.route('**/api/state', route => route.fulfill({ json: frame }));
+    for (const [view, width, height] of [['tv', 1920, 1080], ['cab', 1280, 800]]) {
+      frame = before;
+      await page.setViewportSize({ width, height });
+      await page.goto(live.origin + '/' + view);
+      await head(page, 'ms48').focus();
+      const tip = page.locator('#signal-tip');
+      for (const [stage, snapshot, aspect, detail] of [
+        ['before', before, 'green', 'Green · Proceed'], ['after', after, 'red', 'Red · Stop'],
+      ]) {
+        frame = snapshot;
+        await expect(tip).toContainText(detail);
+        await expect(row(page, 'ms48')).toHaveAttribute('data-aspect', aspect);
+        await downHomeLamp(page, aspect);
+        await atPost(page, post, stage === 'before' ? 'stem' : 'passenger');
+        await page.locator('#layout-map').screenshot({ path: capture(`ms48-${stage}-${view}`) });
+      }
+      // Recreate the old indication with all point and block proofs intact.
+      frame = structuredClone(after);
+      frame.revision++;
+      home(frame).aspect = 'green';
+      await expect(tip).toContainText('Unavailable');
+      await expect(row(page, 'ms48')).toHaveAttribute('data-aspect', 'unavailable');
+      await downHomeLamp(page, 'unavailable');
+    }
   } finally {
     await live.close();
   }
@@ -289,6 +387,9 @@ test('R13 Study C rejects missing, crossed and falsely cleared signals', async (
       withSignals(signals.filter(s => s.id !== 'ms14')),
       withSignals(signals.filter(s => s.id !== 'ms48')),
       withSignals(replace('ms48', { approach_block: 'up-east' })),
+      withSignals(replace('ms48', { post_distance_mm: undefined })),
+      withSignals(replace('ms48', { post_distance_mm: 4763 })),
+      withSignals(replace('ms14', { post_distance_mm: 3200 })),
       withSignals(signals.filter(s => s.id !== 'up-lift-out')),
       withSignals([...signals, exit]),
       withSignals(replace('down-lift-out', { approach_block: 'down-east' })),

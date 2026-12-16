@@ -112,5 +112,29 @@
     "accept": "r13-study-c.spec.mjs | R13 Study C keeps MS48 just below 34B on the outer Down approach",
     "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
     "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
+  },
+  {
+    "requirement": "Replace an approach signal when the front passes its post in the direction of travel. An explicit post must lie strictly inside the approach.",
+    "accept": "src/lib.rs | handover::route_signals::tests::a_post_inside_the_approach_replaces_only_after_the_leading_end_passes",
+    "reject": "src/lib.rs | handover::route_signals::tests::reject_posts_at_or_outside_the_approach_ends",
+    "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
+  },
+  {
+    "requirement": "On each Down journey replace MS48 at 3,200 mm into Down East. Maintain the route lock and stop short of MS48 or XO1 on loss of proof according to the train's position.",
+    "accept": "tests/maryport_study_c.rs | ms48_returns_to_stop_on_both_passes_before_xo1",
+    "reject": "tests/maryport_study_c.rs | ms48_proof_loss_protects_the_post_then_xo1",
+    "replay": "tests/maryport_study_c.rs | ms48_returns_to_stop_on_both_passes_before_xo1"
+  },
+  {
+    "requirement": "Reproduce older Study C journals with MS48 at the XO1 boundary. Detect a forged aspect, missing post or altered distance in a current recording.",
+    "accept": "tests/maryport_study_c.rs | ms48_legacy_recordings_keep_the_xo1_boundary",
+    "reject": "tests/maryport_study_c.rs | ms48_replay_rejects_a_forged_clear_or_changed_post",
+    "replay": "tests/maryport_study_c.rs | ms48_legacy_recordings_keep_the_xo1_boundary"
+  },
+  {
+    "requirement": "Show the change at the MS48 post on the Study C map before the train leaves Down East. Reject damaged post positions and false clears.",
+    "accept": "r13-study-c.spec.mjs | R13 Study C returns MS48 to Stop on passing the post with XO1 still locked",
+    "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
+    "replay": "tests/maryport_study_c.rs | ms48_replay_rejects_a_forged_clear_or_changed_post"
   }
 ]

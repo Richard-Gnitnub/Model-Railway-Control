@@ -1581,7 +1581,7 @@
     },
     ms48: {
       name: "MS48 · Down home", label: "MS48 · Down home", movement: "From Workington to the platform via T1",
-      route: "passenger-via-down", from: "down-east", to: "down-t1-xo1",
+      route: "passenger-via-down", from: "down-east", to: "down-t1-xo1", postDistanceMm: 3200,
     },
     ms18: {
       name: "MS18 · Up Through starter", label: "MS18 · Up through", movement: "Up Through towards Workington",
@@ -1629,6 +1629,17 @@
     },
   };
 
+  // A train can still hold every lock after passing MS48. Down East runs
+  // from end A to B, so the reported nose and post share one coordinate.
+  function approachingPost(train, signal, route) {
+    if (signal.post_distance_mm === undefined) return true;
+    const block = route.blocks.indexOf(train.block);
+    const approach = route.blocks.indexOf(signal.approach_block);
+    if (block !== approach) return block >= 0 && block < approach;
+    return train.facing === "b" && Number.isInteger(train.position_mm)
+      && train.position_mm >= 0 && train.position_mm <= signal.post_distance_mm;
+  }
+
   // Refuse to attach a Study C name or indication to a different movement.
   // The controller alone sets the aspect. A stale or incomplete frame takes
   // the normal lost-connection path, including any open tooltip.
@@ -1644,6 +1655,7 @@
     const valid = ([id, spec]) => {
       const s = signals.find(item => item.id === id);
       if (!s || s.route !== spec.route || s.approach_block !== spec.from || s.protected_block !== spec.to
+          || s.post_distance_mm !== spec.postDistanceMm
           || s.locomotive !== (spec.kind ? "shunter" : "passenger") || !Array.isArray(s.points)) return false;
       if (s.aspect === "red" && s.restricted === false) return true;
       const route = liveScenario(snapshot).metadata.routes[s.route];
@@ -1658,7 +1670,8 @@
         && points.length > 0 && points.length === s.points.length
         && points.every(key => s.points.some(p => "point:" + p.id === key
           && p.observed === p.commanded && p.commanded === railway.points[p.id]))
-        && railway.locomotives.some(t => t.id === s.locomotive && t.active_route === s.route);
+        && railway.locomotives.some(t => t.id === s.locomotive && t.active_route === s.route
+          && approachingPost(t, s, route));
     };
     if (snapshot.maryport_r13 !== true || snapshot.up_down !== true || snapshot.signalled_timetable !== true
         || snapshot.north_stops != null || snapshot.state.signal != null || !Array.isArray(signals)
@@ -2137,27 +2150,17 @@
     return { x: cx, bottom: cy + 2 * step };
   }
 
-  // MS48 stands on the outer Down approach just below the two discs at
-  // 34B. Follow the rail at this scale, including where it starts to curve.
-  // The controller still protects the same entrance at XO1 Down.
-  function downHomeBearing(tracks, post34B) {
-    const rail = tracks.find(track => track.id === "down-east").screen;
-    const y = post34B.bottom + 23; // clear the head, approach chevron and focus outline
-    for (let i = 1; i < rail.length; i++) {
-      const [x0, y0] = rail[i - 1];
-      const [x1, y1] = rail[i];
-      if (y0 < y || y1 >= y) continue;
-      const x = x0 + (x1 - x0) * (y - y0) / (y1 - y0);
-      const span = Math.hypot(x1 - x0, y1 - y0);
-      return { x, y, dx: (x1 - x0) / span, dy: (y1 - y0) / span };
-    }
-    return null;
+  // Place the stem on the same centreline and scale as the passenger nose.
+  function downHomeBearing(signal, tracks) {
+    const rail = tracks.find(track => track.id === signal.approach_block);
+    const { position: [x, y], angle } = pathLocation(rail.screen, signal.post_distance_mm / rail.lengthMm);
+    return { x, y, dx: Math.cos(angle), dy: Math.sin(angle) };
   }
 
   function paintSignal(signal, tracks, widthUnit, captions, compact = false, r13 = false, post34B = null) {
     const study = post34B !== null;
     const downHome = study && signal.id === "ms48";
-    const bearing = downHome ? downHomeBearing(tracks, post34B) : signalBearing(signal, tracks);
+    const bearing = downHome ? downHomeBearing(signal, tracks) : signalBearing(signal, tracks);
     if (!bearing) return null;
     const { x, y, dx, dy, span } = bearing;
     const upstream = downHome ? 0 : compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
@@ -2167,6 +2170,8 @@
       : study && ["ms14", "ms18"].includes(signal.id) ? Math.max(20, widthUnit * 8)
       : compact ? Math.max(14, widthUnit * 4.3) : Math.max(15, widthUnit * 4);
     const anchor = [x - dx * upstream, y - dy * upstream];
+    // Only the lamp moves to keep its chevron and focus ring clear of disc 35.
+    const lampY = downHome ? Math.min(post34B.bottom + 40, Math.max(post34B.bottom + 30, y)) : anchor[1];
     const radius = compact ? Math.max(3, Math.min(5, widthUnit * .72)) : Math.max(3, Math.min(6, widthUnit * .95));
     const ground = r13 && groundSignal(signal);
     const halfWidth = ground ? radius * 2 + 4 : radius + 3;
@@ -2182,7 +2187,7 @@
       : [0, 3, 5, 7, 9].map((step) => [step, 1])).map(([steps, direction]) => {
       const side = preferred * direction;
       const cx = anchor[0] + dy * offset * side - dx * steps * radius;
-      const cy = anchor[1] - dx * offset * side - dy * steps * radius;
+      const cy = lampY - dx * offset * side - dy * steps * radius;
       return {
         center: [cx, cy],
         area: {
@@ -3293,8 +3298,24 @@
         : above >= 4 ? above : top + 2 * target.offsetHeight + 8) + "px";
       return;
     }
-    const left = target.offsetLeft + (target.offsetWidth - signalTip.offsetWidth) / 2;
+    // On TV leave room for the passenger caption outside the curve. The
+    // cab has less margin, so use the space inside the loop above the post.
     const above = target.offsetTop - signalTip.offsetHeight - 8;
+    if (id === "ms48") {
+      const outside = target.offsetLeft - signalTip.offsetWidth;
+      const inside = target.offsetLeft + target.offsetWidth + 64;
+      if (outside >= 16 && target.offsetTop + signalTip.offsetHeight < viewport.height) {
+        signalTip.style.left = Math.max(4, outside - 72) + "px";
+        signalTip.style.top = target.offsetTop + "px";
+        return;
+      }
+      if (inside + signalTip.offsetWidth + 4 <= viewport.width) {
+        signalTip.style.left = inside + "px";
+        signalTip.style.top = Math.max(4, above) + "px";
+        return;
+      }
+    }
+    const left = target.offsetLeft + (target.offsetWidth - signalTip.offsetWidth) / 2;
     const below = target.offsetTop + target.offsetHeight + 8;
     const beside = id === "ms48" && below + signalTip.offsetHeight > viewport.height;
     const preferred = beside ? target.offsetLeft + target.offsetWidth + 42 : left;

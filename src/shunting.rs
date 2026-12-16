@@ -791,6 +791,12 @@ fn set_station_speed(
     )
 }
 
+pub(crate) struct SignalApproach {
+    /// Absolute route limit if proof is lost on this tick.
+    pub stop_mm: u64,
+    pub passed_post: bool,
+}
+
 pub(crate) struct ControlObservation {
     pub observation: ShuntingObservation,
     pub route_locked: bool,
@@ -1229,6 +1235,25 @@ impl<'a> Simulation<'a> {
         approach: &str,
         protected: &str,
     ) -> Option<u64> {
+        self.signal_approach(locomotive, route, approach, protected, None)
+            .map(|approach| approach.stop_mm)
+    }
+
+    pub(crate) fn signal_post(&self, route: &str, approach: &str, distance: u32) -> Option<u64> {
+        let route = self.layout.routes.get(route)?;
+        let segment = route.segments.iter().find(|s| s.block.id == approach)?;
+        (distance > 0 && distance < segment.block.length_mm)
+            .then_some(segment.start_mm + u64::from(distance))
+    }
+
+    pub(crate) fn signal_approach(
+        &self,
+        locomotive: &str,
+        route: &str,
+        approach: &str,
+        protected: &str,
+        post_mm: Option<u64>,
+    ) -> Option<SignalApproach> {
         let movement = self.trains[self.train_index(locomotive).ok()?]
             .movement
             .as_ref()?;
@@ -1236,7 +1261,19 @@ impl<'a> Simulation<'a> {
             return None;
         }
         let entrance = movement.route.entrance_to(approach, protected)?;
-        (movement.station.position_mm <= entrance).then_some(entrance)
+        let head = movement.station.position_mm;
+        if head > entrance {
+            return None;
+        }
+        // As in locate_head, a train exactly at the post has yet to pass it.
+        // Behind the train the signal replaces to Stop, but the protected
+        // entrance remains a hard limit if proof is subsequently lost.
+        let post = post_mm.unwrap_or(entrance);
+        let passed_post = head > post;
+        Some(SignalApproach {
+            stop_mm: if passed_post { entrance } else { post },
+            passed_post,
+        })
     }
 
     pub(crate) fn block_lock_owner(&self, block: &str) -> Option<&str> {

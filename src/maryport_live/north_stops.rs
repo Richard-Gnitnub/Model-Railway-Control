@@ -102,6 +102,7 @@ impl NorthStop {
             locomotive: PASSENGER.to_owned(),
             approach_block: approach.to_owned(),
             protected_block: deck.to_owned(),
+            post_distance_mm: None,
             approach_speed_mm_per_tick: 300,
             braking_mm_per_tick_squared: 120,
         };

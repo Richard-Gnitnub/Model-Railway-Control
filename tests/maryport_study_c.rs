@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use model_railway_control::{
     handover::{
-        HandoverEvent, HandoverState, Outcome, Owner, RouteSignalObservation, RouteSignalProof,
-        SignalAspect, replay_handover, simulate_handover,
+        HandoverEvent, HandoverReport, HandoverState, Outcome, Owner, RouteSignalObservation,
+        RouteSignalProof, SignalAspect, replay_handover, simulate_handover,
     },
     maryport_live::{
         CabRequest, LiveFeatures, LiveStatus, MaryportPilot, OperatingSessionReport,
@@ -53,7 +53,7 @@ fn signal<'a>(state: &'a HandoverState, id: &str) -> &'a RouteSignalObservation 
     state.route_signals.iter().find(|s| s.id == id).unwrap()
 }
 
-fn check_authority(state: &HandoverState, head: &RouteSignalObservation) {
+fn check_proved_route(state: &HandoverState, head: &RouteSignalObservation) {
     assert_eq!(head.proof, RouteSignalProof::Ready);
     assert!(!head.holds_movement);
     let lock = |key: &str| {
@@ -68,6 +68,10 @@ fn check_authority(state: &HandoverState, head: &RouteSignalObservation) {
         assert_eq!(point.observed, Some(point.commanded));
         assert_eq!(state.railway.points[&point.id], point.commanded);
     }
+}
+
+fn check_authority(state: &HandoverState, head: &RouteSignalObservation) {
+    check_proved_route(state, head);
     if head.id == "goods-entry" {
         assert_eq!(head.aspect, SignalAspect::Red);
         assert!(head.restricted);
@@ -122,6 +126,7 @@ fn study_c_proves_each_booked_crossing_and_replays() {
         let first = signal(before, id);
         assert_eq!(first.aspect, SignalAspect::Red);
         assert!(!first.restricted);
+        assert_eq!(first.post_distance_mm, (id == "ms48").then_some(3200));
         let loco = if route == up || route == down || id.starts_with("ms") {
             "passenger"
         } else {
@@ -143,11 +148,15 @@ fn study_c_proves_each_booked_crossing_and_replays() {
                 assert!(!new.restricted);
             }
             let prior = train(before, loco);
+            let next = train(after, loco);
+            // MS48 stands inside Down East. Other posts mark block exits.
             // A single tick can carry the leading end beyond a 43 mm turnout.
-            if prior.active_route.as_deref() == Some(route)
-                && prior.block == from
-                && train(after, loco).block != from
-            {
+            let passed = if id == "ms48" {
+                prior.position_mm <= 3200 && next.position_mm > 3200
+            } else {
+                next.block != from
+            };
+            if prior.active_route.as_deref() == Some(route) && prior.block == from && passed {
                 check_authority(before, old);
                 assert_eq!(new.aspect, SignalAspect::Red);
                 assert!(!new.restricted);
@@ -169,6 +178,75 @@ fn study_c_proves_each_booked_crossing_and_replays() {
     }
 }
 
+fn index_at(journal: &HandoverReport, tick: u64) -> usize {
+    journal
+        .steps
+        .iter()
+        .position(|step| step.state.railway.tick == tick)
+        .unwrap()
+}
+
+#[test]
+fn ms48_returns_to_stop_on_both_passes_before_xo1() {
+    let report = timetable();
+    let journal = &report.handover;
+    // The original timetable takes six ticks from the last approach sample
+    // to XO1. Only the first tick crosses the post, on both Down journeys.
+    for start in [87, 157] {
+        for offset in 0..=6_u32 {
+            let tick = start + u64::from(offset);
+            let state = &journal.steps[index_at(journal, tick)].state;
+            let front = train(state, "passenger");
+            let home = signal(state, "ms48");
+            check_proved_route(state, home);
+            assert_eq!(home.post_distance_mm, Some(3200));
+            assert!(home.points.iter().any(|point| point.id == "xo1-down"));
+            assert_eq!(front.speed_mm_per_tick, 300);
+            if offset < 6 {
+                assert_eq!(front.block, "down-east");
+                assert_eq!(front.position_mm, 2980 + 300 * offset);
+                assert_eq!(state.railway.occupancy["down-t1-xo1"], None);
+                assert_eq!(home.clear_sample_tick, Some(tick));
+                assert_eq!(home.effective_speed_limit_mm_per_tick, Some(300));
+            } else {
+                assert_eq!(front.block, "down-t1-xo1");
+            }
+            if offset == 0 {
+                assert_eq!(home.aspect, SignalAspect::Green);
+            } else {
+                assert_eq!(home.aspect, SignalAspect::Red);
+                assert!(!home.restricted);
+            }
+        }
+    }
+    assert!(replay_operating_session(&report).unwrap() == report);
+}
+
+fn lose_feedback(journal: &HandoverReport, id: &str, index: usize) -> HandoverReport {
+    let mut trial = journal.scenario.clone();
+    trial.events.truncate(index + 1);
+    let loss = HandoverEvent::RouteSignalFeedbackLost { signal: id.into() };
+    trial.events.push(loss);
+    for _ in 0..5 {
+        trial.events.push(HandoverEvent::Tick {});
+    }
+    let held = simulate_handover(trial).unwrap();
+    assert_eq!(held.steps[index + 1].outcome, Some(Outcome::Applied));
+    let end = &held.steps.last().unwrap().state;
+    let head = signal(end, id);
+    assert_eq!(head.proof, RouteSignalProof::FeedbackLost);
+    assert_eq!(head.aspect, SignalAspect::Red);
+    assert!(head.holds_movement);
+    assert_eq!(train(end, "passenger").speed_mm_per_tick, 0);
+    assert_eq!(train(end, "passenger").block, head.approach_block);
+    assert_eq!(end.railway.occupancy[&head.protected_block], None);
+    let lock = &end.railway.locks[&format!("block:{}", head.protected_block)];
+    assert_eq!(lock.locomotive, "passenger");
+    assert_eq!(lock.route, head.route);
+    assert!(replay_handover(&held).unwrap() == held);
+    held
+}
+
 #[test]
 fn loss_at_either_home_or_lift_out_stops_the_passenger_under_lock() {
     let journal = timetable().handover;
@@ -184,28 +262,93 @@ fn loss_at_either_home_or_lift_out_stops_the_passenger_under_lock() {
                     && front.speed_mm_per_tick > 0
             })
             .unwrap();
-        let mut trial = journal.scenario.clone();
-        trial.events.truncate(index + 1);
-        let loss = HandoverEvent::RouteSignalFeedbackLost { signal: id.into() };
-        trial.events.push(loss);
-        for _ in 0..5 {
-            trial.events.push(HandoverEvent::Tick {});
-        }
-        let held = simulate_handover(trial).unwrap();
-        assert_eq!(held.steps[index + 1].outcome, Some(Outcome::Applied));
-        let end = &held.steps.last().unwrap().state;
-        let head = signal(end, id);
-        assert_eq!(head.proof, RouteSignalProof::FeedbackLost);
-        assert_eq!(head.aspect, SignalAspect::Red);
-        assert!(head.holds_movement);
-        assert_eq!(train(end, "passenger").speed_mm_per_tick, 0);
-        assert_eq!(train(end, "passenger").block, head.approach_block);
-        assert_eq!(end.railway.occupancy[&head.protected_block], None);
-        let lock = &end.railway.locks[&format!("block:{}", head.protected_block)];
-        assert_eq!(lock.locomotive, "passenger");
-        assert_eq!(lock.route, head.route);
-        assert!(replay_handover(&held).unwrap() == held);
+        lose_feedback(&journal, id, index);
     }
+}
+
+#[test]
+fn ms48_proof_loss_protects_the_post_then_xo1() {
+    let journal = timetable().handover;
+    // At 2980 mm ordinary braking takes 240 mm, enough to overrun MS48.
+    // After passage, lost proof must still stop the train short of XO1.
+    for (tick, position, limit) in [(87, 2980, 3200), (88, 3280, 4763), (92, 4480, 4763)] {
+        let index = index_at(&journal, tick);
+        let before = &journal.steps[index].state;
+        assert_eq!(train(before, "passenger").position_mm, position);
+        let held = lose_feedback(&journal, "ms48", index);
+        if position > 3200 {
+            // The post behind the train must not force an instant stop.
+            let end = &held.steps.last().unwrap().state;
+            assert_eq!(train(end, "passenger").position_mm, position + 180 + 60);
+        }
+        for step in &held.steps[index + 1..] {
+            let state = &step.state;
+            let home = signal(state, "ms48");
+            assert!(home.holds_movement);
+            assert_eq!(home.aspect, SignalAspect::Red);
+            let front = train(state, "passenger");
+            assert_eq!(front.block, "down-east");
+            assert!((position..limit).contains(&front.position_mm));
+            for key in ["point:xo1-down", "block:down-t1-xo1"] {
+                assert_eq!(state.railway.locks[key], before.railway.locks[key]);
+            }
+        }
+    }
+}
+
+fn move_ms48(journal: &mut HandoverReport, distance: Option<u32>) {
+    let signals = &mut journal.scenario.route_signals;
+    let home = signals.iter_mut().find(|s| s.id == "ms48").unwrap();
+    home.post_distance_mm = distance;
+}
+
+#[test]
+fn ms48_replay_rejects_a_forged_clear_or_changed_post() {
+    let report = timetable();
+    let mut forged = report.clone();
+    let index = index_at(&forged.handover, 88);
+    let signals = &mut forged.handover.steps[index].state.route_signals;
+    let home = signals.iter_mut().find(|s| s.id == "ms48").unwrap();
+    home.aspect = SignalAspect::Green;
+    assert!(replay_handover(&forged.handover).is_err());
+    assert!(replay_operating_session(&forged).is_err());
+
+    let mut changed = report;
+    move_ms48(&mut changed.handover, None);
+    assert!(replay_operating_session(&changed).is_err());
+    // Reject a misplaced post at configuration, even in a standalone
+    // handover with no timetable or operating report to compare against.
+    for distance in [0, 4763, 4764, u32::MAX] {
+        move_ms48(&mut changed.handover, Some(distance));
+        let scenario = changed.handover.scenario.clone();
+        let error = simulate_handover(scenario).unwrap_err();
+        assert!(error.contains("ms48 post must be inside down-east"));
+    }
+    // Even a consistent journal with identical passage ticks must respect
+    // the position adopted for Study C.
+    move_ms48(&mut changed.handover, Some(3275));
+    changed.handover = simulate_handover(changed.handover.scenario).unwrap();
+    assert!(replay_operating_session(&changed).is_err());
+}
+
+#[test]
+fn ms48_legacy_recordings_keep_the_xo1_boundary() {
+    let mut legacy = timetable();
+    move_ms48(&mut legacy.handover, None);
+    legacy.handover = simulate_handover(legacy.handover.scenario).unwrap();
+    let journal = &legacy.handover;
+    for tick in [88, 158] {
+        let state = &journal.steps[index_at(journal, tick)].state;
+        assert_eq!(train(state, "passenger").position_mm, 3280);
+        assert_eq!(signal(state, "ms48").aspect, SignalAspect::Green);
+        let entry = &journal.steps[index_at(journal, tick + 5)].state;
+        assert_eq!(train(entry, "passenger").block, "down-t1-xo1");
+        assert_eq!(signal(entry, "ms48").aspect, SignalAspect::Red);
+    }
+    let json = serde_json::to_string(&legacy).unwrap();
+    assert!(!json.contains("post_distance_mm"));
+    let saved = serde_json::from_str(&json).unwrap();
+    assert!(replay_operating_session(&saved).unwrap() == legacy);
 }
 
 #[test]
