@@ -107,6 +107,18 @@
   .tick output { color: var(--white); font: 600 clamp(1.3rem, 1.82vw, 2.1rem)/1 var(--mono); }
   .diagram-canvas { min-height: 0; position: relative; background: var(--track-bed); border-block: 1px solid var(--line); }
   canvas { width: 100%; height: 100%; position: absolute; inset: 0; display: block; }
+  #signal-targets { position: absolute; inset: 0; pointer-events: none; }
+  #signal-targets button {
+    position: absolute; padding: 0; border: none; border-radius: 5px; background: transparent;
+    pointer-events: auto; cursor: help; outline-offset: 1px;
+  }
+  #signal-targets button:hover { outline: 1px solid var(--accent); }
+  #signal-tip {
+    position: absolute; pointer-events: none; width: max-content; max-width: min(18rem, 95%);
+    padding: .5rem .75rem; background: #102a40; color: var(--white); border-radius: 7px;
+    border: 1px solid #80c5df; box-shadow: 0 3px 12px #030c17aa; font-size: .9rem;
+  }
+  #signal-tip strong { display: block; color: #9cf0de; margin-bottom: .18rem; }
   #layout-environment {
     padding: 11px var(--space); display: flex; align-items: center; gap: clamp(14px, 2vw, 42px);
     border-radius: 10px; background: var(--panel); border: 1px solid var(--line);
@@ -1063,6 +1075,8 @@
       </div>
       <div id="layout-map" class="diagram-canvas">
         <canvas id="diagram" role="img" aria-label="Track schematic showing the simulation at the selected tick"></canvas>
+        <div id="signal-targets"></div>
+        <div id="signal-tip" role="tooltip" hidden><strong></strong><span></span></div>
         <p id="block-summary" class="sr-only"></p>
         <p class="operator-connection" id="operator-connection" role="status" hidden>Connection lost · last received positions. Retrying.</p>
       </div>
@@ -1361,6 +1375,13 @@
         trains: passenger.trains.map((train) => train.id === "passenger" ? { ...train, label: "Freight" } : train),
       };
       liveLayouts[id] = { passenger, freight };
+      if (id === "R13" && metadata.upDownRoutes) {
+        liveLayouts[id].upDown = {
+          ...passenger, metadata: { ...metadata, routes: metadata.upDownRoutes },
+          blocks: passenger.blocks.map(block => block.id === "down-ne-liftout"
+            ? { ...block, label: "Down lift-out" } : block),
+        };
+      }
     }
   } catch {
     elements.surface.hidden = true;
@@ -1408,6 +1429,7 @@
   const isFreightCab = (cab) => cab?.kind === "distributed_freight";
   const liveScenario = (snapshot) => {
     const layout = liveLayouts[snapshot?.maryport_r13 === true ? "R13" : "B11"];
+    if (snapshot?.up_down) return layout.upDown;
     return isFreightCab(snapshot?.locomotive_cab) ? layout.freight : layout.passenger;
   };
   const currentScenario = () => isLive ? liveScenario(liveSnapshot) : scenarios[scenarioIndex];
@@ -1519,10 +1541,9 @@
     };
   }
 
-  // North is the opposing approach on both lift-out roads. No booked R13
-  // route enters it. Never copy a proceed indication from the East end.
+  // Earlier trials ran both roads east to north with two fixed opposing stops.
   function northEntries(snapshot) {
-    if (!snapshot.maryport_r13 || !snapshot.signalled_timetable) return null;
+    if (snapshot.up_down || !snapshot.maryport_r13 || !snapshot.signalled_timetable) return null;
     const pair = snapshot.north_stops;
     const roads = ["up", "down"];
     if (!Array.isArray(pair) || pair.length !== roads.length) return [];
@@ -1551,6 +1572,17 @@
     let pickupPhase = pickupComplete ? "complete" : null;
     const unknownBlock = detector?.status === "unknown" ? detector.block : null;
     const scenario = liveScenario(snapshot);
+    if (snapshot.up_down) {
+      // A stale or misdirected signal must never appear at a lift-out exit.
+      const span = routeSignals.filter(s => s.protected_block.endsWith("-ne-liftout")
+        || s.approach_block.endsWith("-ne-liftout") || s.id.endsWith("-lift-out"));
+      const entry = (road, from) => span.some(s => s.id === road + "-lift-out"
+        && s.route === "passenger-via-" + road && s.locomotive === "passenger"
+        && s.approach_block === road + "-" + from && s.protected_block === road + "-ne-liftout");
+      if (span.length !== 2 || !entry("up", "east") || !entry("down", "north")) {
+        throw new Error("Invalid lift-out entry signals");
+      }
+    }
     const tracks = new Map(scenario.blocks.map((block) => [block.id, block]));
     const trains = {};
     const xo3 = snapshot.state.xo3;
@@ -1622,6 +1654,8 @@
     const sidingRestartReady = snapshot.siding_checkpoint_ready === true;
     return {
       tick: railway.tick, activity: [snapshot.activity], blocks, points, trains, xo3, xo3StopMarginMm,
+      upDown: snapshot.up_down === true,
+      r13Signals: Boolean(snapshot.maryport_r13 && snapshot.signalled_timetable),
       northEntries: northEntries(snapshot),
       detector, recoveryRequired, emergencyStop, signal, routeSignals, pointProof, sidingRecovery, sidingRestartReady,
       // The timetable's set-out reading proves the call. The detector comparison
@@ -1940,7 +1974,8 @@
       halfHeight / (Math.abs(dy) || 1e-6)) + 5 : 0;
     // Keep stems outside the double track. The Up road is on the inside
     // of both curves, but the two ends face opposite directions.
-    const preferred = r13 && ["up-north-stop", "down-lift-out"].includes(signal.id) ? -1 : 1;
+    const preferred = r13 && (signal.id === "up-north-stop"
+      || (signal.id === "down-lift-out" && signal.approach_block === "down-east")) ? -1 : 1;
     const positions = (compact ? [[0, 1], [3, 1], [0, -1], [3, -1], [5, 1], [5, -1], [0, 1.7], [0, -1.7]]
       : [0, 3, 5, 7, 9].map((step) => [step, 1])).map(([steps, direction]) => {
       const side = preferred * direction;
@@ -2244,12 +2279,15 @@
       }
     }
 
-    const signalMarker = paintSignal(frame.signal, tracks, widthUnit, captions);
-    if (signalMarker) captions.push(signalMarker);
-    for (const signal of [...(frame.routeSignals ?? []), ...(frame.northEntries ?? [])]) {
-      const marker = paintSignal(signal, tracks, widthUnit, captions, true, frame.northEntries != null);
-      if (marker) captions.push(marker);
+    const markers = [];
+    for (const signal of [frame.signal, ...(frame.routeSignals ?? []), ...(frame.northEntries ?? [])]) {
+      if (!signal) continue;
+      const marker = paintSignal(signal, tracks, widthUnit, captions, signal !== frame.signal, frame.r13Signals);
+      if (!marker) continue;
+      captions.push(marker);
+      markers.push({ signal, marker });
     }
+    renderSignalTargets(scenario, frame, markers);
 
     if (frame.wagon?.body && !frame.wagon.footprintUnknown) {
       const body = frame.wagon.body.map(fit);
@@ -2808,6 +2846,7 @@
       ? "Take over the moving shunter in Engine Driver before the passenger departs."
       : frame.locomotiveCab ? "Live locomotive control on the signalled Maryport timetable."
       : frame.drivingPhysics ? "Live traction and braking on the signalled Maryport timetable."
+      : frame.upDown ? "Lift-out entries · Up from East · Down from North"
       : frame.operatingSession
       ? "Live timetable with passenger services and goods shunting." : scenario.description ?? "";
     elements["train-panel"].dataset.dense = String(scenario.trains.length > 4);
@@ -2819,8 +2858,8 @@
     elements["joint-key"].hidden = !scenario.joins?.length;
     elements["wagon-key"].hidden = !frame.wagon;
     elements["route-signal-key"].hidden = !frame.routeSignals?.length;
-    byId("ground-key").hidden = frame.northEntries == null;
-    byId("approach-key").hidden = frame.northEntries == null;
+    byId("ground-key").hidden = !frame.r13Signals;
+    byId("approach-key").hidden = !frame.r13Signals;
     elements["unknown-key"].hidden = frame.detector?.status !== "unknown";
     elements.tick.value = frame.tick;
     elements.scrub.max = scenario.frames.length - 1;
@@ -2986,6 +3025,105 @@
     if (elements["signal-aspect"].textContent !== aspect) elements["signal-aspect"].textContent = aspect;
   }
 
+  function signalDescription(scenario, frame, signal) {
+    const from = displayLabel(signal.approach_block, scenario.blocks);
+    const to = displayLabel(signal.protected_block, scenario.blocks);
+    const ground = frame.r13Signals && groundSignal(signal);
+    let route = from + " to " + to;
+    if (frame.r13Signals && signal.id === "up-lift-out") route = "Up lift-out from East";
+    if (frame.r13Signals && signal.id === "down-lift-out") {
+      route = frame.upDown ? "Down lift-out from North" : "Down lift-out from East";
+    }
+    const names = {
+      "workington-shunt": "Workington shunt",
+      "goods-entry": "Goods siding entry",
+      "goods-exit": ground ? "Headshunt ground signal" : "Goods siding exit",
+      "platform-up": "Up platform starter",
+      "down-circuit": "Down main starter",
+      "up-lift-out": "Up lift-out entry",
+      "down-lift-out": "Down lift-out entry",
+      "up-north-stop": "Up North fixed stop",
+      "down-north-stop": "Down North fixed stop",
+    };
+    const name = names[signal.id] ?? to + " signal";
+    const aspect = signal.restricted ? "Red · Call-on"
+      : ground ? ({ red: "Ground · Stop", green: "Ground · Shunt" }[signal.aspect] ?? "Unavailable")
+      : ({ red: "Red · Stop", green: "Green · Proceed" }[signal.aspect] ?? "Unavailable");
+    return { name, route, ground, aspect };
+  }
+
+  // Match each hit area to the final painted head after label avoidance.
+  // Keep the same focus target across ticks and read the latest indication.
+  const signalTargets = byId("signal-targets");
+  const signalTip = byId("signal-tip");
+  let activeTarget;
+
+  function showSignalTip(target) {
+    if (activeTarget !== target) {
+      activeTarget?.removeAttribute("aria-describedby");
+      target.setAttribute("aria-describedby", "signal-tip");
+    }
+    activeTarget = target;
+    signalTip.firstElementChild.textContent = target.getAttribute("aria-label");
+    signalTip.lastElementChild.textContent = target.dataset.detail;
+    signalTip.hidden = false;
+    const left = target.offsetLeft + (target.offsetWidth - signalTip.offsetWidth) / 2;
+    const above = target.offsetTop - signalTip.offsetHeight - 8;
+    signalTip.style.left = Math.max(4, Math.min(left, viewport.width - signalTip.offsetWidth - 4)) + "px";
+    signalTip.style.top = (above > 3 ? above : target.offsetTop + target.offsetHeight + 8) + "px";
+  }
+
+  function hideSignalTip() {
+    signalTip.hidden = true;
+    activeTarget?.removeAttribute("aria-describedby");
+    activeTarget = null;
+  }
+
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") hideSignalTip();
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!signalTargets.contains(event.target)) hideSignalTip();
+  });
+
+  function signalTarget(id) {
+    const target = document.createElement("button");
+    target.type = "button";
+    target.dataset.head = id;
+    target.addEventListener("pointerenter", event => {
+      if (event.pointerType !== "touch") showSignalTip(target);
+    });
+    target.addEventListener("pointerleave", event => {
+      if (event.pointerType !== "touch" && activeTarget === target) hideSignalTip();
+    });
+    target.addEventListener("focus", () => showSignalTip(target));
+    target.addEventListener("click", () => showSignalTip(target));
+    target.addEventListener("blur", () => {
+      if (activeTarget === target) hideSignalTip();
+    });
+    return target;
+  }
+
+  function renderSignalTargets(scenario, frame, markers) {
+    const targets = signalTargets.children;
+    if (targets.length !== markers.length
+        || markers.some(({ signal }, i) => targets[i].dataset.head !== signal.id)) {
+      hideSignalTip();
+      signalTargets.replaceChildren(...markers.map(({ signal }) => signalTarget(signal.id)));
+    }
+    markers.forEach(({ signal, marker }, i) => {
+      const target = targets[i];
+      const { name, route, aspect } = signalDescription(scenario, frame, signal);
+      target.setAttribute("aria-label", name);
+      target.dataset.detail = route + " · " + aspect;
+      target.style.left = marker.left + "px";
+      target.style.top = marker.top + "px";
+      target.style.width = marker.right - marker.left + "px";
+      target.style.height = marker.bottom - marker.top + "px";
+    });
+    if (activeTarget) showSignalTip(activeTarget);
+  }
+
   function routeSignalRow(id) {
     const row = document.createElement("li");
     row.className = "route-signal";
@@ -3037,22 +3175,12 @@
       row.toggleAttribute("data-restricted", signal.restricted);
       const [heading, detail] = row.children;
       const [name, aspect] = heading.children;
-      const ground = frame.northEntries != null && groundSignal(signal);
+      const { ground, route: label, name: signalName, aspect: signalAspect } = signalDescription(scenario, frame, signal);
       row.dataset.kind = ground ? "ground" : "running";
-      const approach = displayLabel(signal.approach_block, scenario.blocks);
-      const protectedBlock = displayLabel(signal.protected_block, scenario.blocks);
-      const label = frame.northEntries != null && signal.id === "up-lift-out" ? "Up lift-out from East"
-        : frame.northEntries != null && signal.id === "down-lift-out" ? "Down lift-out from East"
-        : approach + " to " + protectedBlock;
       if (name.textContent !== label) name.textContent = label;
-      if (frame.northEntries != null) {
-        const checks = signal.points.map(point => displayLabel(point.id, scenario.points)).join(", ");
-        name.title = "Route checks " + checks;
-        name.setAttribute("aria-label", label + ". " + name.title);
-      }
-      const signalAspect = signal.restricted ? "Red · Call-on"
-        : ground ? ({ red: "Ground · Stop", green: "Ground · Shunt" }[signal.aspect] ?? "Unavailable")
-        : ({ red: "Red · Stop", green: "Green · Proceed" }[signal.aspect] ?? "Unavailable");
+      const checks = signal.points.map(point => displayLabel(point.id, scenario.points)).join(", ");
+      name.title = signalName + (checks ? " · Route checks " + checks : "");
+      name.setAttribute("aria-label", label + ". " + name.title);
       if (aspect.textContent !== signalAspect) aspect.textContent = signalAspect;
 
       const approachSpeed = signal.approach_speed_mm_per_tick;
@@ -4265,7 +4393,8 @@
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const effects = snapshot.layout_effects;
       const previousEffects = liveSnapshot?.layout_effects;
-      const layoutChanged = !liveSnapshot || liveSnapshot.maryport_r13 !== snapshot.maryport_r13;
+      const layoutChanged = !liveSnapshot || liveSnapshot.maryport_r13 !== snapshot.maryport_r13
+        || liveSnapshot.up_down !== snapshot.up_down;
       const changed = runChanged
         || layoutChanged
         || cabChanged

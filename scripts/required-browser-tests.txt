@@ -43,3 +43,5 @@ r13-goods.spec.mjs | R13 local cab calls and drives all four goods moves while t
 r13-signal-display.spec.mjs | R13 distinguishes a paused set-out past XO3 from the protected stop
 r13-signal-display.spec.mjs | R13 shows the goods ground signal and independent north stops during east approaches
 r13-signal-display.spec.mjs | R13 missing or damaged north stops show unavailable and R12 keeps its original signals
+r13-up-down.spec.mjs | R13 names every signal and shows only opposing lift-out entries on cab and TV
+r13-up-down.spec.mjs | R13 drops stale tooltip aspects for a missing entry or a forged exit

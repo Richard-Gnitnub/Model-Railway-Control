@@ -1,6 +1,5 @@
-//! The two R13 lift-out spans have booked entries from East only. Each North
-//! approach has a fixed stop. A change to that topology needs a new authority
-//! model before a signalled session can start.
+//! Check both lift-out roads against the selected R13 timetable. Only the
+//! original two-East-entry plan displays the extra fixed North stops.
 
 use serde::Serialize;
 
@@ -17,22 +16,33 @@ pub struct NorthStop {
     pub aspect: SignalAspect,
 }
 
+const UP: NorthStop = NorthStop {
+    id: "up-north-stop",
+    approach_block: "up-north",
+    protected_block: "up-ne-liftout",
+    aspect: SignalAspect::Red,
+};
+const DOWN: NorthStop = NorthStop {
+    id: "down-north-stop",
+    approach_block: "down-north",
+    protected_block: "down-ne-liftout",
+    aspect: SignalAspect::Red,
+};
+
 pub(super) fn configure(scenario: &HandoverScenario) -> Result<[NorthStop; 2], String> {
-    let up = NorthStop {
-        id: "up-north-stop",
-        approach_block: "up-north",
-        protected_block: "up-ne-liftout",
-        aspect: SignalAspect::Red,
-    };
-    let down = NorthStop {
-        id: "down-north-stop",
-        approach_block: "down-north",
-        protected_block: "down-ne-liftout",
-        aspect: SignalAspect::Red,
-    };
-    up.check(scenario, "up-east", PASSENGER_UP, "up-lift-out")?;
-    down.check(scenario, "down-east", PASSENGER_DOWN, "down-lift-out")?;
-    Ok([up, down])
+    check_entries(scenario, false)?;
+    Ok([UP, DOWN])
+}
+
+pub(super) fn check_entries(scenario: &HandoverScenario, up_down: bool) -> Result<(), String> {
+    UP.check(scenario, "up-east", PASSENGER_UP, "up-lift-out", false)?;
+    DOWN.check(
+        scenario,
+        "down-east",
+        PASSENGER_DOWN,
+        "down-lift-out",
+        up_down,
+    )
 }
 
 impl NorthStop {
@@ -42,6 +52,7 @@ impl NorthStop {
         east: &str,
         booked: &str,
         signal_id: &str,
+        from_north: bool,
     ) -> Result<(), String> {
         let north = self.approach_block;
         let deck = self.protected_block;
@@ -63,8 +74,8 @@ impl NorthStop {
             return Err(format!("A train cannot start on {deck}"));
         }
 
-        // Inspect every route, including routes outside the timetable. Only
-        // the booked East entry may use the deck, and it must exit to North.
+        // Inspect every route, including routes outside the timetable.
+        // Only the booked route may cross, in its own direction.
         let mut crossings = track
             .routes
             .iter()
@@ -72,7 +83,12 @@ impl NorthStop {
         let Some(route) = crossings.next() else {
             return Err(format!("Missing R13 crossing of {deck}"));
         };
-        let passage = [east, deck, north];
+        let (approach, exit) = if from_north {
+            (north, east)
+        } else {
+            (east, north)
+        };
+        let passage = [approach, deck, exit];
         if route.id != booked
             || !route.blocks.windows(3).any(|path| path == passage)
             || crossings.next().is_some()
@@ -84,15 +100,17 @@ impl NorthStop {
             id: signal_id.to_owned(),
             route: booked.to_owned(),
             locomotive: PASSENGER.to_owned(),
-            approach_block: east.to_owned(),
+            approach_block: approach.to_owned(),
             protected_block: deck.to_owned(),
             approach_speed_mm_per_tick: 300,
             braking_mm_per_tick_squared: 120,
         };
-        let signals = scenario
-            .route_signals
-            .iter()
-            .filter(|s| s.protected_block == deck || s.id == signal_id || s.id == self.id);
+        let signals = scenario.route_signals.iter().filter(|s| {
+            s.protected_block == deck
+                || s.approach_block == deck
+                || s.id == signal_id
+                || s.id == self.id
+        });
         if !signals.eq([&entry]) {
             return Err(format!("Invalid R13 lift-out protection for {deck}"));
         }

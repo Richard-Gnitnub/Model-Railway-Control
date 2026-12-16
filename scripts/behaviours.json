@@ -64,5 +64,23 @@
     "accept": "r13-signal-display.spec.mjs | R13 distinguishes a paused set-out past XO3 from the protected stop",
     "reject": "tests/maryport_manual_goods.rs | manual_goods_rejects_stale_unproved_and_moving_commands",
     "replay": "tests/maryport_manual_goods.rs | manual_goods_replay_rejects_missing_reordered_and_damaged_commands"
+  },
+  {
+    "requirement": "The R13 Up and Down trial must protect only entry into each lift-out road, Up from East and Down from North, with no exit signals or unprotected crossings.",
+    "accept": "src/lib.rs | maryport_live::up_down::tests::both_roads_use_one_entry_and_reverse_at_standstill",
+    "reject": "src/lib.rs | maryport_live::up_down::tests::reject_missing_crossed_or_extra_lift_out_protection",
+    "replay": "src/lib.rs | maryport_live::up_down::tests::replay_requires_the_opposed_routes_and_reversals"
+  },
+  {
+    "requirement": "Keep both passenger directions automatic during manual goods work. Reverse the passenger only at a stopped turnback and retain deck locks under the tail.",
+    "accept": "tests/maryport_up_down.rs | manual_goods_keeps_opposite_passenger_entries_under_lock",
+    "reject": "tests/maryport_up_down.rs | replay_rejects_a_missing_turnback_or_damaged_down_entry",
+    "replay": "tests/maryport_up_down.rs | manual_goods_keeps_opposite_passenger_entries_under_lock"
+  },
+  {
+    "requirement": "Show a name, route and current indication on hover, tap or keyboard focus for every signal. Discard stale aspects if a lift-out entry is missing or misdirected.",
+    "accept": "r13-up-down.spec.mjs | R13 names every signal and shows only opposing lift-out entries on cab and TV",
+    "reject": "r13-up-down.spec.mjs | R13 drops stale tooltip aspects for a missing entry or a forged exit",
+    "replay": "tests/maryport_up_down.rs | manual_goods_keeps_opposite_passenger_entries_under_lock"
   }
 ]

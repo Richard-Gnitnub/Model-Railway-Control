@@ -8,6 +8,22 @@ The Rust controller keeps the route locked when the driver changes.
 
 ## Run Maryport R13
 
+For the **Up and Down trial** on this experiment branch, use its matching
+simulator and display package. Launch the local cab with
+
+```sh
+target/release/model-railway-control serve-maryport target/tv-display/index.html \
+  127.0.0.1:8895 550 --r13-up-down
+```
+
+Open the [trial cab](http://127.0.0.1:8895/cab) or [TV](http://127.0.0.1:8895/tv).
+Choose **Start manual goods** to drive 08317. **Start signalled timetable**
+also automates the goods job. Both choices run the passenger automatically.
+The simulated passenger changes ends at rest at Down West and the platform.
+The trial uses the original track geometry and assumes a reversible train.
+
+### Earlier timetable
+
 On Linux x86-64, [install the simulator and TV bundle](docs/start.md) from a
 successful build of `main`. From the repository root, run
 
@@ -57,6 +73,8 @@ for its heartbeat. Download the replay once all eight movements finish.
 
 ### Read the R13 signals
 
+Hover over a signal on the diagram, tap it or use Tab to see its name,
+route and current indication. Press Escape to dismiss the tooltip.
 The small chevron beside each signal shows its direction of approach.
 Use the aspect and the cab instructions for the movement. Cyan dashes
 mark locked track. One entrance signal can cover several locked points.
@@ -66,13 +84,15 @@ mark locked track. One entrance signal can cover several locked points.
 | Up East via XO3 | The entry signal returns to red behind 08317. While propelling in the siding, the cab shows the distance from the leading wagon to its booked stop. If you pause early, finish this move before uncoupling. |
 | Goods siding towards headshunt | The ground position light shows red on the left and white on the right for Stop. Two diagonal whites permit the shunt. |
 | Headshunt towards siding | A separate signal shows a restricted call-on to collect the parked wagon. |
-| Lift-out from East | Separate running signals protect the Up and Down entries. Each requires proof on its own route. |
-| Lift-out from North | Both opposing entry signals are fixed at Stop. The two booked crossings run from East to North. Changing the permitted direction requires a separately proved route. |
+| Up lift-out entry | The Up train enters from East and leaves at North. |
+| Down lift-out entry | The Down train enters from North and leaves at East. |
 
 The ground symbol uses the [earlier British position light convention](https://railsigns.uk/sect4page4.html).
-The signalled R13 simulator rejects a plan with a missing East signal,
-a wrong deck connection or an extra route into the span. The cab shows
-unavailable North indications if it loses the stop observations.
+The Up and Down trial has two lift-out signals, one at each entrance.
+It rejects missing, crossed or extra signals on the span. The earlier
+`--maryport-r13 --signalled-timetable` comparison retains both East
+entries and the two fixed North stops. Existing recordings keep their
+original route directions.
 
 ## System architecture
 
