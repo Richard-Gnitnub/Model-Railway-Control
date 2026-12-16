@@ -56,3 +56,6 @@ r13-study-c.spec.mjs | R13 Study C returns every booked boundary signal to Stop 
 r13-study-c.spec.mjs | R13 Study C rejects a green behind the train after the protected block clears
 r13-platform-loop.spec.mjs | R13 platform loop shows platform turnbacks and MS47 on cab and TV during manual goods
 r13-platform-loop.spec.mjs | R13 platform loop rejects stale routes and false departures on cab and TV
+r13-operation.spec.mjs | R13 signalled timetable with automatic control during goods withdrawal
+r13-operation.spec.mjs | R13 signalled timetable with manual control during goods withdrawal
+maryport-study.spec.mjs | R13 pelmet study highlights all four views and keeps the blind return visible

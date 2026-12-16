@@ -1,5 +1,5 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit } from './coverage-fixture.mjs';
 import { displayPath, launchMaryport } from './support.mjs';
 
 test.use({ viewport: { width: 1600, height: 900 } });
@@ -98,7 +98,7 @@ function distanceToTrace(path, [x, y]) {
 
 test('R13 curves off Up east into the siding and reverses to reach the headshunt', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto(pathToFileURL(displayPath).href);
+  await visit(page, pathToFileURL(displayPath).href);
   await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
   await checkNorth(page);
   const { paths, previous, routes, crossing } = await page.locator('#simulation-data').evaluate(element => {
@@ -161,7 +161,7 @@ test('R13 keeps both train names and equal scales from phone to Full HD', async 
     { width: 1280, height: 720 }, { width: 412, height: 844 },
   ]) {
     await page.setViewportSize(viewport);
-    await page.goto(pathToFileURL(displayPath).href);
+    await visit(page, pathToFileURL(displayPath).href);
     await expect(page.locator('#scenario-title')).toHaveText('Maryport R13');
     await checkNorth(page);
     // Observe one real redraw, including the canvas transform and CSS sizing.
@@ -208,7 +208,7 @@ test('R13 keeps both train names and equal scales from phone to Full HD', async 
 });
 
 test('R12 keeps the rotated platform, yard and two curved lift-out spans', async ({ page }) => {
-  await page.goto(pathToFileURL(displayPath).href);
+  await visit(page, pathToFileURL(displayPath).href);
   const paths = await page.locator('#simulation-data').evaluate(element => {
     const plan = JSON.parse(element.textContent).scenarios.find(s => s.id === 'B11');
     return Object.fromEntries(plan.blocks.map(block => [block.id, block.path]));
@@ -227,7 +227,7 @@ test('R12 keeps the rotated platform, yard and two curved lift-out spans', async
 
 test('offline Maryport and eight-train overviews fit the display', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto(pathToFileURL(displayPath).href);
+  await visit(page, pathToFileURL(displayPath).href);
   await page.getByRole('combobox', { name: 'Scenario' }).selectOption({ label: 'Maryport R12' });
   await expect(page.locator('#scenario-title')).toHaveText('Maryport R12');
   await expect(page.locator('#diagram')).toBeInViewport();
@@ -264,7 +264,7 @@ test('live pickup draws the shunter on the R13 crossover under lock', async ({ p
     let frame = await live.state();
     await tv.route('**/api/state', route => route.fulfill({ json: frame }));
     const cab = await context.newPage();
-    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
     await expect(tv).toHaveTitle('Maryport R13 · Live TV');
     await expect(cab).toHaveTitle('Maryport R13 · Browser cab');
     await checkNorth(tv);
@@ -295,7 +295,7 @@ test('live views never substitute a replay while waiting for a connection', asyn
   try {
     for (const view of ['tv', 'cab']) {
       await page.route('**/api/state', route => route.abort());
-      await page.goto(live.origin + '/' + view);
+      await visit(page, live.origin + '/' + view);
       await expect(page.locator('#mode-status')).toHaveText('Connection lost');
       expect.soft(await page.locator('#diagram').isVisible(), view).toBe(false);
       expect.soft(await page.locator('#trains li').count(), view).toBe(0);
@@ -325,7 +325,7 @@ test('lighting and weather update on TV without moving or recolouring the map', 
   const live = await launchMaryport({ args: ['--layout-effects'], tickMs: 300 });
   try {
     const cab = await context.newPage();
-    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
     const conditions = tv.locator('#layout-conditions');
     const clock = tv.locator('#layout-clock');
     await expect(clock).toBeVisible();
@@ -358,7 +358,7 @@ test('one seasonal daylight profile and weather report serve cab and TV', async 
   const live = await launchMaryport({ args: ['--layout-effects'] });
   try {
     const cab = await context.newPage();
-    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
     await expect(tv.locator('#layout-weather-field')).toBeHidden();
     await expect(cab.locator('#layout-season')).toHaveValue('spring');
     await expect(tv.locator('#layout-clock')).toHaveText('16:30');
@@ -416,7 +416,7 @@ test('a cab date survives polling and advances on both screens across midnight a
   try {
     const cab = await context.newPage();
     await tv.setViewportSize({ width: 1920, height: 1080 });
-    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
     await checkNorth(tv);
     await expect(tv.locator('#layout-date')).toBeHidden();
     const input = cab.locator('#layout-date');
@@ -462,7 +462,7 @@ test('the Maryport detail switch preserves signal failures, emergency alerts and
   const live = await launchMaryport({ args: ['--signalled-timetable'], tickMs: 200 });
   try {
     const cab = await context.newPage();
-    await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
     await cab.locator('#live-start-drill').click();
     const signal = tv.locator('[data-signal="up-lift-out"]');
     await expect(signal).toContainText('Proof lost', { timeout: 15000 });
@@ -488,7 +488,7 @@ test('the Class 37 desk fits a phone viewport under cab control', async ({ page 
   const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'] });
   try {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(live.origin + '/cab');
+    await visit(page, live.origin + '/cab');
     await page.locator('#live-start').click();
     await page.locator('#live-acquire').click();
     await expect(page.locator('#desk-power')).toBeEnabled();

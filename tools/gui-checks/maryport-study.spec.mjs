@@ -37,3 +37,32 @@ test('Study C traces all four ground semaphore routes by disc and keyboard', asy
   }
   await checkTrace(null);
 });
+
+test('R13 pelmet study highlights all four views and keeps the blind return visible', async ({ page }) => {
+  await page.setViewportSize({ width: 2020, height: 1420 });
+  await page.goto(new URL('../../docs/maryport-r13-camera.svg', import.meta.url).href);
+  const lenses = ['A', 'B', 'C', 'D'];
+  const blind = page.locator('#blind-return');
+  await expect(blind).toBeVisible();
+  await expect(blind).toHaveAttribute('fill', 'url(#blind)');
+  await expect(page.locator('#map .spot')).toHaveCount(13);
+  await expect(page.locator('#map .sample')).toHaveCount(6);
+  await page.mouse.move(10, 10);
+  await page.screenshot({
+    path: fileURLToPath(new URL('../../target/displays/r13-pelmet-study.png', import.meta.url)),
+  });
+  // Operate the drawing through both pointer and keyboard at cab-plan scale.
+  for (const key of lenses) {
+    await page.locator('#camera-' + key).hover();
+    await expect(page.locator('#field-' + key)).toHaveCSS('fill-opacity', '0.25');
+    await page.mouse.move(10, 10);
+    await expect(page.locator('#field-' + key)).toHaveCSS('fill-opacity', '0.095');
+  }
+  await page.locator('#view-A').focus();
+  for (const key of lenses) {
+    await expect(page.locator('#view-' + key)).toBeFocused();
+    await expect(page.locator('#field-' + key)).toHaveCSS('fill-opacity', '0.25');
+    await page.keyboard.press('Tab');
+  }
+  await expect(blind).toBeVisible();
+});

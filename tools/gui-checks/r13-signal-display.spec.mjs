@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit } from './coverage-fixture.mjs';
 import { launchMaryport } from './support.mjs';
 
 const settings = { args: ['--maryport-r13', '--signalled-timetable'], tickMs: 250 };
@@ -48,7 +48,7 @@ async function expectNorthStops(page) {
 test('R13 distinguishes a paused set-out past XO3 from the protected stop', async ({ page: cab }) => {
   const live = await launchMaryport(settings);
   try {
-    await cab.goto(live.origin + '/cab');
+    await visit(cab, live.origin + '/cab');
     const order = cab.locator('#manual-goods');
     const guidance = cab.locator('#manual-guidance');
     const apply = cab.locator('#live-apply-speed');
@@ -121,7 +121,7 @@ test('R13 shows the goods ground signal and independent north stops during east 
       const cab = await context.newPage();
       await tv.addInitScript(locateGroundHead);
       await tv.setViewportSize({ width: 1920, height: 1080 });
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       const exit = tv.locator('[data-signal="goods-exit"]');
       const entry = tv.locator('[data-signal="goods-entry"]');
       await expect(exit).toHaveAttribute('data-kind', 'ground');
@@ -172,7 +172,7 @@ test('R13 missing or damaged north stops show unavailable and R12 keeps its orig
       const ready = await live.state();
       let frame = ready;
       await page.route('**/api/state', route => route.fulfill({ json: frame }));
-      await page.goto(live.origin + '/tv');
+      await visit(page, live.origin + '/tv');
       await expectNorthStops(page);
       const panel = page.locator('#north-stops');
       const crossed = northStops.map((stop, i) => ({ ...stop, protected_block: northStops[1 - i].protected_block }));
@@ -194,7 +194,7 @@ test('R13 missing or damaged north stops show unavailable and R12 keeps its orig
 
     const r12 = await launchMaryport({ args: ['--signalled-timetable'] });
     try {
-      await page.goto(r12.origin + '/tv');
+      await visit(page, r12.origin + '/tv');
       await expect(page.locator('#route-signals [data-signal]')).toHaveCount(7);
       await expect(page.locator('#north-stops')).toBeHidden();
       await expect(page.locator('[data-signal="goods-exit"]')).toContainText('Red · Stop');

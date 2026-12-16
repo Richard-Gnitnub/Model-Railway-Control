@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit, closePage } from './coverage-fixture.mjs';
 import { launchMaryport } from './support.mjs';
 
 const settings = { args: ['--r13-up-down'], tickMs: 140 };
@@ -23,7 +23,7 @@ test('R13 names every signal and shows only opposing lift-out entries on cab and
       const errors = [];
       for (const page of [tv, cab]) page.on('pageerror', error => errors.push(error.message));
       await tv.setViewportSize({ width: 1920, height: 1080 });
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       for (const page of [tv, cab]) {
         await expect(page.locator('#signal-targets button')).toHaveCount(7);
         await expect(page.locator('#north-stops')).toBeHidden();
@@ -81,7 +81,7 @@ test('R13 drops stale tooltip aspects for a missing entry or a forged exit', asy
     const entry = signals.find(s => s.id === 'down-lift-out');
     let frame = ready;
     await page.route('**/api/state', route => route.fulfill({ json: frame }));
-    await page.goto(live.origin + '/cab');
+    await visit(page, live.origin + '/cab');
     await page.locator('#diagram-detail').click();
     await head(page, 'down-lift-out').tap();
     const tip = page.locator('#signal-tip');
@@ -101,7 +101,7 @@ test('R13 drops stale tooltip aspects for a missing entry or a forged exit', asy
     await page.locator('#diagram').tap({ position: { x: 12, y: 12 } });
     await expect(tip).toBeHidden();
   } finally {
-    await page.close();
+    await closePage(page);
     await live.close();
   }
 });

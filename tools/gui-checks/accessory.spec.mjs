@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test as base } from '@playwright/test';
+import { expect, test as base, visit, closePage } from './coverage-fixture.mjs';
 import { binaryPath, launchMaryport } from './support.mjs';
 
 const run = promisify(execFile);
@@ -20,14 +20,14 @@ const test = base.extend({
       observe(tv);
       observe(cab);
       await tv.setViewportSize(hd);
-      await Promise.all([tv.goto(live.origin + '/tv'), cab.goto(live.origin + '/cab')]);
+      await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
       await expect(tv.locator('#status')).toHaveText('Awaiting route');
       await expect(control(cab, 'reserve')).toBeEnabled();
       await expect(tv.locator('[data-action]:visible')).toHaveCount(0);
       await use({ live, tv, cab, observe });
       expect(errors).toEqual([]);
     } finally {
-      await cab.close();
+      await closePage(cab);
       await live.close();
     }
   },
@@ -163,12 +163,12 @@ test('VA03/04 the 4K TV separates the last arm position from fresh proof across 
     const scaled = await browser.newPage({ viewport: hd, deviceScaleFactor: 2 });
     try {
       observe(scaled);
-      await scaled.goto(live.origin + '/tv');
+      await visit(scaled, live.origin + '/tv');
       await expect(scaled.locator('#status')).toHaveText('Recovery required');
       await geometry(scaled);
       await capture(scaled, 'power-loss-4k-scaled', uhd);
     } finally {
-      await scaled.close();
+      await closePage(scaled);
     }
     await recover(drill, locks);
     for (const fault of ['wifi_loss', 'broken_signal_lead']) {

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test } from '@playwright/test';
+import { expect, test, visit } from './coverage-fixture.mjs';
 import { binaryPath, launchMaryport } from './support.mjs';
 
 const train = (state, id) => state.railway.locomotives.find(loco => loco.id === id);
@@ -57,7 +57,7 @@ for (const mode of ['automatic', 'manual']) {
     try {
       const cab = await context.newPage();
       await tv.setViewportSize({ width: 1920, height: 1080 });
-      await Promise.all([cab.goto(live.origin + '/cab'), tv.goto(live.origin + '/tv')]);
+      await Promise.all([visit(cab, live.origin + '/cab'), visit(tv, live.origin + '/tv')]);
       await press(cab, '#live-start', 'start', 'applied');
       await expect.poll(async () => {
         const { state } = await live.state();

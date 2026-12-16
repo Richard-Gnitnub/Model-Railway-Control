@@ -1,6 +1,10 @@
 # Model Railway Control
 
-[![Rust line coverage](docs/rust-coverage.svg)](docs/verification.md#mandatory-coverage)
+[![Rust line coverage](https://raw.githubusercontent.com/Richard-Gnitnub/Model-Railway-Control/coverage-badges/rust.svg)](https://github.com/Richard-Gnitnub/Model-Railway-Control/tree/coverage-badges)
+[![JavaScript line coverage](https://raw.githubusercontent.com/Richard-Gnitnub/Model-Railway-Control/coverage-badges/javascript.svg)](https://github.com/Richard-Gnitnub/Model-Railway-Control/tree/coverage-badges)
+[![CSS line coverage](https://raw.githubusercontent.com/Richard-Gnitnub/Model-Railway-Control/coverage-badges/css.svg)](https://github.com/Richard-Gnitnub/Model-Railway-Control/tree/coverage-badges)
+
+[How coverage is measured](docs/verification.md#coverage-badges) · [Latest verified main commit and counts](https://github.com/Richard-Gnitnub/Model-Railway-Control/tree/coverage-badges)
 
 Run passenger and goods trains on a virtual Maryport railway. Watch the
 timetable on a TV, take over a moving train and hand it back to automation.

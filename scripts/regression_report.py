@@ -53,17 +53,23 @@ def report(log, required):
     return {"suites": suites, "deferred": deferred, "cases": sorted(passed), "passed": len(passed)}
 
 
-def browser_count(xml, required):
+def browser_ids(xml, required):
     cases = ElementTree.fromstring(xml).findall(".//testcase")
     if not cases or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error")):
         raise ValueError("Empty, skipped or failed browser tests")
     if not required:
         raise ValueError("Empty browser regression list")
     executed = {f"{case.get('classname')} | {case.get('name')}" for case in cases}
+    if len(executed) != len(cases):
+        raise ValueError("Duplicate browser test ID")
     missing = sorted(required - executed)
     if missing:
         raise ValueError(f"Missing browser tests: {missing}")
-    return len(cases)
+    return executed
+
+
+def browser_count(xml, required):
+    return len(browser_ids(xml, required))
 
 
 def check_capture(path, expected):
@@ -105,7 +111,9 @@ if __name__ == "__main__":
         manifest = Path(__file__).with_name("required-browser-tests.txt")
         required = set(manifest.read_text(encoding="utf-8").splitlines())
         require_displays(path.parent / "displays")
-        print(f"Browser tests passed: {browser_count(path.read_bytes(), required)}")
+        passed = browser_ids(path.read_bytes(), required)
+        path.with_suffix(".json").write_text(json.dumps(sorted(passed)) + "\n")
+        print(f"Browser tests passed: {len(passed)}")
         sys.exit(0)
     required = {"src/lib.rs", "src/main.rs", *(str(file) for file in Path("tests").glob("*.rs"))}
     results = report(path.read_text(), required)

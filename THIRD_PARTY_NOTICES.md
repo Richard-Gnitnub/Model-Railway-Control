@@ -1,5 +1,10 @@
 # Third-party notices
 
+Browser checks use [Playwright](https://github.com/microsoft/playwright) 1.62.1
+under Apache-2.0 and [Monocart Coverage Reports](https://github.com/cenfun/monocart-coverage-reports)
+3.3.2 under MIT. The [npm lockfile](tools/gui-checks/package-lock.json) records
+the test dependencies. These tools run in CI and stay outside the simulator package.
+
 The Rust application uses [Serde](https://github.com/serde-rs/serde) and [Serde JSON](https://github.com/serde-rs/json) for the scenario and report format. Both provide MIT or Apache-2.0 licence options. Their exact versions, transitive dependencies and source checksums are recorded in [Cargo.lock](Cargo.lock). GNU GPL version 3 text is reproduced verbatim under the Free Software Foundation's permission to distribute the unmodified licence text.
 
 The browser operator station uses [qrcode](https://docs.rs/crate/qrcode/0.14.1) to encode the pairing invitation and [getrandom](https://docs.rs/crate/getrandom/0.3.4) for system-generated pairing credentials. Both provide MIT or Apache-2.0 licence options. The QR encoder builds without optional image features.

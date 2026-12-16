@@ -1,4 +1,4 @@
-import { expect, test as base } from '@playwright/test';
+import { expect, test as base, visit, closePage, closeContext } from './coverage-fixture.mjs';
 import { launchMaryport } from './support.mjs';
 
 const test = base.extend({
@@ -51,11 +51,11 @@ test('a paired phone takes over and hands back a moving shunter under its route 
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const anonymous = await mobile.newPage();
-    await Promise.all([tv.goto(server.origin + '/tv'), anonymous.goto(server.operatorOrigin + '/cab')]);
+    await Promise.all([visit(tv, server.origin + '/tv'), visit(anonymous, server.operatorOrigin + '/cab')]);
     await expect(anonymous.locator('#operator-pairing')).toBeVisible();
     await expect(anonymous.locator('#live-start')).toBeDisabled();
     await expect(anonymous.locator('#live-owner')).toHaveText('Observer access');
-    await anonymous.close();
+    await closePage(anonymous);
 
     await tv.locator('#operator-pair').click();
     await expect(tv.locator('#operator-qr')).toBeVisible();
@@ -63,7 +63,7 @@ test('a paired phone takes over and hands back a moving shunter under its route 
     const phone = await mobile.newPage();
     const join = phone.waitForResponse(response => response.url().endsWith('/api/operator/join')
       && response.request().method() === 'POST');
-    await phone.goto(invite);
+    await visit(phone, invite);
     expect((await join).status()).toBe(200);
     await expect(phone.locator('#operator-pairing')).toBeHidden();
     expect(new URL(phone.url()).hash).toBe('');
@@ -100,7 +100,7 @@ test('a paired phone takes over and hands back a moving shunter under its route 
     await expect(shunterOwner).toHaveText('Automation');
     await expect(phone.locator('#operator-train')).toBeEnabled();
   } finally {
-    await mobile.close();
+    await closeContext(mobile);
   }
 });
 
@@ -142,7 +142,7 @@ test('typed ambiguity refuses movement and speech needs a reviewed transcript be
       if (body.action === 'language_command') requests.push(body);
     }
   });
-  await page.goto(server.origin + '/cab');
+  await visit(page, server.origin + '/cab');
   const draft = page.locator('#language-text');
   await expect(draft).toBeEditable();
   await expect(page.locator('#language-submit')).toBeDisabled();
@@ -179,7 +179,7 @@ for (const kind of ['class-37', 'distributed-freight']) {
     const server = await startCab({ args: ['--locomotive-cab', kind], tickMs: 350 });
     const freight = kind === 'distributed-freight';
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(server.origin + '/cab');
+    await visit(page, server.origin + '/cab');
     await expect(page.locator('#desk-title')).toHaveText(freight ? /Distributed freight/ : /Class 37/);
     await expect(page.locator('#live-throttle')).toBeHidden();
     await expect(page.locator('#desk-power')).toBeDisabled();
@@ -218,7 +218,7 @@ test('whole-session recovery blocks cab commands until fresh proof then explicit
     tickMs: 350,
   });
   const tv = await context.newPage();
-  await Promise.all([page.goto(server.origin + '/cab'), tv.goto(server.origin + '/tv')]);
+  await Promise.all([visit(page, server.origin + '/cab'), visit(tv, server.origin + '/tv')]);
   await command(page, 'start', '#live-start', 'applied');
   const { result: acquired } = await command(page, 'acquire', '#live-acquire', 'acquired');
   const heldLocks = routeLocks(acquired.snapshot, 'shunter');
