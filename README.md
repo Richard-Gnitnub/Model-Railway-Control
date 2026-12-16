@@ -28,9 +28,11 @@ settings each route checks. Open the SVG directly in a browser and hover
 over a signal or use Tab to trace its movement. Numbers 01–07 are drawing
 references. Use the names to match signals to the cab.
 
-Compare the model with [Maryport cab study B](docs/maryport-cab-view-b.svg).
-The study follows the Carlisle-bound train past the station and shows which
+Compare the model with [Maryport cab study C](docs/maryport-cab-view-c.svg).
+It follows the Carlisle-bound train past the station and shows which
 signals face the cab. Select a timestamp in the SVG to see the footage.
+Study C moves both ground signals closer to points 34A and 34B.
+[Study B](docs/maryport-cab-view-b.svg) preserves the earlier positions.
 The ground signal numbers come from the [1992 box diagram](https://www.flickr.com/photos/ingythewingy/55212596867/).
 Their positions are schematic. The study is separate from the seven signals in R13.
 

@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 SIGNAL_PLAN = ROOT / "docs/maryport-r13-signals.svg"
 CAB_STUDY = ROOT / "docs/maryport-cab-view-b.svg"
+CAB_STUDY_C = ROOT / "docs/maryport-cab-view-c.svg"
 SVG = "{http://www.w3.org/2000/svg}"
 HREF = "{http://www.w3.org/1999/xlink}href"
 
@@ -41,8 +42,10 @@ def check_link(source, destination):
 
 
 class MaryportCabStudy(unittest.TestCase):
+    study = CAB_STUDY
+
     def setUp(self):
-        self.plan = ET.parse(CAB_STUDY).getroot()
+        self.plan = ET.parse(self.study).getroot()
 
     def group(self, key):
         groups = self.plan.findall(f"{SVG}g[@id='{key}']")
@@ -119,6 +122,51 @@ class MaryportCabStudy(unittest.TestCase):
             self.assert_disc_pairs()
 
 
+class MaryportCabStudyC(MaryportCabStudy):
+    study = CAB_STUDY_C
+
+    def assert_siting(self):
+        # Owner-approved study C coordinates in SVG units. No surveyed distances.
+        track = self.group("siding-connection").find(f"{SVG}path[@class='route']")
+        self.assertIsNotNone(track)
+        self.assertEqual(track.get("d"), "M61 757H903M302 579L455 757")
+        for key, turnout, post, centres in (
+            ("up-through-discs", "34B", "M249 582V645", [(249, 611), (249, 639)]),
+            ("up-siding-discs", "34A", "M508 695V754", [(508, 696), (508, 724)]),
+        ):
+            group = self.group(key)
+            self.assertIn(turnout, group.findtext(f"{SVG}title", ""))
+            posts = group.findall(f"{SVG}path[@class='post']")
+            self.assertEqual([p.get("d") for p in posts], [post], key)
+            discs = group.findall(f"{SVG}use")
+            self.assertEqual([(float(d.get("x")), float(d.get("y"))) for d in discs], centres, key)
+
+    def test_posts_and_discs_close_to_points_34(self):
+        self.assert_siting()
+
+    def test_rejects_missing_post(self):
+        group = self.group("up-through-discs")
+        group.remove(group.find(f"{SVG}path[@class='post']"))
+        with self.assertRaises(AssertionError):
+            self.assert_siting()
+
+    def test_rejects_previous_spacing_on_either_approach(self):
+        # A complete post can drift back to B while still facing the right way.
+        for key, x, post in (
+            ("up-through-discs", "93", "M93 582V645"),
+            ("up-siding-discs", "796", "M796 695V754"),
+        ):
+            with self.subTest(approach=key):
+                self.plan = ET.parse(self.study).getroot()
+                group = self.group(key)
+                group.find(f"{SVG}path[@class='post']").set("d", post)
+                for disc in group.findall(f"{SVG}use"):
+                    disc.set("x", x)
+                self.assert_disc_pairs()
+                with self.assertRaises(AssertionError):
+                    self.assert_siting()
+
+
 class Handbook(unittest.TestCase):
     def assert_signal_plan(self, plan):
         # The Up and Down trial at 8553051, with all seven signals at Stop.
@@ -176,7 +224,7 @@ class Handbook(unittest.TestCase):
                     if page == home:
                         destinations.add(link.partition("#")[0])
         for target in ("start.md", "ROADMAP.md", "PROGRESS.md", "architecture/README.md", CAB_STUDY.name,
-                       "accessories/README.md", "accessories/B08-BOM-R02.xlsx"):
+                       CAB_STUDY_C.name, "accessories/README.md", "accessories/B08-BOM-R02.xlsx"):
             self.assertIn("docs/" + target, destinations)
 
     def test_broken_link_and_moved_heading_are_detected(self):
