@@ -39,3 +39,14 @@ xo3.spec.mjs | R13 XO3 reconnects with a jammed yard drive and keeps five locks 
 xo3.spec.mjs | R13 XO3 holds five locks at Danger for conflicting yard contacts until correction, fresh proof and cab acknowledgement
 xo3.spec.mjs | R13 XO3 loses proof after Proceed and stops short under five locks until four new pairs and cab acknowledgement
 xo3.spec.mjs | R13 XO3 restarts during braking and holds at Danger for fresh proof and a new cab acknowledgement
+r13-goods.spec.mjs | R13 local cab calls and drives all four goods moves while the passenger runs automatically
+r13-signal-display.spec.mjs | R13 distinguishes a paused set-out past XO3 from the protected stop
+r13-signal-display.spec.mjs | R13 shows the goods ground signal and independent north stops during east approaches
+r13-signal-display.spec.mjs | R13 missing or damaged north stops show unavailable and R12 keeps its original signals
+r13-up-down.spec.mjs | R13 names every signal and shows only opposing lift-out entries on cab and TV
+r13-up-down.spec.mjs | R13 drops stale tooltip aspects for a missing entry or a forged exit
+maryport-study.spec.mjs | Study C traces all four ground semaphore routes by disc and keyboard
+r13-study-c.spec.mjs | R13 Study C names twelve heads and runs both opposing lift-out entries on cab and TV
+r13-study-c.spec.mjs | R13 Study C shows discs 35 and 36 for manual shunts and keeps pickup separate
+r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals
+r13-study-c.spec.mjs | R13 Study C keeps MS48 just below 34B on the outer Down approach

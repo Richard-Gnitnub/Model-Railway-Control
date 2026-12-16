@@ -585,6 +585,13 @@ def make_scenario(identifier, binary, fixtures, live_maryport):
             for train in report["scenario"]["locomotives"]
         }
         if identifier == "r13":
+            # The opposing timetable and the simulator use the same Down path.
+            # Retain the original route and frame geometry for older sessions.
+            down = json.loads((fixtures / "maryport-r13-down.json").read_text(encoding="utf-8"))
+            metadata["upDownRoutes"] = {
+                **metadata["routes"],
+                down["id"]: {"blocks": down["blocks"], "directions": route_facing(down["blocks"], fixture_track)},
+            }
             display["plan"] = R13_PLAN
             display["landmarks"] = [
                 {"label": "Workington", "at": (205, 30)},

@@ -1,0 +1,356 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="100%" height="100%" viewBox="0 0 1800 1273" role="group" aria-labelledby="title description">
+  <title id="title">Maryport R13 signalling plan · Up and Down trial</title>
+  <desc id="description">North is to the right, as in the cab. The inner Up road enters the lift-out
+    from East. The outer Down road enters from North. Two starters and three goods signals
+    complete the seven. All show Stop at tick zero. Focus a signal to trace its movement.
+    The point table lists the required settings for the five booked routes.</desc>
+  <defs>
+    <style>
+      text { font-family: "DejaVu Sans", sans-serif; font-size: 18px; fill: #172f43 }
+      .title { font-size: 43px; font-weight: 700; fill: white; letter-spacing: -1px }
+      .cap { font-size: 15px; font-weight: 700; letter-spacing: 1.65px }
+      .sub { font-size: 17px; fill: #486072 }
+      .maplabel { font-size: 19px; font-weight: 700 }
+      .tag { font-size: 16px; font-weight: 700 }
+      .name { font-size: 23px; font-weight: 700 }
+      .mid { text-anchor: middle }
+      .end { text-anchor: end }
+      .thin { stroke: #ccd7dd; stroke-width: 1.5; fill: none }
+      .up { color: #007068 }
+      .down { color: #2559a2 }
+      .goods { color: #a24a14 }
+      .ink { fill: currentColor }
+      .track { fill: none; stroke-width: 7; stroke-linejoin: round; stroke-linecap: round }
+      .link { stroke: #405463; stroke-width: 2.5; fill: none }
+      .ref { font-size: 18px; font-weight: 700; text-anchor: middle; fill: white }
+      .pin { stroke: white; stroke-width: 2; fill: currentColor }
+      .trace { fill: none; stroke: currentColor; stroke-width: 18; stroke-linecap: round; opacity: 0; pointer-events: none }
+      .wash { opacity: 0; fill: currentColor }
+      .signal { outline: none }
+      .signal:hover .trace, .signal:focus .trace { opacity: .36 }
+      .signal:hover .wash, .signal:focus .wash { opacity: .1 }
+      .signal:hover .pin, .signal:focus .pin { stroke: #112838; stroke-width: 3 }
+      .signal:hover .name, .signal:focus .name { fill: currentColor }
+      .matrix { font-size: 17px; font-weight: 700; text-anchor: middle }
+    </style>
+    <!-- The heads replicate the cab lamps. The arrows indicate travel independently. -->
+    <g id="case">
+      <rect x="-12" y="-21" width="24" height="42" rx="9" fill="#112735" stroke="white" stroke-width="2"/>
+    </g>
+    <g id="stop">
+      <use xlink:href="#case"/>
+      <circle cy="-8" r="6.2" fill="#ff524e"/><circle cy="8" r="6" fill="#354958"/>
+    </g>
+    <g id="proceed">
+      <use xlink:href="#case"/>
+      <circle cy="-8" r="6" fill="#354958"/><circle cy="8" r="6.2" fill="#55ee98"/>
+    </g>
+    <g id="call-on">
+      <use xlink:href="#stop"/>
+      <circle cx="-4" cy="12" r="3.5" fill="#fffbe6"/><circle cx="4" cy="5" r="3.5" fill="#fffbe6"/>
+    </g>
+    <g id="ground-case">
+      <path d="M-17 15V-5L-7-16H2L17-1V15Z" fill="#112735" stroke="white" stroke-width="2"/>
+      <circle cx="7" cy="6" r="5" fill="#fffbe6"/>
+    </g>
+    <g id="ground-stop">
+      <use xlink:href="#ground-case"/>
+      <circle cx="-7" cy="6" r="5" fill="#ff524e"/><circle cx="-7" cy="-6" r="4.7" fill="#354958"/>
+    </g>
+    <g id="shunt">
+      <use xlink:href="#ground-case"/>
+      <circle cx="-7" cy="6" r="4.7" fill="#354958"/><circle cx="-7" cy="-6" r="5" fill="#fffbe6"/>
+    </g>
+    <path id="arrow" d="M-14-11L12 0L-14 11L-9 0Z" fill="currentColor" stroke="white" stroke-width="2.2" stroke-linejoin="round"/>
+    <path id="point" d="M0-10L10 0L0 10L-10 0Z" fill="white" stroke="#19374b" stroke-width="3"/>
+    <path id="buffer" d="M0-13V13" stroke="#19374b" stroke-width="7"/>
+    <!-- Schematic track sections. The traces below follow the booked movements. -->
+    <path id="platform" d="M246 318C302 318 301 241 365 241H810C874 241 873 318 929 318"/>
+    <path id="down-west" d="M246 318H929"/>
+    <path id="south-throat" d="M246 318H200Q100 318 100 414"/>
+    <path id="north-throat" d="M929 318H975Q1075 318 1075 414"/>
+    <path id="outer" d="M1075 414V813Q1075 951 937 951H238Q100 951 100 813V414"/>
+    <path id="xo1" d="M100 414C100 451 170 473 170 510"/>
+    <path id="xo2" d="M1075 414C1075 451 1005 473 1005 510"/>
+    <path id="up-west" d="M170 510V477Q170 387 260 387H915Q1005 387 1005 477V510"/>
+    <path id="inner" d="M170 510V795Q170 881 256 881H919Q1005 881 1005 795V510"/>
+    <path id="xo3-lead" d="M170 710C170 656 335 648 335 594"/>
+    <path id="siding" d="M335 594Q335 519 410 519H822"/>
+    <path id="headshunt" d="M335 594V791"/>
+  </defs>
+
+  <rect width="1800" height="1273" fill="#fffefa"/>
+  <g id="heading">
+    <rect width="1800" height="126" fill="#122f43"/>
+    <path d="M0 123H598" stroke="#24b0a2" stroke-width="6"/>
+    <path d="M598 123H1196" stroke="#638fda" stroke-width="6"/>
+    <path d="M1196 123H1800" stroke="#e39357" stroke-width="6"/>
+    <text x="48" y="39" class="cap" style="fill:#85ded5">MARYPORT R13   /   UP AND DOWN TRIAL</text>
+    <text x="46" y="92" class="title">Signalling plan</text>
+    <text x="513" y="57" style="fill:white;font-size:21px;font-weight:700">7 signals   /   5 booked routes   /   8 point ends</text>
+    <text x="513" y="89" style="fill:#c6d8e4">Cab orientation   ·   All signals shown at Stop before departure</text>
+    <text x="1751" y="53" class="cap end" style="fill:#85ded5">DRAWING 01   /   REV A</text>
+    <text x="1751" y="87" class="end" style="fill:white">16 Dec 2026   ·   Simulation 8553051</text>
+  </g>
+
+  <g id="layout">
+    <path class="thin" d="M1148 151V970M1169 187H1754"/>
+    <text x="48" y="170" class="cap">TRACK AND DIRECTION OF TRAVEL</text>
+    <text x="1041" y="170" class="cap end">NORTH</text>
+    <path d="M1054 164H1116L1103 156M1116 164L1103 172" stroke="#19374b" stroke-width="3" fill="none"/>
+    <text class="cap" x="1183" y="170">SIGNALS AND THEIR PURPOSE</text>
+    <text class="sub end" x="1750" y="170">Cab names</text>
+    <text x="100" y="246" class="maplabel">Workington</text>
+    <text x="1075" y="246" class="maplabel end">Carlisle</text>
+    <rect x="405" y="191" width="365" height="36" rx="4" fill="#e2e9ec"/>
+    <path d="M405 227H770" stroke="#8297a3" stroke-width="3"/>
+    <text x="588" y="216" class="maplabel mid">Platform</text>
+    <text x="605" y="306" class="maplabel mid">Down West</text>
+    <text x="588" y="415" class="sub mid">Up West · unused in this trial</text>
+
+    <rect x="975" y="603" width="130" height="158" rx="12" fill="#e6eef2" stroke="#91a8b5" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text class="cap mid" transform="translate(1046 682) rotate(-90)">LIFT-OUT</text>
+    <g class="track">
+      <g stroke="#2559a2">
+        <use xlink:href="#down-west"/><use xlink:href="#south-throat"/>
+        <use xlink:href="#north-throat"/><use xlink:href="#outer"/>
+      </g>
+      <g stroke="#007068">
+        <use xlink:href="#inner"/><use xlink:href="#xo1"/><use xlink:href="#xo2"/>
+      </g>
+      <use xlink:href="#up-west" stroke="#a5b4be"/>
+      <use xlink:href="#platform" stroke="#374f63"/>
+      <g stroke="#a24a14">
+        <use xlink:href="#xo3-lead"/><use xlink:href="#siding"/><use xlink:href="#headshunt"/>
+      </g>
+    </g>
+    <path d="M991 603H1019M1061 603H1089M991 761H1019M1061 761H1089" stroke="#19374b" stroke-width="4"/>
+    <use xlink:href="#buffer" x="822" y="519"/><use xlink:href="#buffer" transform="translate(335 791) rotate(90)"/>
+    <g id="turnouts">
+      <use xlink:href="#point" x="246" y="318"/><text x="246" y="294" class="tag mid">T1</text>
+      <use xlink:href="#point" x="929" y="318"/><text x="929" y="294" class="tag mid">T2</text>
+      <use xlink:href="#point" x="100" y="414"/><use xlink:href="#point" x="170" y="510"/>
+      <text class="tag" x="200" y="466">XO1</text><path class="link" d="M190 461H142"/>
+      <use xlink:href="#point" x="1075" y="414"/><use xlink:href="#point" x="1005" y="510"/>
+      <text class="tag end" x="975" y="466">XO2</text><path class="link" d="M985 461H1033"/>
+      <use xlink:href="#point" x="170" y="710"/><use xlink:href="#point" x="335" y="594"/>
+      <text class="tag" x="191" y="699">XO3 main</text>
+      <text class="tag" x="355" y="600">XO3 yard</text>
+    </g>
+    <text x="588" y="502" class="maplabel mid goods ink">Goods siding</text>
+    <text x="356" y="784" class="maplabel goods ink">Headshunt</text>
+    <text x="968" y="582" class="tag end up ink">Up North</text>
+    <path d="M979 535H1069" stroke="#2559a2" stroke-dasharray="4 5" stroke-width="1.6"/>
+    <path d="M979 576H999" stroke="#007068" stroke-dasharray="4 5" stroke-width="1.6"/>
+    <text x="970" y="541" class="tag end down ink">Down North</text>
+    <text x="588" y="867" class="maplabel mid up ink">Up East</text>
+    <text x="588" y="938" class="maplabel mid down ink">Down East</text>
+    <use xlink:href="#arrow" class="up" x="355" y="881"/><use xlink:href="#arrow" class="up" x="820" y="881"/>
+    <use xlink:href="#arrow" class="down" transform="translate(355 951) rotate(180)"/>
+    <use xlink:href="#arrow" class="down" transform="translate(820 951) rotate(180)"/>
+    <use xlink:href="#arrow" class="down" transform="translate(100 628) rotate(-90)"/>
+    <use xlink:href="#arrow" class="up" transform="translate(170 562) rotate(90)"/>
+  </g>
+
+  <g id="sequence">
+    <rect x="495" y="601" width="418" height="149" rx="12" fill="#f0f4f5"/>
+    <text x="518" y="629" class="cap">ORDER OF SIGNALS</text>
+    <text x="518" y="674" class="tag">Passenger</text>
+    <text x="518" y="722" class="tag">Goods</text>
+    <g stroke="#92a6b0" stroke-width="2.5">
+      <path d="M655 668H871M655 716H871"/>
+    </g>
+    <g class="up"><circle cx="655" cy="668" r="18" class="ink"/><text x="655" y="674" class="ref">01</text></g>
+    <g class="up"><circle cx="726" cy="668" r="18" class="ink"/><text x="726" y="674" class="ref">02</text></g>
+    <g class="down"><circle cx="797" cy="668" r="18" class="ink"/><text x="797" y="674" class="ref">03</text></g>
+    <g class="down"><circle cx="868" cy="668" r="18" class="ink"/><text x="868" y="674" class="ref">04</text></g>
+    <g class="goods"><circle cx="655" cy="716" r="18" class="ink"/><text x="655" y="722" class="ref">05</text></g>
+    <g class="goods"><circle cx="726" cy="716" r="18" class="ink"/><text x="726" y="722" class="ref">06</text></g>
+    <g class="goods"><circle cx="797" cy="716" r="18" class="ink"/><text x="797" y="722" class="ref">07</text></g>
+    <g class="goods"><circle cx="868" cy="716" r="18" class="ink"/><text x="868" y="722" class="ref">06</text></g>
+    <text x="685" y="780" class="sub mid">The passenger runs 01–04 twice.</text>
+    <text x="685" y="804" class="sub mid">It reverses at Down West and the platform.</text>
+  </g>
+
+  <!-- Each focusable group owns its map symbol, route trace and register entry. -->
+  <g id="platform-up" class="signal up" data-approach="down-platform" data-protected="down-platform-south" tabindex="0">
+    <title>Up platform starter</title>
+    <desc>Starts the passenger towards Workington via T1. XO1 takes it onto the Up line. It returns via XO2 and T2 to change ends at Down West.</desc>
+    <path class="trace" d="M461 241H365C301 241 302 318 246 318H200Q100 318 100 414C100 451 170 473 170 510V795Q170 881 256 881H919Q1005 881 1005 795V510C1005 473 1075 451 1075 414Q1075 318 975 318H679"/>
+    <path class="link" d="M461 241V263"/>
+    <use class="head" xlink:href="#stop" x="461" y="274"/>
+    <use xlink:href="#arrow" transform="translate(414 241) rotate(180)"/>
+    <circle class="pin" cx="508" cy="274" r="22"/><text class="ref" x="508" y="280">01</text>
+    <rect class="wash" x="1168" y="189" width="588" height="111" rx="8"/>
+    <circle class="pin" cx="1200" cy="218" r="22"/><text class="ref" x="1200" y="224">01</text>
+    <text class="name" x="1237" y="220">Up platform starter</text>
+    <text x="1237" y="246">Starts the passenger towards Workington via T1.</text>
+    <text x="1237" y="269">XO1 takes it onto the Up line. It returns via XO2</text>
+    <text x="1237" y="292">and T2 to change ends at Down West.</text>
+    <path class="thin" d="M1181 301H1750"/>
+  </g>
+  <g id="up-lift-out" class="signal up" data-approach="up-east" data-protected="up-ne-liftout" tabindex="0">
+    <title>Up lift-out entry</title>
+    <desc>Controls entry from Up East onto the inner road. The train crosses towards Up North. There is no exit signal at the North end of this road.</desc>
+    <path class="trace" d="M1005 794V566"/>
+    <path class="link" d="M983 794H1005"/>
+    <use class="head" xlink:href="#stop" x="972" y="794"/>
+    <use xlink:href="#arrow" transform="translate(1005 723) rotate(-90)"/>
+    <circle class="pin" cx="924" cy="794" r="22"/><text class="ref" x="924" y="800">02</text>
+    <rect class="wash" x="1168" y="302" width="588" height="111" rx="8"/>
+    <circle class="pin" cx="1200" cy="331" r="22"/><text class="ref" x="1200" y="337">02</text>
+    <text class="name" x="1237" y="333">Up lift-out entry</text>
+    <text x="1237" y="359">Controls entry from Up East onto the inner road.</text>
+    <text x="1237" y="382">The train crosses towards Up North. There is</text>
+    <text x="1237" y="405">no exit signal at the North end of this road.</text>
+    <path class="thin" d="M1181 414H1750"/>
+  </g>
+  <g id="down-circuit" class="signal down" data-approach="down-west" data-protected="down-t2-xo2" tabindex="0">
+    <title>Down main starter</title>
+    <desc>Starts the return from Down West towards T2. The train stays on the Down line through XO2 and XO1, then takes T1 back to the platform.</desc>
+    <path class="trace" d="M754 318H975Q1075 318 1075 414V813Q1075 951 937 951H238Q100 951 100 813V414Q100 318 200 318H246C302 318 301 241 365 241H588"/>
+    <path class="link" d="M754 318V343"/>
+    <use class="head" xlink:href="#stop" x="754" y="352"/>
+    <use xlink:href="#arrow" transform="translate(806 318) rotate(0)"/>
+    <circle class="pin" cx="707" cy="352" r="22"/><text class="ref" x="707" y="358">03</text>
+    <rect class="wash" x="1168" y="415" width="588" height="111" rx="8"/>
+    <circle class="pin" cx="1200" cy="444" r="22"/><text class="ref" x="1200" y="450">03</text>
+    <text class="name" x="1237" y="446">Down main starter</text>
+    <text x="1237" y="472">Starts the return from Down West towards T2.</text>
+    <text x="1237" y="495">The train stays on the Down line through XO2</text>
+    <text x="1237" y="518">and XO1, then takes T1 back to the platform.</text>
+    <path class="thin" d="M1181 527H1750"/>
+  </g>
+  <g id="down-lift-out" class="signal down" data-approach="down-north" data-protected="down-ne-liftout" tabindex="0">
+    <title>Down lift-out entry</title>
+    <desc>Controls entry from Down North onto the outer road. The train crosses towards Down East. There is no exit signal at the East end.</desc>
+    <path class="trace" d="M1075 537V798"/>
+    <path class="link" d="M1075 537H1096"/>
+    <use class="head" xlink:href="#stop" x="1107" y="537"/>
+    <use xlink:href="#arrow" transform="translate(1075 640) rotate(90)"/>
+    <circle class="pin" cx="1107" cy="487" r="22"/><text class="ref" x="1107" y="493">04</text>
+    <rect class="wash" x="1168" y="528" width="588" height="111" rx="8"/>
+    <circle class="pin" cx="1200" cy="557" r="22"/><text class="ref" x="1200" y="563">04</text>
+    <text class="name" x="1237" y="559">Down lift-out entry</text>
+    <text x="1237" y="585">Controls entry from Down North onto the outer</text>
+    <text x="1237" y="608">road. The train crosses towards Down East.</text>
+    <text x="1237" y="631">There is no exit signal at the East end.</text>
+    <path class="thin" d="M1181 640H1750"/>
+  </g>
+  <g id="workington-shunt" class="signal goods" data-approach="up-east" data-protected="xo3-lead" tabindex="0">
+    <title>Workington shunt</title>
+    <desc>Lets the shunter propel the wagon from Up East through both ends of XO3 into the goods siding. The Up passenger needs XO3 main set straight.</desc>
+    <path class="trace" d="M170 761V710C170 656 335 648 335 594Q335 519 410 519H810"/>
+    <path class="link" d="M170 761H193"/>
+    <use class="head" xlink:href="#stop" x="204" y="761"/>
+    <use xlink:href="#arrow" transform="translate(170 738) rotate(-90)"/>
+    <circle class="pin" cx="252" cy="761" r="22"/><text class="ref" x="252" y="767">05</text>
+    <rect class="wash" x="1168" y="641" width="588" height="111" rx="8"/>
+    <circle class="pin" cx="1200" cy="670" r="22"/><text class="ref" x="1200" y="676">05</text>
+    <text class="name" x="1237" y="672">Workington shunt</text>
+    <text x="1237" y="698">Lets the shunter propel the wagon from Up East</text>
+    <text x="1237" y="721">through both ends of XO3 into the goods siding.</text>
+    <text x="1237" y="744">The Up passenger needs XO3 main set straight.</text>
+    <path class="thin" d="M1181 753H1750"/>
+  </g>
+  <g id="goods-exit" class="signal goods" data-approach="goods-siding" data-protected="headshunt" tabindex="0">
+    <title>Headshunt ground signal</title>
+    <desc>Controls moves from the siding to the headshunt. The shunter withdraws alone after uncoupling and pulls the wagon clear after the brake test.</desc>
+    <path class="trace" d="M515 519H410Q335 519 335 594V779"/>
+    <path class="link" d="M515 519V542"/>
+    <use class="head" xlink:href="#ground-stop" x="515" y="552"/>
+    <use xlink:href="#arrow" transform="translate(468 519) rotate(180)"/>
+    <circle class="pin" cx="564" cy="552" r="22"/><text class="ref" x="564" y="558">06</text>
+    <rect class="wash" x="1168" y="754" width="588" height="111" rx="8"/>
+    <circle class="pin" cx="1200" cy="783" r="22"/><text class="ref" x="1200" y="789">06</text>
+    <text class="name" x="1237" y="785">Headshunt ground signal</text>
+    <text x="1237" y="811">Controls moves from the siding to the headshunt.</text>
+    <text x="1237" y="834">The shunter withdraws alone after uncoupling</text>
+    <text x="1237" y="857">and pulls the wagon clear after the brake test.</text>
+    <path class="thin" d="M1181 866H1750"/>
+  </g>
+  <g id="goods-entry" class="signal goods" data-approach="headshunt" data-protected="goods-siding" tabindex="0">
+    <title>Goods siding entry</title>
+    <desc>Allows a restricted call-on from the headshunt to collect the wagon in the occupied siding. The shunter crawls at up to 60 mm per tick.</desc>
+    <path class="trace" d="M335 699V594Q335 519 410 519H810"/>
+    <path class="link" d="M335 699H359"/>
+    <use class="head" xlink:href="#stop" x="370" y="699"/>
+    <use xlink:href="#arrow" transform="translate(335 658) rotate(-90)"/>
+    <circle class="pin" cx="417" cy="699" r="22"/><text class="ref" x="417" y="705">07</text>
+    <rect class="wash" x="1168" y="867" width="588" height="111" rx="8"/>
+    <circle class="pin" cx="1200" cy="896" r="22"/><text class="ref" x="1200" y="902">07</text>
+    <text class="name" x="1237" y="898">Goods siding entry</text>
+    <text x="1237" y="924">Allows a restricted call-on from the headshunt</text>
+    <text x="1237" y="947">to collect the wagon in the occupied siding.</text>
+    <text x="1237" y="970">The shunter crawls at up to 60 mm per tick.</text>
+  </g>
+
+  <g id="key">
+    <rect y="990" width="1800" height="235" fill="#eff3f4"/>
+    <path d="M771 1009V1207" class="thin"/>
+    <text x="48" y="1023" class="cap">READING THE CAB SYMBOLS</text>
+    <use xlink:href="#stop" transform="translate(64 1070) scale(1.16)"/>
+    <text x="94" y="1064" class="tag">Stop</text>
+    <text x="94" y="1087" class="sub">Red</text>
+    <use xlink:href="#proceed" transform="translate(240 1070) scale(1.16)"/>
+    <text x="271" y="1064" class="tag">Proceed · 01–05</text>
+    <text x="271" y="1087" class="sub">Green</text>
+    <use xlink:href="#call-on" transform="translate(445 1070) scale(1.16)"/>
+    <text x="477" y="1064" class="tag">Call-on · 07</text>
+    <text x="477" y="1087" class="sub">Red with two white lights</text>
+    <use xlink:href="#ground-stop" transform="translate(65 1140) scale(1.25)"/>
+    <text x="100" y="1135" class="tag">Ground stop · 06</text>
+    <text x="100" y="1158" class="sub">Red and white in a horizontal pair</text>
+    <use xlink:href="#shunt" transform="translate(445 1140) scale(1.25)"/>
+    <text x="481" y="1135" class="tag">Shunt · 06</text>
+    <text x="481" y="1158" class="sub">Two diagonal whites</text>
+    <use xlink:href="#arrow" transform="translate(66 1196)" style="color:#19374b"/>
+    <text x="91" y="1202" class="sub">Travel</text>
+    <use xlink:href="#point" x="219" y="1196"/>
+    <text x="243" y="1202" class="sub">Point end</text>
+    <use xlink:href="#buffer" x="385" y="1196"/>
+    <text x="407" y="1202" class="sub">Buffer stop</text>
+    <text x="568" y="1202" class="sub">01–07 · Plan refs</text>
+  </g>
+
+  <g id="route-proof">
+    <text x="801" y="1023" class="cap">POINT SETTINGS CHECKED FOR EACH ROUTE</text>
+    <text x="1751" y="1023" class="sub end">N  Normal   ·   R  Reverse   ·   –  Unused</text>
+    <text x="801" y="1058" class="tag">Signal references</text>
+    <g class="mid">
+      <text x="1057" y="1058" class="tag">T1</text>
+      <text x="1151" y="1058" class="tag">XO1 Dn</text>
+      <text x="1245" y="1058" class="tag">XO1 Up</text>
+      <text x="1339" y="1058" class="tag">XO3 main</text>
+      <text x="1433" y="1058" class="tag">XO3 yard</text>
+      <text x="1527" y="1058" class="tag">XO2 Up</text>
+      <text x="1621" y="1058" class="tag">XO2 Dn</text>
+      <text x="1715" y="1058" class="tag">T2</text>
+    </g>
+    <path d="M801 1069H1750M801 1102H1750M801 1135H1750M801 1168H1750" class="thin"/>
+    <g class="up">
+      <text x="801" y="1093" class="tag ink">01 · 02   Up</text>
+      <text class="matrix" y="1093"><tspan x="1057">R</tspan><tspan x="1151">R</tspan><tspan x="1245">R</tspan><tspan x="1339">N</tspan><tspan x="1433">–</tspan><tspan x="1527">R</tspan><tspan x="1621">R</tspan><tspan x="1715">N</tspan></text>
+    </g>
+    <g class="down">
+      <text x="801" y="1126" class="tag ink">03 · 04   Down</text>
+      <text class="matrix" y="1126"><tspan x="1057">R</tspan><tspan x="1151">N</tspan><tspan x="1245">–</tspan><tspan x="1339">–</tspan><tspan x="1433">–</tspan><tspan x="1527">–</tspan><tspan x="1621">N</tspan><tspan x="1715">N</tspan></text>
+    </g>
+    <g class="goods">
+      <text x="801" y="1159" class="tag ink">05   Set out</text>
+      <text class="matrix" y="1159"><tspan x="1057">–</tspan><tspan x="1151">–</tspan><tspan x="1245">–</tspan><tspan x="1339">R</tspan><tspan x="1433">R</tspan><tspan x="1527">–</tspan><tspan x="1621">–</tspan><tspan x="1715">–</tspan></text>
+    </g>
+    <g class="goods">
+      <text x="801" y="1192" class="tag ink">06 · 07   Yard</text>
+      <text class="matrix" y="1192"><tspan x="1057">–</tspan><tspan x="1151">–</tspan><tspan x="1245">–</tspan><tspan x="1339">–</tspan><tspan x="1433">N</tspan><tspan x="1527">–</tspan><tspan x="1621">–</tspan><tspan x="1715">–</tspan></text>
+    </g>
+    <text x="801" y="1213" class="sub">Both yard routes use one turnout. The table covers booked movements only.</text>
+  </g>
+
+  <g id="notes">
+    <rect y="1225" width="1800" height="48" fill="#122f43"/>
+    <text x="48" y="1255" style="font-size:16px;fill:white">Hover or focus a signal to trace its movement. Numbers are drawing references. Distances are schematic.</text>
+    <text x="1750" y="1255" class="end" style="font-size:16px;fill:#b9dce8">Physical lift-out detection and other approaches remain unverified.</text>
+  </g>
+</svg>

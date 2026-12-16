@@ -1,0 +1,13 @@
+{
+  "id": "passenger-via-down",
+  "blocks": [
+    "down-west",
+    "down-t2-xo2",
+    "down-north",
+    "down-ne-liftout",
+    "down-east",
+    "down-t1-xo1",
+    "down-platform-south",
+    "down-platform"
+  ]
+}

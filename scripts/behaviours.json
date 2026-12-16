@@ -40,5 +40,77 @@
     "accept": "tests/maryport_operating_session_cli.rs | xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves",
     "reject": "tests/maryport_xo3_nodes.rs | xo3_braking_restart_rejects_damaged_locks_proof_and_journal",
     "replay": "tests/maryport_xo3_nodes.rs | xo3_braking_restart_preserves_momentum_and_replays_all_eight_moves"
+  },
+  {
+    "requirement": "On the R13 manual goods timetable, require operator orders for every goods route, reversal and coupling change and manual traction on all four legs. Keep passenger dispatch, interlocking and brake proof automatic.",
+    "accept": "tests/maryport_manual_goods.rs | manual_goods_drives_all_four_legs_under_automatic_signals",
+    "reject": "tests/maryport_manual_goods.rs | manual_goods_rejects_stale_unproved_and_moving_commands",
+    "replay": "tests/maryport_manual_goods.rs | manual_goods_replay_rejects_missing_reordered_and_damaged_commands"
+  },
+  {
+    "requirement": "On signalled R13, protect the Up and Down lift-out entries from North at fixed Stop independent of East clearance. Reject missing protection and unbooked crossings.",
+    "accept": "src/lib.rs | maryport_live::north_stops::tests::north_stops_remain_red_on_both_east_passages",
+    "reject": "src/lib.rs | maryport_live::north_stops::tests::north_stops_reject_reverse_or_unprotected_routes",
+    "replay": "src/lib.rs | maryport_live::north_stops::tests::north_stops_replay_preserves_original_authority"
+  },
+  {
+    "requirement": "Show the R13 ground position light from the goods siding to the headshunt and the two North entry stops. Reject misleading indications when the stop pair is incomplete or corrupt.",
+    "accept": "r13-signal-display.spec.mjs | R13 shows the goods ground signal and independent north stops during east approaches",
+    "reject": "r13-signal-display.spec.mjs | R13 missing or damaged north stops show unavailable and R12 keeps its original signals",
+    "replay": "src/lib.rs | maryport_live::north_stops::tests::north_stops_replay_preserves_original_authority"
+  },
+  {
+    "requirement": "Distinguish a manual pause inside the siding after passing XO3 from arrival at the booked stop or a signal hold.",
+    "accept": "r13-signal-display.spec.mjs | R13 distinguishes a paused set-out past XO3 from the protected stop",
+    "reject": "tests/maryport_manual_goods.rs | manual_goods_rejects_stale_unproved_and_moving_commands",
+    "replay": "tests/maryport_manual_goods.rs | manual_goods_replay_rejects_missing_reordered_and_damaged_commands"
+  },
+  {
+    "requirement": "The R13 Up and Down trial must protect only entry into each lift-out road, Up from East and Down from North, with no exit signals or unprotected crossings.",
+    "accept": "src/lib.rs | maryport_live::up_down::tests::both_roads_use_one_entry_and_reverse_at_standstill",
+    "reject": "src/lib.rs | maryport_live::up_down::tests::reject_missing_crossed_or_extra_lift_out_protection",
+    "replay": "src/lib.rs | maryport_live::up_down::tests::replay_requires_the_opposed_routes_and_reversals"
+  },
+  {
+    "requirement": "Keep both passenger directions automatic during manual goods work. Reverse the passenger only at a stopped turnback and retain deck locks under the tail.",
+    "accept": "tests/maryport_up_down.rs | manual_goods_keeps_opposite_passenger_entries_under_lock",
+    "reject": "tests/maryport_up_down.rs | replay_rejects_a_missing_turnback_or_damaged_down_entry",
+    "replay": "tests/maryport_up_down.rs | manual_goods_keeps_opposite_passenger_entries_under_lock"
+  },
+  {
+    "requirement": "Show a name, route and current indication on hover, tap or keyboard focus for every signal. Discard stale aspects if a lift-out entry is missing or misdirected.",
+    "accept": "r13-up-down.spec.mjs | R13 names every signal and shows only opposing lift-out entries on cab and TV",
+    "reject": "r13-up-down.spec.mjs | R13 drops stale tooltip aspects for a missing entry or a forged exit",
+    "replay": "tests/maryport_up_down.rs | manual_goods_keeps_opposite_passenger_entries_under_lock"
+  },
+  {
+    "requirement": "In Study C, book MS31, MS14, MS45 and MS48 with the opposing lift-out entries. Stop under the retained lock if either home or deck entry loses proof.",
+    "accept": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays",
+    "reject": "tests/maryport_study_c.rs | loss_at_either_home_or_lift_out_stops_the_passenger_under_lock",
+    "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
+  },
+  {
+    "requirement": "Keep independent point requirements for both routes from each double disc and the two unbooked starters. Reject missing protection and replay with swapped levers.",
+    "accept": "src/lib.rs | maryport_live::study_c::tests::study_c_starters_and_discs_prove_the_correct_point_ends",
+    "reject": "src/lib.rs | maryport_live::study_c::tests::reject_incomplete_or_crossed_study_c_source",
+    "replay": "tests/maryport_study_c.rs | replay_rejects_missing_or_misassigned_authority"
+  },
+  {
+    "requirement": "Keep both passenger directions automatic under Study C with a manual goods job. Disc 35 leads into the siding, 36 to the headshunt and a separate restricted pickup protects the return.",
+    "accept": "r13-study-c.spec.mjs | R13 Study C shows discs 35 and 36 for manual shunts and keeps pickup separate",
+    "reject": "tests/maryport_study_c.rs | replay_rejects_missing_or_misassigned_authority",
+    "replay": "tests/maryport_up_down.rs | study_c_keeps_manual_goods_and_both_lift_out_locks"
+  },
+  {
+    "requirement": "Show twelve named signals in the Study C cab and TV including only the Up East and Down North deck entries. Discard misleading indications on damaged frames.",
+    "accept": "r13-study-c.spec.mjs | R13 Study C names twelve heads and runs both opposing lift-out entries on cab and TV",
+    "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
+    "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
+  },
+  {
+    "requirement": "Show MS48 on the outer Down approach just below both 34B discs in the Study C cab and TV. Keep the lamp, focus area and tooltip together and reject missing or crossed Down home protection.",
+    "accept": "r13-study-c.spec.mjs | R13 Study C keeps MS48 just below 34B on the outer Down approach",
+    "reject": "r13-study-c.spec.mjs | R13 Study C rejects missing, crossed and falsely cleared signals",
+    "replay": "tests/maryport_study_c.rs | study_c_proves_each_booked_crossing_and_replays"
   }
 ]

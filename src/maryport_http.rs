@@ -500,6 +500,9 @@ fn check_target(
     request: &Request,
     command: &CabRequest,
 ) -> Result<(), Rejection> {
+    if (!local || enabled) && matches!(command, CabRequest::ManualGoods { .. }) {
+        return Err(("403 Forbidden", "Give goods orders from the local cab."));
+    }
     if !local
         && matches!(
             command,
@@ -1009,6 +1012,10 @@ mod tests {
                 call("/api/cab", credential, interrupt).status,
                 "403 Forbidden"
             );
+            let goods = json!({
+                "action":"manual_goods", "run_id":12, "client":"phone-1", "operation":"start"
+            });
+            assert_eq!(call("/api/cab", credential, goods).status, "403 Forbidden");
             let unselected = json!({"action":"acquire", "run_id":12, "client":"phone-1"});
             assert_eq!(
                 call("/api/cab", credential, unselected).status,
