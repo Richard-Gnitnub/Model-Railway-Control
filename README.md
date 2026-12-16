@@ -55,6 +55,25 @@ at standstill. This leaves the shunter stopped until you command it again.
 Wait for any booked dwell before giving the next order. Keep the cab open
 for its heartbeat. Download the replay once all eight movements finish.
 
+### Read the R13 signals
+
+The small chevron beside each signal shows its direction of approach.
+Use the aspect and the cab instructions for the movement. Cyan dashes
+mark locked track. One entrance signal can cover several locked points.
+
+| Approach | Indication |
+| --- | --- |
+| Up East via XO3 | The entry signal returns to red behind 08317. While propelling in the siding, the cab shows the distance from the leading wagon to its booked stop. If you pause early, finish this move before uncoupling. |
+| Goods siding towards headshunt | The ground position light shows white and red side by side for Stop and two diagonal whites for a shunting movement. |
+| Headshunt towards siding | A separate signal shows a restricted call-on to collect the parked wagon. |
+| Lift-out from East | Separate running signals protect the Up and Down entries. Each requires proof on its own route. |
+| Lift-out from North | Both opposing entry signals are fixed at Stop. The two booked crossings run from East to North. Changing the permitted direction requires a separately proved route. |
+
+The ground symbol uses the [earlier British position light convention](https://railsigns.uk/sect4page4.html).
+The signalled R13 simulator rejects a plan with a missing East signal,
+a wrong deck connection or an extra route into the span. The cab shows
+unavailable North indications if it loses the stop observations.
+
 ## System architecture
 
 ```mermaid

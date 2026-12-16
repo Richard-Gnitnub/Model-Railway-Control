@@ -12,6 +12,7 @@ mod layout_effects;
 mod live_language;
 mod locomotive_cab;
 mod manual_goods;
+mod north_stops;
 mod pickup_radio;
 mod separation_radio;
 mod session_recovery;
@@ -26,6 +27,7 @@ pub use live_language::{LanguageReply, LanguageSource, LiveLanguageOutcome, Live
 pub use locomotive_cab::{CabKind, LocomotiveCabSnapshot};
 use manual_goods::GoodsMode;
 pub use manual_goods::{GoodsAction, GoodsDesk};
+pub use north_stops::NorthStop;
 use pickup_radio::PickupRadio;
 use separation_radio::SeparationRadio;
 pub use session_recovery::SessionRecoverySnapshot;
@@ -391,6 +393,8 @@ pub struct LiveSnapshot {
     pub run_id: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manual_goods: Option<GoodsDesk>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub north_stops: Option<[NorthStop; 2]>,
     pub revision: usize,
     pub status: LiveStatus,
     pub state: HandoverState,
@@ -828,6 +832,7 @@ pub struct MaryportLive<'track, 'run> {
     separation_radio: SeparationRadio,
     pickup_radio: PickupRadio,
     maryport_r13: bool,
+    north_stops: Option<[NorthStop; 2]>,
     separation_recovery_drill: bool,
     engine_driver_demo: bool,
     driving_physics: Option<PhysicsPreset>,
@@ -1150,6 +1155,11 @@ fn with_plan<T>(
         }),
         separation_recovery: separation_recovery_drill,
     };
+    let north_stops = if maryport_r13 && signalled_timetable {
+        Some(north_stops::configure(&scenario)?)
+    } else {
+        None
+    };
     let shunter_length = scenario
         .locomotives
         .iter()
@@ -1177,6 +1187,7 @@ fn with_plan<T>(
             separation_radio: SeparationRadio::default(),
             pickup_radio: PickupRadio::new(shunter_length),
             maryport_r13,
+            north_stops,
             separation_recovery_drill,
             engine_driver_demo,
             driving_physics,
@@ -1238,6 +1249,7 @@ impl MaryportLive<'_, '_> {
         LiveSnapshot {
             run_id: self.run_id,
             manual_goods: self.goods_desk(),
+            north_stops: self.north_stops,
             revision: self.revision(),
             status: self.status,
             xo3_available: self.xo3_available(),

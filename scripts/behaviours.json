@@ -46,5 +46,23 @@
     "accept": "tests/maryport_manual_goods.rs | manual_goods_drives_all_four_legs_under_automatic_signals",
     "reject": "tests/maryport_manual_goods.rs | manual_goods_rejects_stale_unproved_and_moving_commands",
     "replay": "tests/maryport_manual_goods.rs | manual_goods_replay_rejects_missing_reordered_and_damaged_commands"
+  },
+  {
+    "requirement": "On signalled R13, protect the Up and Down lift-out entries from North at fixed Stop independent of East clearance. Reject missing protection and unbooked crossings.",
+    "accept": "src/lib.rs | maryport_live::north_stops::tests::north_stops_remain_red_on_both_east_passages",
+    "reject": "src/lib.rs | maryport_live::north_stops::tests::north_stops_reject_reverse_or_unprotected_routes",
+    "replay": "src/lib.rs | maryport_live::north_stops::tests::north_stops_replay_preserves_original_authority"
+  },
+  {
+    "requirement": "Show the R13 ground position light from the goods siding to the headshunt and the two North entry stops. Reject misleading indications when the stop pair is incomplete or corrupt.",
+    "accept": "r13-signal-display.spec.mjs | R13 shows the goods ground signal and independent north stops during east approaches",
+    "reject": "r13-signal-display.spec.mjs | R13 missing or damaged north stops show unavailable and R12 keeps its original signals",
+    "replay": "src/lib.rs | maryport_live::north_stops::tests::north_stops_replay_preserves_original_authority"
+  },
+  {
+    "requirement": "Distinguish a manual pause inside the siding after passing XO3 from arrival at the booked stop or a signal hold.",
+    "accept": "r13-signal-display.spec.mjs | R13 distinguishes a paused set-out past XO3 from the protected stop",
+    "reject": "tests/maryport_manual_goods.rs | manual_goods_rejects_stale_unproved_and_moving_commands",
+    "replay": "tests/maryport_manual_goods.rs | manual_goods_replay_rejects_missing_reordered_and_damaged_commands"
   }
 ]
