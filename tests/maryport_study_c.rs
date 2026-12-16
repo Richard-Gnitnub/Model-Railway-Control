@@ -316,6 +316,14 @@ fn ms48_replay_rejects_a_forged_clear_or_changed_post() {
     let mut changed = report;
     move_ms48(&mut changed.handover, None);
     assert!(replay_operating_session(&changed).is_err());
+    // Reject a misplaced post at configuration, even in a standalone
+    // handover with no timetable or operating report to compare against.
+    for distance in [0, 4763, 4764, u32::MAX] {
+        move_ms48(&mut changed.handover, Some(distance));
+        let scenario = changed.handover.scenario.clone();
+        let error = simulate_handover(scenario).unwrap_err();
+        assert!(error.contains("ms48 post must be inside down-east"));
+    }
     // Even a consistent journal with identical passage ticks must respect
     // the position adopted for Study C.
     move_ms48(&mut changed.handover, Some(3275));

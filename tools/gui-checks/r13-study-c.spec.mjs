@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { launchMaryport } from './support.mjs';
@@ -120,12 +119,16 @@ async function downHomeLamp(page, aspect) {
 
 // Locate the post independently on the accepted SVG using the browser's
 // length measurement. Both the stem and the passing train must touch it.
-async function atPost(page, expected) {
-  const plan = await readFile(new URL('../tv-display/maryport-r13.svg', import.meta.url), 'utf8');
-  const found = await page.locator('#diagram').evaluate((canvas, { plan, expected }) => {
-    const svg = new DOMParser().parseFromString(plan, 'image/svg+xml');
-    const rail = svg.getElementById('down-east');
-    const post = rail.getPointAtLength(rail.getTotalLength() * 3200 / 4763);
+async function postLocation(page) {
+  await page.goto(new URL('../tv-display/maryport-r13.svg', import.meta.url).href);
+  return page.locator('#down-east').evaluate(rail => {
+    const { x, y } = rail.getPointAtLength(rail.getTotalLength() * 3200 / 4763);
+    return { x, y };
+  });
+}
+
+async function atPost(page, post, expected) {
+  const found = await page.locator('#diagram').evaluate((canvas, { post, expected }) => {
     const { width, height } = canvas.getBoundingClientRect();
     const scale = Math.min((width - 48) / 3340, (height - 32) / 2750);
     const x = (width / 2 + (post.x - 1670) * scale) * devicePixelRatio;
@@ -136,11 +139,12 @@ async function atPost(page, expected) {
       if (color.every((value, channel) => Math.abs(pixels[i + channel] - value) < 12)) return true;
     }
     return false;
-  }, { plan, expected });
+  }, { post, expected });
   expect(found, expected + ' at MS48').toBe(true);
 }
 
 test('R13 Study C keeps MS48 just below 34B on the outer Down approach', async ({ page }) => {
+  const post = await postLocation(page);
   const live = await launchMaryport(settings);
   try {
     for (const [view, width, height] of [['tv', 1920, 1080], ['tv', 1366, 768], ['cab', 1280, 800]]) {
@@ -165,7 +169,7 @@ test('R13 Study C keeps MS48 just below 34B on the outer Down approach', async (
         const tooltip = await tip.boundingBox();
         expect(tooltip.y > lower.y + lower.height || tooltip.x > lower.x + lower.width).toBeTruthy();
         await downHomeLamp(page, 'red');
-        await atPost(page, 'stem');
+        await atPost(page, post, 'stem');
         if (!detailed) await page.locator('#layout-map').screenshot({ path: capture(`ms48-${view}-${width}`) });
       }
     }
@@ -176,6 +180,7 @@ test('R13 Study C keeps MS48 just below 34B on the outer Down approach', async (
 });
 
 test('R13 Study C returns MS48 to Stop on passing the post with XO1 still locked', async ({ page }) => {
+  const post = await postLocation(page);
   const live = await launchMaryport(settings);
   try {
     await page.goto(live.origin + '/cab');
@@ -204,7 +209,7 @@ test('R13 Study C returns MS48 to Stop on passing the post with XO1 still locked
       expect(occupancy['down-t1-xo1']).toBeNull();
     }
 
-    let frame;
+    let frame = before;
     await page.route('**/api/state', route => route.fulfill({ json: frame }));
     for (const [view, width, height] of [['tv', 1920, 1080], ['cab', 1280, 800]]) {
       frame = before;
@@ -219,7 +224,7 @@ test('R13 Study C returns MS48 to Stop on passing the post with XO1 still locked
         await expect(tip).toContainText(detail);
         await expect(row(page, 'ms48')).toHaveAttribute('data-aspect', aspect);
         await downHomeLamp(page, aspect);
-        await atPost(page, stage === 'before' ? 'stem' : 'passenger');
+        await atPost(page, post, stage === 'before' ? 'stem' : 'passenger');
         await page.locator('#layout-map').screenshot({ path: capture(`ms48-${stage}-${view}`) });
       }
       // Recreate the old indication with all point and block proofs intact.
