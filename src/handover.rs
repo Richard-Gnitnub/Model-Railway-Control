@@ -511,7 +511,7 @@ pub fn with_session<T>(
         &scenario.handover,
         &scenario.locomotives,
         wagon,
-        |simulation| {
+        |mut simulation| {
             if let Some(config) = &scenario.signal {
                 if config.id.trim().is_empty() {
                     return Err("a signal needs a nonblank identifier".to_owned());
@@ -535,6 +535,7 @@ pub fn with_session<T>(
             }
             let route_signals = RouteSignal::configure(&scenario.route_signals, &simulation)?;
             running::validate(scenario, &simulation)?;
+            running::position_berths(scenario, &mut simulation)?;
             let point_proof = scenario
                 .point_proof
                 .as_ref()

@@ -8,7 +8,9 @@
     each carry two discs. The restricted pickup has separate protection. Both homes, the through
     starters and both lift-out entries have three aspects. Only the platform starters have two.
     The right-hand feathers indicate the platform at MS14 and Down Through at MS48.
-    White rings mark the signal positions. All colour lights are shown at Stop.</desc>
+    White rings mark the signal positions. All colour lights are shown at Stop.
+    Yellow squares mark stopping points 135 mm before MS31, MS47, MS48 and the Up entry,
+    and 100 mm before the Down entry. There is no stop on the lift-out at MS14.</desc>
   <defs>
     <radialGradient id="paper" cx="50%" cy="42%" r="69%">
       <stop stop-color="#14344b"/>
@@ -21,6 +23,10 @@
     <g id="post" stroke="#061b2a" stroke-width="6" fill="#fff">
       <circle r="21"/>
       <circle r="6" fill="#061b2a"/>
+    </g>
+    <g id="stop-marker">
+      <rect x="-23" y="-23" width="46" height="46" fill="#ffe477" stroke="#071b2c" stroke-width="5"/>
+      <text x="0" y="13" class="mid" style="font-size:35px;font-weight:700;fill:#071b2c">S</text>
     </g>
     <g id="disc" stroke="#d8bcff" fill="#112c44" stroke-width="6">
       <circle r="38"/>
@@ -286,17 +292,17 @@
   <!-- Each white ring marks a passing point. Two posts carry paired discs. -->
   <g id="signals">
     <g id="platform-up" class="end">
-      <title>MS31 · Up platform starter · Two aspects · Towards Workington via T1 and XO1</title>
-      <line class="stem" x1="1046.29" y1="202.28" x2="898" y2="104"/>
-      <use xlink:href="#post" x="1046.29" y="202.28"/>
+      <title>MS31 · Up platform starter · Two aspects · 135 mm beyond the Up stop · Towards Workington via T1 and XO1</title>
+      <line class="stem" x1="913.89" y1="227.57" x2="898" y2="104"/>
+      <use xlink:href="#post" x="913.89" y="227.57"/>
       <use xlink:href="#two-aspect" class="head" x="898" y="104"/>
       <text x="836" y="124" class="label up">MS31</text>
       <text x="836" y="191" class="note">Up starter</text>
     </g>
     <g id="ms47">
-      <title>MS47 · Down platform starter · Two aspects · Towards Carlisle via T2</title>
-      <line class="stem" x1="2293.71" y1="202.28" x2="2442" y2="104"/>
-      <use xlink:href="#post" x="2293.71" y="202.28"/>
+      <title>MS47 · Down platform starter · Two aspects · 135 mm beyond the Down stop · Towards Carlisle via T2</title>
+      <line class="stem" x1="2426.11" y1="227.57" x2="2442" y2="104"/>
+      <use xlink:href="#post" x="2426.11" y="227.57"/>
       <use xlink:href="#two-aspect" class="head" x="2442" y="104"/>
       <text x="2504" y="124" class="label down">MS47</text>
       <text x="2504" y="191" class="note">Down starter</text>
@@ -373,16 +379,43 @@
     </g>
   </g>
 
+  <g id="stops">
+    <g id="stop-platform-up">
+      <title>MS31 · Up platform stop · 135 mm before signal</title>
+      <use xlink:href="#stop-marker" x="1046.29" y="202.28"/>
+    </g>
+    <g id="stop-ms47">
+      <title>MS47 · Down platform stop · 135 mm before signal</title>
+      <use xlink:href="#stop-marker" x="2293.71" y="202.28"/>
+    </g>
+    <g id="stop-ms48">
+      <title>MS48 · Down home stop · 135 mm before signal</title>
+      <use xlink:href="#stop-marker" x="206.49" y="1993.91"/>
+    </g>
+    <g id="stop-up-lift-out">
+      <title>Up entry · East approach · 135 mm before signal</title>
+      <use xlink:href="#stop-marker" x="2772.63" y="2453.83"/>
+    </g>
+    <g id="stop-down-lift-out">
+      <title>Down entry · North approach · 100 mm before signal</title>
+      <use xlink:href="#stop-marker" x="3157.50" y="1499.98"/>
+    </g>
+  </g>
+
   <!-- Route key. Keep the running directions distinct at the common stop. -->
   <g id="routes">
-    <text x="1670" y="707" class="name mid">Passenger stops</text>
+    <text x="1670" y="666" class="name mid">Passenger stops</text>
     <g id="up-route">
-      <text x="902" y="846" class="label up">Up</text>
-      <text x="1155" y="846">MS14 to the platform · MS31 to Workington</text>
+      <text x="902" y="784" class="label up">Up</text>
+      <text x="1155" y="784">MS14 to the platform · MS31 to Workington</text>
     </g>
     <g id="down-route">
-      <text x="902" y="957" class="label down">Down</text>
-      <text x="1155" y="957">MS48 to the platform · MS47 to Carlisle</text>
+      <text x="902" y="882" class="label down">Down</text>
+      <text x="1155" y="882">MS48 to the platform · MS47 to Carlisle</text>
+    </g>
+    <g id="stop-key">
+      <use xlink:href="#stop-marker" x="935" y="972"/>
+      <text x="995" y="990" class="note">Stop markers · 135 mm, except Down entry 100 mm</text>
     </g>
     <path class="rule" d="M880 1060H2460"/>
     <g id="through-roads" class="mid">

@@ -104,6 +104,7 @@ impl NorthStop {
             protected_block: deck.to_owned(),
             post_distance_mm: None,
             running: None,
+            service: None,
             approach_speed_mm_per_tick: 300,
             braking_mm_per_tick_squared: 120,
         };

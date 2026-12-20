@@ -8,12 +8,12 @@ use crate::maryport_live::{
 };
 use std::{path::Path, time::Instant};
 
-fn compare(source: Option<PlanSource<'_>>) -> OperatingSessionReport {
+pub(super) fn compare(source: Option<PlanSource<'_>>) -> OperatingSessionReport {
     let pilot = Some(MaryportPilot::Automatic);
     let features = LiveFeatures::default();
     with_plan(1, None, pilot, features, Plan::R13, source, |live| {
         live.start(false)?;
-        for _ in 0..300 {
+        for _ in 0..400 {
             if live.status == LiveStatus::Complete {
                 break;
             }
@@ -28,7 +28,7 @@ fn compare(source: Option<PlanSource<'_>>) -> OperatingSessionReport {
 
 #[test]
 fn separate_the_effect_of_braking_from_the_down_approach_and_replay_phase_five() {
-    let current = compare(None);
+    let current = compare(Some(PlanSource::StudyD));
     let mut old = current.handover.scenario.clone();
     for head in &mut old.route_signals {
         head.running = None;
@@ -83,7 +83,11 @@ fn separate_the_effect_of_braking_from_the_down_approach_and_replay_phase_five()
     }
     let directory = Path::new("target/evidence");
     if directory.is_dir() {
-        for (name, report) in [("phase-5", phase_five), ("braking-only", braking)] {
+        for (name, report) in [
+            ("phase-5", phase_five),
+            ("braking-only", braking),
+            ("study-d", current),
+        ] {
             let path = directory.join(format!("r13-{name}.json"));
             std::fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
         }
@@ -135,7 +139,7 @@ fn occupied_platform_holds_the_whole_down_train_clear_of_the_deck_at_red() {
             .find(|t| t.id == DOWN)
             .unwrap();
         assert_eq!(train.block, "down-east");
-        assert_eq!(train.position_mm, 3000);
+        assert_eq!(train.position_mm, 3065);
         assert_eq!(train.speed_mm_per_tick, 0);
         assert_eq!(state.railway.occupancy["down-ne-liftout"], None);
         assert_ne!(s.apply(&speed).outcome, Some(Outcome::Applied));
@@ -216,7 +220,7 @@ fn through_freight_proves_the_opposite_feather_selection_on_both_roads() {
 
     // Independent virtual workings. Substitute freight sets in the two
     // staging berths. Never send a booked passenger to a through road.
-    let mut plan = compare(None).handover.scenario;
+    let mut plan = compare(Some(PlanSource::StudyD)).handover.scenario;
     plan.handover.routes.retain(|r| r.id != APPROACH);
     for (old, freight, path, home, starter, exit) in [
         (
@@ -313,4 +317,93 @@ fn through_freight_proves_the_opposite_feather_selection_on_both_roads() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn keep_the_original_study_d_routes_and_times_as_a_replay_control() {
+    let old = compare(Some(PlanSource::StudyD));
+    let trial = compare(None);
+    assert!(replay_operating_session(&old).unwrap() == old);
+    assert_eq!(old.operating_session.movements.len(), 13);
+    assert_eq!(trial.operating_session.movements.len(), 13);
+    let times = [
+        (0, 34), (34, 51), (36, 56), (42, 69), (61, 114),
+        (84, 92), (92, 107), (117, 137), (122, 139),
+        (137, 164), (179, 187), (187, 202), (217, 234),
+    ];
+    for ((a, b), (start, end)) in old.operating_session.movements.iter()
+        .zip(&trial.operating_session.movements).zip(times)
+    {
+        assert_eq!((a.departed_tick, a.arrived_tick), (Some(start), Some(end)));
+        assert_eq!(a.id, b.id);
+        assert_eq!(a.locomotive, b.locomotive);
+        assert_eq!(a.due_tick, b.due_tick);
+        assert_eq!(a.due_arrival_tick, b.due_arrival_tick);
+    }
+    let mut extensions = Vec::new();
+    for pair in old.handover.steps.windows(2) {
+        let down = |i: usize| pair[i].state.railway.locomotives.iter().find(|t| t.id == DOWN).unwrap();
+        let (a, b) = (down(0), down(1));
+        if a.active_route.as_deref() == Some(APPROACH) && b.active_route.as_deref() == Some(PASSENGER_DOWN) {
+            assert_eq!(a.speed_mm_per_tick, 300);
+            assert_eq!(a.speed_mm_per_tick, b.speed_mm_per_tick);
+            assert_eq!(a.position_mm, b.position_mm);
+            extensions.push((pair[0].state.railway.tick, a.block.as_str(), a.position_mm));
+        }
+    }
+    assert_eq!(extensions, [(51, "down-east", 1818), (139, "down-ne-liftout", 600)]);
+}
+
+#[test]
+fn extend_during_braking_or_after_standstill_without_skipping_the_call() {
+    let mut free = compare(None).handover.scenario;
+    free.locomotives.iter_mut().find(|t| t.id == PASSENGER).unwrap().start_block = "up-west".into();
+    for stopped in [false, true] {
+        with_session(&free, |s| {
+            let speed = HandoverEvent::AutoSpeed {
+                locomotive: DOWN.into(),
+                epoch: 0,
+                speed_mm_per_tick: 300,
+            };
+            let initial = s.apply(&reserve(DOWN, APPROACH)).state;
+            assert_eq!(s.apply(&speed).outcome, Some(Outcome::Applied));
+            let down = |state: &HandoverState| state.railway.locomotives.iter().find(|t| t.id == DOWN).unwrap().clone();
+            let mut state = initial;
+            for _ in 0..24 {
+                state = s.apply(&HandoverEvent::Tick {}).state;
+                let t = down(&state);
+                if t.block == "down-east" && t.speed_mm_per_tick < 300 && (t.speed_mm_per_tick == 0) == stopped {
+                    break;
+                }
+            }
+            let before = down(&state);
+            assert_eq!(before.block, "down-east");
+            assert!(before.position_mm <= 3065);
+            assert!(before.speed_mm_per_tick < 300);
+            assert_eq!(before.speed_mm_per_tick == 0, stopped);
+            assert_eq!(signal(&state, "ms48").aspect, SignalAspect::Red);
+            let granted = s.apply(&reserve(DOWN, PASSENGER_DOWN)).state;
+            assert_eq!(signal(&granted, "ms48").aspect, SignalAspect::Yellow);
+            assert_eq!(state.railway.occupancy, granted.railway.occupancy);
+            for key in state.railway.locks.keys() {
+                assert_eq!(granted.railway.locks[key].locomotive, DOWN);
+            }
+            assert_eq!(down(&granted).position_mm, before.position_mm);
+            assert_eq!(down(&granted).speed_mm_per_tick, before.speed_mm_per_tick);
+            assert_eq!(s.apply(&speed).outcome, Some(Outcome::Applied));
+            state = s.apply(&HandoverEvent::Tick {}).state;
+            assert_eq!(down(&state).speed_mm_per_tick, (before.speed_mm_per_tick + 60).min(300));
+            for _ in 0..30 {
+                state = s.apply(&HandoverEvent::Tick {}).state;
+            }
+            assert_eq!(signal(&state, "ms47").aspect, SignalAspect::Red);
+            let arrival = down(&state);
+            assert_eq!(arrival.block, "down-platform");
+            assert_eq!(arrival.position_mm, 1250);
+            assert_eq!(arrival.speed_mm_per_tick, 0);
+            assert!(state.railway.locks.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    }
 }

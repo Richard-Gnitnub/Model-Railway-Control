@@ -8,6 +8,9 @@ use super::{
 };
 
 use crate::handover::RunningHead;
+use crate::shunting::ServiceMotion;
+
+pub(crate) mod xo3_observation;
 
 const APPROACH: &str = "down-approach";
 pub(super) const DOWN: &str = crate::maryport_schedule::DOWN_TRAIN;
@@ -49,6 +52,17 @@ pub(super) fn configure(
         return Ok(());
     }
     study_d(scenario)?;
+    // Regenerate the historical plan from known settings. Replay still
+    // compares every recorded state, including the configuration itself.
+    if let Some(PlanSource::Replay(saved)) = source
+        && !has_service_motion(saved)
+    {
+        return Ok(());
+    }
+    #[cfg(test)]
+    if matches!(source, Some(PlanSource::StudyD)) {
+        return Ok(());
+    }
     #[cfg(test)]
     if matches!(source, Some(PlanSource::BrakingOnly)) {
         scenario.handover.routes.retain(|r| r.id != APPROACH);
@@ -57,8 +71,47 @@ pub(super) fn configure(
                 s.running = Some(RunningHead::Starter);
             }
         }
+        return Ok(());
     }
+    configure_stops(scenario);
     Ok(())
+}
+
+pub(super) fn has_service_motion(scenario: &HandoverScenario) -> bool {
+    scenario.route_signals.iter().any(|s| s.service.is_some())
+}
+
+fn configure_stops(scenario: &mut HandoverScenario) {
+    const MARGIN: u32 = 135;
+    for signal in &mut scenario.route_signals {
+        let mut inset = 0;
+        match signal.id.as_str() {
+            "platform-up" | "ms47" => {
+                // The existing berth ends are the car stop markers. Both
+                // adjoining lengths are plain track before the first points.
+                let up = signal.id == "platform-up";
+                signal.approach_block = signal.protected_block.clone();
+                signal.protected_block = if up { "down-t1-xo1" } else { "down-t2-xo2" }.into();
+                signal.post_distance_mm = Some(MARGIN);
+                // The Down North staging block has only 128 mm to spare.
+                inset = if up { MARGIN } else { 100 };
+            }
+            "down-lift-out" => {
+                if let Some(RunningHead::Approach { stop_distance_mm, .. }) = &mut signal.running {
+                    *stop_distance_mm = 3_200 - MARGIN;
+                }
+            }
+            "workington-shunt" | "goods-exit" | "goods-entry" => {
+                signal.braking_mm_per_tick_squared = 45;
+                signal.service = Some(ServiceMotion::new(35, 0));
+                continue;
+            }
+            "ms14" | "ms48" | "up-lift-out" => {}
+            _ => continue,
+        }
+        signal.braking_mm_per_tick_squared = 69;
+        signal.service = Some(ServiceMotion::new(60, inset));
+    }
 }
 
 fn study_d(scenario: &mut HandoverScenario) -> Result<(), String> {

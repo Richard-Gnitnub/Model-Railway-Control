@@ -96,7 +96,24 @@ pub(super) fn validate(
             None | Some(RunningHead::Starter) => continue,
             Some(RunningHead::Three { next, .. }) => {
                 let starter = linked(next)?;
-                if blocks(&signal.route)?.last() != Some(&starter.approach_block) {
+                // A platform stop can precede its starter by a length of
+                // fixed track, never by a junction or a different berth.
+                let mut berth = Some(&starter.approach_block);
+                if matches!(starter.running, Some(RunningHead::Starter))
+                    && starter.post_distance_mm.is_some()
+                {
+                    let path = blocks(&starter.route)?;
+                    let fixed = scenario.handover.joins.iter().any(|join| {
+                        let [a, b] = &join.ends;
+                        (a.block == path[0] && b.block == path[1])
+                            || (a.block == path[1] && b.block == path[0])
+                    });
+                    if !fixed || path.get(1) != Some(&starter.approach_block) {
+                        return Err(format!("{} must read up to {next}", signal.id));
+                    }
+                    berth = path.first();
+                }
+                if blocks(&signal.route)?.last() != berth {
                     return Err(format!("{} must read up to {next}", signal.id));
                 }
             }
@@ -151,6 +168,29 @@ pub(super) fn validate(
     Ok(())
 }
 
+pub(super) fn position_berths(
+    scenario: &HandoverScenario,
+    simulation: &mut Simulation<'_>,
+) -> Result<(), String> {
+    for signal in &scenario.route_signals {
+        if let Some(service) = signal.service
+            && service.destination_margin_mm > 0
+        {
+            if signal.running != Some(RunningHead::Starter)
+                || scenario.wagon.as_ref().is_some_and(|w| w.locomotive == signal.locomotive)
+            {
+                return Err(format!("Invalid staging margin for {}", signal.id));
+            }
+            simulation.configure_berth(
+                &signal.locomotive,
+                &signal.route,
+                service.destination_margin_mm,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl Session<'_> {
     /// A repeated full-route request from the designated approach is an
     /// extension. All other requests retain the normal busy-train refusal.
@@ -187,6 +227,9 @@ impl Session<'_> {
             let c = &signal.config;
             if !c.applies_to(request) {
                 continue;
+            }
+            if let Some(service) = c.service {
+                self.simulation.apply_service(&request.locomotive, service);
             }
             let Some(head) = &c.running else { continue };
             if let RunningHead::Approach {

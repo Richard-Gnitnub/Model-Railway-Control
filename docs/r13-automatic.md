@@ -36,7 +36,7 @@ the full dwell after actual arrival. Independent work can continue.
 
 This is a model timetable. The clock starts at 16:30. One tick represents
 three railway seconds. The cab command in the README advances one tick
-every 550 milliseconds of real time. A platform call requires a minimum
+every three seconds of real time. A platform call requires a minimum
 of 15 ticks, or 45 railway seconds. A late arrival can delay the departure.
 The board retains the reason for a delayed start.
 
@@ -55,9 +55,9 @@ does not release another train’s locks. The right-hand junction indicator
 
 | Approach | At the entry | At the home | Stopping point |
 | --- | --- | --- | --- |
-| Down to platform | Green for the complete route | MS48 yellow, feather dark | MS47 at Stop |
-| Down with station blocked | Yellow only for the separate approach | MS48 at Stop until extension | 200 mm before MS48 if the conflict persists |
-| Up to platform | Green only for the complete route | MS14 yellow, feather lit | MS31 at Stop |
+| Down to platform | Green for the complete route | MS48 yellow, feather dark | Platform marker 135 mm before MS47 |
+| Down with station blocked | Yellow only for the separate approach | MS48 at Stop until extension | 135 mm before MS48 if the conflict persists |
+| Up to platform | Green only for the complete route | MS14 yellow, feather lit | Platform marker 135 mm before MS31 |
 
 The two homes read to separately booked starters. Every platform call
 therefore meets a yellow home. The booked stop and minimum dwell still
@@ -67,8 +67,8 @@ selection is inferred. The 13-movement timetable keeps both through roads
 empty.
 
 The Down approach locks Down North, the 882 mm lift-out road and all
-4,763 mm of Down East. The train can stop 3,000 mm into Down East,
-leaving 1,826 mm between its rear and the deck. The locked section extends
+4,763 mm of Down East. The train can stop 3,065 mm into Down East,
+leaving 1,891 mm between its rear and the deck. The locked section extends
 1,563 mm beyond MS48 to XO1. The dispatcher retries the station route.
 A successful extension retains every approach lock and the train's
 position, speed and direction. A refusal leaves the stopping limit in
@@ -79,12 +79,47 @@ would leave 666 mm on the deck even with its leading end at the post.
 The Up entry stays red until the complete platform route is proved.
 Its yellow lamp remains unused in this plan.
 
-Passenger stops use a service braking rate of 120 mm per tick squared.
-From 300 mm per tick the stopping allowance is 540 mm including the first
-tick. From 360 it is 720 mm. The controller reduces speed to fit the
-remaining distance and verifies standstill before releasing the route.
-The two staging stops and signal positions use virtual track coordinates.
-Physical stopping margins and overlaps require separate qualification.
+## Stopping trial and scale speed
+
+The 1,174 mm trains stop at the ends of the 1,250 mm platform berth.
+The two square platform markers are separate from MS31 and MS47. Both
+posts stand 135 mm into the adjoining 525 mm of plain line. Each starter
+returns to red as the front passes the post. Up East stages 135 mm short
+of the lift-out entry. Down North has just 128 mm spare. The 100 mm
+setback keeps 28 mm clear behind the train. These margins assume the
+leading end of the set, in the direction of travel.
+
+At 4 mm to the foot, 135 mm represents 10.29 m. Each tick covers three
+seconds on the railway clock. Divide measured mm per tick by 17.6 for
+scale mph. The README uses `3000` for one tick per three wall
+seconds. The faster `550` preview keeps the same MET
+and movement journal. Do not use preview time to set physical speeds.
+
+| Working | Limit (mm/tick) | Model mm/s at 1× | Scale mph | Stopping allowance (mm) |
+| --- | ---: | ---: | ---: | ---: |
+| Passenger into station | 300 | 100 | 17.05 | 810 |
+| Passenger to staging | 360 | 120 | 20.45 | 1,125 |
+| Opening shunt | 180 | 60 | 10.23 | 450 |
+| To headshunt | 160 | 53.33 | 9.09 | 370 |
+| Restricted pickup | 60 | 20 | 3.41 | 75 |
+
+Passenger speed rises by at most 60 and falls by at most 69 mm per tick
+squared in normal service. At scale that is 0.51 and 0.58 m/s². Shunting
+uses 35 and 45 respectively. The allowance includes a tick at the stated
+speed followed by progressively slower steps to rest. The gap from the
+stop marker to the post is additional. An extended authority can interrupt
+braking but cannot cancel the platform stop. Loss of proof and emergency
+stop retain priority. These trial values need separate physical qualification.
+
+## Observing XO3
+
+The replay includes `xo3_observation` for a continuous, proved opening
+shunt followed by the Up grant. It records first occupation of the lead,
+Up East clearance, front and rear crossing of the siding joint, points,
+booked time and actual authority. The potential saving is an upper bound
+in ticks assuming immediate clearance and point proof. It cannot establish
+fouling clearance. Both point locks and all three block locks stay with
+the goods train until its contained stop. No sectional release is enabled.
 
 ## Goods and signal protection
 
@@ -116,8 +151,9 @@ plan and replay the event stream. Actions retains the journal in
 `regression-<sha>/r13-running-session.json` and the browser timetable and captures
 in the corresponding browser artifact. The same run retains
 `r13-phase-5.json` for the original two-aspect working and
-`r13-braking-only.json` for an isolated comparison with the same service
-braking and original full-route bookings. The latter is a test control
+`r13-study-d.json` for the previous 120 mm/tick² braking and 200 mm MS48
+margin, plus `r13-braking-only.json` for the Study D braking control
+with the original full-route bookings. The latter is a test control
 with a replayable handover journal. It is unavailable as a live mode.
 
 The automatic session supersedes the earlier reversible bookings for

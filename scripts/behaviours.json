@@ -220,5 +220,23 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::through_freight_proves_the_opposite_feather_selection_on_both_roads",
     "reject": "src/lib.rs | maryport_live::automatic::tests::lost_proof_cannot_authorise_entry_or_a_moving_extension",
     "replay": "tests/maryport_automatic.rs | study_d_rejects_false_clearances_feathers_and_missing_equipment"
+  },
+  {
+    "requirement": "Ramp R13 passenger and goods speeds, keep platform and staging stops inside their berths and retain the original Study D working for replay.",
+    "accept": "tests/maryport_automatic.rs | service_speeds_and_berths_follow_the_scale_timetable",
+    "reject": "src/lib.rs | handover::running::tests::reject_uncontained_staging_and_a_starter_beyond_a_junction",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::keep_the_original_study_d_routes_and_times_as_a_replay_control"
+  },
+  {
+    "requirement": "Clear MS48 under full authority during braking or from standstill. Keep the platform call and display the separate starters.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::extend_during_braking_or_after_standstill_without_skipping_the_call",
+    "reject": "tests/maryport_automatic.rs | reject_a_changed_stopping_point_or_impossible_restart",
+    "replay": "tests/maryport_automatic.rs | both_services_stop_and_continue_under_their_own_signals"
+  },
+  {
+    "requirement": "Observe the opening shunt at XO3 without releasing or reassigning any part of its route.",
+    "accept": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::trace_xo3_without_releasing_the_shunt",
+    "reject": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::omit_xo3_estimates_when_evidence_is_incomplete",
+    "replay": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::replay_rejects_an_invented_xo3_saving"
   }
 ]

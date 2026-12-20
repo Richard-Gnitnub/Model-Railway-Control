@@ -104,9 +104,9 @@ test('R13 starts once, runs both directions with freight and completes on cab an
       // the wait and eventually replace it with a real, late departure.
       await expect(call(cab, 'up-open').locator('td:last-child')).toContainText(/Waiting.*(conflict|occupied|route)/i);
       await expect(call(tv, 'up-open').locator('td:last-child')).toContainText(/\d+s late/);
-      await expect(call(tv, 'down-1-in').locator('td:last-child')).toContainText(/At platform.*Stopped for \d+s/, { timeout: 16_000 });
+      await expect(call(tv, 'down-1-in').locator('td:last-child')).toContainText(/At platform.*Stopped for \d+s/, { timeout: 24_000 });
       await capture(cab, tv, 'running');
-      await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 45_000 });
+      await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 55_000 });
       const end = await live.state();
       expect(end.status).toBe('complete');
       expect(end.state.railway.locks).toEqual({});
@@ -224,6 +224,47 @@ test('R13 TV keeps the live map and timetable readable at Full HD and 4K',
     }
   });
 
+test('R13 separates platform stop markers from both starter posts at 1080p and 4K',
+  async ({ page: tv }) => {
+    const live = await launchMaryport({ ...settings, tickMs: 3000 });
+    try {
+      await visit(tv, live.origin + '/tv');
+      await expect(tv.locator('#service-progress')).toHaveText('Ready to start');
+      for (const [name, size] of [['1080p', hd], ['4k', uhd]]) {
+        await tv.setViewportSize(size);
+        await checkScreen(tv);
+        // Surveyed R13 platform ends and the two points 135 mm beyond
+        // them on the curved departure tracks. Inspect the actual drawing.
+        for (const [id, joint, post] of [['platform-up', 1046.29, 913.89], ['ms47', 2293.71, 2426.11]]) {
+          await expect(head(tv, id)).toHaveAttribute('data-detail', /135 mm beyond platform stop marker S.*Red · Stop/);
+          const { gold, lampX } = await head(tv, id).evaluate((target, joint) => {
+            const canvas = document.querySelector('#diagram');
+            const rect = canvas.getBoundingClientRect(), box = target.getBoundingClientRect();
+            const scale = Math.min((rect.width - 48) / 3340, (rect.height - 32) / 2750);
+            const left = (rect.width - scale * 3340) / 2, top = (rect.height - scale * 2750) / 2;
+            const sx = scale * canvas.width / rect.width, sy = scale * canvas.height / rect.height;
+            const { data } = canvas.getContext('2d').getImageData(
+              left * canvas.width / rect.width + (joint - 35) * sx,
+              top * canvas.height / rect.height + 75 * sy, 70 * sx, 105 * sy);
+            let gold = 0;
+            for (let i = 0; i < data.length; i += 4) {
+              if (data[i] > 240 && data[i + 1] > 210 && data[i + 2] > 100 && data[i + 2] < 130) gold++;
+            }
+            return { gold, lampX: (box.left + box.width / 2 - rect.left - left) / scale };
+          }, joint);
+          expect(gold, id).toBeGreaterThan(30);
+          // Allow for lateral displacement of the housing and its chevron,
+          // but reject posts at the marker, turnout or mirrored offset.
+          expect(Math.abs(lampX - post), id).toBeLessThan(70);
+          await lamps(tv, id, 'red');
+        }
+        await tv.screenshot({ path: output(`platform-stops-${name}.png`) });
+      }
+    } finally {
+      await live.close();
+    }
+  });
+
 // Check the actual canvas under a tooltip, independently of the wording.
 // Bright white pixels on a junction head belong to the five feather lamps.
 async function lamps(tv, id, aspect, feather = false) {
@@ -263,7 +304,7 @@ async function lamps(tv, id, aspect, feather = false) {
 
 test('R13 Study D shows proved cautions and a platform feather and rejects false clearances',
   async ({ page: cab, context }) => {
-    test.setTimeout(85_000);
+    test.setTimeout(115_000);
     const live = await launchMaryport(settings);
     try {
       await visit(cab, live.origin + '/cab');
@@ -276,8 +317,8 @@ test('R13 Study D shows proved cautions and a platform feather and rejects false
           if (signal(snapshot.state, id).aspect === 'yellow') samples[id] ??= snapshot;
         }
         return Object.keys(samples).length;
-      }, { intervals: [60], timeout: 30_000 }).toBe(2);
-      await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 35_000 });
+      }, { intervals: [60], timeout: 40_000 }).toBe(2);
+      await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 55_000 });
       const response = await cab.request.get(live.origin + '/api/replay');
       expect(response.ok()).toBe(true);
       const { handover } = await response.json();
@@ -325,6 +366,47 @@ test('R13 Study D shows proved cautions and a platform feather and rejects false
       }
       // Only the observer sees damaged copies. A rejected frame must
       // extinguish the actual indication as well as its open tooltip.
+      for (const [id, train, road, protectedRoad, facing, coordinate] of [
+        ['platform-up', 'passenger', 'down-platform-south', 'down-t1-xo1', 'a', 390],
+        ['ms47', 'passenger-down', 'down-platform-north', 'down-t2-xo2', 'b', 135],
+      ]) {
+        const nose = state => state.railway.locomotives.find(t => t.id === train);
+        const passed = states.findIndex(s => nose(s).block === road
+          && (facing === 'a' ? nose(s).position_mm < coordinate : nose(s).position_mm > coordinate));
+        expect(passed, id).toBeGreaterThan(0);
+        const before = states[passed - 1], after = states[passed];
+        expect(nose(before)).toMatchObject({ block: road, facing });
+        expect(signal(before, id)).toMatchObject({
+          aspect: 'green', approach_block: road, protected_block: protectedRoad, post_distance_mm: 135,
+        });
+        expect(signal(after, id).aspect).toBe('red');
+        const snapshot = facing === 'a' ? samples.ms14 : samples.ms48;
+        show(snapshot, before);
+        await head(tv, id).focus();
+        await expect(tip).toContainText('Green · Proceed');
+        await lamps(tv, id, 'green');
+        show(snapshot, after);
+        await expect(tip).toContainText('Red · Stop');
+        await lamps(tv, id, 'red');
+        for (const damage of [
+          s => { delete signal(s, id).post_distance_mm; },
+          s => { signal(s, id).post_distance_mm = 134; },
+          s => { signal(s, id).approach_block = 'down-platform'; },
+          s => { nose(s).facing = facing === 'a' ? 'b' : 'a'; },
+          // Fresh proof and route locks cannot give a second clearance
+          // after the nose has passed the post, even by a millimetre.
+          s => { nose(s).position_mm = coordinate + (facing === 'a' ? -1 : 1); },
+        ]) {
+          show(snapshot, before);
+          await expect(tip).toContainText('Green · Proceed');
+          const damaged = structuredClone(before);
+          damage(damaged);
+          show(snapshot, damaged);
+          await expect(tip).toContainText('Unavailable');
+          await expect(tv.locator('#service-progress')).toContainText('Connection lost');
+          await lamps(tv, id, null);
+        }
+      }
       const up = states.find(s => signal(s, 'up-lift-out').aspect === 'green');
       for (const [snapshot, state, id, damage] of [
         [samples.ms14, up, 'ms14', s => { delete signal(s, 'ms14').aspects; }],

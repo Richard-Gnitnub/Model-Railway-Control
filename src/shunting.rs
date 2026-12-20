@@ -14,6 +14,8 @@ mod approach;
 mod topology;
 mod traction;
 
+pub use approach::ServiceMotion;
+
 use topology::{Layout, PlannedRoute};
 use traction::MovementSample;
 pub use traction::{
@@ -391,8 +393,9 @@ struct ActiveMovement<'a> {
     pickup: Option<WagonPickup>,
     train_separated: bool,
     signal_braking: Option<u32>,
-    /// A service stop in absolute route coordinates. A stop short of the
-    /// route end retains the movement and all its locks until extension.
+    service: Option<ServiceMotion>,
+    /// Absolute braking target. Only the final berth can complete a route.
+    /// A short approach always retains the movement until extension.
     service_stop_mm: Option<u64>,
     cab_drive: Option<CabDriveDemand>,
 }
@@ -514,7 +517,10 @@ impl ActiveMovement<'_> {
         let Some(profile) = profile else {
             if let (Some(limit), Some(braking)) = (protected_limit, self.signal_braking) {
                 let remaining = limit.min(endpoint).saturating_sub(self.station.position_mm);
-                let target = self.station.drive_speed_mm_per_tick;
+                let mut target = self.station.drive_speed_mm_per_tick;
+                if let Some(service) = self.service {
+                    target = target.min(observed_speed.saturating_add(service.acceleration()));
+                }
                 let service_speed = target.max(observed_speed.saturating_sub(braking));
                 // Late proof loss still imposes the absolute signal boundary.
                 let speed = braking_speed_limit(remaining, service_speed, braking);
@@ -661,6 +667,7 @@ impl<'a> Train<'a> {
             pickup,
             train_separated: false,
             signal_braking: None,
+            service: None,
             service_stop_mm: None,
             cab_drive: None,
         };
@@ -733,7 +740,7 @@ impl<'a> Train<'a> {
             && held.is_none()
             && !movement.train_separated
             && movement.pickup.is_none()
-            && head == route.length_mm()
+            && head == movement.berth_mm()
             && self.speed_mm_per_tick == 0
             && tail > segment.start_mm
         {
@@ -2274,6 +2281,7 @@ mod tests {
             }),
             train_separated: false,
             signal_braking: None,
+            service: None,
             service_stop_mm: None,
             cab_drive: None,
         };
