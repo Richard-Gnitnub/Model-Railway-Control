@@ -6,7 +6,10 @@ use crate::route_locking;
 impl<'a> Simulation<'a> {
     fn signalled_movement(&mut self, locomotive: &str) -> &mut ActiveMovement<'a> {
         let index = self.train_index(locomotive).expect("reserved train");
-        let movement = self.trains[index].movement.as_mut().expect("reserved route");
+        let movement = self.trains[index]
+            .movement
+            .as_mut()
+            .expect("reserved route");
         debug_assert!(movement.signal_braking.is_some());
         movement
     }

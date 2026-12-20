@@ -122,8 +122,16 @@ impl MaryportLive<'_, '_> {
     pub(super) fn dispatch_automatic(&mut self, movement: &Movement) -> ShuntingResult {
         let result = self.book_running(movement.locomotive, movement.route);
         if movement.route == PASSENGER_DOWN
-            && matches!(result, ShuntingResult::RouteConflict | ShuntingResult::BlockOccupied)
-            && self.scenario.handover.routes.iter().any(|r| r.id == APPROACH)
+            && matches!(
+                result,
+                ShuntingResult::RouteConflict | ShuntingResult::BlockOccupied
+            )
+            && self
+                .scenario
+                .handover
+                .routes
+                .iter()
+                .any(|r| r.id == APPROACH)
         {
             return self.book_running(DOWN, APPROACH);
         }

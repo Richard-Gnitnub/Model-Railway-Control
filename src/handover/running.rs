@@ -131,12 +131,16 @@ pub(super) fn validate(
                         || !simulation.route_point_requirements(prefix).is_empty()
                         || train.motion_profile.is_some()
                         || train.traction_profile.is_some()
-                        || scenario.wagon.as_ref().is_some_and(|w| w.locomotive == train.id)
+                        || scenario
+                            .wagon
+                            .as_ref()
+                            .is_some_and(|w| w.locomotive == train.id)
                         || *stop_distance_mm <= train.length_mm
                         || u64::from(*stop_distance_mm) < braking
                         || *stop_distance_mm >= junction.post_distance_mm.unwrap_or(0)
                         || signal.approach_speed_mm_per_tick > junction.approach_speed_mm_per_tick
-                        || signal.braking_mm_per_tick_squared != junction.braking_mm_per_tick_squared
+                        || signal.braking_mm_per_tick_squared
+                            != junction.braking_mm_per_tick_squared
                     {
                         return Err(format!("Unsafe approach to {home}"));
                     }
@@ -162,9 +166,11 @@ impl Session<'_> {
                 && let Some(prefix) = c.prefix()
                 && c.active_route(&self.simulation) == prefix
             {
-                if self.route_signals.iter().any(|s| {
-                    s.config.applies_to(request) && s.proof != RouteSignalProof::Ready
-                }) {
+                if self
+                    .route_signals
+                    .iter()
+                    .any(|s| s.config.applies_to(request) && s.proof != RouteSignalProof::Ready)
+                {
                     return Err(ShuntingResult::SignalHeld);
                 }
                 self.simulation.extend_approach(request, prefix)?;

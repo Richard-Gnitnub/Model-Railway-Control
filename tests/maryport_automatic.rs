@@ -356,7 +356,14 @@ fn study_d_extends_two_approaches_without_releasing_the_deck_or_skipping_a_stop(
         let old = train(previous, DOWN);
         let new = train(state, DOWN);
         let signal = |id: &str| state.route_signals.iter().find(|s| s.id == id).unwrap();
-        for id in ["ms14", "ms48", "ms18", "down-circuit", "up-lift-out", "down-lift-out"] {
+        for id in [
+            "ms14",
+            "ms48",
+            "ms18",
+            "down-circuit",
+            "up-lift-out",
+            "down-lift-out",
+        ] {
             assert_eq!(signal(id).aspects, Some(3));
         }
         for id in ["platform-up", "ms47"] {
@@ -378,8 +385,18 @@ fn study_d_extends_two_approaches_without_releasing_the_deck_or_skipping_a_stop(
                 assert_eq!(state.railway.locks[&key].locomotive, DOWN);
             }
             if new.active_route.as_deref() == Some("passenger-via-down") {
-                assert_eq!(old.block, "down-east");
-                assert!(old.position_mm < 3000);
+                // The throat may clear while the set is still on the deck.
+                // Measure from entry and verify no jump or loss of occupancy.
+                let travel = (previous.railway.tick - [42, 137][extensions]) * 300;
+                let distance = match old.block.as_str() {
+                    "down-ne-liftout" => u64::from(old.position_mm),
+                    "down-east" => 882 + u64::from(old.position_mm),
+                    _ => panic!("approach outside the protected section"),
+                };
+                assert_eq!(distance, travel);
+                assert!(distance < 882 + 3000);
+                assert_eq!(previous.railway.occupancy, state.railway.occupancy);
+                assert_eq!(new.block, old.block);
                 assert_eq!(new.position_mm, old.position_mm);
                 assert_eq!(new.speed_mm_per_tick, 300);
                 assert_eq!(signal("ms48").aspect, Yellow);

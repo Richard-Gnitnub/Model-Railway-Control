@@ -354,7 +354,11 @@ impl Session<'_> {
         if let Some(RunningHead::Entry { home } | RunningHead::Approach { home, .. }) = &c.running
             && c.active_route(&self.simulation) == c.route
         {
-            let next = self.route_signals.iter().find(|s| s.config.id == *home).unwrap();
+            let next = self
+                .route_signals
+                .iter()
+                .find(|s| s.config.id == *home)
+                .unwrap();
             if self.local_proof(next) != EntranceObservation::Clear {
                 return EntranceObservation::Unproved;
             }

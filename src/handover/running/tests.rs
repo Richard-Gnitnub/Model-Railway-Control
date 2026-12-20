@@ -19,8 +19,9 @@ fn automatic() -> HandoverScenario {
     .unwrap();
     // Check the entry first so the corresponding diagnostic is independent
     // of the order in which other heads are registered by the timetable.
-    let entry = plan.route_signals.iter().position(|s| s.id == ENTRY).unwrap();
-    plan.route_signals.swap(0, entry);
+    let signals = &mut plan.route_signals;
+    let entry = signals.iter().position(|s| s.id == ENTRY).unwrap();
+    signals.swap(0, entry);
     plan
 }
 
@@ -29,13 +30,11 @@ fn signal<'a>(plan: &'a mut HandoverScenario, id: &str) -> &'a mut RouteSignalCo
 }
 
 fn stop(plan: &mut HandoverScenario, distance: u32) {
-    let Some(RunningHead::Approach {
-        stop_distance_mm, ..
-    }) = &mut signal(plan, ENTRY).running
-    else {
-        panic!("missing independent Down approach");
-    };
-    *stop_distance_mm = distance;
+    signal(plan, ENTRY).running = Some(RunningHead::Approach {
+        home: HOME.into(),
+        prefix: "down-approach".into(),
+        stop_distance_mm: distance,
+    });
 }
 
 // Isolate the running-head checks from the general route-signal validator,
@@ -57,16 +56,28 @@ fn reject(expected: &str, change: impl FnOnce(&mut HandoverScenario)) {
 fn the_entry_and_home_must_belong_to_the_same_train_and_route() {
     let missing = "Missing next signal ms48 for down-lift-out";
     reject(missing, |s| s.route_signals.retain(|h| h.id != HOME));
-    reject(missing, |s| signal(s, HOME).locomotive = "passenger".into());
-    reject(missing, |s| signal(s, HOME).running = None);
+    reject(missing, |s| {
+        signal(s, HOME).locomotive = "passenger".into();
+    });
+    reject(missing, |s| {
+        signal(s, HOME).running = None;
+    });
     reject("Missing running route absent", |s| {
         signal(s, ENTRY).route = "absent".into();
     });
     let invalid = "Invalid entry to ms48";
-    reject(invalid, |s| signal(s, HOME).route = "down-through".into());
-    reject(invalid, |s| signal(s, HOME).running = Some(RunningHead::Starter));
-    reject(invalid, |s| signal(s, ENTRY).approach_block = "down-east".into());
-    reject(invalid, |s| signal(s, HOME).approach_block = "down-north".into());
+    reject(invalid, |s| {
+        signal(s, HOME).route = "down-through".into();
+    });
+    reject(invalid, |s| {
+        signal(s, HOME).running = Some(RunningHead::Starter);
+    });
+    reject(invalid, |s| {
+        signal(s, ENTRY).approach_block = "down-east".into();
+    });
+    reject(invalid, |s| {
+        signal(s, HOME).approach_block = "down-north".into();
+    });
     reject("ms48 must read up to ms47", |s| {
         signal(s, "ms47").approach_block = "down-west".into();
     });
@@ -78,8 +89,12 @@ fn the_approach_must_match_the_fixed_joins_before_the_home() {
         s.handover.routes.retain(|r| r.id != "down-approach");
     });
     reject("Unsafe approach to ms48", |s| {
-        let routes = &mut s.handover.routes;
-        let approach = routes.iter_mut().find(|r| r.id == "down-approach").unwrap();
+        let approach = s
+            .handover
+            .routes
+            .iter_mut()
+            .find(|r| r.id == "down-approach")
+            .unwrap();
         approach.blocks.pop();
     });
     reject("Unsafe approach to ms48", |s| {
@@ -119,7 +134,9 @@ fn an_approach_stop_needs_tail_clearance_braking_room_and_a_margin_to_the_post()
     for distance in [0, 1174, 3200, 3201] {
         reject(unsafe_stop, |s| stop(s, distance));
     }
-    reject(unsafe_stop, |s| signal(s, HOME).post_distance_mm = None);
+    reject(unsafe_stop, |s| {
+        signal(s, HOME).post_distance_mm = None;
+    });
     reject(unsafe_stop, |s| {
         // Thirty ticks at 300, 290, ... 10 mm require 4,650 mm.
         for id in [ENTRY, HOME] {
