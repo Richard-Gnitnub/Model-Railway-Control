@@ -175,7 +175,10 @@ fn lost_proof_cannot_authorise_entry_or_a_moving_extension() {
         };
         s.apply(&lost);
         let refused = s.apply(&reserve(DOWN, PASSENGER_DOWN));
-        assert_eq!(refused.route_decisions[0].result, ShuntingResult::SignalHeld);
+        assert_eq!(
+            refused.route_decisions[0].result,
+            ShuntingResult::SignalHeld
+        );
         assert_eq!(refused.state.railway.locks, initial.railway.locks);
         Ok(())
     })
