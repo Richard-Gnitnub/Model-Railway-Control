@@ -178,5 +178,17 @@
     "accept": "r13-automatic.spec.mjs | R13 starts once, runs both directions with freight and completes on cab and TV",
     "reject": "r13-automatic.spec.mjs | R13 automated cab and TV show emergency stop, fresh recovery and lost connection",
     "replay": "tests/maryport_automatic.rs | replay_automatic_session_after_protected_emergency_reset"
+  },
+  {
+    "requirement": "Keep the automatic timetable on its dated three-second clock even with radio enabled. Reject an old undated ten-minute clock or legacy radio policy substituted into the new recording.",
+    "accept": "tests/maryport_automatic.rs | replay_automatic_session_after_protected_emergency_reset",
+    "reject": "tests/maryport_automatic.rs | automatic_replay_cannot_select_a_legacy_clock_or_radio",
+    "replay": "tests/maryport_automatic.rs | replay_automatic_session_after_protected_emergency_reset"
+  },
+  {
+    "requirement": "Keep the last confirmed platform calls when a booking is missing, assigned to the wrong train or sent down a through line. Inhibit Start until fresh state is confirmed.",
+    "accept": "r13-automatic.spec.mjs | R13 TV keeps the live map and timetable readable at Full HD and 4K",
+    "reject": "display-integrity.spec.mjs | the cab rejects incomplete calls and impossible positions before a train can be started",
+    "replay": "tests/maryport_automatic.rs | reject_turnbacks_through_roads_and_fabricated_departures"
   }
 ]

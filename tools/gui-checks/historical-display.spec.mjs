@@ -68,7 +68,9 @@ test('B09 narrow replay shows waiting causes, train clearance and onward arrival
   await scrub.press('ArrowRight');
   await scrub.press('ArrowRight');
   await expect(summary).toContainText('Ridge Main: Train A, locked by Train A');
-  await expect(train(page, 'Train A').locator('.train-location')).toHaveText('Ridge Main / Ridge Out A');
+  // At tick four the head reaches Ridge Out A with the tail still on
+  // Ridge Main (tests/b09_cli.rs). The viewer lists the occupancy keys.
+  await expect(train(page, 'Train A').locator('.train-location')).toHaveText('Ridge Out A / Ridge Main');
   await scrub.press('ArrowRight');
   await scrub.press('ArrowRight');
   await expect(summary).toContainText('Ridge Main: clear, locked by Train B');

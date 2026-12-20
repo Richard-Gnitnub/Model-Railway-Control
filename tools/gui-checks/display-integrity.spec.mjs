@@ -89,3 +89,54 @@ test('brake proof cannot come from the wrong train, a future sample or an incomp
       await live.close();
     }
   });
+
+test('a reconnected cab and TV discard the previous session controls and brake indications',
+  async ({ page: cab, context }) => {
+    const tv = await context.newPage();
+    const live = await launchMaryport({ args: ['--r13-automatic'] });
+    const board = tv.locator('#service-board');
+    const button = cab.locator('#live-start');
+    const errors = [];
+    for (const page of [cab, tv]) page.on('pageerror', error => errors.push(error.message));
+    try {
+      await Promise.all([visit(cab, live.origin + '/cab'), visit(tv, live.origin + '/tv')]);
+      await expect(button).toHaveText('Start Automation');
+      await expect(board).toBeVisible();
+      // Keep both pages open while the station changes sessions. Each new
+      // run has a distinct ID and the actual ready state from its own pilot.
+      let run = (await live.state()).run_id, next;
+      await context.route('**/api/state', route =>
+        next ? route.fulfill({ json: next }) : route.abort());
+      async function reconnect(pilot) {
+        const other = await launchMaryport({ args: [pilot] });
+        try {
+          next = { ...await other.state(), run_id: ++run };
+        } finally {
+          await other.close();
+        }
+      }
+      await expect(cab.locator('#service-progress')).toContainText('Connection lost');
+      await reconnect('--brake-retest-drill');
+      await expect(board).toBeHidden();
+      await expect(tv.locator('#brake-status')).toHaveText('Waiting for recoupling');
+      await expect(tv.locator('#brake-steps li')).toHaveText(['Recoupled', 'Applied', 'Released', 'Acknowledged']);
+      await expect(cab.locator('#live-start-drill')).toHaveText('Start brake-retest drill');
+      await reconnect('--brake-test-drill');
+      await expect(button).toHaveText('Start brake-test drill');
+      await expect(tv.locator('#brake-status')).toHaveText('Waiting for coupling');
+      await expect(tv.locator('#brake-steps li')).toHaveText(['Coupled', 'Applied', 'Released']);
+      await expect(tv.locator('#brake-caption')).toBeHidden();
+      await reconnect('--operating-session');
+      await expect(button).toHaveText('Start operating session');
+      await expect(tv.locator('#brake-test')).toBeHidden();
+      await expect(tv.locator('#session-timetable')).toBeVisible();
+      await context.unroute('**/api/state');
+      await expect(cab.locator('button:visible')).toHaveText('Start Automation');
+      await expect(board).toBeVisible();
+      await expect(tv.locator('#layout-map')).toBeVisible();
+      await expect(tv.locator('#session-timetable')).toBeHidden();
+      expect(errors).toEqual([]);
+    } finally {
+      await live.close();
+    }
+  });

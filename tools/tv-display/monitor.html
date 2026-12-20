@@ -3027,7 +3027,6 @@
       const end = goods || approaching ? move.arrived_tick : next.departed_tick;
       const due = goods || approaching ? move.due_arrival_tick : next.due_tick;
       const late = 3 * Math.max(0, (end ?? frame.tick) - due, waiting ? frame.tick - current.due_tick : 0);
-      const active = running || dwelling;
       if (held) row.dataset.state = "waiting";
       const title = held ? "Emergency stop" : waiting ? "Waiting" : dwelling ? "At platform"
         : running ? approaching ? "Approaching" : goods ? "Moving" : "Departed"
@@ -3036,7 +3035,8 @@
       const reason = current.wait_reason === "Scheduled dwell" && move.wait_reason
         ? move.wait_reason : current.wait_reason || move.wait_reason;
       const detail = held ? "Route locks held" : waiting ? reason
-        : active ? displayLabel(frame.trains[move.locomotive].block, scenario.blocks)
+        : dwelling ? status === "ready" ? "" : "Stopped for " + 3 * (frame.tick - (incoming ? move.arrived_tick : 0)) + "s"
+        : running ? displayLabel(frame.trains[move.locomotive].block, scenario.blocks)
         : late && reason ? "Last wait · " + reason : "";
       if (detail) {
         const explanation = document.createElement("span");

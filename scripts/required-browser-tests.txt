@@ -90,3 +90,4 @@ historical-display.spec.mjs | incomplete replay packages show an error instead o
 historical-display.spec.mjs | seasonal replay shows daylight without borrowing a year from another frame
 display-integrity.spec.mjs | the cab rejects incomplete calls and impossible positions before a train can be started
 display-integrity.spec.mjs | brake proof cannot come from the wrong train, a future sample or an incomplete withdrawal
+display-integrity.spec.mjs | a reconnected cab and TV discard the previous session controls and brake indications

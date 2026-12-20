@@ -61,7 +61,7 @@ test('keyboard replay respects focused controls and stops or repeats at the last
   await page.locator('#speed').selectOption('4');
   await scrub.press('End');
   await scrub.press('ArrowLeft');
-  await page.locator('h1').click();
+  await page.getByRole('heading', { level: 1 }).click();
   await page.keyboard.press('Space');
   await expect(play).toHaveAttribute('aria-label', 'Pause');
   await expect(scrub).toHaveValue(last);

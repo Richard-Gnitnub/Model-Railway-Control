@@ -92,6 +92,7 @@ test('R13 starts once, runs both directions with freight and completes on cab an
           'Up to Workington', 'Down to Carlisle', 'Up to Workington', 'Down to Carlisle', 'Up to Workington',
         ]);
         const first = call(page, 'up-open');
+        await expect(first.locator('td:last-child')).toHaveText('At platform');
         await expect(first.locator('td:first-of-type time')).toHaveText('16:31:15');
         await expect(first.locator('td:nth-child(3) time')).toHaveText('—');
       }
@@ -101,7 +102,7 @@ test('R13 starts once, runs both directions with freight and completes on cab an
       // the wait and eventually replace it with a real, late departure.
       await expect(call(cab, 'up-open').locator('td:last-child')).toContainText(/Waiting.*(conflict|occupied|route)/i);
       await expect(call(tv, 'up-open').locator('td:last-child')).toContainText(/\d+s late/);
-      await expect(call(tv, 'down-1-in').locator('td:last-child')).toContainText('At platform', { timeout: 16_000 });
+      await expect(call(tv, 'down-1-in').locator('td:last-child')).toContainText(/At platform.*Stopped for \d+s/, { timeout: 16_000 });
       await capture(cab, tv, 'running');
       await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 45_000 });
       const end = await live.state();
