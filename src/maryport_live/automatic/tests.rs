@@ -474,9 +474,11 @@ fn losing_starter_proof_before_or_after_passage_protects_the_turnout() {
                 .steps
                 .iter()
                 .find(|step| {
-                    step.state.railway.locomotives.iter().any(|t| {
-                        t.id == train && t.block == block && coordinate(t) == distance
-                    })
+                    step.state
+                        .railway
+                        .locomotives
+                        .iter()
+                        .any(|t| t.id == train && t.block == block && coordinate(t) == distance)
                 })
                 .unwrap();
             let mut scenario = journal.scenario.clone();
