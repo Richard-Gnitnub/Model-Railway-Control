@@ -8,6 +8,7 @@ use crate::maryport_live::{
 };
 use std::{path::Path, time::Instant};
 
+mod detector_latency;
 mod running_times;
 
 pub(super) fn compare(source: Option<PlanSource<'_>>) -> OperatingSessionReport {
