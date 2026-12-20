@@ -76,7 +76,10 @@ pub(super) fn train<'a>(state: &'a HandoverState, id: &str) -> &'a ShuntingObser
     trains.iter().find(|t| t.id == id).unwrap()
 }
 
-pub(super) fn movement<'a>(run: &'a OperatingSessionReport, id: &str) -> &'a OperatingMovementSnapshot {
+pub(super) fn movement<'a>(
+    run: &'a OperatingSessionReport,
+    id: &str,
+) -> &'a OperatingMovementSnapshot {
     let rows = &run.operating_session.movements;
     rows.iter().find(|m| m.id == id).unwrap()
 }

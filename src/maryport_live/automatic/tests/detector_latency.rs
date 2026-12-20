@@ -128,6 +128,19 @@ fn samples<'a>(
         })
 }
 
+fn still_locked(p: &Passage, before: &HandoverState, current: &HandoverState) {
+    assert_eq!(before.railway.locks[p.point].locomotive, p.train);
+    let t = train(current, p.train);
+    assert_eq!(t.speed_mm_per_tick, 0);
+    assert_eq!((t.block.as_str(), t.position_mm), p.berth);
+    assert!(t.active_route.is_some());
+    for (key, lock) in &before.railway.locks {
+        if lock.locomotive == p.train {
+            assert_eq!(&current.railway.locks[key], lock);
+        }
+    }
+}
+
 fn measure(
     control: &OperatingSessionReport,
     trial: &OperatingSessionReport,
@@ -162,21 +175,16 @@ fn measure(
     // Include the intermediate fresh sample and acknowledgement. The
     // entire route must survive both, even for a same-tick transfer.
     let last_moving = states.iter().find(|s| s.railway.tick == stop - 1).unwrap();
-    let locks = &last_moving.railway.locks;
-    assert_eq!(locks[p.point].locomotive, p.train);
-    for step in &trial.handover.steps {
-        let s = &step.state;
-        if !(stop..release).contains(&s.railway.tick) {
-            continue;
+    for state in &states {
+        if (stop..release).contains(&state.railway.tick) {
+            let hold = state.detector_hold.as_ref().unwrap();
+            assert_eq!(hold.block, p.block);
+            assert_eq!(hold.status, crate::handover::DetectorStatus::Unknown);
         }
-        let t = train(s, p.train);
-        assert_eq!(t.speed_mm_per_tick, 0);
-        assert_eq!((t.block.as_str(), t.position_mm), p.berth);
-        assert!(t.active_route.is_some());
-        for (key, lock) in locks {
-            if lock.locomotive == p.train {
-                assert_eq!(&s.railway.locks[key], lock);
-            }
+    }
+    for step in &trial.handover.steps {
+        if (stop..release).contains(&step.state.railway.tick) {
+            still_locked(p, last_moving, &step.state);
         }
     }
     let released = states.last().unwrap();
@@ -256,11 +264,13 @@ fn reject_missing_feedback_and_premature_unlock_at_both_sites() {
             }
             let block = p.block.to_owned();
             let ack = HandoverEvent::AcknowledgeDetector { block };
-            assert_eq!(s.apply(&ack).outcome, Some(Outcome::Unreconciled));
+            let before = s.state();
+            let rejected = s.apply(&ack);
+            assert_eq!(rejected.outcome, Some(Outcome::Unreconciled));
+            still_locked(&p, &before, &rejected.state);
             for _ in 0..4 {
                 let state = s.apply(&HandoverEvent::Tick {}).state;
-                assert_eq!(train(&state, p.train).speed_mm_per_tick, 0);
-                assert_eq!(state.railway.locks[p.point].locomotive, p.train);
+                still_locked(&p, &before, &state);
                 assert!(state.detector_hold.is_some());
             }
             Ok(())
