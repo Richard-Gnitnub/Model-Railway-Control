@@ -6,6 +6,8 @@ use super::*;
 use crate::maryport_schedule::SHUNTER;
 use serde_json::{Value, json};
 
+mod combined;
+
 const TICK_MS: u64 = 3000;
 const XO3: [u64; 9] = [0, 250, 42000, 42001, 45000, 45001, 48001, 63001, 66001];
 const T2: [u64; 9] = [0, 250, 3000, 3001, 6000, 6001, 9001, 12001, 15001];
@@ -93,12 +95,33 @@ fn pass(live: &mut MaryportLive<'_, '_>, p: &Passage, ms: u64) {
 }
 
 fn run(delays: [u64; 3]) -> OperatingSessionReport {
+    run_at(180, [360; 2], delays)
+}
+
+fn run_at(shunt: u32, exits: [u32; 2], delays: [u64; 3]) -> OperatingSessionReport {
     let pilot = Some(MaryportPilot::Automatic);
     let features = LiveFeatures::default();
     with_plan(1, None, pilot, features, Plan::R13, None, |live| {
         live.start(false)?;
-        for (p, ms) in PASSAGES.iter().zip(delays) {
-            pass(live, p, ms);
+        let speeds = [shunt, exits[0], exits[1]];
+        for (i, p) in PASSAGES.iter().enumerate() {
+            let (route, limit) = if p.train == SHUNTER {
+                ("up-to-siding", 180)
+            } else {
+                ("down-from-platform", 360)
+            };
+            while live.train(p.train).active_route.as_deref() != Some(route) {
+                tick(live);
+            }
+            if speeds[i] < limit {
+                super::running_times::demand(live, p.train, speeds[i]);
+            }
+            pass(live, p, delays[i]);
+            // Feedback may arrive before the train stops. Wait for release
+            // so the second Down demand cannot change the first exit.
+            while live.train(p.train).active_route.as_deref() == Some(route) {
+                tick(live);
+            }
         }
         while live.status != LiveStatus::Complete {
             tick(live);

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 const SHUNT: [u32; 9] = [180, 174, 168, 162, 144, 140, 137, 126, 108];
 const EXIT: [u32; 8] = [360, 240, 200, 168, 144, 132, 120, 90];
 
-fn demand(live: &mut MaryportLive<'_, '_>, train: &str, speed: u32) {
+pub(super) fn demand(live: &mut MaryportLive<'_, '_>, train: &str, speed: u32) {
     let lease = &live.state().leases[train];
     assert_eq!(lease.owner, Owner::Automation);
     assert!(speed > 0 && speed <= lease.speed_limit_mm_per_tick.unwrap());
@@ -23,7 +23,7 @@ fn demand(live: &mut MaryportLive<'_, '_>, train: &str, speed: u32) {
     assert_eq!(live.record(command).outcome, Some(Outcome::Applied));
 }
 
-fn run(shunt: u32, exits: [u32; 2]) -> OperatingSessionReport {
+pub(super) fn run(shunt: u32, exits: [u32; 2]) -> OperatingSessionReport {
     let pilot = Some(MaryportPilot::Automatic);
     let features = LiveFeatures::default();
     with_plan(1, None, pilot, features, Plan::R13, None, |live| {
@@ -247,15 +247,7 @@ pub(super) fn check(
     })
 }
 
-#[test]
-fn vary_shunt_and_each_down_exit_under_full_route_protection() {
-    let mut cases = Vec::new();
-    let mut trial = |shunt, exits| {
-        eprintln!("shunt {shunt}, Down exits {exits:?}");
-        let report = run(shunt, exits);
-        assert!(replay_handover(&report.handover).unwrap() == report.handover);
-        cases.push(check(&report, shunt, exits, [0; 3]));
-    };
+pub(super) fn speed_cases(mut trial: impl FnMut(u32, [u32; 2])) {
     for shunt in SHUNT {
         for exit in EXIT {
             trial(shunt, [exit, exit]);
@@ -265,6 +257,17 @@ fn vary_shunt_and_each_down_exit_under_full_route_protection() {
         trial(SHUNT[0], [*exit, EXIT[0]]);
         trial(SHUNT[0], [EXIT[0], *exit]);
     }
+}
+
+#[test]
+fn vary_shunt_and_each_down_exit_under_full_route_protection() {
+    let mut cases = Vec::new();
+    speed_cases(|shunt, exits| {
+        eprintln!("shunt {shunt}, Down exits {exits:?}");
+        let report = run(shunt, exits);
+        assert!(replay_handover(&report.handover).unwrap() == report.handover);
+        cases.push(check(&report, shunt, exits, [0; 3]));
+    });
     assert_eq!(cases.len(), 86);
     let directory = Path::new("target/evidence");
     if directory.is_dir() {

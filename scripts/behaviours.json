@@ -280,5 +280,11 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::detector_latency::vary_clear_feedback_at_fixed_speeds_with_whole_route_locking",
     "reject": "src/lib.rs | maryport_live::automatic::tests::detector_latency::reject_missing_feedback_and_premature_unlock_at_both_sites",
     "replay": "src/lib.rs | maryport_live::automatic::tests::detector_latency::reject_missing_feedback_and_premature_unlock_at_both_sites"
+  },
+  {
+    "requirement": "Combine R13 running times and delayed detector clearance from each actual rear passage. Keep the whole route locked to confirmed standstill and preserve the following Up bookings when margins allow.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::detector_latency::combined::combine_running_times_and_feedback_under_full_route_protection",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::detector_latency::combined::reject_substituted_speed_or_early_proof_when_both_margins_are_used",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::detector_latency::combined::reject_substituted_speed_or_early_proof_when_both_margins_are_used"
   }
 ]
