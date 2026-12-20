@@ -69,9 +69,13 @@ fn disabled_recovery_has_no_authority_to_read_or_extend_a_journal() -> Result<()
 #[test]
 fn restore_checks_initial_state_and_all_operating_modes_before_replay() -> Result<(), String> {
     let saved = running_session()?;
-    let incompatible: [fn(&mut OperatingSessionReport); 7] = [
+    let incompatible: [fn(&mut OperatingSessionReport); 8] = [
         |r| r.handover.scenario.roster[0].address = "S7".into(),
         |r| r.handover.initial.railway.tick += 1,
+        |r| {
+            r.operating_session.edition =
+                Some(crate::maryport_schedule::TimetableEdition::FiveMinute)
+        },
         |r| r.engine_driver_demo = true,
         |r| r.driving_physics = Some(PhysicsPreset::Heavy),
         |r| r.locomotive_cab = Some(CabKind::Class37),

@@ -45,7 +45,7 @@ use crate::{
     maryport_schedule::{
         GOODS_SIDING, HEADSHUNT, Movement, MovementKind, OperatingTimetable,
         OperatingTimetableSnapshot, PASSENGER, PASSENGER_DOWN, PASSENGER_UP, SHUNTER,
-        SIDING_TO_HEADSHUNT, TO_HEADSHUNT, TO_SIDING, UP_TO_SIDING,
+        SIDING_TO_HEADSHUNT, TO_HEADSHUNT, TO_SIDING, TimetableEdition, UP_TO_SIDING,
     },
     passing_loop::RouteRequest,
     shunting::{
@@ -611,7 +611,10 @@ fn verify_operating_session(
     {
         return Err("Weather-only recordings require a dated R13 timetable.".to_owned());
     }
-    let source = Some(PlanSource::Replay(&recorded.handover.scenario));
+    let source = Some(PlanSource::Replay(
+        &recorded.handover.scenario,
+        recorded.operating_session.edition,
+    ));
     with_plan(1, None, Some(pilot), features, plan, source, |live| {
         if let (Some(effects), Some(recorded_effects)) =
             (&mut live.layout_effects, &recorded.layout_effects)
@@ -1019,11 +1022,13 @@ pub fn with_maryport_plan<T>(
 
 #[derive(Clone, Copy)]
 enum PlanSource<'a> {
-    Replay(&'a HandoverScenario),
+    Replay(&'a HandoverScenario, Option<TimetableEdition>),
     #[cfg(test)]
     BrakingOnly,
     #[cfg(test)]
     StudyD,
+    #[cfg(test)]
+    StoppingTrial,
 }
 
 fn with_plan<T>(
@@ -1235,7 +1240,7 @@ fn with_plan<T>(
             }
         } else if study_c {
             let recording = match source {
-                Some(PlanSource::Replay(recording)) => Some(recording),
+                Some(PlanSource::Replay(recording, _)) => Some(recording),
                 _ => None,
             };
             study_c::configure(&mut scenario, recording)?;
@@ -1292,7 +1297,7 @@ fn with_plan<T>(
                     brake_test.is_some(),
                 );
                 if automatic_timetable {
-                    table.use_automatic_calls();
+                    table.use_automatic_calls(automatic::edition(source));
                 } else if platform_loop {
                     table.use_platform_loop();
                 }

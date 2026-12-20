@@ -244,5 +244,29 @@
     "accept": "r13-automatic.spec.mjs | R13 separates platform stop markers from both starter posts at 1080p and 4K",
     "reject": "src/lib.rs | maryport_live::automatic::tests::losing_starter_proof_before_or_after_passage_protects_the_turnout",
     "replay": "tests/maryport_automatic.rs | reject_a_changed_stopping_point_or_impossible_restart"
+  },
+  {
+    "requirement": "Operate all 13 R13 movements on the reviewed five-minute timetable, obtain fresh brake proof before withdrawal and replay the earlier working with its original times.",
+    "accept": "tests/maryport_automatic.rs | five_minute_calls_keep_every_slot_and_allow_time_for_brake_proof",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::reject_relabelled_journals_and_substituted_allowances",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::replay_the_stopping_trial_and_compare_the_same_thirteen_routes"
+  },
+  {
+    "requirement": "Observe an on-time Up grant separately from the stopped shunt while retaining every XO3 lock through transit.",
+    "accept": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::trace_on_time_up_only_after_the_complete_set_out",
+    "reject": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::reject_unproved_stop_or_grant_on_the_five_minute_working",
+    "replay": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::replay_rejects_an_invented_xo3_saving"
+  },
+  {
+    "requirement": "Show actual delay on cab and TV after an interrupted shunt and hold MS31 until the whole route is available.",
+    "accept": "r13-automatic.spec.mjs | R13 holds the opening Up for a delayed shunt before resuming the five-minute timetable",
+    "reject": "tests/maryport_five_minute.rs | reject_invented_up_clearance_during_the_conflict",
+    "replay": "tests/maryport_five_minute.rs | late_shunt_retains_xo3_and_the_down_approach_stops_at_ms48"
+  },
+  {
+    "requirement": "Keep Down running on the bounded approach during a delay and hold the Up off the deck when the Down leaves late.",
+    "accept": "tests/maryport_five_minute.rs | late_shunt_retains_xo3_and_the_down_approach_stops_at_ms48",
+    "reject": "tests/maryport_five_minute.rs | late_down_release_holds_the_up_entry_and_preserves_dwell",
+    "replay": "tests/maryport_five_minute.rs | late_down_release_holds_the_up_entry_and_preserves_dwell"
   }
 ]

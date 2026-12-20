@@ -10,9 +10,10 @@ start button with the emergency stop while trains run.
 ## Follow the session
 
 The opening Up train is already in the platform. Watch 08317 take the
-wagon off Up East through XO3. The first Up departure must wait for that
-route to clear. The Down train can enter the station only when the
-platform and its approach are available.
+wagon off Up East through XO3. Its booking allows two minutes for the
+shunt. The Up is due at 16:32:00 and waits if the route is still held.
+Up and Down departures each repeat every five minutes. Down can start
+towards MS48 before it has permission to enter the platform.
 
 | Working | Arrival road | Stop | Departure road |
 | --- | --- | --- | --- |
@@ -39,6 +40,36 @@ three railway seconds. The cab command in the README advances one tick
 every three seconds of real time. A platform call requires a minimum
 of 15 ticks, or 45 railway seconds. A late arrival can delay the departure.
 The board retains the reason for a delayed start.
+
+## Five-minute working
+
+These are scheduled times. The last column gives the end of each
+outbound booking at Up East or Down North.
+
+| Passenger | Start approach | Arrive Maryport | Depart Maryport | Reach staging |
+| --- | --- | --- | --- | --- |
+| Opening Up | Already berthed | — | 16:32:00 | 16:33:03 |
+| Down 1 | 16:32:09 | 16:33:54 | 16:34:39 | 16:35:15 |
+| Up 1 | 16:35:15 | 16:36:15 | 16:37:00 | 16:38:03 |
+| Down 2 | 16:37:09 | 16:38:54 | 16:39:39 | 16:40:15 |
+| Up 2 | 16:40:15 | 16:41:15 | 16:42:00 | 16:43:03 |
+
+| 08317 | Start | Finish |
+| --- | --- | --- |
+| Set out via XO3 | 16:30:00 | 16:32:00 |
+| Withdraw to headshunt | 16:32:03 | 16:33:18 |
+| Collect wagon | 16:33:33 | 16:36:21 |
+| Return with wagon | 16:36:30 | 16:37:45 |
+
+Allow 105 seconds for each Down approach, including braking under
+caution. The 36-second Down exit precedes a 60-second Up approach.
+Up exits have 63 seconds. If the train arrives early it waits for the
+booked departure. A late train must still complete its minimum dwell.
+The nine seconds between booked pickup and return allow for brake proof.
+The virtual wagon applies its brakes at 16:36:27 and releases them at
+16:36:30. An earlier pass could expire before departure. Late coupling
+still requires two separate observations before the set can move.
+A due time alone can never authorise movement.
 
 ## Study D signalling
 
@@ -126,6 +157,11 @@ in ticks assuming immediate clearance and point proof. It cannot establish
 fouling clearance. Both point locks and all three block locks stay with
 the goods train until its contained stop. No sectional release is enabled.
 
+On a punctual opening, `shunt_stop_tick` records the stop separately
+from the Up booking and grant. No saving is attributed to XO3. The
+position at booking is sampled before the grant changes 34B to Normal.
+An interrupted shunt can leave the observation unavailable.
+
 ## Goods and signal protection
 
 1. Disc 35 at 34B protects the propelling move from Up East into the goods siding.
@@ -154,7 +190,11 @@ The [movement tests](../tests/maryport_automatic.rs) compare the occupied
 blocks, facing, route locks, post passages and dwell against the working
 plan and replay the event stream. Actions retains the journal in
 `regression-<sha>/r13-running-session.json` and the browser timetable and captures
-in the corresponding browser artifact. The same run retains
+in the corresponding browser artifact. New automatic journals identify the
+`five_minute` edition. Older recordings retain their original bookings.
+Replay reconstructs those bookings and checks the full recorded state.
+The same run retains `r13-pr72.json` for the earlier opening conflict,
+with the same routes, speeds, margins and signals. It also retains
 `r13-phase-5.json` for the original two-aspect working and
 `r13-study-d.json` for the previous 120 mm/tick² braking and 200 mm MS48
 margin, plus `r13-braking-only.json` for the Study D braking control

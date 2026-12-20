@@ -168,6 +168,7 @@ impl MaryportLive<'_, '_> {
                 ) | (Some(LayoutRadioPolicy::WeatherOnly), None)
             );
         if current.handover.scenario != saved_scenario
+            || current.operating_session.edition != recorded.operating_session.edition
             || current.handover.initial != recorded.handover.initial
             || current.engine_driver_demo != recorded.engine_driver_demo
             || current.driving_physics != recorded.driving_physics

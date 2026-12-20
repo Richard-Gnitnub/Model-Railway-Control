@@ -13,6 +13,26 @@ const head = (page, id) => page.locator(`#signal-targets [data-head="${id}"]`);
 const signal = (state, id) => state.route_signals.find(s => s.id === id);
 const timeAt = tick => new Date(Date.UTC(2026, 2, 21, 16, 30, 3 * tick)).toISOString().slice(11, 19);
 
+// Reviewed bookings in three-second ticks from 16:30. The last column
+// adds the PR #72 running time, including its 33-tick Down approach for
+// a 17-tick overlap with the preceding Up exit. Both cycles now repeat.
+const fiveMinutePlan = [
+  // movement, booked start, booked finish, expected actual finish
+  ['goods-set-out', 0, 40, 39],
+  ['up-open', 40, 61, 60],
+  ['goods-withdraw', 41, 66, 65],
+  ['down-1-in', 43, 78, 76],
+  ['goods-pickup', 71, 127, 126],
+  ['down-1-out', 93, 105, 104],
+  ['up-1-in', 105, 125, 124],
+  ['goods-return', 130, 155, 154],
+  ['up-1-out', 140, 161, 160],
+  ['down-2-in', 143, 178, 176],
+  ['down-2-out', 193, 205, 204],
+  ['up-2-in', 205, 225, 224],
+  ['up-2-out', 240, 261, 260],
+];
+
 test.use({ viewport: hd });
 
 async function connect(cab, tv, server) {
@@ -95,15 +115,15 @@ test('R13 starts once, runs both directions with freight and completes on cab an
         ]);
         const first = call(page, 'up-open');
         await expect(first.locator('td:last-child')).toHaveText('At platform');
-        await expect(first.locator('td:first-of-type time')).toHaveText('16:31:15');
+        await expect(first.locator('td:first-of-type time')).toHaveText('16:32:00');
         await expect(first.locator('td:nth-child(3) time')).toHaveText('—');
+        await expect(calls(page).locator('td:nth-child(2) time')).toHaveText([
+          '16:32:00', '16:33:54', '16:34:39', '16:36:15', '16:37:00',
+          '16:38:54', '16:39:39', '16:41:15', '16:42:00',
+        ]);
       }
       await press(cab, '#live-start', 'start');
       await expect(cab.locator('button:visible')).toHaveText('Emergency stop');
-      // The opening shunt occupies the Up route. The board must explain
-      // the wait and eventually replace it with a real, late departure.
-      await expect(call(cab, 'up-open').locator('td:last-child')).toContainText(/Waiting.*(conflict|occupied|route)/i);
-      await expect(call(tv, 'up-open').locator('td:last-child')).toContainText(/\d+s late/);
       await expect(call(tv, 'down-1-in').locator('td:last-child')).toContainText(/At platform.*Stopped for \d+s/, { timeout: 24_000 });
       await capture(cab, tv, 'running');
       await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 55_000 });
@@ -111,18 +131,24 @@ test('R13 starts once, runs both directions with freight and completes on cab an
       expect(end.status).toBe('complete');
       expect(end.state.railway.locks).toEqual({});
       const { operating_session: timetable } = end;
+      expect(timetable.edition).toBe('five_minute');
       expect(timetable.movements).toHaveLength(13);
       expect(timetable.movements.every(m => m.status === 'completed')).toBe(true);
       expect(posts).toEqual(['start']);
       await writeFile(output('timetable.json'), JSON.stringify(timetable, null, 2) + '\n');
       const movement = id => timetable.movements.find(m => m.id === id);
       const opening = movement('up-open');
-      expect(opening.departed_tick).toBeGreaterThan(opening.due_tick);
+      expect(timetable.tick).toBe(260);
+      expect(timetable.movements.map(m => [m.id, m.due_tick, m.due_arrival_tick, m.arrived_tick])).toEqual(fiveMinutePlan);
+      for (const m of timetable.movements) {
+        expect(m.departed_tick, m.id).toBe(m.due_tick);
+        expect(m.wait_reason, m.id).toBeNull();
+      }
       for (const page of [cab, tv]) {
         await expect(page.locator('#service-progress')).toHaveText('9 / 9 complete');
         await expect(page.locator('#layout-clock')).toHaveText(timeAt(timetable.tick));
         await expect(page.locator('#service-tables tr[data-state="completed"]')).toHaveCount(9);
-        await expect(call(page, 'up-open').locator('td:last-child')).toContainText(opening.wait_reason);
+        await expect(page.locator('#service-tables')).not.toContainText(/late|Last wait/i);
         await expect(call(page, 'up-open').locator('td:nth-child(3) time')).toHaveText(timeAt(opening.departed_tick));
         for (const key of ['down-1', 'up-1', 'down-2', 'up-2']) {
           const arrival = movement(key + '-in'), departure = movement(key + '-out');
@@ -133,14 +159,78 @@ test('R13 starts once, runs both directions with freight and completes on cab an
           await expect(row.locator('td:nth-child(3) time')).toHaveText([timeAt(arrival.arrived_tick), timeAt(departure.departed_tick)]);
         }
         for (const move of timetable.movements.filter(m => m.locomotive === 'shunter')) {
-          const actual = page.locator(`#freight-moves tr[data-movement="${move.id}"] td:nth-child(3) time`);
-          await expect(actual).toHaveText([timeAt(move.departed_tick), timeAt(move.arrived_tick)]);
+          const row = page.locator(`#freight-moves tr[data-movement="${move.id}"]`);
+          await expect(row.locator('td:nth-child(2) time')).toHaveText([timeAt(move.due_tick), timeAt(move.due_arrival_tick)]);
+          await expect(row.locator('td:nth-child(3) time')).toHaveText([timeAt(move.departed_tick), timeAt(move.arrived_tick)]);
         }
       }
       await capture(cab, tv, 'complete');
       await press(cab, '#live-reset', 'reset');
       await expect(cab.locator('button:visible')).toHaveText('Start Automation');
       await expect(tv.locator('#service-progress')).toHaveText('Ready to start');
+    } finally {
+      await live.close();
+    }
+  });
+
+test('R13 holds the opening Up for a delayed shunt before resuming the five-minute timetable',
+  async ({ page: cab, context }) => {
+    test.setTimeout(90_000);
+    const live = await launchMaryport({ ...settings, tickMs: 150 });
+    const tv = await context.newPage();
+    try {
+      await connect(cab, tv, live);
+      await press(cab, '#live-start', 'start');
+      // Standstill freezes the railway clock. Two genuine braking and
+      // acceleration cycles put the shunt over its allowance, giving both
+      // displays several ticks to show the conflict before departure.
+      for (let i = 0; i < 2; i++) {
+        await expect.poll(async () => {
+          const { state } = await live.state();
+          return state.railway.locomotives.find(t => t.id === 'shunter').speed_mm_per_tick;
+        }, { intervals: [60] }).toBe(180);
+        const stopped = await press(cab, '#live-emergency-stop', 'emergency_stop');
+        await expect(cab.locator('#emergency-detail')).toContainText('Standstill verified');
+        const held = await live.state();
+        expect(held.state.railway.locks).toEqual(stopped.state.railway.locks);
+        expect(held.state.railway.locomotives.every(t => t.speed_mm_per_tick === 0)).toBe(true);
+        await press(cab, '#live-reset-emergency-stop', 'reset_emergency_stop');
+      }
+      let waiting;
+      await Promise.all([
+        expect.poll(async () => {
+          waiting = await live.state();
+          return waiting.operating_session.movements.find(m => m.id === 'up-open').status;
+        }, { intervals: [60], timeout: 12_000 }).toBe('waiting'),
+        ...[cab, tv].map(page => expect(call(page, 'up-open').locator('td:last-child'))
+          .toContainText(/Waiting.*\d+s late.*Route conflict/i, { timeout: 12_000 })),
+      ]);
+      expect(signal(waiting.state, 'platform-up').aspect).toBe('red');
+      for (const resource of ['block:up-east', 'block:xo3-lead', 'block:goods-siding', 'point:xo3-main', 'point:xo3-yard']) {
+        expect(waiting.state.railway.locks[resource]).toMatchObject({ locomotive: 'shunter', route: 'up-to-siding' });
+      }
+      await Promise.all([cab.screenshot({ path: output('delayed-cab-1080p.png') }),
+        tv.screenshot({ path: output('delayed-tv-1080p.png') })]);
+      await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 65_000 });
+      const end = await live.state();
+      expect(end.status).toBe('complete');
+      expect(end.state.railway.locks).toEqual({});
+      const { movements } = end.operating_session;
+      expect(movements).toHaveLength(13);
+      expect(movements.every(m => m.status === 'completed')).toBe(true);
+      const opening = movements.find(m => m.id === 'up-open');
+      expect(opening.due_tick).toBe(40);
+      expect(opening.departed_tick).toBeGreaterThan(opening.due_tick);
+      expect(opening.departed_tick).toBe(movements.find(m => m.id === 'goods-set-out').arrived_tick);
+      expect(opening.wait_reason).toBe('Route conflict');
+      for (const page of [cab, tv]) {
+        await expect(page.locator('#service-progress')).toHaveText('9 / 9 complete');
+        const row = call(page, 'up-open');
+        await expect(row.locator('td:nth-child(2) time')).toHaveText('16:32:00');
+        await expect(row.locator('td:nth-child(3) time')).toHaveText(timeAt(opening.departed_tick));
+        await expect(row.locator('td:last-child')).toContainText(opening.wait_reason);
+        await expect(row.locator('td:last-child')).toContainText(`${3 * (opening.departed_tick - opening.due_tick)}s late`);
+      }
     } finally {
       await live.close();
     }
@@ -321,7 +411,9 @@ test('R13 Study D shows proved cautions and a platform feather and rejects false
       await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 55_000 });
       const response = await cab.request.get(live.origin + '/api/replay');
       expect(response.ok()).toBe(true);
-      const { handover } = await response.json();
+      const { handover, operating_session: timetable } = await response.json();
+      expect(timetable.edition).toBe('five_minute');
+      expect(timetable).toEqual((await live.state()).operating_session);
       const states = handover.steps.map(step => step.state);
       // A single tick can be shorter than one display poll. Present those
       // transitions from the actual journal through the TV's normal API.

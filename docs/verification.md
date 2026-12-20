@@ -94,7 +94,13 @@ The [R13 movement tests](../tests/maryport_automatic.rs) observe both passenger
 sets and the freight train on each step. They check direction, through-road
 occupancy, dwell, locks, signal replacement, replay and emergency recovery.
 Actions requires separate journals for the earlier eight-movement exercise
-and the current 13 movements in the regression artifact.
+and the current 13 movements in the regression artifact. Compare
+`r13-pr72.json` with `r13-running-session.json` for the two operating
+sessions on identical infrastructure. The former reproduces the opening
+conflict. The latter uses five-minute bookings. Compare scheduled starts,
+actual grants, platform arrivals, dwell and completion separately.
+[Delay regressions](../tests/maryport_five_minute.rs) challenge the same
+routes after an interrupted shunt and an interrupted Down departure.
 
 The [drawing checks](../scripts/test_automatic_drawing.py) pin the README
 launch, platform routes and entry signals to the reviewed R13 geometry.

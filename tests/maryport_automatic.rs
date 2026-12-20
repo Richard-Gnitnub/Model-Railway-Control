@@ -126,8 +126,8 @@ fn both_services_stop_and_continue_under_their_own_signals() {
         assert!(m.arrived_tick.unwrap() > m.departed_tick.unwrap());
     }
     let opening = moves.iter().find(|m| m.id == "up-open").unwrap();
-    assert!(opening.departed_tick.unwrap() > opening.due_tick);
-    assert_eq!(opening.wait_reason.as_deref(), Some("Route conflict"));
+    assert_eq!(opening.departed_tick, Some(40));
+    assert_eq!(opening.wait_reason, None);
     let last = moves.iter().find(|m| m.id == "up-2-out").unwrap();
     // With service braking the final Up must still take its full dwell.
     let inbound = moves.iter().find(|m| m.id == "up-2-in").unwrap();
@@ -551,4 +551,67 @@ fn reject_a_changed_stopping_point_or_impossible_restart() {
         .unwrap();
     start.speed_mm_per_tick = 360;
     assert!(replay_handover(&report.handover).is_err());
+}
+
+#[test]
+fn five_minute_calls_keep_every_slot_and_allow_time_for_brake_proof() {
+    use model_railway_control::maryport_schedule::TimetableEdition;
+
+    let run = session(false);
+    let table = &run.operating_session;
+    assert_eq!(table.edition, Some(TimetableEdition::FiveMinute));
+    // Independent reviewed bookings and expected durations from the PR #72
+    // working. Both Down approaches now start three ticks after the Up.
+    // The first recorded Down took 33 ticks with that overlap.
+    let slots = [
+        ("goods-set-out", 0, 40, 39),
+        ("up-open", 40, 61, 20),
+        ("goods-withdraw", 41, 66, 24),
+        ("down-1-in", 43, 78, 33),
+        ("goods-pickup", 71, 127, 55),
+        ("down-1-out", 93, 105, 11),
+        ("up-1-in", 105, 125, 19),
+        ("goods-return", 130, 155, 24),
+        ("up-1-out", 140, 161, 20),
+        ("down-2-in", 143, 178, 33),
+        ("down-2-out", 193, 205, 11),
+        ("up-2-in", 205, 225, 19),
+        ("up-2-out", 240, 261, 20),
+    ];
+    assert_eq!(table.movements.len(), slots.len());
+    for (m, (id, start, end, duration)) in table.movements.iter().zip(slots) {
+        assert_eq!(m.id, id);
+        assert_eq!((m.due_tick, m.due_arrival_tick), (start, end), "{id}");
+        assert_eq!(m.departed_tick, Some(start), "{id}");
+        assert_eq!(m.arrived_tick, Some(start + duration), "{id}");
+        assert_eq!(m.status, MovementStatus::Completed);
+        assert_eq!(m.wait_reason, None, "{id}");
+    }
+    let movement = |id: &str| table.movements.iter().find(|m| m.id == id).unwrap();
+    for (a, b) in [
+        ("up-open", "up-1-out"),
+        ("up-1-out", "up-2-out"),
+        ("down-1-out", "down-2-out"),
+    ] {
+        let interval = movement(b).departed_tick.unwrap() - movement(a).departed_tick.unwrap();
+        assert_eq!(3 * interval, 300);
+    }
+    let state = &run.handover.steps.last().unwrap().state;
+    let brake = state.brake_test.as_ref().unwrap();
+    assert_eq!(brake.started_tick, 126);
+    // A pass at tick 128 would expire before the booking at 130.
+    let mut samples = Vec::new();
+    let events = &run.handover.scenario.events;
+    for (event, step) in events.iter().zip(&run.handover.steps) {
+        if let HandoverEvent::SampleBrakeTest { sample_id, .. } = event {
+            assert_eq!(step.outcome, Some(Outcome::Applied));
+            samples.push((*sample_id, step.state.railway.tick));
+        }
+    }
+    assert_eq!(samples, [(1, 129), (2, 130)]);
+    assert_eq!(brake.passed_tick, Some(130));
+    assert!(brake.withdrawn);
+    assert_eq!(table.tick, 260);
+    assert_eq!(state.railway.tick, 260);
+    assert!(state.railway.locks.is_empty());
 }
