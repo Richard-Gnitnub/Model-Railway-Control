@@ -57,7 +57,7 @@ export function createReport(outputDir) {
 if (import.meta.main) {
   const target = fileURLToPath(new URL('../../target/', import.meta.url));
   const outputDir = join(target, 'ui-coverage');
-  // Both drawing studies exercise static SVGs. The badges measure the runtime UIs.
+  // Drawing studies exercise static SVGs. The badges measure the runtime UIs.
   const cases = JSON.parse(readFileSync(join(target, 'browser.json'), 'utf8'))
     .filter(id => !id.startsWith('maryport-study.spec.mjs | '));
   const report = createReport(outputDir);

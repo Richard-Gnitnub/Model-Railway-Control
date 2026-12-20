@@ -172,5 +172,11 @@
     "accept": "tests/maryport_automatic.rs | both_services_stop_and_continue_under_their_own_signals",
     "reject": "tests/maryport_automatic.rs | reject_turnbacks_through_roads_and_fabricated_departures",
     "replay": "tests/maryport_automatic.rs | replay_automatic_session_after_protected_emergency_reset"
+  },
+  {
+    "requirement": "One Start Automation action must run the whole R13 timetable. Both views report progress and delays, retain emergency protection and reject invalid signal feedback.",
+    "accept": "r13-automatic.spec.mjs | R13 starts once, runs both directions with freight and completes on cab and TV",
+    "reject": "r13-automatic.spec.mjs | R13 automated cab and TV show emergency stop, fresh recovery and lost connection",
+    "replay": "tests/maryport_automatic.rs | replay_automatic_session_after_protected_emergency_reset"
   }
 ]

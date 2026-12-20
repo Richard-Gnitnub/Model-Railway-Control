@@ -69,6 +69,10 @@ jobs:
           python3 scripts/test_regression_report.py
           ./scripts/verify.sh 2>&1 | tee target/evidence/regression.log
           python3 scripts/regression_report.py target/evidence/regression.log
+      - name: Retain both the original eight moves and the new R13 working timetable
+        run: |
+          jq -e '.operating_session.movements | length == 8' target/evidence/r13-automatic.json
+          jq -e '.operating_session.movements | length == 13 and all(.status == "completed")' target/evidence/r13-running-session.json
       - name: Run extended virtual qualification and six fleet benchmarks
         if: steps.scope.outputs.extended == 'true'
         run: |
@@ -152,6 +156,14 @@ jobs:
           path: |
             target/browser.xml
             target/displays/*.png
+            target/displays/r13-automatic-timetable.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: r13-review-${{ github.sha }}
+          path: target/displays/r13-automatic-*
           if-no-files-found: error
           retention-days: 30
 

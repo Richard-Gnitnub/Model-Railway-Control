@@ -196,7 +196,7 @@ fn both_services_stop_and_continue_under_their_own_signals() {
     let directory = Path::new("target/evidence");
     if directory.is_dir() {
         let data = serde_json::to_vec_pretty(&report).unwrap();
-        std::fs::write(directory.join("r13-automatic.json"), data).unwrap();
+        std::fs::write(directory.join("r13-running-session.json"), data).unwrap();
     }
 }
 

@@ -24,6 +24,23 @@ and a new cab acknowledgement before movement resumes.
 The [progress table](PROGRESS.md) links completed work to its tests. The reference
 sequence below records the demonstration goals and the physical acceptance steps.
 
+## Manual takeover proposal
+
+First qualify the [automatic R13 timetable](r13-automatic.md). Keep the
+existing WiThrottle and Engine Driver exercises available separately.
+Defer changes to manual takeover until the automated session is accepted.
+
+For a future manual drive, retain the current train's authority, occupied
+blocks and route locks. Delay only services that need a conflicting route.
+Allow independent services to run. Keep booked order among waiting services
+that compete for a resource. When it clears, recheck route availability,
+point and detector proof, dwell and train ownership before granting movement.
+Keep the original times and report the reason and accumulated lateness.
+
+Test a manual shunt that holds XO3, an independent service that can still
+run, and two conflicting departures. Verify their order and lateness after
+release. Include a lost connection and an emergency stop under retained locks.
+
 ## Roadmap to the Afton Canyon demonstrations
 
 The goal is to run the two Afton Canyon demonstrations on Maryport. First, watch

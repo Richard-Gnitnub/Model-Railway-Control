@@ -11,7 +11,7 @@ the wagon is and whether it still fouls the crossover?
 
 Open the SVG directly to highlight each view with the mouse or Tab.
 Hover over a spot or line for its purpose. The study uses the
-[platform-loop timetable](../README.md#passenger-stops-in-the-platform-loop)
+[platform-loop timetable](r13-archive.md#passenger-stops-in-the-platform-loop)
 and the cab's original curves, platform and lift-out. The colours show
 the proposed fields of view. Only the marked spots and lines are sampled.
 

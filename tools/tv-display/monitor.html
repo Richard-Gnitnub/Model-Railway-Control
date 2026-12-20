@@ -906,6 +906,81 @@
     .desk-demand label { grid-template-columns: 4.1rem minmax(0, 1fr) 2.8rem; }
     .desk-actions { display: grid; }
   }
+  /* The automatic session keeps the weather strip, the live diagram on TV,
+     and one timetable. Its cab action stays reachable on a small screen. */
+  #surface[data-automatic] :is(.top, .layout-strip, .grid, #cab-panel) { display: none; }
+  #surface[data-automatic] #layout-environment { justify-content: space-between; }
+  #surface[data-automatic] #daylight { max-width: none; }
+  #surface[data-automatic][data-mode="cab"][data-operating-session] {
+    max-width: 86rem; grid-template-rows: auto auto; align-content: start;
+  }
+  #surface[data-automatic][data-mode="tv"] {
+    max-width: none; grid-template-rows: auto minmax(20rem, 1fr) auto; block-size: 100dvh;
+  }
+  #surface[data-automatic][data-mode="tv"][data-signalled-timetable][data-maryport-r13] #layout-map {
+    height: auto; border: 1px solid #29475b; border-radius: .65rem;
+  }
+  #service-board {
+    background: var(--panel); border: 1px solid var(--line); border-radius: .65rem; min-width: 0;
+    font-size: clamp(1rem, 1.35vw, 1.25rem); line-height: 1.25;
+  }
+  #service-head { position: sticky; top: 0; z-index: 1; border-radius: inherit; background: var(--panel); }
+  #service-head > div:first-child { display: flex; align-items: center; gap: 1em; flex-wrap: wrap; padding: .8em 1em; }
+  #service-head h1 { display: flex; gap: .65em; align-items: center; margin: 0; font-size: 1.18em; letter-spacing: -.025em; }
+  #service-head h1 span { color: var(--amber); font-size: .8em; border-right: 1px solid #455668; padding-right: .7em; }
+  #service-progress { margin-left: auto; color: var(--accent); font-weight: 650; }
+  #service-head #live-feedback:not([data-error]), #service-actions:not(:has(> :not([hidden]))) { display: none; }
+  #service-head #live-feedback[data-error] { padding: .45em 1em; }
+  #service-actions { margin: 0; }
+  #service-actions button { display: inline-flex; align-items: center; justify-content: center; gap: .6em; padding: .6em 1.1em; font-size: 1em; }
+  #service-actions #live-start { background: var(--accent); color: #05251c; border-color: transparent; }
+  #service-actions #live-start::before { content: ""; border: .38em solid transparent; border-left: .63em solid; border-right: 0; }
+  #service-actions #live-start:hover:enabled { background: #90f6d9; }
+  #service-board[data-stale] #service-progress { color: var(--amber); }
+  #service-board[data-stale] tbody { opacity: .64; }
+  #service-tables { display: grid; gap: .65em; }
+  #service-tables table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; }
+  #service-tables :is(th, td) { text-align: left; padding: .5em 1em; }
+  #service-tables thead { color: var(--muted); background: #203044; }
+  #service-tables thead th { font-size: .85em; }
+  #service-tables th:first-child { width: 28%; }
+  #service-tables th:nth-child(2) { width: 22%; }
+  #service-tables th:nth-child(3) { width: 17%; }
+  #service-tables tbody tr + tr { border-top: 1px solid var(--line); }
+  #service-tables td { color: var(--muted); }
+  #service-tables td:nth-child(3) { color: var(--white); }
+  #service-tables td span { display: block; }
+  #service-tables time { font: 600 .93em/1.3 var(--mono); }
+  #service-tables small { font-size: .82em; color: var(--muted); display: inline-block; width: 3em; }
+  #service-tables b { color: var(--train); margin-right: .5em; }
+  #service-tables td:last-child span { color: var(--muted); font-size: .86em; }
+  #service-tables tr[data-state="running"] { background: #142e33; box-shadow: inset .22em 0 var(--accent); }
+  #service-tables tr[data-state="running"] td:last-child { color: var(--accent); font-weight: 650; }
+  #service-tables tr[data-state="waiting"] { background: #30291f; box-shadow: inset .22em 0 var(--amber); }
+  #service-tables tr[data-state="waiting"] td:last-child { color: var(--amber); }
+  #surface[data-mode="tv"] #service-board { font-size: 1.12rem; }
+  #surface[data-mode="tv"] #service-head > div:first-child { padding: .5em .8em; }
+  #surface[data-mode="tv"] #service-tables :is(th, td) { padding: .26em .65em; }
+  @media (min-width: 1250px) {
+    #surface[data-mode="tv"] #service-tables { grid-template-columns: 1fr 1fr; align-items: start; gap: 0; }
+    #surface[data-mode="tv"] #service-tables table + table { border-left: 1px solid var(--line); }
+    #surface[data-mode="tv"] #service-board { font-size: min(1.16rem, 1.05vw); }
+  }
+  @media (max-width: 740px) {
+    #service-head > div:first-child { padding: .7em; gap: .55em; }
+    #service-head h1 { font-size: 1em; }
+    #service-progress { font-size: .87em; }
+    #service-actions { width: 100%; }
+    #service-actions > * { flex: auto; }
+    #service-tables table { display: block; }
+    #service-tables :is(thead, tbody) { display: block; }
+    #service-tables tr { display: grid; grid-template-columns: minmax(0, 1fr) 8.4em 5.45em; align-items: center; }
+    #service-tables tr :is(th, td):nth-child(n) { padding: .45em .5em; width: auto; font-size: .86em; }
+    #service-tables thead th:last-child { display: none; }
+    #service-tables b { display: block; }
+    #service-tables td:last-child { grid-column: 1 / -1; padding-top: 0; }
+    #service-tables td:last-child span { display: inline; margin-left: .6em; }
+  }
 </style>
 </head>
 <body>
@@ -1168,6 +1243,25 @@
       <p id="activity" hidden></p>
     </aside>
   </div>
+  <section id="service-board" aria-labelledby="service-title" hidden>
+    <div id="service-head">
+      <div>
+        <h1 id="service-title"><span>Maryport R13</span>Timetable</h1>
+        <output id="service-progress" aria-live="polite"></output>
+        <div class="cab-buttons" id="service-actions"></div>
+      </div>
+    </div>
+    <div id="service-tables">
+      <table aria-label="Maryport passenger calls">
+        <thead><tr><th scope="col">Passenger</th><th scope="col">Scheduled</th><th scope="col">Actual</th><th scope="col">Status</th></tr></thead>
+        <tbody id="passenger-calls"></tbody>
+      </table>
+      <table aria-label="Freight movements">
+        <thead><tr><th scope="col">Freight · 08317</th><th scope="col">Scheduled</th><th scope="col">Actual</th><th scope="col">Status</th></tr></thead>
+        <tbody id="freight-moves"></tbody>
+      </table>
+    </div>
+  </section>
   <section id="replay-controls" class="transport" aria-label="Replay controls">
     <div class="buttons">
       <button type="button" id="restart" title="Restart" aria-label="Restart">↺</button>
@@ -1403,6 +1497,12 @@
         liveLayouts[id].platformLoop = {
           ...liveLayouts[id].upDown, metadata: { ...metadata, routes: metadata.platformLoopRoutes },
         };
+        // Two independent passenger sets share the same geometry and length.
+        const trains = passenger.trains.map(train => train.id === "passenger" ? { ...train, label: "Up passenger" } : train);
+        const up = trains.find(train => train.id === "passenger");
+        liveLayouts[id].automatic = {
+          ...liveLayouts[id].platformLoop, trains: [...trains, { ...up, id: "passenger-down", label: "Down passenger" }],
+        };
       }
     }
   } catch {
@@ -1451,6 +1551,7 @@
   const isFreightCab = (cab) => cab?.kind === "distributed_freight";
   const liveScenario = (snapshot) => {
     const layout = liveLayouts[snapshot?.maryport_r13 === true ? "R13" : "B11"];
+    if (snapshot?.automatic_timetable) return layout.automatic;
     if (snapshot?.platform_loop === true) return layout.platformLoop;
     if (snapshot?.up_down) return layout.upDown;
     return isFreightCab(snapshot?.locomotive_cab) ? layout.freight : layout.passenger;
@@ -1633,7 +1734,7 @@
     },
   };
 
-  // Only this timetable brings the Up train back into the platform at T2.
+  // Platform timetables bring the Up train back into the platform at T2.
   // MS47 starts the Down train. MS45 protects the unused through road.
   const platformSignals = {
     ...studyC,
@@ -1664,9 +1765,15 @@
   function checkStudyC(snapshot) {
     const { railway, route_signals: signals } = snapshot.state;
     const loop = snapshot.platform_loop === true;
+    const automatic = snapshot.automatic_timetable === true;
     const sameRun = liveSnapshot?.run_id === snapshot.run_id;
-    if (sameRun && (liveSnapshot?.platform_loop === true) !== loop) {
+    if (sameRun && ((liveSnapshot?.platform_loop === true) !== loop
+        || (liveSnapshot?.automatic_timetable === true) !== automatic)) {
       throw new Error("Platform timetable changed during this run");
+    }
+    if (automatic && (!loop || !snapshot.operating_session
+        || !liveScenario(snapshot).trains.every(train => railway.locomotives.some(actual => actual.id === train.id)))) {
+      throw new Error("Missing automatic timetable or train");
     }
     if (loop && (snapshot.study_c !== true || !liveScenario(snapshot)?.metadata.routes
         || (sameRun && snapshot.revision < liveSnapshot.revision))) {
@@ -1682,9 +1789,10 @@
     const plan = loop ? platformSignals : studyC;
     const valid = ([id, spec]) => {
       const s = signals.find(item => item.id === id);
+      const down = automatic && ["ms47", "ms48", "down-lift-out", "down-circuit"].includes(id);
       if (!s || s.route !== spec.route || s.approach_block !== spec.from || s.protected_block !== spec.to
           || s.post_distance_mm !== spec.postDistanceMm
-          || s.locomotive !== (spec.kind ? "shunter" : "passenger") || !Array.isArray(s.points)) return false;
+          || s.locomotive !== (spec.kind ? "shunter" : down ? "passenger-down" : "passenger") || !Array.isArray(s.points)) return false;
       if (s.aspect === "red" && s.restricted === false) return true;
       // Matching commanded and observed positions on a through road cannot
       // prove a platform movement. Neither through starter is booked here.
@@ -1736,7 +1844,8 @@
       const span = routeSignals.filter(s => s.protected_block.endsWith("-ne-liftout")
         || s.approach_block.endsWith("-ne-liftout") || s.id.endsWith("-lift-out"));
       const entry = (road, from) => span.some(s => s.id === road + "-lift-out"
-        && s.route === "passenger-via-" + road && s.locomotive === "passenger"
+        && s.route === "passenger-via-" + road
+        && s.locomotive === (snapshot.automatic_timetable && road === "down" ? "passenger-down" : "passenger")
         && s.approach_block === road + "-" + from && s.protected_block === road + "-ne-liftout");
       if (span.length !== 2 || !entry("up", "east") || !entry("down", "north")) {
         throw new Error("Invalid lift-out entry signals");
@@ -2306,6 +2415,38 @@
     strokePath([[end[0] + dx, end[1] - dy], [end[0] - dx, end[1] + dy]], "#d5e9fa", unit);
   }
 
+  // Use the wide margins on a TV to identify the running signals. Route
+  // indications and labels share the actual marker and its current proof.
+  function labelRunningSignals(markers, margin, size) {
+    if (margin < size * 15) return;
+    context.save();
+    context.font = "650 " + size + "px " + diagramFont;
+    context.textBaseline = "middle";
+    const previous = [0, 0];
+    for (const { signal, marker } of [...markers].sort((a, b) => a.marker.top - b.marker.top)) {
+      const spec = platformSignals[signal.id];
+      if (spec.kind) continue; // The double discs carry their own numbers.
+      const right = Number(marker.left > viewport.width / 2);
+      const side = right ? 1 : -1;
+      const x = right ? viewport.width - margin : margin;
+      const y = (marker.top + marker.bottom) / 2;
+      const row = Math.max(y, previous[right] + 2.05 * size);
+      previous[right] = row;
+      const edge = x + side * 3.25 * size;
+      context.globalCompositeOperation = "destination-over";
+      strokePath([[right ? marker.right : marker.left, y], [x, y], [edge, row]], "#467082", size * .075);
+      context.globalCompositeOperation = "source-over";
+      context.beginPath();
+      context.arc(edge + side * .55 * size, row, size * .24, 0, Math.PI * 2);
+      context.fillStyle = signal.aspect === "green" ? "#61f38d" : signal.aspect === "red" ? "#ff7282" : "#768795";
+      context.fill();
+      context.fillStyle = "#cee4f1";
+      context.textAlign = right ? "left" : "right";
+      context.fillText(spec.label, edge + side * 1.25 * size, row, margin - size * 5);
+    }
+    context.restore();
+  }
+
   function paint() {
     if (isLive && !liveFrame) return;
     const scenario = currentScenario();
@@ -2528,6 +2669,7 @@
       markers.push({ signal, marker });
     }
     renderSignalTargets(scenario, frame, markers);
+    if (liveSnapshot?.automatic_timetable) labelRunningSignals(markers, xOffset, labelSize * 1.15);
 
     if (frame.wagon?.body && !frame.wagon.footprintUnknown) {
       const body = frame.wagon.body.map(fit);
@@ -2799,7 +2941,93 @@
     byId("operator-service-list").replaceChildren(...services);
   }
 
+  // The automatic railway clock advances three seconds per tick. Derive
+  // its hour and minute from the same MET reading as the top strip.
+  function serviceTime(tick, frame) {
+    if (tick == null) return "—";
+    const origin = frame.layoutEffects.minute_of_day - Math.floor(frame.tick / 20);
+    const minute = (origin + Math.floor(tick / 20) + 1440) % 1440;
+    return clockText(minute) + ":" + String(tick % 20 * 3).padStart(2, "0");
+  }
+
+  function renderServiceBoard(frame, status) {
+    const { movements } = frame.operatingSession;
+    const scenario = currentScenario();
+    const passenger = byId("passenger-calls"), freight = byId("freight-moves");
+    passenger.replaceChildren();
+    freight.replaceChildren();
+    // Pair the two authorities for each platform call without predicting
+    // arrival or departure. The opening Up is already in the platform.
+    for (const move of movements) {
+      const goods = move.locomotive === "shunter";
+      if (!goods && move.id.endsWith("-out")) continue;
+      const incoming = !goods && move.id.endsWith("-in");
+      const next = incoming ? movements.find(m => m.id === move.id.replace(/-in$/, "-out")) : move;
+      const current = move.status === "completed" ? next : move;
+      const dwelling = !goods && current === next && next.departed_tick == null;
+      const row = (goods ? freight : passenger).insertRow();
+      row.dataset.movement = move.id;
+      row.dataset.state = dwelling && current.status === "scheduled" ? "running" : current.status;
+      const service = document.createElement("th");
+      service.scope = "row";
+      const name = document.createElement("b");
+      const index = scenario.trains.findIndex(train => train.id === move.locomotive);
+      name.style.setProperty("--train", trackColor(index));
+      name.textContent = goods ? move.label : move.label.split(" ")[0];
+      service.append(name, goods ? "" : move.label.slice(name.textContent.length));
+      row.append(service);
+      const scheduled = row.insertCell(), actual = row.insertCell();
+      const line = (label, due, observed) => {
+        const plan = document.createElement("span"), prefix = document.createElement("small");
+        const planned = document.createElement("time"), seen = document.createElement("time");
+        prefix.textContent = label;
+        planned.textContent = serviceTime(due, frame);
+        seen.textContent = serviceTime(observed, frame);
+        plan.append(prefix, planned);
+        scheduled.append(plan);
+        const reading = document.createElement("span");
+        reading.append(seen);
+        actual.append(reading);
+      };
+      if (goods) {
+        line("Start", move.due_tick, move.departed_tick);
+        line("End", move.due_arrival_tick, move.arrived_tick);
+      } else {
+        if (incoming) line("Arr", move.due_arrival_tick, move.arrived_tick);
+        line("Dep", next.due_tick, next.departed_tick);
+      }
+      const progress = row.insertCell();
+      const held = frame.emergencyStop && row.dataset.state !== "completed" && row.dataset.state !== "scheduled";
+      const waiting = current.status === "waiting";
+      const running = current.status === "running";
+      const actualEnd = goods ? move.arrived_tick : next.departed_tick;
+      const dueEnd = goods ? move.due_arrival_tick : next.due_tick;
+      const late = 3 * Math.max(0, (actualEnd ?? frame.tick) - dueEnd);
+      const active = running || dwelling;
+      if (held) row.dataset.state = "waiting";
+      const title = held ? "Emergency stop" : waiting ? "Waiting" : dwelling ? "At platform"
+        : running ? incoming && current === move ? "Approaching" : goods ? "Moving" : "Departed"
+        : current.status === "completed" ? "Complete" : "Scheduled";
+      progress.textContent = title + (late > 0 ? " · " + late + "s late" : "");
+      const reason = current.wait_reason || move.wait_reason;
+      const detail = held ? "Route locks held" : waiting ? reason
+        : active ? displayLabel(frame.trains[move.locomotive].block, scenario.blocks)
+        : late && reason ? "Last wait · " + reason : "";
+      if (detail) {
+        const explanation = document.createElement("span");
+        explanation.textContent = detail;
+        progress.append(explanation);
+      }
+    }
+    const rows = byId("service-tables").querySelectorAll("tbody tr");
+    const finished = [...rows].filter(row => row.dataset.state === "completed").length;
+    byId("service-board").toggleAttribute("data-stale", layoutStale);
+    byId("service-progress").value = layoutStale ? "Connection lost · Last received times"
+      : status === "ready" ? "Ready to start" : finished + " / " + rows.length + " complete";
+  }
+
   function renderOperatingTimetable(frame, status) {
+    if (liveSnapshot?.automatic_timetable) return renderServiceBoard(frame, status);
     const { operatingSession: session, xo3 } = frame;
     elements["session-timetable"].hidden = !session || elements.surface.hasAttribute("data-operator-tv");
     if (elements["session-timetable"].hidden) return;
@@ -3020,6 +3248,10 @@
     panel.toggleAttribute("data-stale", layoutStale);
     byId("layout-clock-label").textContent = effects.clock_held ? "Time held" : "Layout time";
     showTime("layout-clock", effects.minute_of_day);
+    if (liveSnapshot?.automatic_timetable) {
+      const clock = byId("layout-clock");
+      clock.dateTime = clock.textContent = serviceTime(liveFrame.tick, liveFrame);
+    }
     const daylight = effects.daylight;
     byId("daylight").hidden = byId("season-info").hidden = !daylight;
     if (daylight) {
@@ -3175,7 +3407,7 @@
     elements["emergency-headline"].textContent = status ? "Emergency stop active" : "";
     elements["emergency-detail"].textContent = status === "standstill_verified"
       ? "Standstill verified. Route locks held. Reset from the browser cab."
-      : status ? "Stopping both trains. Route locks held." : "";
+      : status ? (liveSnapshot?.automatic_timetable ? "Stopping all trains. Route locks held." : "Stopping both trains. Route locks held.") : "";
   }
 
   function xo3Pending(proof) {
@@ -4662,8 +4894,38 @@
         : "Waiting for live data";
     }
 
+    // Reuse the existing authorised commands, event handlers, latches and
+    // alert region. A later non-automatic session retains its original UI.
+    const positions = new Map();
+    function arrangeServiceBoard(automatic) {
+      const board = byId("service-board");
+      elements.surface.toggleAttribute("data-automatic", automatic);
+      board.hidden = !automatic;
+      if (!automatic) {
+        for (const [node, marker] of positions) marker.replaceWith(node);
+        positions.clear();
+        return;
+      }
+      function move(node, parent, before = null) {
+        const marker = document.createComment("Original monitor location");
+        positions.set(node, marker);
+        node.before(marker);
+        parent.insertBefore(node, before);
+      }
+      move(elements["live-alerts"], byId("service-head"));
+      if (isTv) move(byId("layout-map"), elements.surface, board);
+      else {
+        for (const node of [start, emergencyStop, reset, byId("live-recording")]) {
+          move(node, byId("service-actions"));
+        }
+        move(feedback, byId("service-head"));
+      }
+    }
+
     function applySnapshot(snapshot) {
       checkStudyC(snapshot);
+      const automatic = snapshot.automatic_timetable === true;
+      const automaticChanged = automatic !== (liveSnapshot?.automatic_timetable === true);
       const wasOnline = online;
       const runChanged = liveSnapshot?.run_id !== snapshot.run_id;
       const cabChanged = selectedCab(liveSnapshot) !== selectedCab(snapshot);
@@ -4689,7 +4951,7 @@
       const sidingRestartDrill = Boolean(snapshot.siding_restart_drill);
       const effects = snapshot.layout_effects;
       const previousEffects = liveSnapshot?.layout_effects;
-      const layoutChanged = !liveSnapshot || liveSnapshot.maryport_r13 !== snapshot.maryport_r13
+      const layoutChanged = automaticChanged || !liveSnapshot || liveSnapshot.maryport_r13 !== snapshot.maryport_r13
         || liveSnapshot.platform_loop !== snapshot.platform_loop
         || liveSnapshot.up_down !== snapshot.up_down || liveSnapshot.study_c !== snapshot.study_c;
       const changed = runChanged
@@ -4739,6 +5001,7 @@
         queued = null;
         if (isCab) setThrottle(0);
       }
+      if (automaticChanged) arrangeServiceBoard(automatic);
       if (operatingModeChanged) {
         elements.surface.toggleAttribute("data-operating-session", operatingSession);
         if (isCab) {
@@ -4751,7 +5014,8 @@
         elements.surface.toggleAttribute("data-locomotive-cab", Boolean(locomotiveCab));
       }
       if (isCab && (runChanged || operatingModeChanged || signallingModeChanged || engineDriverModeChanged || locomotiveModeChanged)) {
-        start.textContent = snapshot.brake_test_drill ? "Start brake-test drill"
+        start.textContent = automatic ? "Start Automation"
+          : snapshot.brake_test_drill ? "Start brake-test drill"
           : snapshot.locomotive_cab ? (isFreightCab(snapshot.locomotive_cab) ? "Start freight timetable" : "Start Class 37 timetable")
           : engineDriverDemo ? "Start Engine Driver timetable"
           : signalledTimetable ? "Start signalled timetable"

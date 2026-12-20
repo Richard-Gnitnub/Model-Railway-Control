@@ -21,8 +21,8 @@ from the repository root.
 
 ## Prove both ends of XO3
 
-Start the [R13 signalled timetable](../README.md#run-maryport-r13) with the
-two quick-start flags. Choose **Start XO3 drill** in the browser cab. This
+Start the [R13 signalled timetable](r13-archive.md#earlier-timetable) with the
+two drill flags. Choose **Start XO3 drill** in the browser cab. This
 exercise uses the complete R13 route between Up East and the goods siding.
 The two turnout drives are simulated independently inside the controller.
 
@@ -48,7 +48,7 @@ cover the live cab and TV. The drill sends no physical Wi-Fi or DCC commands.
 
 ## Lose XO3 proof after Proceed
 
-1. Choose **Start XO3 drill** in the [R13 cab](../README.md#run-maryport-r13).
+1. Choose **Start XO3 drill** in the [R13 cab](r13-archive.md#earlier-timetable).
    At the first hold, select **Restore yard Wi-Fi**. Wait for both ends to
    report Reverse for four consecutive ticks.
 2. Choose **Acknowledge + lose proof**. Workington shunt shows Proceed and
@@ -123,7 +123,7 @@ will fail strict replay. Preserve that file for inspection.
 
 ## Reconnect with conflicting yard contacts
 
-1. Select **Start XO3 drill** in the [R13 cab](../README.md#run-maryport-r13).
+1. Select **Start XO3 drill** in the [R13 cab](r13-archive.md#earlier-timetable).
    Wait for the yard node to go offline and 08317 to stop on Up East.
 2. Select **Reconnect with conflict**. The simulated drive completes its
    travel. The yard node reports both Normal and Reverse contacts closed.
@@ -145,7 +145,7 @@ same conflict. Correct it and repeat the four checks and acknowledgement.
 
 ## Reconnect with a jammed yard drive
 
-1. Choose **Start XO3 drill** in the [R13 cab](../README.md#run-maryport-r13).
+1. Choose **Start XO3 drill** in the [R13 cab](r13-archive.md#earlier-timetable).
    Wait for the yard node to drop offline and 08317 to stop on Up East.
 2. Choose **Reconnect with jam**. The yard node comes online with its drive
    stuck at 75% travel. Both end contacts are open. The TV shows Reverse

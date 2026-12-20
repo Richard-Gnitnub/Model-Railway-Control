@@ -475,6 +475,12 @@ test('the low adhesion cab and TV agree on slip, measured stopping distance and 
     await expect(tv.locator('#traction-title')).toContainText('Low adhesion');
     await expect(tv.locator('#traction-mass')).toHaveText('120 t');
     await expect(tv.locator('#traction-slip')).toBeVisible(wait);
+    // Match the loaded brake trial in maryport_driving_physics_cli.rs. The first
+    // tick of wheel slip alone may be too slow for a measurable stopping distance.
+    await expect.poll(async () => {
+      const passenger = train(await live.state());
+      return passenger.block === 'up-east' && passenger.position_mm >= 1800 && passenger.speed_mm_per_tick === 300;
+    }, { timeout: 20_000, intervals: [100] }).toBe(true);
     await send(cab, '#live-acquire', 'acquire', 'acquired');
     const braking = await send(cab, '#live-stop', 'speed');
     await expect(tv.locator('#traction-distance')).toContainText('verified', wait);

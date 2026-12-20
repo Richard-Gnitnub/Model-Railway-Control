@@ -1836,9 +1836,9 @@ impl MaryportLive<'_, '_> {
             CabRequest::EmergencyStop { .. } => Some((
                 HandoverEvent::EmergencyStop {},
                 if self.state().emergency_stop == Some(EmergencyStopState::StandstillVerified) {
-                    "Both trains at standstill. Emergency stop awaits cab reset."
+                    "All trains at standstill. Emergency stop awaits cab reset."
                 } else {
-                    "Emergency stop active. Stop requested for both trains."
+                    "Emergency stop active. Stop requested for all trains."
                 },
             )),
             CabRequest::ResetEmergencyStop { stop_id, .. } => Some((
@@ -2125,7 +2125,7 @@ impl MaryportLive<'_, '_> {
         if emergency_stop == Some(EmergencyStopState::Stopping)
             && self.state().emergency_stop == Some(EmergencyStopState::StandstillVerified)
         {
-            self.activity = "Both trains at standstill. Emergency stop awaits cab reset.";
+            self.activity = "All trains at standstill. Emergency stop awaits cab reset.";
         }
         if !recovering && emergency_stop.is_none() {
             if self.goods_mode != GoodsMode::Manual {

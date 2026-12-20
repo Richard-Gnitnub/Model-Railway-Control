@@ -80,6 +80,23 @@ restart, jam, conflicting contacts, proof loss after Proceed and the
 Reviewers check that the assertions
 exercise the stated behaviour, including the failed condition and its repair.
 
+### Automatic R13 evidence
+
+The [R13 movement tests](../tests/maryport_automatic.rs) observe both passenger
+sets and the freight train on each step. They check direction, through-road
+occupancy, dwell, locks, signal replacement, replay and emergency recovery.
+Actions requires separate journals for the earlier eight-movement exercise
+and the current 13 movements in the regression artifact.
+
+The [drawing checks](../scripts/test_automatic_drawing.py) pin the README
+launch, platform routes and entry signals to the reviewed R13 geometry.
+They reject displaced posts, a swapped disc and a stale timetable.
+The [browser tests](../tools/gui-checks/r13-automatic.spec.mjs) run the
+same timetable from the cab and compare the displayed times with the live
+controller. The `r13-review-<sha>` artifact contains the plan, screenshots
+and completed timetable. The comparison view uses the retained platform
+loop mode from the same build.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select
@@ -96,7 +113,7 @@ and rounds once to one decimal place.
 The [collector](../tools/gui-checks/coverage-sources.mjs) matches inline
 scripts and styles to the checked-in sources. It strips generated audio
 data and discards session URLs, pairing details and replay data. Shared
-sources count once across views. The two standalone SVG studies have
+sources count once across views. Standalone SVG studies have
 their own browser assertions and contribute no runtime code.
 
 The [report](../tools/gui-checks/coverage-report.mjs) must account for every

@@ -271,7 +271,9 @@ class MaryportDrawings(unittest.TestCase):
                 self.assertEqual(path.get("marker-end"), f"url(#arrow-{lane})", key)
 
     def test_architecture_and_readme(self):
-        self.assertRegex((ROOT / "README.md").read_text(), r"!\[[^\]]+\]\(docs/architecture/system\.svg\)")
+        self.assertIn("](docs/architecture/README.md)", (ROOT / "README.md").read_text())
+        guide = (ROOT / "docs/architecture/README.md").read_text()
+        self.assertRegex(guide, r"!\[[^\]]+\]\(system\.svg\)")
         self.assert_architecture(ET.parse(ROOT / "docs/architecture/system.svg").getroot())
 
     def test_rejects_missing_or_live_bench_feedback(self):

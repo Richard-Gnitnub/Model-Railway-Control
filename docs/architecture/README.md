@@ -2,6 +2,14 @@
 
 [Home](../../README.md) · [ADR-001](ADR-001.md) · [Hardware drawings and BOM](../accessories/README.md)
 
+![Maryport control paths from cab and timetable through the Rust controller to the virtual railway, parked bench and proposed accessory nodes](system.svg)
+
+Solid lines show the virtual system. Dashed lines show the parked bench and
+proposed expansion. One command station supplies the rails. Local nodes would
+drive the 9 g servos and read independent position switches. JMRI is optional.
+
+[Hardware drawings](../accessories/README.md) · [Editable B08 BOM](../accessories/B08-BOM-R02.xlsx)
+
 ## One authority per railway
 
 Each active railway has one Rust writer. It owns the route, the locks and the

@@ -2,6 +2,9 @@
 
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
 
+For current operation, use the [automatic R13 timetable](r13-automatic.md).
+The sessions below retain their original controls and operating rules.
+
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
 from the repository root.
 

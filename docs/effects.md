@@ -24,7 +24,7 @@ the timetable from the [cab](http://127.0.0.1:8850/cab). The clock starts at
 
 ### Maryport weather and daylight
 
-The [R13 signalled timetable](../README.md#run-maryport-r13) includes the
+The [R13 signalled timetable](r13-archive.md#earlier-timetable) includes the
 ribbon on both screens, including during the XO3 drill. Use the cab to change
 conditions for the whole layout. Add `--layout-effects` to enable sound
 controls. The weather-only setting adds no radio calls or detector readings.
