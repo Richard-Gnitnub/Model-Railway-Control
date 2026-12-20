@@ -131,7 +131,10 @@ test('a reconnected cab and TV discard the previous session controls and brake i
       await expect(tv.locator('#brake-test')).toBeHidden();
       await expect(tv.locator('#session-timetable')).toBeVisible();
       await context.unroute('**/api/state');
-      await expect(cab.locator('button:visible')).toHaveText('Start Automation');
+      // Let both independent pollers receive the restored station. Check
+      // the complete button list, including removal of every old control.
+      await expect(cab.locator('#service-progress')).toHaveText('Ready to start');
+      await expect(cab.locator('button:visible')).toHaveText(['Start Automation']);
       await expect(board).toBeVisible();
       await expect(tv.locator('#layout-map')).toBeVisible();
       await expect(tv.locator('#session-timetable')).toBeHidden();
