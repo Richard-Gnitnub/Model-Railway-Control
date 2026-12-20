@@ -3,32 +3,45 @@ import { launchMaryport } from './support.mjs';
 
 const options = { args: ['--accessory-node-drill'], tickMs: 100 };
 
-test('Fullscreen keeps accessory proof visible and the TV read only', async ({ page: tv, context }) => {
+test('Fullscreen keeps accessory proof visible and the TV read only', async ({ page: tv, request }) => {
   const live = await launchMaryport(options);
   try {
-    const cab = await context.newPage();
+    // Keep the TV in the foreground for Chromium's native fullscreen gesture.
+    // The separate cab sends real commands without switching browser tabs.
+    const command = async action => {
+      const { run_id, revision } = await live.state();
+      const response = await request.post(live.origin + '/api/cab', {
+        headers: { Origin: live.origin }, data: { run_id, revision, action },
+      });
+      expect(response.status()).toBe(200);
+    };
+    const writes = [];
+    tv.on('request', r => { if (r.method() === 'POST') writes.push(r.url()); });
     await tv.setViewportSize({ width: 1920, height: 1080 });
-    await Promise.all([visit(tv, live.origin + '/tv'), visit(cab, live.origin + '/cab')]);
+    await visit(tv, live.origin + '/tv');
     await expect(tv.locator('#status')).toHaveText('Awaiting route');
     await tv.locator('a[href="/tv"]').focus();
     await tv.keyboard.press('Tab');
     const toggle = tv.locator('#fullscreen');
     await expect(toggle).toBeFocused();
     await expect(toggle).toHaveCSS('outline-style', 'solid');
-    await tv.keyboard.press('Enter');
+    await toggle.click();
     await expect(toggle).toHaveText('Exit fullscreen');
-    await cab.getByRole('button', { name: 'Request route' }).click();
+    await command('reserve');
     await expect(tv.locator('#status')).toHaveText('Ready to move');
     await expect(tv.locator('#signal-clear')).toHaveText('Made');
     await expect(tv.locator('#signal-proof-note')).toBeInViewport();
     await expect(tv.locator('[data-action]:visible')).toHaveCount(0);
-    await cab.getByRole('button', { name: 'Cut node power' }).click();
+    await command('power_loss');
     await expect(tv.locator('#signal-proof-note')).toHaveText('Unverified');
     await expect(tv.locator('#signal-observed')).toHaveText('Unknown');
+    expect(await tv.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
     await toggle.click();
     await expect(toggle).toHaveText('Fullscreen');
+    expect(await tv.evaluate(() => document.fullscreenElement)).toBeNull();
     await expect(tv.locator('#status')).toHaveText('Recovery required');
     await expect(tv.locator('#lock-count')).toHaveText('3 locks');
+    expect(writes).toEqual([]);
     expect((await live.state()).state).toMatchObject({ position: 0, power: false, can_move: false });
   } finally {
     await live.close();

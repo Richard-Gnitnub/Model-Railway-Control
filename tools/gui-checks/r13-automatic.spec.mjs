@@ -92,7 +92,7 @@ test('R13 starts once, runs both directions with freight and completes on cab an
           'Up to Workington', 'Down to Carlisle', 'Up to Workington', 'Down to Carlisle', 'Up to Workington',
         ]);
         const first = call(page, 'up-open');
-        await expect(first.locator('td:first-of-type time')).toHaveText('16:30:45');
+        await expect(first.locator('td:first-of-type time')).toHaveText('16:31:15');
         await expect(first.locator('td:nth-child(3) time')).toHaveText('—');
       }
       await press(cab, '#live-start', 'start');

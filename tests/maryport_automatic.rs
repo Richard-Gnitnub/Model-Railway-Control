@@ -127,7 +127,9 @@ fn both_services_stop_and_continue_under_their_own_signals() {
     }
     let opening = moves.iter().find(|m| m.id == "up-open").unwrap();
     assert!(opening.departed_tick.unwrap() > opening.due_tick);
-    assert!(opening.wait_reason.is_some());
+    assert_eq!(opening.wait_reason.as_deref(), Some("Route conflict"));
+    let last = moves.iter().find(|m| m.id == "up-2-out").unwrap();
+    assert_eq!(last.departed_tick, Some(last.due_tick));
     let mut previous = &journal.initial;
     let mut calls = Vec::new();
     let mut exits = Vec::new();
@@ -298,4 +300,32 @@ fn reject_turnbacks_through_roads_and_fabricated_departures() {
 fn replay_automatic_session_after_protected_emergency_reset() {
     let report = session(true);
     assert!(replay_operating_session(&report).unwrap() == report);
+}
+
+#[test]
+fn automatic_replay_cannot_select_a_legacy_clock_or_radio() {
+    use model_railway_control::maryport_live::{LayoutLighting, LayoutRadioPolicy};
+
+    let mut report = session(true);
+    let effects = report.layout_effects.as_mut().unwrap();
+    effects.radio_policy = LayoutRadioPolicy::DriverAtDanger;
+    assert!(replay_operating_session(&report).is_err());
+
+    // Preserve the sound and movement history, but replace the complete MET
+    // observation with a self-consistent pre-calendar, ten-minute clock.
+    let effects = report.layout_effects.as_mut().unwrap();
+    effects.radio_policy = LayoutRadioPolicy::DriverAtDangerAndSetOut;
+    effects.operating_date = None;
+    effects.utc_offset_minutes = None;
+    effects.daylight_offset_minutes = None;
+    effects.daylight = None;
+    let minute = (990 + 10 * report.operating_session.tick) % 1440;
+    effects.minute_of_day = u16::try_from(minute).unwrap();
+    effects.lighting = match minute {
+        300..420 => LayoutLighting::Dawn,
+        420..1080 => LayoutLighting::Day,
+        1080..1200 => LayoutLighting::Dusk,
+        _ => LayoutLighting::Night,
+    };
+    assert!(replay_operating_session(&report).is_err());
 }

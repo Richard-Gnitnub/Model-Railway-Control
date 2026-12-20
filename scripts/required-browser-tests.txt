@@ -84,3 +84,9 @@ r13-automatic.spec.mjs | R13 starts once, runs both directions with freight and 
 r13-automatic.spec.mjs | R13 automated cab and TV show emergency stop, fresh recovery and lost connection
 r13-automatic.spec.mjs | R13 TV keeps the live map and timetable readable at Full HD and 4K
 maryport-study.spec.mjs | R13 automatic signalling plan pairs both platform homes and starters
+historical-display.spec.mjs | B09 narrow replay shows waiting causes, train clearance and onward arrivals
+historical-display.spec.mjs | B06 replay retains crossover protection through a missing train reading
+historical-display.spec.mjs | incomplete replay packages show an error instead of an empty railway
+historical-display.spec.mjs | seasonal replay shows daylight without borrowing a year from another frame
+display-integrity.spec.mjs | the cab rejects incomplete calls and impossible positions before a train can be started
+display-integrity.spec.mjs | brake proof cannot come from the wrong train, a future sample or an incomplete withdrawal

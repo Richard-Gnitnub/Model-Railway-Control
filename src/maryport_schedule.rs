@@ -248,8 +248,8 @@ impl OperatingTimetable {
             locomotive: PASSENGER,
             route: "platform-to-up-east",
             destination: "up-east",
-            due_tick: DWELL,
-            due_arrival_tick: DWELL + 12,
+            due_tick: 25,
+            due_arrival_tick: 40,
             dwell_ticks: DWELL,
             kind: MovementKind::Running,
         };
@@ -261,26 +261,46 @@ impl OperatingTimetable {
             ..up
         };
         self.movements.retain(|m| m.locomotive == SHUNTER);
+        // Book time for the full XO3 shunt, the 60 mm/tick pickup and
+        // separate brake observations. Keep the original trial unchanged.
+        for m in &mut self.movements {
+            (m.due_tick, m.due_arrival_tick) = match m.kind {
+                MovementKind::Propel => (0, 35),
+                MovementKind::SetOutWithdrawal => (36, 56),
+                MovementKind::Pickup => (61, 114),
+                MovementKind::PickupWithdrawal => (117, 137),
+                MovementKind::Running => unreachable!("R13 shunter only has yard bookings"),
+            };
+        }
         self.movements.push(up);
+        // The Down approach is longer, the Up exit is longer. Leave a
+        // margin between each exit and the opposing approach to recover
+        // the initial delay without ever shortening a platform stop.
         for (arrival, departure, due, outbound, inbound) in [
-            ("down-1-in", "down-1-out", 28, down, PASSENGER_DOWN),
-            ("up-1-in", "up-1-out", 59, up, PASSENGER_UP),
-            ("down-2-in", "down-2-out", 90, down, PASSENGER_DOWN),
-            ("up-2-in", "up-2-out", 121, up, PASSENGER_UP),
+            ("down-1-in", "down-1-out", 42, down, PASSENGER_DOWN),
+            ("up-1-in", "up-1-out", 90, up, PASSENGER_UP),
+            ("down-2-in", "down-2-out", 137, down, PASSENGER_DOWN),
+            ("up-2-in", "up-2-out", 186, up, PASSENGER_UP),
         ] {
+            let (approach, exit) = if inbound == PASSENGER_DOWN {
+                (25, 7)
+            } else {
+                (15, 15)
+            };
+            let stop = due + approach;
             self.movements.push(Movement {
                 id: arrival,
                 route: inbound,
                 destination: "down-platform",
                 due_tick: due,
-                due_arrival_tick: due + 15,
+                due_arrival_tick: stop,
                 dwell_ticks: 0,
                 ..outbound
             });
             self.movements.push(Movement {
                 id: departure,
-                due_tick: due + 15 + DWELL,
-                due_arrival_tick: due + 15 + DWELL + 12,
+                due_tick: stop + DWELL,
+                due_arrival_tick: stop + DWELL + exit,
                 ..outbound
             });
         }

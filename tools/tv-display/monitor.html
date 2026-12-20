@@ -1759,6 +1759,28 @@
       && train.position_mm >= 0 && train.position_mm <= signal.post_distance_mm;
   }
 
+  // Check the pairing used by the board before replacing the last good
+  // snapshot. An orphaned arrival must never look like a completed call.
+  function checkBookings(movements) {
+    const rows = new Map(movements.map(m => [m.id, m]));
+    const matches = (id, train, route) => {
+      const row = rows.get(id);
+      return row?.locomotive === train && row.route === route;
+    };
+    const call = (id, train, home, starter) =>
+      matches(id + "-in", train, home) && matches(id + "-out", train, starter);
+    if (movements.length !== 13 || !matches("up-open", "passenger", "platform-to-up-east")
+        || ![1, 2].every(n =>
+          call("up-" + n, "passenger", "passenger-via-up", "platform-to-up-east")
+          && call("down-" + n, "passenger-down", "passenger-via-down", "down-from-platform"))
+        || !matches("goods-set-out", "shunter", "up-to-siding")
+        || !matches("goods-withdraw", "shunter", "siding-to-headshunt")
+        || !matches("goods-pickup", "shunter", "shunt-to-siding")
+        || !matches("goods-return", "shunter", "siding-to-headshunt")) {
+      throw new Error("Incorrect automatic timetable");
+    }
+  }
+
   // Refuse to attach a Study C name or indication to a different movement.
   // The controller alone sets the aspect. A stale or incomplete frame takes
   // the normal lost-connection path, including any open tooltip.
@@ -1775,6 +1797,7 @@
         || !liveScenario(snapshot).trains.every(train => railway.locomotives.some(actual => actual.id === train.id)))) {
       throw new Error("Missing automatic timetable or train");
     }
+    if (automatic) checkBookings(snapshot.operating_session.movements);
     if (loop && (snapshot.study_c !== true || !liveScenario(snapshot)?.metadata.routes
         || (sameRun && snapshot.revision < liveSnapshot.revision))) {
       throw new Error("Invalid platform timetable frame");
@@ -2998,18 +3021,20 @@
       }
       const progress = row.insertCell();
       const held = frame.emergencyStop && row.dataset.state !== "completed" && row.dataset.state !== "scheduled";
-      const waiting = current.status === "waiting";
+      const waiting = current.status === "waiting" && !(dwelling && current.wait_reason === "Scheduled dwell");
       const running = current.status === "running";
-      const actualEnd = goods ? move.arrived_tick : next.departed_tick;
-      const dueEnd = goods ? move.due_arrival_tick : next.due_tick;
-      const late = 3 * Math.max(0, (actualEnd ?? frame.tick) - dueEnd);
+      const approaching = incoming && current === move;
+      const end = goods || approaching ? move.arrived_tick : next.departed_tick;
+      const due = goods || approaching ? move.due_arrival_tick : next.due_tick;
+      const late = 3 * Math.max(0, (end ?? frame.tick) - due, waiting ? frame.tick - current.due_tick : 0);
       const active = running || dwelling;
       if (held) row.dataset.state = "waiting";
       const title = held ? "Emergency stop" : waiting ? "Waiting" : dwelling ? "At platform"
-        : running ? incoming && current === move ? "Approaching" : goods ? "Moving" : "Departed"
+        : running ? approaching ? "Approaching" : goods ? "Moving" : "Departed"
         : current.status === "completed" ? "Complete" : "Scheduled";
       progress.textContent = title + (late > 0 ? " · " + late + "s late" : "");
-      const reason = current.wait_reason || move.wait_reason;
+      const reason = current.wait_reason === "Scheduled dwell" && move.wait_reason
+        ? move.wait_reason : current.wait_reason || move.wait_reason;
       const detail = held ? "Route locks held" : waiting ? reason
         : active ? displayLabel(frame.trains[move.locomotive].block, scenario.blocks)
         : late && reason ? "Last wait · " + reason : "";

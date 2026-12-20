@@ -5,6 +5,7 @@
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
 from the repository root.
 
+- [Run the current R13 timetable](../README.md#run-maryport-r13) · [Operating principles](r13-automatic.md)
 - [Benchmark timetable scalability](#benchmark-timetable-scalability)
 - [Issue natural-language commands](#issue-natural-language-commands)
 - [Take over with WiThrottle](#take-over-with-withrottle)

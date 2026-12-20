@@ -592,6 +592,16 @@ fn verify_operating_session(
         (false, _) => Plan::R12,
     };
     if let Some(effects) = &recorded.layout_effects
+        && recorded.automatic_timetable
+        && (effects.operating_date.is_none()
+            || !matches!(
+                effects.radio_policy,
+                LayoutRadioPolicy::WeatherOnly | LayoutRadioPolicy::DriverAtDangerAndSetOut
+            ))
+    {
+        return Err("Automatic R13 requires a dated timetable and current radio policy.".into());
+    }
+    if let Some(effects) = &recorded.layout_effects
         && effects.radio_policy == LayoutRadioPolicy::WeatherOnly
         && (plan != Plan::R13
             || brake_test != Some(BrakeTestMode::Automatic)
