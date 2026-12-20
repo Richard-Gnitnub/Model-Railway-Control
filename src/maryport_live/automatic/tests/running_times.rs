@@ -71,12 +71,12 @@ fn duration(distance: u32, limit: u32, acceleration: u32, braking: u32) -> u64 {
     panic!("trial outside the running time envelope");
 }
 
-fn train<'a>(state: &'a HandoverState, id: &str) -> &'a ShuntingObservation {
+pub(super) fn train<'a>(state: &'a HandoverState, id: &str) -> &'a ShuntingObservation {
     let trains = &state.railway.locomotives;
     trains.iter().find(|t| t.id == id).unwrap()
 }
 
-fn movement<'a>(run: &'a OperatingSessionReport, id: &str) -> &'a OperatingMovementSnapshot {
+pub(super) fn movement<'a>(run: &'a OperatingSessionReport, id: &str) -> &'a OperatingMovementSnapshot {
     let rows = &run.operating_session.movements;
     rows.iter().find(|m| m.id == id).unwrap()
 }
@@ -90,7 +90,14 @@ fn check_move(run: &OperatingSessionReport, id: &str, start: u64, end: u64) {
     assert_eq!(m.wait_reason.is_some(), start > m.due_tick, "{id}");
 }
 
-fn check(run: &OperatingSessionReport, shunt: u32, exits: [u32; 2]) -> Value {
+// Share the independent timetable and protection checks with the detector
+// trials. Only the latter allow extra ticks *after* physical standstill.
+pub(super) fn check(
+    run: &OperatingSessionReport,
+    shunt: u32,
+    exits: [u32; 2],
+    holds: [u64; 3],
+) -> Value {
     use SignalAspect::{Green, Red, Yellow};
 
     let table = &run.operating_session;
@@ -113,15 +120,19 @@ fn check(run: &OperatingSessionReport, shunt: u32, exits: [u32; 2]) -> Value {
     };
 
     // Up East, lead and siding less the initial 180 + 80 mm consist.
-    let stop = duration(3486 + 559 + 2280 - 260, shunt, 35, 45);
+    let stop = duration(3486 + 559 + 2280 - 260, shunt, 35, 45) + holds[0];
     let opening = 40.max(stop);
     check_move(run, "goods-set-out", 0, stop);
     check_move(run, "up-open", opening, opening + 20);
     assert_eq!(peak(SHUNTER, 0, stop), shunt);
-    let trace = run.xo3_observation.as_ref().unwrap();
-    assert_eq!(trace.booked_tick, 40);
-    assert_eq!(trace.actual_grant_tick, opening);
-    assert_eq!(trace.actual_delay_ticks, opening - 40);
+    if holds[0] == 0 {
+        let trace = run.xo3_observation.as_ref().unwrap();
+        assert_eq!(trace.booked_tick, 40);
+        assert_eq!(trace.actual_grant_tick, opening);
+        assert_eq!(trace.actual_delay_ticks, opening - 40);
+    } else {
+        assert!(run.xo3_observation.is_none());
+    }
     for t in 0..stop {
         let state = at(t);
         assert_eq!(signal(state, "platform-up").aspect, Red);
@@ -164,7 +175,7 @@ fn check(run: &OperatingSessionReport, shunt: u32, exits: [u32; 2]) -> Value {
         let arrival = clear + remaining;
         let depart = (93 + offset).max(arrival + 15);
         // Platform end to Down North, including the staging setback.
-        let release = depart + duration(525 + 43 + 1302 - 100, limit, 60, 69);
+        let release = depart + duration(525 + 43 + 1302 - 100, limit, 60, 69) + holds[n];
         let grant = (105 + offset).max(release);
         let up = (140 + offset).max(grant + 19 + 15);
         check_move(run, &format!("down-{n}-in"), entry, arrival);
@@ -229,7 +240,7 @@ fn check(run: &OperatingSessionReport, shunt: u32, exits: [u32; 2]) -> Value {
     }
     assert_eq!(table.tick, preceding_up + 20);
     json!({
-        "shunt": shunt, "exits": exits, "xo3": trace, "calls": calls, "timetable": table
+        "shunt": shunt, "exits": exits, "xo3": run.xo3_observation, "calls": calls, "timetable": table
     })
 }
 
@@ -240,7 +251,7 @@ fn vary_shunt_and_each_down_exit_under_full_route_protection() {
         eprintln!("shunt {shunt}, Down exits {exits:?}");
         let report = run(shunt, exits);
         assert!(replay_handover(&report.handover).unwrap() == report.handover);
-        cases.push(check(&report, shunt, exits));
+        cases.push(check(&report, shunt, exits, [0; 3]));
     };
     for shunt in SHUNT {
         for exit in EXIT {

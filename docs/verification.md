@@ -146,6 +146,49 @@ from 16:30. Each handover replays its speed events. A normal operating
 replay rejects injected speed changes. These test cases add no cab
 commands or live settings. Sectional release stays disabled.
 
+### Detector response trials at XO3 and T2
+
+The [detector tests](../src/maryport_live/automatic/tests/detector_latency.rs)
+run 100 five-minute sessions. Keep the PR #74 control demands of 180 and
+360 mm per tick. Check the moving train, position, speed and demand at
+every moving tick against the control. A following service can still
+brake for a red signal.
+
+Start a timer when the rear clears each previously occupied section.
+Only the clear indication is delayed. Times use railway milliseconds
+from the sampled transition. A response due exactly on a three-second
+tick is available for that tick. The controller can first release on
+the later of the contained stop and the first tick with clear proof.
+
+| Passage | Clear tick in control | Stopped | Following Up booked | Response with no Up delay |
+| --- | ---: | ---: | ---: | ---: |
+| 08317 clears `xo3-lead` | 25 | 39 | 40 | 45 s |
+| First Down clears `down-t2-xo2` | 103 | 104 | 105 | 6 s |
+| Second Down clears `down-t2-xo2` | 203 | 204 | 205 | 6 s |
+
+With proof due by standstill the run must match the unchanged journal.
+For later proof the test marks the detector unknown at the last moving
+sample, once the demand is already zero. It supplies fresh feedback and
+acknowledges it just before the first eligible tick. This uses the
+existing detector hold as a simulation of unavailable proof. No extra
+operator reaction time is assumed. Live recovery still requires
+acknowledgement. Every route lock remains in force. A detector hold at
+XO3 suppresses the sectional release estimate. No estimate controls a
+movement.
+
+The matrix crosses nine XO3 delays with nine T2 delays repeated on both
+exits. Sixteen runs isolate individual exits. Three use different delays
+on all three passages. Millisecond cases either side of a boundary test
+event ordering. The long delays are stress cases. These are neither
+physical sensor measurements nor a pass rate for equipment.
+
+In the regression artifact, `r13-detector-latency.json` records the
+response in milliseconds, rear clearance, proof due, physical standstill,
+unlock and the complete timetable in ticks from 16:30. Arrival in that
+timetable records confirmed completion. Compare the unlock with the
+equivalent longer journey in `r13-running-times.json`. A late start can
+consume the next train's allowance.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select

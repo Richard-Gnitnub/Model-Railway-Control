@@ -274,5 +274,11 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::running_times::vary_shunt_and_each_down_exit_under_full_route_protection",
     "reject": "src/lib.rs | maryport_live::automatic::tests::running_times::reject_false_t2_release_and_unrecorded_speed_changes",
     "replay": "src/lib.rs | maryport_live::automatic::tests::running_times::reject_false_t2_release_and_unrecorded_speed_changes"
+  },
+  {
+    "requirement": "At fixed R13 speeds, hold all XO3 and T2 locks until both standstill and clear detector proof. Refuse missing feedback and invented unlocks.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::detector_latency::vary_clear_feedback_at_fixed_speeds_with_whole_route_locking",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::detector_latency::reject_missing_feedback_and_premature_unlock_at_both_sites",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::detector_latency::reject_missing_feedback_and_premature_unlock_at_both_sites"
   }
 ]
