@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 mod brake_test;
 mod cab_controls;
 mod route_signals;
+mod running;
 mod session_recovery;
 mod xo3;
 
@@ -17,6 +18,7 @@ use route_signals::RouteSignal;
 pub use route_signals::{
     RouteSignalConfig, RouteSignalObservation, RouteSignalPointObservation, RouteSignalProof,
 };
+pub use running::RunningHead;
 use session_recovery::SessionRecovery;
 pub use session_recovery::{SessionRecoveryHold, SessionRecoveryReason};
 use xo3::Xo3Fault;
@@ -439,6 +441,7 @@ pub struct SignalObservation {
 #[serde(rename_all = "snake_case")]
 pub enum SignalAspect {
     Red,
+    Yellow,
     Green,
 }
 
@@ -531,6 +534,7 @@ pub fn with_session<T>(
                 }
             }
             let route_signals = RouteSignal::configure(&scenario.route_signals, &simulation)?;
+            running::validate(scenario, &simulation)?;
             let point_proof = scenario
                 .point_proof
                 .as_ref()
@@ -1428,10 +1432,11 @@ impl Session<'_> {
                         })
                 });
             let reserved = match movement {
-                RouteMovement::Running => self.simulation.reserve_movement(request, start_stopped),
-                RouteMovement::WagonPickup => {
-                    self.simulation.reserve_wagon_pickup(request, start_stopped)
-                }
+                RouteMovement::Running => self.reserve_running(request, start_stopped),
+                RouteMovement::WagonPickup => self
+                    .simulation
+                    .reserve_wagon_pickup(request, start_stopped)
+                    .map(Some),
                 RouteMovement::WagonWithdrawal
                     if !self.brake_test_permits_withdrawal(&request.locomotive) =>
                 {
@@ -1442,7 +1447,7 @@ impl Session<'_> {
                     .withdraw_wagon_pickup(request, start_stopped)
                     .map(|(direction, speed)| {
                         effects.record((direction.clone(), direction));
-                        speed
+                        Some(speed)
                     }),
             };
             match reserved {
@@ -1454,7 +1459,10 @@ impl Session<'_> {
                             limit.braking,
                         );
                     }
-                    effects.record(pair);
+                    self.apply_stop_target(request);
+                    if let Some(command) = pair {
+                        effects.record(command);
+                    }
                     self.sample_point_feedback();
                     ShuntingResult::Granted
                 }

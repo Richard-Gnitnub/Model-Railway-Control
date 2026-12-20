@@ -129,7 +129,10 @@ fn both_services_stop_and_continue_under_their_own_signals() {
     assert!(opening.departed_tick.unwrap() > opening.due_tick);
     assert_eq!(opening.wait_reason.as_deref(), Some("Route conflict"));
     let last = moves.iter().find(|m| m.id == "up-2-out").unwrap();
-    assert_eq!(last.departed_tick, Some(last.due_tick));
+    // With service braking the final Up must still take its full dwell.
+    let inbound = moves.iter().find(|m| m.id == "up-2-in").unwrap();
+    let ready = inbound.arrived_tick.unwrap() + 15;
+    assert_eq!(last.departed_tick, Some(ready.max(last.due_tick)));
     let mut previous = &journal.initial;
     let mut calls = Vec::new();
     let mut exits = Vec::new();
@@ -254,7 +257,15 @@ fn every_booked_post_protects_the_correct_train_and_replaces_on_passage() {
                     assert!(old.restricted);
                     assert_eq!(old.effective_speed_limit_mm_per_tick, Some(60));
                 } else {
-                    assert_eq!(old.aspect, SignalAspect::Green);
+                    let caution = matches!(id, "ms14" | "ms48") || old.route == "down-approach";
+                    let expected = if caution {
+                        SignalAspect::Yellow
+                    } else {
+                        SignalAspect::Green
+                    };
+                    assert_eq!(old.aspect, expected, "{id}");
+                    assert_eq!(old.feather, id == "ms14");
+                    assert!(!new.feather);
                     assert_eq!(old.clear_sample_tick, Some(before.railway.tick));
                 }
                 assert_eq!(new.aspect, SignalAspect::Red);
@@ -328,4 +339,100 @@ fn automatic_replay_cannot_select_a_legacy_clock_or_radio() {
         _ => LayoutLighting::Night,
     };
     assert!(replay_operating_session(&report).is_err());
+}
+
+#[test]
+fn study_d_extends_two_approaches_without_releasing_the_deck_or_skipping_a_stop() {
+    use SignalAspect::{Red, Yellow};
+
+    let report = session(false);
+    let journal = &report.handover;
+    let mut extensions = 0;
+    let mut approaches = 0;
+    let mut previous = &journal.initial;
+    let mut stops = Vec::new();
+    for step in &journal.steps {
+        let state = &step.state;
+        let old = train(previous, DOWN);
+        let new = train(state, DOWN);
+        let signal = |id: &str| state.route_signals.iter().find(|s| s.id == id).unwrap();
+        for id in ["ms14", "ms48", "ms18", "down-circuit", "up-lift-out", "down-lift-out"] {
+            assert_eq!(signal(id).aspects, Some(3));
+        }
+        for id in ["platform-up", "ms47"] {
+            assert_eq!(signal(id).aspects, Some(2));
+            assert_ne!(signal(id).aspect, Yellow);
+        }
+        assert_ne!(signal("up-lift-out").aspect, Yellow);
+        if signal("down-lift-out").aspect == Yellow {
+            assert_eq!(new.active_route.as_deref(), Some("down-approach"));
+            assert_eq!(signal("ms48").aspect, Red);
+            assert_eq!(state.railway.locks["point:t1"].locomotive, UP);
+            if old.active_route.is_none() {
+                approaches += 1;
+            }
+        }
+        if old.active_route.as_deref() == Some("down-approach") {
+            for block in ["down-north", "down-ne-liftout", "down-east"] {
+                let key = format!("block:{block}");
+                assert_eq!(state.railway.locks[&key].locomotive, DOWN);
+            }
+            if new.active_route.as_deref() == Some("passenger-via-down") {
+                assert_eq!(old.block, "down-east");
+                assert!(old.position_mm < 3000);
+                assert_eq!(new.position_mm, old.position_mm);
+                assert_eq!(new.speed_mm_per_tick, 300);
+                assert_eq!(signal("ms48").aspect, Yellow);
+                assert_eq!(signal("ms47").aspect, Red);
+                assert_eq!(state.railway.locks["point:t1"].locomotive, DOWN);
+                extensions += 1;
+            }
+        }
+        for id in [UP, DOWN] {
+            let a = train(previous, id);
+            let b = train(state, id);
+            assert!(a.speed_mm_per_tick <= b.speed_mm_per_tick + 120);
+            if a.active_route.is_some() && b.active_route.is_none() {
+                assert!(a.speed_mm_per_tick <= 120);
+                assert_eq!(b.speed_mm_per_tick, 0);
+                stops.push((id, b.block.as_str()));
+            }
+        }
+        previous = state;
+    }
+    assert_eq!((approaches, extensions), (2, 2));
+    assert_eq!(stops.len(), 9);
+    assert_eq!(stops.iter().filter(|(_, b)| *b == PLATFORM).count(), 4);
+}
+
+#[test]
+fn study_d_rejects_false_clearances_feathers_and_missing_equipment() {
+    let report = session(false);
+    for id in ["ms14", "ms48", "down-lift-out"] {
+        let mut changed = report.clone();
+        let head = changed
+            .handover
+            .steps
+            .iter_mut()
+            .flat_map(|s| &mut s.state.route_signals)
+            .find(|s| s.id == id && s.aspect == SignalAspect::Yellow)
+            .unwrap();
+        head.aspect = SignalAspect::Green;
+        assert!(replay_operating_session(&changed).is_err());
+        let mut changed = report.clone();
+        let head = changed
+            .handover
+            .steps
+            .iter_mut()
+            .flat_map(|s| &mut s.state.route_signals)
+            .find(|s| s.id == id && s.aspect == SignalAspect::Yellow)
+            .unwrap();
+        head.feather = !head.feather;
+        assert!(replay_handover(&changed.handover).is_err());
+    }
+    let mut missing = report;
+    for signal in &mut missing.handover.scenario.route_signals {
+        signal.running = None;
+    }
+    assert!(replay_operating_session(&missing).is_err());
 }

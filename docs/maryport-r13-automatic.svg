@@ -1,11 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="1670" height="1440" viewBox="0 -130 3340 2880" role="img" aria-labelledby="title description">
-  <title id="title">Maryport R13 · Automatic timetable signal plan</title>
+  <title id="title">Maryport R13 · Study D · Automatic timetable signal plan</title>
   <desc id="description">North is right. Both passenger trains stop at the same platform and continue
     without reversing. Up runs from Carlisle via MS14 and MS31 to Workington. Down runs from
     Workington via MS48 and MS47 to Carlisle. MS18 and MS45 protect the freight-only through roads.
     The lift-out has one entry signal per direction. The two ground semaphore posts at 34A and 34B
-    each carry two discs. The restricted pickup has separate protection. Symbols mark signal positions only.</desc>
+    each carry two discs. The restricted pickup has separate protection. Both homes, the through
+    starters and both lift-out entries have three aspects. Only the platform starters have two.
+    The right-hand feathers indicate the platform at MS14 and Down Through at MS48.
+    White rings mark the signal positions. All colour lights are shown at Stop.</desc>
   <defs>
     <radialGradient id="paper" cx="50%" cy="42%" r="69%">
       <stop stop-color="#14344b"/>
@@ -22,6 +25,26 @@
     <g id="disc" stroke="#d8bcff" fill="#112c44" stroke-width="6">
       <circle r="38"/>
     </g>
+    <g id="two-aspect">
+      <rect x="-34" y="-58" width="68" height="116" rx="34" class="case"/>
+      <circle cy="-24" r="19" class="green"/>
+      <circle cy="24" r="19" class="red"/>
+    </g>
+    <g id="three-aspect">
+      <rect x="-34" y="-82" width="68" height="164" rx="34" class="case"/>
+      <circle cy="-48" r="19" class="green"/>
+      <circle cy="0" r="19" class="yellow"/>
+      <circle cy="48" r="19" class="red"/>
+    </g>
+    <g id="position-4">
+      <path d="M0 -98L80 -178" stroke="#b4d2e3" stroke-width="48" stroke-linecap="round"/>
+      <path d="M0 -98L80 -178" stroke="#06131f" stroke-width="39" stroke-linecap="round"/>
+      <circle cy="-98" r="10"/>
+      <circle cx="20" cy="-118" r="10"/>
+      <circle cx="40" cy="-138" r="10"/>
+      <circle cx="60" cy="-158" r="10"/>
+      <circle cx="80" cy="-178" r="10"/>
+    </g>
     <style>
       text { font: 55px 'DejaVu Sans',sans-serif; fill:#e6f3fb }
       .mid { text-anchor:middle }
@@ -36,6 +59,11 @@
       .number { text-anchor:middle; font-weight:700; font-size:45px; fill:#f6edff }
       .stem { fill:none; stroke:#daebf5; stroke-width:6 }
       .rule { stroke:#3c6175; stroke-width:4 }
+      .case { fill:#06131f; stroke:#b4d2e3; stroke-width:5 }
+      .green { fill:#06131f; stroke:#3c917b; stroke-width:4 }
+      .yellow { fill:#06131f; stroke:#b7873b; stroke-width:4 }
+      .red { fill:#ff626f }
+      .feather { fill:#56748a }
       #platform { fill:#3b6375; stroke:#8db5c6 }
       #lift-out { fill:url(#deck); stroke:#8db5c6 }
       #down-platform, #down-platform-south, #down-platform-north { stroke:#ffffff }
@@ -232,7 +260,7 @@
 
   <!-- At the shared platform, arrows follow the rail towards the departure end. -->
   <text x="108" y="-12" class="name up">Up to Workington</text>
-  <text x="1670" y="-12" class="mid name">Maryport · R13</text>
+  <text x="1670" y="-12" class="mid name">Maryport R13 · Study D</text>
   <text x="3232" y="-12" class="end name down">Down to Carlisle</text>
   <text x="1670" y="125" class="mid label" style="font-size:47px">PLATFORM</text>
   <g stroke="#071b2c" stroke-width="7" stroke-linejoin="round">
@@ -253,65 +281,75 @@
   <text x="1670" y="506" class="mid shunt">Goods siding</text>
   <text x="530" y="2097" class="shunt">Headshunt</text>
   <text x="2910" y="2000" transform="rotate(-66 2910 2000)" class="mid label">Lift-out</text>
-  <text x="1670" y="2712" class="mid note">North is to the right · Symbols show signal positions only</text>
+  <text x="1670" y="2712" class="mid note">North is to the right · White rings mark signal positions · All signals shown at Stop</text>
 
   <!-- Each white ring marks a passing point. Two posts carry paired discs. -->
   <g id="signals">
     <g id="platform-up" class="end">
-      <title>MS31 · Up platform starter · Towards Workington via T1 and XO1</title>
+      <title>MS31 · Up platform starter · Two aspects · Towards Workington via T1 and XO1</title>
       <line class="stem" x1="1046.29" y1="202.28" x2="898" y2="104"/>
       <use xlink:href="#post" x="1046.29" y="202.28"/>
-      <text x="860" y="124" class="label up">MS31</text>
-      <text x="860" y="191" class="note">Up starter</text>
+      <use xlink:href="#two-aspect" class="head" x="898" y="104"/>
+      <text x="836" y="124" class="label up">MS31</text>
+      <text x="836" y="191" class="note">Up starter</text>
     </g>
     <g id="ms47">
-      <title>MS47 · Down platform starter · Towards Carlisle via T2</title>
+      <title>MS47 · Down platform starter · Two aspects · Towards Carlisle via T2</title>
       <line class="stem" x1="2293.71" y1="202.28" x2="2442" y2="104"/>
       <use xlink:href="#post" x="2293.71" y="202.28"/>
-      <text x="2480" y="124" class="label down">MS47</text>
-      <text x="2480" y="191" class="note">Down starter</text>
+      <use xlink:href="#two-aspect" class="head" x="2442" y="104"/>
+      <text x="2504" y="124" class="label down">MS47</text>
+      <text x="2504" y="191" class="note">Down starter</text>
     </g>
     <g id="ms48">
-      <title>MS48 · Down home · From Workington via T1 to the platform, 3,200 mm along Down East</title>
+      <title>MS48 · Down home · Three aspects · 3,200 mm along Down East · Feather for Down Through, unlit to the platform via T1</title>
       <line class="stem" x1="185.18" y1="1860.75" x2="405" y2="1810"/>
       <use xlink:href="#post" x="185.18" y="1860.75"/>
-      <text x="438" y="1830" class="label down">MS48</text>
-      <text x="438" y="1897" class="note">Down home</text>
+      <use xlink:href="#position-4" class="feather" x="405" y="1810"/>
+      <use xlink:href="#three-aspect" class="head" x="405" y="1810"/>
+      <text x="467" y="1830" class="label down">MS48</text>
+      <text x="467" y="1897" class="note">Down home</text>
     </g>
     <g id="ms14" class="end">
-      <title>MS14 · Up home · From Carlisle via XO2 and T2 to the platform</title>
-      <line class="stem" x1="3105" y1="1092.2" x2="2910" y2="1030"/>
+      <title>MS14 · Up home · Three aspects · Feather for the platform via XO2 and T2 (inferred), unlit to Up Through</title>
+      <line class="stem" x1="3105" y1="1092.2" x2="2885" y2="1030"/>
       <use xlink:href="#post" x="3105" y="1092.2"/>
-      <text x="2874" y="1050" class="label up">MS14</text>
-      <text x="2874" y="1117" class="note">Up home</text>
+      <use xlink:href="#position-4" class="feather" x="2885" y="1030"/>
+      <use xlink:href="#three-aspect" class="head" x="2885" y="1030"/>
+      <text x="2823" y="1050" class="label up">MS14</text>
+      <text x="2823" y="1117" class="note">Up home</text>
     </g>
     <g id="ms18">
-      <title>MS18 · Up Through starter · Towards Workington</title>
+      <title>MS18 · Up Through starter · Three aspects · Towards Workington</title>
       <line class="stem" x1="235" y1="1092.2" x2="407" y2="1125"/>
       <use xlink:href="#post" x="235" y="1092.2"/>
-      <text x="442" y="1145" class="label through">MS18</text>
-      <text x="442" y="1212" class="note">Up Through</text>
+      <use xlink:href="#three-aspect" class="head" x="407" y="1125"/>
+      <text x="469" y="1145" class="label through">MS18</text>
+      <text x="469" y="1212" class="note">Up Through</text>
     </g>
     <g id="down-circuit">
-      <title>MS45 · Down Through starter · Towards Carlisle at T2</title>
-      <line class="stem" x1="2779.92" y1="388.87" x2="2910" y2="251"/>
+      <title>MS45 · Down Through starter · Three aspects · Towards Carlisle at T2</title>
+      <line class="stem" x1="2779.92" y1="388.87" x2="2888" y2="251"/>
       <use xlink:href="#post" x="2779.92" y="388.87"/>
+      <use xlink:href="#three-aspect" class="head" x="2888" y="251"/>
       <text x="2950" y="271" class="label through">MS45</text>
       <text x="2950" y="345" class="note">Down Through</text>
     </g>
     <g id="down-lift-out" class="end">
-      <title>Down lift-out entry · From North into the lift-out</title>
+      <title>Down lift-out entry · Three aspects · From North into the lift-out towards MS48</title>
       <line class="stem" x1="3157.5" y1="1600" x2="2920" y2="1525"/>
       <use xlink:href="#post" x="3157.5" y="1600"/>
-      <text x="2885" y="1545" class="label down">Down entry</text>
-      <text x="2885" y="1612" class="note">from North</text>
+      <use xlink:href="#three-aspect" class="head" x="2920" y="1525"/>
+      <text x="2858" y="1545" class="label down">Down entry</text>
+      <text x="2858" y="1612" class="note">from North</text>
     </g>
     <g id="up-lift-out" class="end">
-      <title>Up lift-out entry · From East into the lift-out</title>
+      <title>Up lift-out entry · Three aspects · From East towards MS14 · Only red or green until a separate stopping place is proved</title>
       <line class="stem" x1="2878.65" y1="2370.57" x2="2705" y2="2280"/>
       <use xlink:href="#post" x="2878.65" y="2370.57"/>
-      <text x="2670" y="2300" class="label up">Up entry</text>
-      <text x="2670" y="2367" class="note">from East</text>
+      <use xlink:href="#three-aspect" class="head" x="2705" y="2280"/>
+      <text x="2643" y="2300" class="label up">Up entry</text>
+      <text x="2643" y="2367" class="note">from East</text>
     </g>
     <g id="post-34A">
       <title>34A · Up siding · 36 above 33</title>
@@ -380,9 +418,16 @@
     <path class="rule" d="M880 2120H2460"/>
     <g id="goods-entry">
       <title>Pickup protection · Restricted return to the wagon in the siding</title>
-      <text x="972" y="2254" class="label shunt">Restricted pickup</text>
-      <text x="972" y="2354">Headshunt to wagon in siding</text>
-      <text x="972" y="2438" class="note">Protected separately from disc 33</text>
+      <text x="678" y="2254" class="label shunt">Restricted pickup</text>
+      <text x="678" y="2354">Headshunt to wagon in siding</text>
+      <text x="678" y="2438" class="note">Protected separately from disc 33</text>
+    </g>
+    <g id="feather-routes">
+      <title>Right-hand junction indicator · Position 4 as seen by the driver</title>
+      <use xlink:href="#position-4" x="1650" y="2370" fill="#ffffff"/>
+      <text x="1790" y="2254" class="label">Feather lit</text>
+      <text x="1650" y="2354">MS14 · Platform</text>
+      <text x="1650" y="2438">MS48 · Down Through</text>
     </g>
   </g>
 </svg>

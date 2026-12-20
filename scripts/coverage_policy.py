@@ -11,10 +11,12 @@ from regression_report import report
 
 
 TARGET = Fraction(95, 100)
+STUDY_D_INTERLOCKING = ("src/shunting/approach.rs", "src/handover/running.rs")
 GROUPS = {
     "Interlocking": (
         "src/route_locking.rs", "src/passing_loop.rs",
         "src/handover/route_signals.rs", "src/handover/xo3.rs",
+        *STUDY_D_INTERLOCKING,
     ),
     "Recovery": (
         "src/handover/session_recovery.rs", "src/maryport_live/session_recovery.rs",
@@ -72,25 +74,39 @@ def export_rust_lines(candidate, output):
         print("rust=" + json.dumps({"covered": hit, "total": total}), file=stream)
 
 
-def compare(base, candidate):
+def compare(base, candidate, base_root=None):
+    # A missing measurement alone never establishes that a file is new.
+    # Check the independently archived base, including on the first main push.
+    introduced = set()
+    if base_root is not None:
+        if not (base_root / "Cargo.toml").is_file():
+            raise ValueError("Missing base checkout")
+        for name in STUDY_D_INTERLOCKING:
+            if name not in base:
+                try:
+                    (base_root / name).lstat()
+                except FileNotFoundError:
+                    introduced.add(name)
+
     failures = []
     print("| Scope | Metric | Base | Candidate | Covered / total |")
     print("| --- | --- | ---: | ---: | ---: |")
 
     def check(label, metric, names, floor=None):
-        def score(files):
-            values = [count(files, name, metric) for name in names]
+        def score(files, paths):
+            values = [count(files, name, metric) for name in paths]
             return sum(v[0] for v in values), sum(v[1] for v in values)
 
-        previous, size = score(base)
-        hit, total = score(candidate)
+        previous, size = score(base, (name for name in names if name not in introduced))
+        hit, total = score(candidate, names)
         if not size and not total:
             return  # The lock map currently has no conditional branches.
         if not total:
             raise ValueError(f"Lost all {metric} in {label}")
         old = Fraction(previous, size) if size else Fraction(0)
         new = Fraction(hit, total)
-        print(f"| {label} | {metric} | {float(old):.3%} | {float(new):.3%} | {hit} / {total} |")
+        prior = f"{float(old):.3%}" if size else "—"
+        print(f"| {label} | {metric} | {prior} | {float(new):.3%} | {hit} / {total} |")
         if new < old:
             failures.append(f"{label} {metric} decreased")
         if floor and new < floor:
@@ -99,6 +115,10 @@ def compare(base, candidate):
     for metric in ("lines", "branches"):
         check("Repository", metric, ["Repository"])
     for group, paths in GROUPS.items():
+        # Strong new files must not conceal a loss across the original group.
+        if introduced.intersection(paths):
+            existing = [path for path in paths if path not in introduced]
+            check(group + " (existing)", "branches", existing, TARGET)
         check(group, "branches", paths, TARGET)
         for path in paths:
             check(path, "branches", [path], TARGET)
@@ -179,7 +199,7 @@ if __name__ == "__main__":
     baseline = measurements(json.loads((base / "coverage.json").read_text()), base)
     export = json.loads((head / "coverage-detail.json").read_text())
     candidate = measurements(export, head)
-    compare(baseline, candidate)
+    compare(baseline, candidate, base)
     for item in export["data"][0]["files"]:
         path = Path(item["filename"])
         name = str(path.relative_to(head))

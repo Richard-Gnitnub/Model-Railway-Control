@@ -190,5 +190,29 @@
     "accept": "r13-automatic.spec.mjs | R13 TV keeps the live map and timetable readable at Full HD and 4K",
     "reject": "display-integrity.spec.mjs | the cab rejects incomplete calls and impossible positions before a train can be started",
     "replay": "tests/maryport_automatic.rs | reject_turnbacks_through_roads_and_fabricated_departures"
+  },
+  {
+    "requirement": "Study D must hold both lift-out entries against unproved routes and indicate caution to the correct post. Reject a false green, a missing head or an incorrect feather.",
+    "accept": "tests/maryport_automatic.rs | study_d_extends_two_approaches_without_releasing_the_deck_or_skipping_a_stop",
+    "reject": "tests/maryport_automatic.rs | study_d_rejects_false_clearances_feathers_and_missing_equipment",
+    "replay": "tests/maryport_automatic.rs | replay_automatic_session_after_protected_emergency_reset"
+  },
+  {
+    "requirement": "Keep the whole train and the approach locked until an atomic extension or a contained standstill at the final berth.",
+    "accept": "src/lib.rs | shunting::approach::tests::moving_extension_keeps_the_entire_train_locked_until_berth_standstill",
+    "reject": "src/lib.rs | shunting::approach::tests::a_damaged_prefix_or_blocked_extension_cannot_take_any_locks",
+    "replay": "tests/maryport_automatic.rs | both_services_stop_and_continue_under_their_own_signals"
+  },
+  {
+    "requirement": "Compare the same 13 moves with graduated braking and a bounded Down approach. Keep Phase 5 journals reproducible.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::separate_the_effect_of_braking_from_the_down_approach_and_replay_phase_five",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::occupied_platform_holds_the_whole_down_train_clear_of_the_deck_at_red",
+    "replay": "tests/maryport_automatic.rs | both_services_stop_and_continue_under_their_own_signals"
+  },
+  {
+    "requirement": "Show genuine Study D indications at both TV resolutions and extinguish the display on inconsistent data.",
+    "accept": "r13-automatic.spec.mjs | R13 starts once, runs both directions with freight and completes on cab and TV",
+    "reject": "r13-automatic.spec.mjs | R13 Study D shows proved cautions and a platform feather and rejects false clearances",
+    "replay": "tests/maryport_automatic.rs | study_d_rejects_false_clearances_feathers_and_missing_equipment"
   }
 ]

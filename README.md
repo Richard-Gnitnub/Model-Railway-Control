@@ -25,7 +25,7 @@ on the same computer. Select **Start Automation** once in the cab.
 
 ## Current signalling layout
 
-![Maryport R13 platform, freight roads, ground discs and lift-out entries](docs/maryport-r13-automatic.svg)
+![Maryport R13 Study D with two- and three-aspect signals, right-hand feathers, ground discs and lift-out entries](docs/maryport-r13-automatic.svg)
 
 | Passenger service | Home | Platform starter | Onward direction | Lift-out entry |
 | --- | --- | --- | --- | --- |
@@ -36,6 +36,10 @@ Both services stop at the platform for at least 45 railway seconds and
 continue without reversing. Only freight may use Up Through (MS18) or
 Down Through (MS45). Both through starters stay at Stop in this session.
 The lift-out has one entry signal per road.
+
+In [Study D](docs/r13-automatic.md), yellow means proceed and prepare to
+stop at the next signal. The right-hand feather indicates the platform
+at MS14 and Down Through at MS48.
 
 ## Documentation
 

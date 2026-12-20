@@ -10,6 +10,7 @@ use crate::{
     route_locking, validate_schema_version, verify_replay,
 };
 
+mod approach;
 mod topology;
 mod traction;
 
@@ -150,7 +151,7 @@ pub struct BrakingApproach {
     pub observation_window_mm: u32,
 }
 
-fn distance_to_stop(speed: u32, braking: u32) -> u64 {
+pub(crate) fn distance_to_stop(speed: u32, braking: u32) -> u64 {
     let speed = u64::from(speed);
     let braking = u64::from(braking);
     let ticks = speed.div_ceil(braking);
@@ -390,6 +391,9 @@ struct ActiveMovement<'a> {
     pickup: Option<WagonPickup>,
     train_separated: bool,
     signal_braking: Option<u32>,
+    /// A service stop in absolute route coordinates. A stop short of the
+    /// route end retains the movement and all its locks until extension.
+    service_stop_mm: Option<u64>,
     cab_drive: Option<CabDriveDemand>,
 }
 
@@ -431,6 +435,9 @@ impl ActiveMovement<'_> {
 
     fn effective_speed_limit(&self) -> u32 {
         if self.train_separated
+            || self
+                .service_stop_mm
+                .is_some_and(|stop| self.station.position_mm >= stop)
             || self
                 .pickup
                 .as_ref()
@@ -654,6 +661,7 @@ impl<'a> Train<'a> {
             pickup,
             train_separated: false,
             signal_braking: None,
+            service_stop_mm: None,
             cab_drive: None,
         };
         let speed = if start_stopped {
@@ -692,8 +700,9 @@ impl<'a> Train<'a> {
         let protected_limit = entrance
             .into_iter()
             .chain(detector)
-            .min()
-            .map(|mm| mm.saturating_sub(1).max(head));
+            .map(|mm| mm.saturating_sub(1).max(head))
+            .chain(movement.service_stop_mm)
+            .min();
         self.speed_mm_per_tick = match (&self.config.traction_profile, &mut self.traction) {
             (Some(profile), Some(observation)) => movement.advance_traction(
                 profile,
@@ -709,6 +718,9 @@ impl<'a> Train<'a> {
             ),
         };
         let head = movement.station.position_mm;
+        if movement.service_stop_mm == Some(head) {
+            movement.station.drive_speed_mm_per_tick = 0;
+        }
         let segment = route.locate_head(head);
         let distance = u32::try_from(head - segment.start_mm).expect("position within route block");
         self.block = segment.block;
@@ -1367,9 +1379,11 @@ impl<'a> Simulation<'a> {
         let index = self.train_index(locomotive).ok()?;
         let train = &mut self.trains[index];
         let movement = train.movement.as_mut()?;
-        if (movement.pickup.is_some() || movement.train_separated || train.traction.is_some())
-            && speed_mm_per_tick > movement.effective_speed_limit()
-        {
+        let restricted = movement.pickup.is_some()
+            || movement.train_separated
+            || train.traction.is_some()
+            || movement.service_stop_mm.is_some();
+        if restricted && speed_mm_per_tick > movement.effective_speed_limit() {
             return None;
         }
         Some(set_station_speed(
@@ -1525,16 +1539,15 @@ impl<'a> Simulation<'a> {
             return Err(ShuntingResult::BlockOccupied);
         }
 
-        route_locking::acquire(
-            &mut self.locks,
-            &route.resources,
-            &request.locomotive,
-            route.id,
-        );
+        self.lock_route(route, &request.locomotive);
+        Ok(self.trains[index].start_route(route, start_stopped, pickup))
+    }
+
+    fn lock_route(&mut self, route: &PlannedRoute<'_>, locomotive: &str) {
+        route_locking::acquire(&mut self.locks, &route.resources, locomotive, route.id);
         for point in &route.points {
             self.points.insert(point.id.to_owned(), point.position);
         }
-        Ok(self.trains[index].start_route(route, start_stopped, pickup))
     }
 
     fn wagon_pickup_approach(
@@ -2261,6 +2274,7 @@ mod tests {
             }),
             train_separated: false,
             signal_braking: None,
+            service_stop_mm: None,
             cab_drive: None,
         };
         let mut speed = 0;
