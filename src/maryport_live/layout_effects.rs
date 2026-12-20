@@ -244,6 +244,16 @@ impl MaryportLive<'_, '_> {
 }
 
 impl LayoutEffects {
+    pub(super) fn automatic(sound: bool) -> Self {
+        let mut effects = if sound {
+            Self::default()
+        } else {
+            Self::weather_only()
+        };
+        effects.clock = LayoutClock::Dated(Calendar::timetable());
+        effects
+    }
+
     pub(super) fn weather_only() -> Self {
         Self {
             radio_policy: LayoutRadioPolicy::WeatherOnly,
@@ -257,11 +267,9 @@ impl LayoutEffects {
 
     pub(super) fn prepare_clock_for_replay(&mut self, saved: &LayoutEffectsReport) {
         // Select the original clock model. Rebuild dates and times only from inputs.
-        self.clock = if saved.operating_date.is_some() {
-            LayoutClock::Dated(Calendar::default())
-        } else {
-            LayoutClock::Legacy(saved.daylight.map(|_| LayoutSeason::Spring))
-        };
+        if saved.operating_date.is_none() {
+            self.clock = LayoutClock::Legacy(saved.daylight.map(|_| LayoutSeason::Spring));
+        }
     }
 
     pub(super) fn set_radio_policy(&mut self, radio_policy: LayoutRadioPolicy) {

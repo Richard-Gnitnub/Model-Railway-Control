@@ -27,7 +27,7 @@ export async function mergeCoverage(report, expected, records) {
   for (const { id, entries } of records) {
     if (!missing.delete(id)) throw new Error('Unexpected or duplicate UI test coverage');
     const names = new Set(entries.map(entry => entry.url));
-    const ui = id.startsWith('accessory.spec.mjs | ') ? 'accessory' : 'monitor';
+    const ui = /^accessory(?:-coverage)?\.spec\.mjs \| /.test(id) ? 'accessory' : 'monitor';
     if (![...names].every(name => sourceNames.includes(name))
         || !names.has(ui + '.js') || !names.has(ui + '.css')
         || (ui === 'monitor' && !names.has('layout-audio.js'))) {
@@ -57,7 +57,7 @@ export function createReport(outputDir) {
 if (import.meta.main) {
   const target = fileURLToPath(new URL('../../target/', import.meta.url));
   const outputDir = join(target, 'ui-coverage');
-  // Both drawing studies exercise static SVGs. The badges measure the runtime UIs.
+  // Drawing studies exercise static SVGs. The badges measure the runtime UIs.
   const cases = JSON.parse(readFileSync(join(target, 'browser.json'), 'utf8'))
     .filter(id => !id.startsWith('maryport-study.spec.mjs | '));
   const report = createReport(outputDir);

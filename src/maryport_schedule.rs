@@ -6,6 +6,7 @@ use crate::{handover::Owner, shunting::ShuntingResult, timetable::MovementStatus
 
 pub(super) const SHUNTER: &str = "shunter";
 pub(super) const PASSENGER: &str = "passenger";
+pub(super) const DOWN_TRAIN: &str = "passenger-down";
 pub(super) const TO_HEADSHUNT: &str = "shunt-to-headshunt";
 pub(super) const UP_TO_SIDING: &str = "up-to-siding";
 pub(super) const TO_SIDING: &str = "shunt-to-siding";
@@ -234,6 +235,77 @@ impl OperatingTimetable {
             progress: vec![MovementProgress::default(); movements.len()],
             movements,
         }
+    }
+
+    /// A call consists of an inbound authority to the platform, a dwell
+    /// measured from the actual stop and a new authority towards the exit.
+    /// The two distant berths are the staging limits of this model railway.
+    pub(super) fn use_automatic_calls(&mut self) {
+        const DWELL: u64 = 15; // 45 seconds at three railway seconds per tick.
+        let up = Movement {
+            id: "up-open",
+            label: "Up to Workington",
+            locomotive: PASSENGER,
+            route: "platform-to-up-east",
+            destination: "up-east",
+            due_tick: 25,
+            due_arrival_tick: 40,
+            dwell_ticks: DWELL,
+            kind: MovementKind::Running,
+        };
+        let down = Movement {
+            label: "Down to Carlisle",
+            locomotive: DOWN_TRAIN,
+            route: "down-from-platform",
+            destination: "down-north",
+            ..up
+        };
+        self.movements.retain(|m| m.locomotive == SHUNTER);
+        // Book time for the full XO3 shunt, the 60 mm/tick pickup and
+        // separate brake observations. Keep the original trial unchanged.
+        for m in &mut self.movements {
+            (m.due_tick, m.due_arrival_tick) = match m.kind {
+                MovementKind::Propel => (0, 35),
+                MovementKind::SetOutWithdrawal => (36, 56),
+                MovementKind::Pickup => (61, 114),
+                MovementKind::PickupWithdrawal => (117, 137),
+                MovementKind::Running => unreachable!("R13 shunter only has yard bookings"),
+            };
+        }
+        self.movements.push(up);
+        // The Down approach is longer, the Up exit is longer. Leave a
+        // margin between each exit and the opposing approach to recover
+        // the initial delay without ever shortening a platform stop.
+        for (arrival, departure, due, outbound, inbound) in [
+            ("down-1-in", "down-1-out", 42, down, PASSENGER_DOWN),
+            ("up-1-in", "up-1-out", 90, up, PASSENGER_UP),
+            ("down-2-in", "down-2-out", 137, down, PASSENGER_DOWN),
+            ("up-2-in", "up-2-out", 186, up, PASSENGER_UP),
+        ] {
+            let (approach, exit) = if inbound == PASSENGER_DOWN {
+                (25, 7)
+            } else {
+                (15, 15)
+            };
+            let stop = due + approach;
+            self.movements.push(Movement {
+                id: arrival,
+                route: inbound,
+                destination: "down-platform",
+                due_tick: due,
+                due_arrival_tick: stop,
+                dwell_ticks: 0,
+                ..outbound
+            });
+            self.movements.push(Movement {
+                id: departure,
+                due_tick: stop + DWELL,
+                due_arrival_tick: stop + DWELL + exit,
+                ..outbound
+            });
+        }
+        self.movements.sort_by_key(|m| m.due_tick);
+        self.progress = vec![MovementProgress::default(); self.movements.len()];
     }
 
     pub(super) fn use_platform_loop(&mut self) {

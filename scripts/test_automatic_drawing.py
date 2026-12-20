@@ -1,0 +1,219 @@
+"""Keep the README's automatic plan aligned with the R13 cab and approved Study C."""
+
+from copy import deepcopy
+from math import dist
+from pathlib import Path
+import re
+import unittest
+import xml.etree.ElementTree as ET
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DRAWING = "docs/maryport-r13-automatic.svg"
+SVG = "{http://www.w3.org/2000/svg}"
+HREF = "{http://www.w3.org/1999/xlink}href"
+
+# Physical endpoints on the approved A-to-B rails, as in r13-signal-posts.spec.mjs.
+# The two opposing entry posts are on different approaches to the deck.
+POSTS = {
+    "ms14": ("up-north", 0, ["MS14", "Up home"]),
+    "ms18": ("up-west", 0, ["MS18", "Up Through"]),
+    "platform-up": ("down-platform", 0, ["MS31", "Up starter"]),
+    "down-circuit": ("down-west", -1, ["MS45", "Down Through"]),
+    "ms47": ("down-platform", -1, ["MS47", "Down starter"]),
+    "ms48": ("down-east", None, ["MS48", "Down home"]),
+    "up-lift-out": ("up-east", 0, ["Up entry", "from East"]),
+    "down-lift-out": ("down-north", -1, ["Down entry", "from North"]),
+    "post-34A": ("goods-siding", -1, ["34A", "36", "33"]),
+    "post-34B": ("up-east", -1, ["34B", "32", "35"]),
+}
+
+
+def points(rail):
+    return [tuple(map(float, pair.split(","))) for pair in rail.get("points").split()]
+
+
+def down_home(rail):
+    """MS48 is 3,200 mm along the 4,763 mm block, measured from end A."""
+    segments = list(zip(rail, rail[1:]))
+    remaining = sum(dist(a, b) for a, b in segments) * 3200 / 4763
+    for a, b in segments:
+        length = dist(a, b)
+        if remaining <= length:
+            return tuple(x + (y - x) * remaining / length for x, y in zip(a, b))
+        remaining -= length
+    raise AssertionError("MS48 beyond Down East")
+
+
+def labels(group):
+    return [node.text for node in group.findall(SVG + "text")]
+
+
+class AutomaticDrawing(unittest.TestCase):
+    def setUp(self):
+        self.plan = ET.parse(ROOT / DRAWING).getroot()
+        self.cab = ET.parse(ROOT / "tools/tv-display/maryport-r13.svg").getroot()
+        self.rails = {node.get("id"): points(node) for node in self.cab.iter(SVG + "polyline")}
+
+    def element(self, key):
+        matches = self.plan.findall(f".//*[@id='{key}']")
+        self.assertEqual(len(matches), 1, key)
+        return matches[0]
+
+    def assert_readme(self, home):
+        self.assertRegex(home, r"!\[[^\]]+\]\(" + re.escape(DRAWING) + r"\)")
+        rows = re.findall(r"^\| (?:Up|Down) \|.*$", home, re.MULTILINE)
+        self.assertCountEqual(rows, ["| Up | MS14 | MS31 | Workington | East |",
+                                     "| Down | MS48 | MS47 | Carlisle | North |"])
+        commands = [line.split() for line in home.replace("\\\n", " ").splitlines()
+                    if "serve-maryport" in line.split()]
+        self.assertEqual(len(commands), 1)
+        launch, = commands
+        self.assertEqual(launch[1:3], ["serve-maryport", "target/tv-display/index.html"])
+        self.assertEqual(launch[5:], ["--r13-automatic"])
+        archived = r"r13-(?:up-down|platform-loop|study-c)|maryport-r13|signalled-timetable|operating-session"
+        self.assertNotRegex(home, rf"--(?:{archived})\b")
+
+    def test_readme_embeds_the_current_plan(self):
+        self.assert_readme((ROOT / "README.md").read_text(encoding="utf-8"))
+
+    def test_rejects_stale_readme(self):
+        home = (ROOT / "README.md").read_text(encoding="utf-8")
+        for current, stale in ((DRAWING, "docs/maryport-r13-signals.svg"),
+                               ("MS47", "MS45"), ("--r13-automatic", "--r13-platform-loop")):
+            with self.subTest(stale=stale), self.assertRaises(AssertionError):
+                self.assert_readme(home.replace(current, stale))
+
+    def test_standalone_accessible_drawing(self):
+        ids = [node.get("id") for node in self.plan.iter() if node.get("id")]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(self.plan.get("role"), "img")
+        names = self.plan.get("aria-labelledby", "").split()
+        self.assertEqual([self.element(key).tag for key in names], [SVG + "title", SVG + "desc"])
+        for key in names:
+            self.assertTrue(self.element(key).text.strip())
+        for node in self.plan.iter():
+            self.assertNotIn(node.tag, [SVG + "script", SVG + "image", SVG + "foreignObject"])
+            if node.tag == SVG + "use":
+                self.assertIn(node.get(HREF), {"#post", "#disc"})
+                self.element(node.get(HREF)[1:])
+
+    def assert_geometry(self):
+        for tag in ("polygon", "polyline"):
+            expected = {e.get("id"): points(e) for e in self.cab.iter(SVG + tag)}
+            actual = {e.get("id"): points(e) for e in self.plan.iter(SVG + tag)}
+            self.assertEqual(actual, expected, tag)
+        overrun = self.cab.find(f".//{SVG}line[@id='overrun']")
+        self.assertEqual(self.element("overrun").attrib, overrun.attrib)
+        for node in self.plan.iter():
+            if node.tag in (SVG + "g", SVG + "polyline", SVG + "polygon", SVG + "use"):
+                self.assertNotIn("transform", node.attrib, node.get("id"))
+
+    def assert_posts(self):
+        signals = self.element("signals")
+        self.assertCountEqual([node.get("id") for node in signals.findall(SVG + "g")], POSTS)
+        self.assertEqual(len(list(self.plan.iter(SVG + "use"))), len(POSTS) + 4)
+        for key, (road, end, expected) in POSTS.items():
+            group = self.element(key)
+            self.assertEqual(labels(group), expected, key)
+            name = expected[0].replace(" entry", " lift-out entry")
+            self.assertIn(name, group.findtext(SVG + "title", ""), key)
+            mark, *discs = group.findall(SVG + "use")
+            self.assertEqual(mark.get(HREF), "#post", key)
+            rail = self.rails[road]
+            position = rail[end] if end is not None else down_home(rail)
+            stem = group.find(SVG + "line")
+            for node, suffix in ((mark, ""), (stem, "1")):
+                drawn = tuple(float(node.get(axis + suffix)) for axis in "xy")
+                self.assertLess(dist(drawn, position), 0.1, key)
+            if key.startswith("post-"):
+                self.assertEqual([d.get(HREF) for d in discs], ["#disc", "#disc"], key)
+                numbers = group.findall(f"{SVG}text[@class='number']")
+                self.assertEqual([n.text for n in numbers], expected[1:], key)
+                self.assertLess(float(discs[0].get("y")), float(discs[1].get("y")), key)
+                for disc, number in zip(discs, numbers):
+                    self.assertEqual(disc.get("x"), number.get("x"), key)
+                    self.assertLess(abs(float(disc.get("y")) - float(number.get("y"))), 24, key)
+            else:
+                self.assertFalse(discs, key)
+
+    def assert_running_routes(self):
+        for direction, home, starter, onward, shape, angle in (
+            ("Up", "MS14", "MS31", "Workington", "M-74 0L6 -37V-14H74V14H6V37Z", "-3.5"),
+            ("Down", "MS48", "MS47", "Carlisle", "M74 0L-6 -37V-14H-74V14H-6V37Z", "3.5"),
+        ):
+            departure = f"{starter} to {onward}"
+            self.assertEqual(labels(self.element(direction.lower() + "-route")),
+                             [direction, f"{home} to the platform · {departure}"])
+            arrow = self.element(direction.lower() + "-passenger")
+            self.assertEqual(arrow.get("d"), shape, direction)
+            at = re.fullmatch(r"translate\(([\d.]+) ([\d.]+)\) rotate\(([-\d.]+)\)", arrow.get("transform"))
+            self.assertIsNotNone(at, direction)
+            self.assertEqual(at[3], angle, direction)
+            self.assertIn((float(at[1]), float(at[2])), self.rails["down-platform"])
+        self.assertEqual(labels(self.element("through-roads")),
+                         ["Freight only", "MS18 · Up Through", "MS45 · Down Through"])
+
+    def assert_shunting_routes(self):
+        study = ET.parse(ROOT / "docs/maryport-cab-view-c.svg").getroot()
+        for key, number, destination in (
+            ("goods-exit", "36", ["Top · Headshunt"]),
+            ("disc-33", "33", ["Bottom · Up Main", "towards Workington"]),
+            ("disc-32", "32", ["Top · Up Main to station"]),
+            ("workington-shunt", "35", ["Bottom · Up siding"]),
+        ):
+            route = self.element(key)
+            approved = study.findtext(f".//{SVG}title[@id='name-{number}']")
+            self.assertEqual(route.findtext(SVG + "title"), approved, key)
+            self.assertEqual(labels(route), [number, *destination], key)
+        self.assertEqual(labels(self.element("goods-entry")), [
+            "Restricted pickup", "Headshunt to wagon in siding", "Protected separately from disc 33",
+        ])
+
+    def test_current_automatic_plan(self):
+        self.assert_geometry()
+        self.assert_posts()
+        self.assert_running_routes()
+        self.assert_shunting_routes()
+
+    def test_rejects_missing_platform_connection(self):
+        for group in self.plan.findall(SVG + "g"):
+            for rail in group.findall(f"{SVG}polyline[@id='down-platform-north']"):
+                group.remove(rail)
+        with self.assertRaises(AssertionError):
+            self.assert_geometry()
+
+    def test_rejects_old_home_at_xo1(self):
+        post = self.element("ms48")
+        x, y = self.rails["down-east"][-1]
+        post.find(SVG + "use").attrib.update(x=str(x), y=str(y))
+        post.find(SVG + "line").attrib.update(x1=str(x), y1=str(y))
+        with self.assertRaises(AssertionError):
+            self.assert_posts()
+
+    def test_rejects_lift_out_exit(self):
+        extra = deepcopy(self.element("up-lift-out"))
+        extra.set("id", "up-exit")
+        self.element("signals").append(extra)
+        with self.assertRaises(AssertionError):
+            self.assert_posts()
+
+    def test_rejects_reversed_up_train(self):
+        self.element("up-passenger").set("d", self.element("down-passenger").get("d"))
+        with self.assertRaises(AssertionError):
+            self.assert_running_routes()
+
+    def test_rejects_swapped_siding_discs(self):
+        top, bottom = self.element("post-34A").findall(f"{SVG}text[@class='number']")
+        top.text, bottom.text = bottom.text, top.text
+        with self.assertRaises(AssertionError):
+            self.assert_posts()
+
+    def test_rejects_pickup_under_disc_33(self):
+        self.element("goods-entry").find(SVG + "text").text = "Disc 33"
+        with self.assertRaises(AssertionError):
+            self.assert_shunting_routes()
+
+
+if __name__ == "__main__":
+    unittest.main()

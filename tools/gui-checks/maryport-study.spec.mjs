@@ -66,3 +66,19 @@ test('R13 pelmet study highlights all four views and keeps the blind return visi
   }
   await expect(blind).toBeVisible();
 });
+
+test('R13 automatic signalling plan pairs both platform homes and starters', async ({ page }) => {
+  await page.setViewportSize({ width: 1670, height: 1440 });
+  await page.goto(new URL('../../docs/maryport-r13-automatic.svg', import.meta.url).href);
+  for (const [id, working] of [
+    ['up-route', 'MS14 to the platform · MS31 to Workington'],
+    ['down-route', 'MS48 to the platform · MS47 to Carlisle'],
+  ]) {
+    const entry = page.locator('#' + id + ' text').last();
+    await expect(entry).toBeInViewport({ ratio: 1 });
+    await expect(entry).toHaveText(working);
+  }
+  await page.screenshot({
+    path: fileURLToPath(new URL('../../target/displays/r13-automatic-plan.png', import.meta.url)),
+  });
+});

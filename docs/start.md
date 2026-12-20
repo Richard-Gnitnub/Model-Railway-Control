@@ -15,6 +15,10 @@ fixtures. Extract the downloaded ZIP, then unpack `maryport.tar` in the
 repository root. It contains the executable and offline TV tested together by
 Actions. Keep any customised TV bundle in a separate directory before unpacking.
 
+For normal operation, return to [Run Maryport R13](../README.md#run-maryport-r13)
+after unpacking. The live cab starts the automatic timetable. The standalone
+HTML file opens the historical replay viewer.
+
 The examples below run the simulator. The
 [verification workflow](verification.md#verify) compiles it using
 [rustup](https://rustup.rs/) and the [pinned toolchain](../rust-toolchain.toml).
@@ -101,8 +105,9 @@ embedding the frames. The HTML runs offline.
 
 ### Reading the Maryport diagram
 
-The TV and cab select the schematic for the running plan. Both diagrams turn the
-layout 90° clockwise. **North points right**, towards Carlisle. Workington is on
+The TV selects the schematic for the running plan. Historical cabs also
+display the track. Both diagrams turn the layout 90° clockwise.
+**North points right**, towards Carlisle. Workington is on
 the left. The platform runs across the top. The siding follows the inside of the
 Workington bend and the two lift-out spans curve around the lower right. Each
 plan has 19 blocks, eight points and six fixed joins.
@@ -125,15 +130,16 @@ impossible. The 1,126 mm simulated headshunt block includes the approach and
 shared track. The nominal stopping berth is only 280 mm for the 260 mm consist.
 All distances are rounded model inputs pending physical checks.
 
-Use `--wagon-pickup` for R13 or `--maryport-r13 --layout-effects` for its
-eight-movement signalled timetable with radio. Add `--maryport-r13` to the other
+Use `--r13-automatic` for [current operation](r13-automatic.md).
+Use `--wagon-pickup` for R13 or `--maryport-r13 --layout-effects` for the
+earlier eight-movement signalled timetable with radio. Add `--maryport-r13` to the other
 wagon drills to use the revised route. Existing B11 and unflagged historical
 timetable and separation demonstrations retain R12 geometry and timings.
 Recorded sessions replay against their own plan.
 
 Pale lines show clear track, cyan marks a locked route, amber marks occupancy
 and purple dashes indicate unknown feedback. Where a train occupies a locked
-block, cyan edges remain visible. **Details** adds block names and point
-indications without changing the train positions or issuing a command. Smaller
-screens show fewer labels. Faults, signal aspects and the lock list remain
-available in both views.
+block, cyan edges remain visible. In the earlier displays, **Details** adds
+block names and point indications without changing the train positions or
+issuing a command. Smaller screens show fewer labels. The automatic TV
+retains named signal indications. The cab reports delays in the timetable.

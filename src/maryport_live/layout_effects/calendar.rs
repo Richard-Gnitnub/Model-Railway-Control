@@ -11,6 +11,7 @@ const DAYS_PER_400_YEARS: i128 = 146_097;
 pub(super) struct Calendar {
     origin: i128,
     held_tick: Option<u64>,
+    seconds_per_tick: u64,
 }
 
 impl Default for Calendar {
@@ -23,13 +24,23 @@ impl Default for Calendar {
         Self {
             origin: i128::from(start.index()) * DAY + i128::from(START_MINUTE),
             held_tick: None,
+            seconds_per_tick: MINUTES_PER_TICK * 60,
         }
     }
 }
 
 impl Calendar {
+    pub(super) fn timetable() -> Self {
+        Self {
+            seconds_per_tick: 3,
+            ..Self::default()
+        }
+    }
+
     fn utc(self, tick: u64) -> i128 {
-        self.origin + i128::from(self.held_tick.unwrap_or(tick)) * i128::from(MINUTES_PER_TICK)
+        let elapsed =
+            i128::from(self.held_tick.unwrap_or(tick)) * i128::from(self.seconds_per_tick);
+        self.origin + elapsed / 60
     }
 
     pub(super) fn held(self) -> bool {
