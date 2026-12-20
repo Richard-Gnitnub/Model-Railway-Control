@@ -2,6 +2,37 @@
 
 use super::{ActiveMovement, RouteRequest, ShuntingResult, Simulation};
 use crate::route_locking;
+use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
+
+/// Optional service acceleration and the setback from the end of a booked
+/// route. The route remains locked to its end, including the unused length.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceMotion {
+    acceleration_mm_per_tick_squared: NonZeroU32,
+    pub(crate) destination_margin_mm: u32,
+}
+
+impl ServiceMotion {
+    pub(crate) fn new(acceleration: u32, destination_margin_mm: u32) -> Self {
+        Self {
+            acceleration_mm_per_tick_squared: NonZeroU32::new(acceleration)
+                .expect("positive acceleration"),
+            destination_margin_mm,
+        }
+    }
+
+    pub(super) fn acceleration(self) -> u32 {
+        self.acceleration_mm_per_tick_squared.get()
+    }
+}
+
+impl ActiveMovement<'_> {
+    pub(super) fn berth_mm(&self) -> u64 {
+        self.route.length_mm() - u64::from(self.service.map_or(0, |s| s.destination_margin_mm))
+    }
+}
 
 impl<'a> Simulation<'a> {
     fn signalled_movement(&mut self, locomotive: &str) -> &mut ActiveMovement<'a> {
@@ -12,6 +43,37 @@ impl<'a> Simulation<'a> {
             .expect("reserved route");
         debug_assert!(movement.signal_braking.is_some());
         movement
+    }
+
+    /// Also position an initially staged train at its booked stopping point.
+    pub(crate) fn configure_berth(
+        &mut self,
+        locomotive: &str,
+        route: &str,
+        margin: u32,
+    ) -> Result<(), String> {
+        let dest = self.layout.routes[route]
+            .segments
+            .last()
+            .expect("validated route");
+        let index = self.train_index(locomotive).expect("validated train");
+        let train = &mut self.trains[index];
+        if dest.block.length_mm <= train.length_mm.saturating_add(margin) {
+            return Err(format!(
+                "Insufficient tail clearance for {locomotive} on {route}"
+            ));
+        }
+        if train.block.id == dest.block.id {
+            let length = dest.block.length_mm;
+            train.position_mm = train.facing.distance_to_position(length, length - margin);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_service(&mut self, locomotive: &str, service: ServiceMotion) {
+        let movement = self.signalled_movement(locomotive);
+        movement.service = Some(service);
+        movement.service_stop_mm = Some(movement.berth_mm().min(movement.endpoint()));
     }
 
     /// The interlocking has proved a stopping berth inside the final block.

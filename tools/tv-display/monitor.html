@@ -1750,13 +1750,22 @@
     "platform-up": { ...studyC["platform-up"], route: "platform-to-up-east" },
     "down-circuit": { ...studyC["down-circuit"], route: "down-through" },
   };
+  // The automatic timetable keeps the berth at each end of the platform.
+  // Its starter is further along the departure road, before T1 or T2.
+  const automaticSignals = {
+    ...platformSignals,
+    "platform-up": {
+      ...platformSignals["platform-up"], from: "down-platform-south", to: "down-t1-xo1", postDistanceMm: 135,
+    },
+    ms47: { ...platformSignals.ms47, from: "down-platform-north", to: "down-t2-xo2", postDistanceMm: 135 },
+  };
   const platformTurnout = {
     "platform-to-up-east": "t1", "passenger-via-up": "t2",
     "down-from-platform": "t2", "passenger-via-down": "t1",
   };
 
-  // Study D uses the same posts. In this timetable every arrival takes
-  // the platform and must be prepared to stop at its own red starter.
+  // Every arrival takes the platform and must be prepared to stop
+  // short of its own red starter.
   const aspects = {
     ms14: 3, ms48: 3, ms18: 3, "down-circuit": 3,
     "platform-up": 2, ms47: 2, "up-lift-out": 3, "down-lift-out": 3,
@@ -1784,14 +1793,19 @@
 
   // A route can remain locked after the train clears the protected block.
   // A fresh clear sample behind the train cannot authorise another pass.
-  function approachingPost(train, signal, route) {
+  // Offsets run in the direction of travel. MS31 faces a train heading
+  // towards end A, whereas MS47 and MS48 use the A-to-B centreline.
+  const postFacing = signal => signal.id === "platform-up" ? "a" : "b";
+
+  function approachingPost(train, signal, route, scenario) {
     const block = route.blocks.indexOf(train.block);
     const approach = route.blocks.indexOf(signal.approach_block);
     if (block < 0 || block > approach) return false;
     if (block < approach || signal.post_distance_mm === undefined) return true;
-    // MS48 stands inside Down East. The nose and post are measured from A.
-    return train.facing === "b" && Number.isInteger(train.position_mm)
-      && train.position_mm >= 0 && train.position_mm <= signal.post_distance_mm;
+    const length = scenario.blocks.find(rail => rail.id === train.block).lengthMm;
+    const distance = train.facing === "a" ? length - train.position_mm : train.position_mm;
+    return train.facing === postFacing(signal) && Number.isInteger(train.position_mm)
+      && distance >= 0 && distance <= signal.post_distance_mm;
   }
 
   // Check the pairing used by the board before replacing the last good
@@ -1844,7 +1858,7 @@
       }
       return;
     }
-    const plan = loop ? platformSignals : studyC;
+    const plan = automatic ? automaticSignals : loop ? platformSignals : studyC;
     const valid = ([id, spec]) => {
       const s = signals.find(item => item.id === id);
       const down = automatic && ["ms47", "ms48", "down-lift-out", "down-circuit"].includes(id);
@@ -1861,7 +1875,8 @@
       // prove a platform movement. Neither through starter is booked here.
       if (loop && !spec.kind && !short && !s.points.some(p =>
         p.id === platformTurnout[s.route] && p.commanded === "reverse")) return false;
-      const route = liveScenario(snapshot).metadata.routes[s.route];
+      const scenario = liveScenario(snapshot);
+      const route = scenario.metadata.routes[s.route];
       const locked = key => railway.locks[key]?.route === s.route && railway.locks[key].locomotive === s.locomotive;
       const points = Object.keys(railway.locks).filter(key => key.startsWith("point:") && locked(key));
       const indication = spec.kind === "pickup" ? s.restricted === true && s.aspect === "red"
@@ -1876,7 +1891,7 @@
         && points.every(key => s.points.some(p => "point:" + p.id === key
           && p.observed === p.commanded && p.commanded === railway.points[p.id]))
         && railway.locomotives.some(t => t.id === s.locomotive && t.active_route === s.route
-          && approachingPost(t, s, route));
+          && approachingPost(t, s, route, scenario));
     };
     if (snapshot.maryport_r13 !== true || snapshot.up_down !== true || snapshot.signalled_timetable !== true
         || snapshot.north_stops != null || snapshot.state.signal != null || !Array.isArray(signals)
@@ -2357,9 +2372,10 @@
   }
 
   // Place the stem on the same centreline and scale as the passenger nose.
-  function downHomeBearing(signal, tracks) {
+  function offsetPostBearing(signal, tracks) {
     const rail = tracks.find(track => track.id === signal.approach_block);
-    const { position: [x, y], angle } = pathLocation(rail.screen, signal.post_distance_mm / rail.lengthMm);
+    const path = postFacing(signal) === "a" ? [...rail.screen].reverse() : rail.screen;
+    const { position: [x, y], angle } = pathLocation(path, signal.post_distance_mm / rail.lengthMm);
     return { x, y, dx: Math.cos(angle), dy: Math.sin(angle) };
   }
 
@@ -2380,7 +2396,8 @@
   function paintSignal(signal, tracks, widthUnit, captions, compact = false, r13 = false, post34B = null) {
     const study = post34B !== null;
     const downHome = study && signal.id === "ms48";
-    const bearing = downHome ? downHomeBearing(signal, tracks) : signalBearing(signal, tracks);
+    const insideBlock = study && signal.post_distance_mm != null;
+    const bearing = insideBlock ? offsetPostBearing(signal, tracks) : signalBearing(signal, tracks);
     if (!bearing) return null;
     const { x, y, dx, dy, span } = bearing;
     const junction = signal.aspects === 3 && (signal.id === "ms48" || signal.id === "ms14");
@@ -2390,7 +2407,7 @@
     const halfWidth = ground ? radius * 2 + 4 : radius + 3;
     const halfHeight = ground ? halfWidth : signal.aspects === 3 ? radius * 3 + 6 : radius * 2 + 5;
     const arm = junction ? 5 * radius + 2 : 0;
-    const upstream = downHome ? 0 : compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
+    const upstream = insideBlock ? 0 : compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
       : Math.max(10, widthUnit * 2.6);
     // Keep the home slightly outside the disc column, even on the curve.
     const offset = downHome ? Math.min(Math.max(14, x - post34B.x + 6 + arm / 2), x - 14) / -dy
@@ -2508,6 +2525,28 @@
     strokePath([[end[0] + dx, end[1] - dy], [end[0] - dx, end[1] + dy]], "#d5e9fa", unit);
   }
 
+  // Square stop boards identify the two stopping points independently of
+  // the running signals. Keep both visible beside a berthed passenger.
+  function paintPlatformStops(platform, unit, captions) {
+    const half = Math.max(6, unit * 2.25);
+    context.save();
+    context.font = "800 " + half * 1.6 + "px " + diagramFont;
+    context.textBaseline = "middle";
+    context.textAlign = "center";
+    for (const [x, railY] of [platform.screen[0], platform.screen.at(-1)]) {
+      const y = railY - half * 2.4;
+      strokePath([[x, railY], [x, y]], "#ffe077", Math.max(1, unit * .55));
+      context.fillStyle = "#081e32";
+      context.fillRect(x - half - 1, y - half - 1, half * 2 + 2, half * 2 + 2);
+      context.fillStyle = "#ffe077";
+      context.fillRect(x - half, y - half, half * 2, half * 2);
+      context.fillStyle = "#081e32";
+      context.fillText("S", x, y + half * .08);
+      captions.push({ left: x - half - 2, top: y - half - 2, right: x + half + 2, bottom: railY });
+    }
+    context.restore();
+  }
+
   // Use the wide margins on a TV to identify the running signals. Route
   // indications and labels share the actual marker and its current proof.
   function labelRunningSignals(markers, margin, size) {
@@ -2517,7 +2556,7 @@
     context.textBaseline = "middle";
     const previous = [0, 0];
     for (const { signal, marker } of [...markers].sort((a, b) => a.marker.top - b.marker.top)) {
-      const spec = platformSignals[signal.id];
+      const spec = automaticSignals[signal.id];
       if (spec.kind) continue; // The double discs carry their own numbers.
       const right = Number(marker.left > viewport.width / 2);
       const side = right ? 1 : -1;
@@ -2751,6 +2790,9 @@
 
     const markers = [];
     let post34B = null;
+    if (liveSnapshot?.automatic_timetable) {
+      paintPlatformStops(tracks.find(track => track.id === "down-platform"), widthUnit, captions);
+    }
     if (frame.studyC) {
       const find = id => frame.routeSignals.find(s => s.id === id);
       post34B = paintDiscPost([find("disc-32"), find("workington-shunt")], tracks, widthUnit, captions, markers);
@@ -3603,7 +3645,8 @@
 
   function signalDescription(scenario, frame, signal) {
     if (frame.studyC) {
-      const { name, movement: route, kind } = (frame.platformLoop ? platformSignals : studyC)[signal.id];
+      const plan = signal.aspects ? automaticSignals : frame.platformLoop ? platformSignals : studyC;
+      const { name, movement: route, kind } = plan[signal.id];
       if (signal.aspects) {
         const next = { ms14: "MS31", ms48: "MS47", "down-lift-out": "MS48" }[signal.id];
         const feather = signal.id === "ms14" ? "platform" : signal.id === "ms48" ? "Down Through" : null;
@@ -3611,7 +3654,9 @@
           : signal.aspect === "green" ? "Green · Proceed" : signal.aspect === "red" ? "Red · Stop" : "Unavailable";
         const detail = feather && signal.aspect !== "unavailable"
           ? " · Right feather " + (signal.feather ? "lit" : "unlit") + " for " + feather : "";
-        return { name, route: route + " · " + signal.aspects + " aspects", aspect: indication + detail };
+        const margin = ["ms47", "platform-up"].includes(signal.id)
+          ? " · " + signal.post_distance_mm + " mm beyond platform stop marker S" : "";
+        return { name, route: route + margin + " · " + signal.aspects + " aspects", aspect: indication + detail };
       }
       const aspect = signal.restricted ? "Restricted pickup"
         : signal.aspect === "unavailable" ? "Unavailable"

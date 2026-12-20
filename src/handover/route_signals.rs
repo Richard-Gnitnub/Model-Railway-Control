@@ -22,6 +22,8 @@ pub struct RouteSignalConfig {
     pub post_distance_mm: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<RunningHead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<crate::shunting::ServiceMotion>,
     pub approach_speed_mm_per_tick: u32,
     pub braking_mm_per_tick_squared: u32,
 }

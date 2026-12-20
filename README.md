@@ -17,15 +17,16 @@ From the repository root on Linux x86-64, run
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
-  127.0.0.1:8902 550 --r13-automatic
+  127.0.0.1:8902 3000 --r13-automatic
 ```
 
 Open the [cab](http://127.0.0.1:8902/cab) and [TV](http://127.0.0.1:8902/tv)
 on the same computer. Select **Start Automation** once in the cab.
+At `3000` the railway clock runs at real time. Use `550` for a faster preview.
 
 ## Current signalling layout
 
-![Maryport R13 Study D with two- and three-aspect signals, right-hand feathers, ground discs and lift-out entries](docs/maryport-r13-automatic.svg)
+![Maryport R13 Study D with stop markers, two- and three-aspect signals, right-hand feathers, ground discs and lift-out entries](docs/maryport-r13-automatic.svg)
 
 | Passenger service | Home | Platform starter | Onward direction | Lift-out entry |
 | --- | --- | --- | --- | --- |
@@ -39,7 +40,9 @@ The lift-out has one entry signal per road.
 
 In [Study D](docs/r13-automatic.md), yellow means proceed and prepare to
 stop at the next signal. The right-hand feather indicates the platform
-at MS14 and Down Through at MS48.
+at MS14 and Down Through at MS48. The square stop markers are 135 mm
+before the signals, except at the Down lift-out entry where the margin
+is 100 mm.
 
 ## Documentation
 

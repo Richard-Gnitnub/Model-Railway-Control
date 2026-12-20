@@ -480,6 +480,8 @@ pub struct OperatingSessionReport {
     pub automatic_timetable: bool,
     pub inputs: Vec<OperatingSessionInput>,
     pub handover: HandoverReport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xo3_observation: Option<automatic::xo3_observation::Xo3Observation>,
     pub operating_session: OperatingTimetableSnapshot,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub engine_driver_demo: bool,
@@ -1020,6 +1022,8 @@ enum PlanSource<'a> {
     Replay(&'a HandoverScenario),
     #[cfg(test)]
     BrakingOnly,
+    #[cfg(test)]
+    StudyD,
 }
 
 fn with_plan<T>(
@@ -1408,6 +1412,13 @@ impl MaryportLive<'_, '_> {
 
     pub fn operating_session_report(&self) -> Option<OperatingSessionReport> {
         let timetable = self.operating_timetable_snapshot()?;
+        let handover = self.report();
+        let xo3_observation =
+            if self.automatic_timetable && automatic::has_service_motion(&self.scenario) {
+                automatic::xo3_observation::observe(&handover, &timetable)
+            } else {
+                None
+            };
         Some(OperatingSessionReport {
             maryport_r13: self.maryport_r13,
             up_down: self.up_down,
@@ -1415,7 +1426,8 @@ impl MaryportLive<'_, '_> {
             platform_loop: self.platform_loop,
             automatic_timetable: self.automatic_timetable,
             inputs: self.operating_inputs.clone(),
-            handover: self.report(),
+            handover,
+            xo3_observation,
             operating_session: timetable,
             engine_driver_demo: self.engine_driver_demo,
             driving_physics: self.driving_physics,

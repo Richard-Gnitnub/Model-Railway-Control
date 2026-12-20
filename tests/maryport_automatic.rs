@@ -53,7 +53,7 @@ fn session(interrupt: bool) -> OperatingSessionReport {
         };
         assert_eq!(live.command(acquire, now)?, Outcome::NoAuthority);
         let mut stopped = false;
-        for _ in 0..300 {
+        for _ in 0..400 {
             let view = live.snapshot();
             let state = &view.state;
             let clock = view.layout_effects.unwrap();
@@ -237,10 +237,11 @@ fn every_booked_post_protects_the_correct_train_and_replaces_on_passage() {
             }
             let a = train(before, loco);
             let b = train(after, loco);
-            let crossed = if id == "ms48" {
-                a.position_mm <= 3200 && b.position_mm > 3200
-            } else {
-                a.block != b.block
+            let crossed = match id {
+                "ms48" => a.position_mm <= 3200 && b.position_mm > 3200,
+                "platform-up" => a.position_mm >= 390 && b.position_mm < 390,
+                "ms47" => a.position_mm <= 135 && b.position_mm > 135,
+                _ => a.block != b.block,
             };
             if a.active_route.as_ref() == Some(&old.route)
                 && a.block == old.approach_block
@@ -349,6 +350,7 @@ fn study_d_extends_two_approaches_without_releasing_the_deck_or_skipping_a_stop(
     let journal = &report.handover;
     let mut extensions = 0;
     let mut approaches = 0;
+    let mut travel = 0u64;
     let mut previous = &journal.initial;
     let mut stops = Vec::new();
     for step in &journal.steps {
@@ -376,10 +378,14 @@ fn study_d_extends_two_approaches_without_releasing_the_deck_or_skipping_a_stop(
             assert_eq!(signal("ms48").aspect, Red);
             assert_eq!(state.railway.locks["point:t1"].locomotive, UP);
             if old.active_route.is_none() {
+                travel = 0;
                 approaches += 1;
             }
         }
         if old.active_route.as_deref() == Some("down-approach") {
+            if state.railway.tick > previous.railway.tick {
+                travel += u64::from(new.speed_mm_per_tick);
+            }
             for block in ["down-north", "down-ne-liftout", "down-east"] {
                 let key = format!("block:{block}");
                 assert_eq!(state.railway.locks[&key].locomotive, DOWN);
@@ -387,18 +393,17 @@ fn study_d_extends_two_approaches_without_releasing_the_deck_or_skipping_a_stop(
             if new.active_route.as_deref() == Some("passenger-via-down") {
                 // The throat may clear while the set is still on the deck.
                 // Measure from entry and verify no jump or loss of occupancy.
-                let travel = (previous.railway.tick - [42, 137][extensions]) * 300;
                 let distance = match old.block.as_str() {
                     "down-ne-liftout" => u64::from(old.position_mm),
                     "down-east" => 882 + u64::from(old.position_mm),
                     _ => panic!("approach outside the protected section"),
                 };
-                assert_eq!(distance, travel);
-                assert!(distance < 882 + 3000);
+                assert_eq!(distance + 100, travel);
+                assert!(distance <= 882 + 3065);
                 assert_eq!(previous.railway.occupancy, state.railway.occupancy);
                 assert_eq!(new.block, old.block);
                 assert_eq!(new.position_mm, old.position_mm);
-                assert_eq!(new.speed_mm_per_tick, 300);
+                assert_eq!(new.speed_mm_per_tick, old.speed_mm_per_tick);
                 assert_eq!(signal("ms48").aspect, Yellow);
                 assert_eq!(signal("ms47").aspect, Red);
                 assert_eq!(state.railway.locks["point:t1"].locomotive, DOWN);
@@ -408,9 +413,9 @@ fn study_d_extends_two_approaches_without_releasing_the_deck_or_skipping_a_stop(
         for id in [UP, DOWN] {
             let a = train(previous, id);
             let b = train(state, id);
-            assert!(a.speed_mm_per_tick <= b.speed_mm_per_tick + 120);
+            assert!(a.speed_mm_per_tick <= b.speed_mm_per_tick + 69);
             if a.active_route.is_some() && b.active_route.is_none() {
-                assert!(a.speed_mm_per_tick <= 120);
+                assert!(a.speed_mm_per_tick <= 69);
                 assert_eq!(b.speed_mm_per_tick, 0);
                 stops.push((id, b.block.as_str()));
             }
@@ -452,4 +457,98 @@ fn study_d_rejects_false_clearances_feathers_and_missing_equipment() {
         signal.running = None;
     }
     assert!(replay_operating_session(&missing).is_err());
+}
+
+#[test]
+fn service_speeds_and_berths_follow_the_scale_timetable() {
+    let report = session(false);
+    let mut previous = &report.handover.initial;
+    assert_eq!(train(previous, DOWN).position_mm, 1202);
+    assert_eq!(train(previous, UP).position_mm, 0);
+    let mut stops = [0; 4];
+    let mut starts = [0; 3];
+    let mut maxima = [0; 3];
+    for step in &report.handover.steps {
+        let state = &step.state;
+        for (i, (id, acceleration, braking)) in [(UP, 60, 69), (DOWN, 60, 69), ("shunter", 35, 45)]
+            .into_iter()
+            .enumerate()
+        {
+            let old = train(previous, id);
+            let new = train(state, id);
+            let v = new.speed_mm_per_tick;
+            let prior = old.speed_mm_per_tick;
+            assert!(
+                v <= prior + acceleration && prior <= v + braking,
+                "{id} {prior} -> {v}"
+            );
+            if prior == 0 && v > 0 {
+                assert_eq!(v, acceleration);
+                starts[i] += 1;
+            }
+            maxima[i] = maxima[i].max(v);
+            if id == "shunter" {
+                if new.active_route.as_deref() == Some("shunt-to-siding") {
+                    assert!(v <= 60);
+                }
+                continue;
+            }
+            if old.active_route.is_some() && new.active_route.is_none() {
+                let (index, position) = match (id, new.block.as_str()) {
+                    (UP, PLATFORM) => (0, 0),
+                    (DOWN, PLATFORM) => (1, 1250),
+                    (UP, "up-east") => (2, 135),
+                    (DOWN, "down-north") => (3, 1302 - 100),
+                    _ => panic!("unexpected passenger stop"),
+                };
+                assert_eq!(v, 0);
+                assert_eq!(new.position_mm, position);
+                stops[index] += 1;
+            }
+        }
+        previous = state;
+    }
+    assert_eq!(stops, [2, 2, 3, 2]);
+    // Down has only 525 + 43 + 1302 - 100 = 1770 mm to staging.
+    // The first five steps use 900 mm. The remaining 870 exactly fits
+    // 312 + 243 + 174 + 105 + 36. One more mm/tick would overshoot.
+    assert_eq!(maxima, [360, 312, 180]);
+    assert_eq!(starts[0], 5);
+    assert!(starts[1] >= 4);
+    assert_eq!(starts[2], 4);
+}
+
+#[test]
+fn reject_a_changed_stopping_point_or_impossible_restart() {
+    let mut report = session(false);
+    let mut altered = report.clone();
+    let train = altered
+        .handover
+        .initial
+        .railway
+        .locomotives
+        .iter_mut()
+        .find(|t| t.id == DOWN)
+        .unwrap();
+    train.position_mm = 1302;
+    assert!(replay_operating_session(&altered).is_err());
+    let mut altered = report.clone();
+    let post = altered
+        .handover
+        .scenario
+        .route_signals
+        .iter_mut()
+        .find(|s| s.id == "ms47")
+        .unwrap();
+    post.post_distance_mm = Some(134);
+    assert!(replay_operating_session(&altered).is_err());
+    let start = report
+        .handover
+        .steps
+        .iter_mut()
+        .flat_map(|s| &mut s.state.railway.locomotives)
+        .find(|t| t.id == UP && t.speed_mm_per_tick > 0)
+        .unwrap();
+    start.speed_mm_per_tick = 360;
+    assert!(replay_handover(&report.handover).is_err());
 }

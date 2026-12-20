@@ -183,3 +183,37 @@ fn a_changed_consist_or_motion_model_needs_a_new_approach_proof() {
         });
     });
 }
+
+#[test]
+fn reject_uncontained_staging_and_a_starter_beyond_a_junction() {
+    use crate::shunting::ServiceMotion;
+    let mut plan = automatic();
+    for margin in [128, 135, u32::MAX] {
+        signal(&mut plan, "ms47").service = Some(ServiceMotion::new(60, margin));
+        assert!(
+            with_session(&plan, |_| Ok(()))
+                .unwrap_err()
+                .contains("Insufficient tail clearance")
+        );
+    }
+    signal(&mut plan, "ms47").service = Some(ServiceMotion::new(60, 127));
+    with_session(&plan, |_| Ok(())).unwrap();
+    for id in [HOME, "goods-exit"] {
+        let mut plan = automatic();
+        signal(&mut plan, id).service = Some(ServiceMotion::new(60, 135));
+        if id == "goods-exit" {
+            signal(&mut plan, id).running = Some(RunningHead::Starter);
+        }
+        assert!(
+            with_session(&plan, |_| Ok(()))
+                .unwrap_err()
+                .contains("Invalid staging margin")
+        );
+    }
+    reject("ms48 must read up to ms47", |s| {
+        signal(s, "ms47").route = "down-through".into();
+    });
+    reject("ms48 must read up to ms47", |s| {
+        signal(s, "ms47").post_distance_mm = None;
+    });
+}

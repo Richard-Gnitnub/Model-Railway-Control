@@ -13,19 +13,28 @@ DRAWING = "docs/maryport-r13-automatic.svg"
 SVG = "{http://www.w3.org/2000/svg}"
 HREF = "{http://www.w3.org/1999/xlink}href"
 
-# Physical endpoints on the approved A-to-B rails, as in r13-signal-posts.spec.mjs.
-# The two opposing entry posts are on different approaches to the deck.
+# Chainage fractions on the approved A-to-B rails, independent of the renderer.
+# MS31 is 135 mm into the south approach towards A, MS47 towards B in the north.
 POSTS = {
     "ms14": ("up-north", 0, ["MS14", "Up home"]),
     "ms18": ("up-west", 0, ["MS18", "Up Through"]),
-    "platform-up": ("down-platform", 0, ["MS31", "Up starter"]),
-    "down-circuit": ("down-west", -1, ["MS45", "Down Through"]),
-    "ms47": ("down-platform", -1, ["MS47", "Down starter"]),
-    "ms48": ("down-east", None, ["MS48", "Down home"]),
+    "platform-up": ("down-platform-south", 390 / 525, ["MS31", "Up starter"]),
+    "down-circuit": ("down-west", 1, ["MS45", "Down Through"]),
+    "ms47": ("down-platform-north", 135 / 525, ["MS47", "Down starter"]),
+    "ms48": ("down-east", 3200 / 4763, ["MS48", "Down home"]),
     "up-lift-out": ("up-east", 0, ["Up entry", "from East"]),
-    "down-lift-out": ("down-north", -1, ["Down entry", "from North"]),
-    "post-34A": ("goods-siding", -1, ["34A", "36", "33"]),
-    "post-34B": ("up-east", -1, ["34B", "32", "35"]),
+    "down-lift-out": ("down-north", 1, ["Down entry", "from North"]),
+    "post-34A": ("goods-siding", 1, ["34A", "36", "33"]),
+    "post-34B": ("up-east", 1, ["34B", "32", "35"]),
+}
+
+# Rail, A-to-B fraction, margin to signal in mm. No stop on the deck at MS14.
+STOPS = {
+    "platform-up": ("down-platform", 0, 135),
+    "ms47": ("down-platform", 1, 135),
+    "ms48": ("down-east", 3065 / 4763, 135),
+    "up-lift-out": ("up-east", 135 / 3486, 135),
+    "down-lift-out": ("down-north", 1202 / 1302, 100),
 }
 
 # Study D equipment, independent of which routes the timed session books.
@@ -38,16 +47,20 @@ def points(rail):
     return [tuple(map(float, pair.split(","))) for pair in rail.get("points").split()]
 
 
-def down_home(rail):
-    """MS48 is 3,200 mm along the 4,763 mm block, measured from end A."""
+def at_fraction(rail, fraction):
+    """Follow the centreline, including curves, from end A."""
+    if fraction == 0:
+        return rail[0]
+    if fraction == 1:
+        return rail[-1]
     segments = list(zip(rail, rail[1:]))
-    remaining = sum(dist(a, b) for a, b in segments) * 3200 / 4763
+    remaining = sum(dist(a, b) for a, b in segments) * fraction
     for a, b in segments:
         length = dist(a, b)
         if remaining <= length:
             return tuple(x + (y - x) * remaining / length for x, y in zip(a, b))
         remaining -= length
-    raise AssertionError("MS48 beyond Down East")
+    raise AssertionError("Location beyond rail")
 
 
 def labels(group):
@@ -69,6 +82,8 @@ class AutomaticDrawing(unittest.TestCase):
         self.assertRegex(home, r"!\[[^\]]+\]\(" + re.escape(DRAWING) + r"\)")
         self.assertIn("[Study D](docs/r13-automatic.md)", home)
         self.assertIn("the platform at MS14 and Down Through at MS48", " ".join(home.split()))
+        self.assertIn("135 mm before the signals, except at the Down lift-out entry "
+                      "where the margin is 100 mm", " ".join(home.split()))
         rows = re.findall(r"^\| (?:Up|Down) \|.*$", home, re.MULTILINE)
         self.assertCountEqual(rows, ["| Up | MS14 | MS31 | Workington | East |",
                                      "| Down | MS48 | MS47 | Carlisle | North |"])
@@ -77,6 +92,7 @@ class AutomaticDrawing(unittest.TestCase):
         self.assertEqual(len(commands), 1)
         launch, = commands
         self.assertEqual(launch[1:3], ["serve-maryport", "target/tv-display/index.html"])
+        self.assertEqual(launch[4], "3000")
         self.assertEqual(launch[5:], ["--r13-automatic"])
         archived = r"r13-(?:up-down|platform-loop|study-c)|maryport-r13|signalled-timetable|operating-session"
         self.assertNotRegex(home, rf"--(?:{archived})\b")
@@ -88,6 +104,7 @@ class AutomaticDrawing(unittest.TestCase):
         home = (ROOT / "README.md").read_text(encoding="utf-8")
         for current, stale in ((DRAWING, "docs/maryport-r13-signals.svg"),
                                ("Down Through at MS48", "the platform at MS48"),
+                               ("3000", "550"), ("135 mm", "200 mm"), ("100 mm", "135 mm"),
                                ("MS47", "MS45"), ("--r13-automatic", "--r13-platform-loop")):
             with self.subTest(stale=stale), self.assertRaises(AssertionError):
                 self.assert_readme(home.replace(current, stale))
@@ -103,7 +120,8 @@ class AutomaticDrawing(unittest.TestCase):
         for node in self.plan.iter():
             self.assertNotIn(node.tag, [SVG + "script", SVG + "image", SVG + "foreignObject"])
             if node.tag == SVG + "use":
-                self.assertIn(node.get(HREF), {"#post", "#disc", "#two-aspect", "#three-aspect", "#position-4"})
+                self.assertIn(node.get(HREF), {"#post", "#disc", "#two-aspect", "#three-aspect",
+                                               "#position-4", "#stop-marker"})
                 self.element(node.get(HREF)[1:])
 
     def assert_geometry(self):
@@ -121,16 +139,16 @@ class AutomaticDrawing(unittest.TestCase):
         signals = self.element("signals")
         self.assertCountEqual([node.get("id") for node in signals.findall(SVG + "g")], POSTS)
         # One location per post, four discs, eight heads, two dark feathers and a lit key.
-        self.assertEqual(len(list(self.plan.iter(SVG + "use"))), len(POSTS) + 4 + 8 + 2 + 1)
-        for key, (road, end, expected) in POSTS.items():
+        # The five stop markers also have a key.
+        self.assertEqual(len(list(self.plan.iter(SVG + "use"))), len(POSTS) + 4 + 8 + 2 + 1 + len(STOPS) + 1)
+        for key, (road, fraction, expected) in POSTS.items():
             group = self.element(key)
             self.assertEqual(labels(group), expected, key)
             name = expected[0].replace(" entry", " lift-out entry")
             self.assertIn(name, group.findtext(SVG + "title", ""), key)
             mark, *symbols = group.findall(SVG + "use")
             self.assertEqual(mark.get(HREF), "#post", key)
-            rail = self.rails[road]
-            position = rail[end] if end is not None else down_home(rail)
+            position = at_fraction(self.rails[road], fraction)
             stem = group.find(SVG + "line")
             for node, suffix in ((mark, ""), (stem, "1")):
                 drawn = tuple(float(node.get(axis + suffix)) for axis in "xy")
@@ -157,6 +175,32 @@ class AutomaticDrawing(unittest.TestCase):
                 for symbol in symbols:
                     for axis in "xy":
                         self.assertEqual(symbol.get(axis), stem.get(axis + "2"), key)
+
+    def assert_stops(self):
+        symbol = self.element("stop-marker")
+        self.assertEqual(labels(symbol), ["S"])
+        square = symbol.find(SVG + "rect")
+        self.assertIsNotNone(square)
+        size = float(square.get("width"))
+        self.assertGreater(size, 0)
+        self.assertEqual(float(square.get("height")), size)
+        for axis in "xy":
+            self.assertEqual(float(square.get(axis)), -size / 2)
+        key = self.element("stop-key")
+        self.assertEqual(key.find(SVG + "use").get(HREF), "#stop-marker")
+        self.assertEqual(labels(key), ["Stop markers · 135 mm, except Down entry 100 mm"])
+        groups = self.element("stops").findall(SVG + "g")
+        self.assertCountEqual([g.get("id") for g in groups], ["stop-" + name for name in STOPS])
+        for name, (road, fraction, margin) in STOPS.items():
+            group = self.element("stop-" + name)
+            title = group.findtext(SVG + "title", "")
+            self.assertIn(POSTS[name][2][0], title, name)
+            self.assertIn(f"{margin} mm before signal", title, name)
+            mark = group.find(SVG + "use")
+            self.assertIsNotNone(mark, name)
+            self.assertEqual(mark.get(HREF), "#stop-marker", name)
+            drawn = tuple(float(mark.get(axis)) for axis in "xy")
+            self.assertLess(dist(drawn, at_fraction(self.rails[road], fraction)), 0.1, name)
 
     def assert_heads(self):
         for head, lenses in (("two-aspect", ["green", "red"]),
@@ -212,9 +256,40 @@ class AutomaticDrawing(unittest.TestCase):
     def test_current_automatic_plan(self):
         self.assert_geometry()
         self.assert_posts()
+        self.assert_stops()
         self.assert_heads()
         self.assert_running_routes()
         self.assert_shunting_routes()
+
+    def test_rejects_starter_at_platform_stop(self):
+        for name in ("platform-up", "ms47"):
+            with self.subTest(starter=name):
+                post = self.element(name)
+                original = deepcopy(post)
+                marker = self.element("stop-" + name).find(SVG + "use")
+                for axis in "xy":
+                    post.find(SVG + "use").set(axis, marker.get(axis))
+                    post.find(SVG + "line").set(axis + "1", marker.get(axis))
+                with self.assertRaises(AssertionError):
+                    self.assert_posts()
+                self.element("signals").remove(post)
+                self.element("signals").append(original)
+
+    def test_rejects_missing_stop_marker(self):
+        self.element("stops").remove(self.element("stop-up-lift-out"))
+        with self.assertRaises(AssertionError):
+            self.assert_stops()
+
+    def test_rejects_old_down_home_stop_and_oversized_down_entry_margin(self):
+        for name, fraction in (("ms48", 3000 / 4763), ("down-lift-out", (1302 - 135) / 1302)):
+            with self.subTest(stop=name):
+                marker = self.element("stop-" + name).find(SVG + "use")
+                old = marker.attrib.copy()
+                x, y = at_fraction(self.rails[STOPS[name][0]], fraction)
+                marker.attrib.update(x=str(x), y=str(y))
+                with self.assertRaises(AssertionError):
+                    self.assert_stops()
+                marker.attrib.update(old)
 
     def test_rejects_swapped_up_starter_and_entry(self):
         starter = self.element("platform-up").find(f"{SVG}use[@class='head']")
