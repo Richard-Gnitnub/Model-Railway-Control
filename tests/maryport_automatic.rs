@@ -470,16 +470,18 @@ fn service_speeds_and_berths_follow_the_scale_timetable() {
     let mut maxima = [0; 3];
     for step in &report.handover.steps {
         let state = &step.state;
-        for (i, (id, acceleration, braking)) in
-            [(UP, 60, 69), (DOWN, 60, 69), ("shunter", 35, 45)]
-                .into_iter()
-                .enumerate()
+        for (i, (id, acceleration, braking)) in [(UP, 60, 69), (DOWN, 60, 69), ("shunter", 35, 45)]
+            .into_iter()
+            .enumerate()
         {
             let old = train(previous, id);
             let new = train(state, id);
             let v = new.speed_mm_per_tick;
             let prior = old.speed_mm_per_tick;
-            assert!(v <= prior + acceleration && prior <= v + braking, "{id} {prior} -> {v}");
+            assert!(
+                v <= prior + acceleration && prior <= v + braking,
+                "{id} {prior} -> {v}"
+            );
             if prior == 0 && v > 0 {
                 assert_eq!(v, acceleration);
                 starts[i] += 1;
@@ -517,16 +519,33 @@ fn service_speeds_and_berths_follow_the_scale_timetable() {
 fn reject_a_changed_stopping_point_or_impossible_restart() {
     let mut report = session(false);
     let mut altered = report.clone();
-    let train = altered.handover.initial.railway.locomotives.iter_mut().find(|t| t.id == DOWN).unwrap();
+    let train = altered
+        .handover
+        .initial
+        .railway
+        .locomotives
+        .iter_mut()
+        .find(|t| t.id == DOWN)
+        .unwrap();
     train.position_mm = 1302;
     assert!(replay_operating_session(&altered).is_err());
     let mut altered = report.clone();
-    let post = altered.handover.scenario.route_signals.iter_mut().find(|s| s.id == "ms47").unwrap();
+    let post = altered
+        .handover
+        .scenario
+        .route_signals
+        .iter_mut()
+        .find(|s| s.id == "ms47")
+        .unwrap();
     post.post_distance_mm = Some(134);
     assert!(replay_operating_session(&altered).is_err());
-    let start = report.handover.steps.iter_mut()
+    let start = report
+        .handover
+        .steps
+        .iter_mut()
         .flat_map(|s| &mut s.state.railway.locomotives)
-        .find(|t| t.id == UP && t.speed_mm_per_tick > 0).unwrap();
+        .find(|t| t.id == UP && t.speed_mm_per_tick > 0)
+        .unwrap();
     start.speed_mm_per_tick = 360;
     assert!(replay_handover(&report.handover).is_err());
 }

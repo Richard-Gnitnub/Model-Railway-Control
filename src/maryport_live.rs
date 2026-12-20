@@ -1413,11 +1413,12 @@ impl MaryportLive<'_, '_> {
     pub fn operating_session_report(&self) -> Option<OperatingSessionReport> {
         let timetable = self.operating_timetable_snapshot()?;
         let handover = self.report();
-        let xo3_observation = if self.automatic_timetable && automatic::has_service_motion(&self.scenario) {
-            automatic::xo3_observation::observe(&handover, &timetable)
-        } else {
-            None
-        };
+        let xo3_observation =
+            if self.automatic_timetable && automatic::has_service_motion(&self.scenario) {
+                automatic::xo3_observation::observe(&handover, &timetable)
+            } else {
+                None
+            };
         Some(OperatingSessionReport {
             maryport_r13: self.maryport_r13,
             up_down: self.up_down,

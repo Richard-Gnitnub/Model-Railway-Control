@@ -327,12 +327,26 @@ fn keep_the_original_study_d_routes_and_times_as_a_replay_control() {
     assert_eq!(old.operating_session.movements.len(), 13);
     assert_eq!(trial.operating_session.movements.len(), 13);
     let times = [
-        (0, 34), (34, 51), (36, 56), (42, 69), (61, 114),
-        (84, 92), (92, 107), (117, 137), (122, 139),
-        (137, 164), (179, 187), (187, 202), (217, 234),
+        (0, 34),
+        (34, 51),
+        (36, 56),
+        (42, 69),
+        (61, 114),
+        (84, 92),
+        (92, 107),
+        (117, 137),
+        (122, 139),
+        (137, 164),
+        (179, 187),
+        (187, 202),
+        (217, 234),
     ];
-    for ((a, b), (start, end)) in old.operating_session.movements.iter()
-        .zip(&trial.operating_session.movements).zip(times)
+    for ((a, b), (start, end)) in old
+        .operating_session
+        .movements
+        .iter()
+        .zip(&trial.operating_session.movements)
+        .zip(times)
     {
         assert_eq!((a.departed_tick, a.arrived_tick), (Some(start), Some(end)));
         assert_eq!(a.id, b.id);
@@ -342,22 +356,39 @@ fn keep_the_original_study_d_routes_and_times_as_a_replay_control() {
     }
     let mut extensions = Vec::new();
     for pair in old.handover.steps.windows(2) {
-        let down = |i: usize| pair[i].state.railway.locomotives.iter().find(|t| t.id == DOWN).unwrap();
+        let down = |i: usize| {
+            pair[i]
+                .state
+                .railway
+                .locomotives
+                .iter()
+                .find(|t| t.id == DOWN)
+                .unwrap()
+        };
         let (a, b) = (down(0), down(1));
-        if a.active_route.as_deref() == Some(APPROACH) && b.active_route.as_deref() == Some(PASSENGER_DOWN) {
+        if a.active_route.as_deref() == Some(APPROACH)
+            && b.active_route.as_deref() == Some(PASSENGER_DOWN)
+        {
             assert_eq!(a.speed_mm_per_tick, 300);
             assert_eq!(a.speed_mm_per_tick, b.speed_mm_per_tick);
             assert_eq!(a.position_mm, b.position_mm);
             extensions.push((pair[0].state.railway.tick, a.block.as_str(), a.position_mm));
         }
     }
-    assert_eq!(extensions, [(51, "down-east", 1818), (139, "down-ne-liftout", 600)]);
+    assert_eq!(
+        extensions,
+        [(51, "down-east", 1818), (139, "down-ne-liftout", 600)]
+    );
 }
 
 #[test]
 fn extend_during_braking_or_after_standstill_without_skipping_the_call() {
     let mut free = compare(None).handover.scenario;
-    free.locomotives.iter_mut().find(|t| t.id == PASSENGER).unwrap().start_block = "up-west".into();
+    free.locomotives
+        .iter_mut()
+        .find(|t| t.id == PASSENGER)
+        .unwrap()
+        .start_block = "up-west".into();
     for stopped in [false, true] {
         with_session(&free, |s| {
             let speed = HandoverEvent::AutoSpeed {
@@ -367,12 +398,23 @@ fn extend_during_braking_or_after_standstill_without_skipping_the_call() {
             };
             let initial = s.apply(&reserve(DOWN, APPROACH)).state;
             assert_eq!(s.apply(&speed).outcome, Some(Outcome::Applied));
-            let down = |state: &HandoverState| state.railway.locomotives.iter().find(|t| t.id == DOWN).unwrap().clone();
+            let down = |state: &HandoverState| {
+                state
+                    .railway
+                    .locomotives
+                    .iter()
+                    .find(|t| t.id == DOWN)
+                    .unwrap()
+                    .clone()
+            };
             let mut state = initial;
             for _ in 0..24 {
                 state = s.apply(&HandoverEvent::Tick {}).state;
                 let t = down(&state);
-                if t.block == "down-east" && t.speed_mm_per_tick < 300 && (t.speed_mm_per_tick == 0) == stopped {
+                if t.block == "down-east"
+                    && t.speed_mm_per_tick < 300
+                    && (t.speed_mm_per_tick == 0) == stopped
+                {
                     break;
                 }
             }
@@ -392,7 +434,10 @@ fn extend_during_braking_or_after_standstill_without_skipping_the_call() {
             assert_eq!(down(&granted).speed_mm_per_tick, before.speed_mm_per_tick);
             assert_eq!(s.apply(&speed).outcome, Some(Outcome::Applied));
             state = s.apply(&HandoverEvent::Tick {}).state;
-            assert_eq!(down(&state).speed_mm_per_tick, (before.speed_mm_per_tick + 60).min(300));
+            assert_eq!(
+                down(&state).speed_mm_per_tick,
+                (before.speed_mm_per_tick + 60).min(300)
+            );
             for _ in 0..30 {
                 state = s.apply(&HandoverEvent::Tick {}).state;
             }

@@ -4,8 +4,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    handover::{HandoverEvent, HandoverReport, HandoverState, Owner, RouteSignalProof, SignalAspect},
-    maryport_schedule::{GOODS_SIDING, OperatingTimetableSnapshot, PASSENGER, SHUNTER, UP_TO_SIDING},
+    handover::{
+        HandoverEvent, HandoverReport, HandoverState, Owner, RouteSignalProof, SignalAspect,
+    },
+    maryport_schedule::{
+        GOODS_SIDING, OperatingTimetableSnapshot, PASSENGER, SHUNTER, UP_TO_SIDING,
+    },
     passing_loop::PointPosition,
     shunting::{BlockEnd, Direction, ShuntingResult},
 };

@@ -52,11 +52,16 @@ impl<'a> Simulation<'a> {
         route: &str,
         margin: u32,
     ) -> Result<(), String> {
-        let dest = self.layout.routes[route].segments.last().expect("validated route");
+        let dest = self.layout.routes[route]
+            .segments
+            .last()
+            .expect("validated route");
         let index = self.train_index(locomotive).expect("validated train");
         let train = &mut self.trains[index];
         if dest.block.length_mm <= train.length_mm.saturating_add(margin) {
-            return Err(format!("Insufficient tail clearance for {locomotive} on {route}"));
+            return Err(format!(
+                "Insufficient tail clearance for {locomotive} on {route}"
+            ));
         }
         if train.block.id == dest.block.id {
             let length = dest.block.length_mm;

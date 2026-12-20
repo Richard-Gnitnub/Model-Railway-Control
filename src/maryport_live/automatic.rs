@@ -97,7 +97,10 @@ fn configure_stops(scenario: &mut HandoverScenario) {
                 inset = if up { MARGIN } else { 100 };
             }
             "down-lift-out" => {
-                if let Some(RunningHead::Approach { stop_distance_mm, .. }) = &mut signal.running {
+                if let Some(RunningHead::Approach {
+                    stop_distance_mm, ..
+                }) = &mut signal.running
+                {
                     *stop_distance_mm = 3_200 - MARGIN;
                 }
             }

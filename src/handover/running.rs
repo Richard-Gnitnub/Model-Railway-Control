@@ -177,7 +177,10 @@ pub(super) fn position_berths(
             && service.destination_margin_mm > 0
         {
             if signal.running != Some(RunningHead::Starter)
-                || scenario.wagon.as_ref().is_some_and(|w| w.locomotive == signal.locomotive)
+                || scenario
+                    .wagon
+                    .as_ref()
+                    .is_some_and(|w| w.locomotive == signal.locomotive)
             {
                 return Err(format!("Invalid staging margin for {}", signal.id));
             }
