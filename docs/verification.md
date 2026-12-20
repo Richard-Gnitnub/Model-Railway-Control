@@ -112,6 +112,40 @@ controller. The `r13-review-<sha>` artifact contains the plan, screenshots
 and completed timetable. The comparison view uses the retained platform
 loop mode from the same build.
 
+### Running time trials at XO3 and T2
+
+The [running time tests](../src/maryport_live/automatic/tests/running_times.rs)
+exercise 86 complete runs of the five-minute timetable. After a route grant the test
+can request a lower speed through the existing automatic controller.
+The shunt starts from Up East. Each Down exit starts under MS47.
+The test leaves the clock, bookings, speed limits, acceleration, brakes,
+detectors, dwell and lock release rules unchanged.
+
+| Movement | Requested speeds in mm per three-second tick |
+| --- | --- |
+| Set out over XO3 | 180, 174, 168, 162, 144, 140, 137, 126, 108 |
+| Down exit over T2 | 360, 240, 200, 168, 144, 132, 120, 90 |
+
+The 72 combinations include the unchanged control. Another 14 trials
+slow only one of the two Down exits at a time. These are selected
+sensitivity tests. Their frequency says nothing about how often a
+physical train will run late. The normal Down exit peaks at 312 even
+when the requested speed is 360.
+
+The independent timing check sums the distance available on each
+moving tick, bounded by acceleration from rest, requested speed and
+braking to rest. It includes the final standstill sample. Compare the
+6,065 mm shunt with its 40 ticks and the 1,770 mm Down exit with its
+12 ticks. A late departure can consume the next working's allowance.
+Check both cycles and the final berth separately.
+
+Actions writes `r13-running-times.json` in the regression artifact.
+Each entry includes the demands, XO3 observation, two MS48 and T2
+measurements and all 13 booked and actual movements. Times are ticks
+from 16:30. Each handover replays its speed events. A normal operating
+replay rejects injected speed changes. These test cases add no cab
+commands or live settings. Sectional release stays disabled.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select

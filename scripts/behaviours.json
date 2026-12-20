@@ -268,5 +268,11 @@
     "accept": "tests/maryport_five_minute.rs | late_shunt_retains_xo3_and_the_down_approach_stops_at_ms48",
     "reject": "tests/maryport_five_minute.rs | late_down_release_holds_the_up_entry_and_preserves_dwell",
     "replay": "tests/maryport_five_minute.rs | late_down_release_holds_the_up_entry_and_preserves_dwell"
+  },
+  {
+    "requirement": "Check the five-minute timetable with independent and combined speed variations at XO3 and T2. Retain every route lock to the contained stop, preserve dwell and reject invented releases.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::running_times::vary_shunt_and_each_down_exit_under_full_route_protection",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::running_times::reject_false_t2_release_and_unrecorded_speed_changes",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::running_times::reject_false_t2_release_and_unrecorded_speed_changes"
   }
 ]

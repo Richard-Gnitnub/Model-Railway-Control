@@ -8,6 +8,8 @@ use crate::maryport_live::{
 };
 use std::{path::Path, time::Instant};
 
+mod running_times;
+
 pub(super) fn compare(source: Option<PlanSource<'_>>) -> OperatingSessionReport {
     let pilot = Some(MaryportPilot::Automatic);
     let features = LiveFeatures::default();
