@@ -104,9 +104,8 @@ pub(super) fn validate(
                 {
                     let path = blocks(&starter.route)?;
                     let fixed = scenario.handover.joins.iter().any(|join| {
-                        let [a, b] = &join.ends;
-                        (a.block == path[0] && b.block == path[1])
-                            || (a.block == path[1] && b.block == path[0])
+                        let [a, b] = join.ends.each_ref().map(|end| &end.block);
+                        [a, b] == [&path[0], &path[1]] || [b, a] == [&path[0], &path[1]]
                     });
                     if !fixed || path.get(1) != Some(&starter.approach_block) {
                         return Err(format!("{} must read up to {next}", signal.id));

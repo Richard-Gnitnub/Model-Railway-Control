@@ -98,10 +98,15 @@ and movement journal. Do not use preview time to set physical speeds.
 | Working | Limit (mm/tick) | Model mm/s at 1× | Scale mph | Stopping allowance (mm) |
 | --- | ---: | ---: | ---: | ---: |
 | Passenger into station | 300 | 100 | 17.05 | 810 |
-| Passenger to staging | 360 | 120 | 20.45 | 1,125 |
+| Up to staging | 360 | 120 | 20.45 | 1,125 |
+| Down to staging (distance limited) | 312 | 104 | 17.73 | 870 |
 | Opening shunt | 180 | 60 | 10.23 | 450 |
 | To headshunt | 160 | 53.33 | 9.09 | 370 |
 | Restricted pickup | 60 | 20 | 3.41 | 75 |
+
+Both starters permit up to 360 mm per tick. On the 1,770 mm run to Down
+North the first five steps cover 900 mm. Only 870 mm remain for braking,
+so the train peaks at 312 mm per tick.
 
 Passenger speed rises by at most 60 and falls by at most 69 mm per tick
 squared in normal service. At scale that is 0.51 and 0.58 m/s². Shunting

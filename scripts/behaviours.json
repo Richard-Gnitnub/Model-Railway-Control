@@ -238,5 +238,11 @@
     "accept": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::trace_xo3_without_releasing_the_shunt",
     "reject": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::omit_xo3_estimates_when_evidence_is_incomplete",
     "replay": "src/lib.rs | maryport_live::automatic::xo3_observation::tests::replay_rejects_an_invented_xo3_saving"
+  },
+  {
+    "requirement": "Show each starter beyond the car stop marker and protect its turnout on loss of proof either side of the new post.",
+    "accept": "r13-automatic.spec.mjs | R13 separates platform stop markers from both starter posts at 1080p and 4K",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::losing_starter_proof_before_or_after_passage_protects_the_turnout",
+    "replay": "tests/maryport_automatic.rs | reject_a_changed_stopping_point_or_impossible_restart"
   }
 ]

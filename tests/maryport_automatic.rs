@@ -509,7 +509,10 @@ fn service_speeds_and_berths_follow_the_scale_timetable() {
         previous = state;
     }
     assert_eq!(stops, [2, 2, 3, 2]);
-    assert_eq!(maxima, [360, 360, 180]);
+    // Down has only 525 + 43 + 1302 - 100 = 1770 mm to staging.
+    // The first five steps use 900 mm. The remaining 870 exactly fits
+    // 312 + 243 + 174 + 105 + 36. One more mm/tick would overshoot.
+    assert_eq!(maxima, [360, 312, 180]);
     assert_eq!(starts[0], 5);
     assert!(starts[1] >= 4);
     assert_eq!(starts[2], 4);

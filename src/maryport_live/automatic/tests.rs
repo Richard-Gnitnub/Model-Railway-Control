@@ -452,3 +452,59 @@ fn extend_during_braking_or_after_standstill_without_skipping_the_call() {
         .unwrap();
     }
 }
+
+#[test]
+fn losing_starter_proof_before_or_after_passage_protects_the_turnout() {
+    use crate::handover::simulate_handover;
+    let journal = compare(None).handover;
+    for (id, train, block, turnout) in [
+        ("platform-up", PASSENGER, "down-platform-south", "t1"),
+        ("ms47", DOWN, "down-platform-north", "t2"),
+    ] {
+        // Distance from the berth after one and two powered ticks.
+        for (distance, expected) in [(60, 60), (180, 231)] {
+            let coordinate = |t: &crate::shunting::ShuntingObservation| {
+                if train == PASSENGER {
+                    525 - t.position_mm
+                } else {
+                    t.position_mm
+                }
+            };
+            let moment = journal
+                .steps
+                .iter()
+                .find(|step| {
+                    step.state.railway.locomotives.iter().any(|t| {
+                        t.id == train && t.block == block && coordinate(t) == distance
+                    })
+                })
+                .unwrap();
+            let mut scenario = journal.scenario.clone();
+            scenario.events.truncate(moment.sequence);
+            scenario
+                .events
+                .push(HandoverEvent::RouteSignalFeedbackLost { signal: id.into() });
+            scenario
+                .events
+                .extend([HandoverEvent::Tick {}, HandoverEvent::Tick {}]);
+            let result = simulate_handover(scenario).unwrap();
+            let state = &result.steps.last().unwrap().state;
+            let t = state
+                .railway
+                .locomotives
+                .iter()
+                .find(|t| t.id == train)
+                .unwrap();
+            assert_eq!(t.block, block);
+            assert_eq!(coordinate(t), expected);
+            assert_eq!(t.speed_mm_per_tick, 0);
+            assert_eq!(signal(state, id).aspect, SignalAspect::Red);
+            assert!(signal(state, id).holds_movement);
+            assert_eq!(
+                state.railway.locks[&format!("point:{turnout}")].locomotive,
+                train
+            );
+            assert!(replay_handover(&result).unwrap() == result);
+        }
+    }
+}
