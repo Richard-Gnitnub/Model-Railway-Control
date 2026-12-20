@@ -8,12 +8,22 @@ use super::{
 };
 
 use crate::handover::RunningHead;
+use crate::maryport_schedule::TimetableEdition;
 use crate::shunting::ServiceMotion;
 
 pub(crate) mod xo3_observation;
 
 const APPROACH: &str = "down-approach";
 pub(super) const DOWN: &str = crate::maryport_schedule::DOWN_TRAIN;
+
+pub(super) fn edition(source: Option<PlanSource<'_>>) -> Option<TimetableEdition> {
+    match source {
+        None => Some(TimetableEdition::FiveMinute),
+        Some(PlanSource::Replay(_, edition)) => edition,
+        #[cfg(test)]
+        Some(_) => None,
+    }
+}
 
 pub(super) fn configure(
     scenario: &mut HandoverScenario,
@@ -46,7 +56,7 @@ pub(super) fn configure(
 
     // Reconstruct the previous two-aspect timetable for replay only.
     // Never import routes, distances or aspect choices from the journal.
-    if let Some(PlanSource::Replay(saved)) = source
+    if let Some(PlanSource::Replay(saved, None)) = source
         && saved.route_signals.iter().all(|s| s.running.is_none())
     {
         return Ok(());
@@ -54,7 +64,7 @@ pub(super) fn configure(
     study_d(scenario)?;
     // Regenerate the historical plan from known settings. Replay still
     // compares every recorded state, including the configuration itself.
-    if let Some(PlanSource::Replay(saved)) = source
+    if let Some(PlanSource::Replay(saved, None)) = source
         && !has_service_motion(saved)
     {
         return Ok(());

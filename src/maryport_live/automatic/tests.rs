@@ -33,7 +33,7 @@ fn separate_the_effect_of_braking_from_the_down_approach_and_replay_phase_five()
     for head in &mut old.route_signals {
         head.running = None;
     }
-    let phase_five = compare(Some(PlanSource::Replay(&old)));
+    let phase_five = compare(Some(PlanSource::Replay(&old, None)));
     let braking = compare(Some(PlanSource::BrakingOnly));
     // Independent times recorded before this change. The old final
     // departure ran to time and the same train arrived at tick 231.
@@ -322,7 +322,7 @@ fn through_freight_proves_the_opposite_feather_selection_on_both_roads() {
 #[test]
 fn keep_the_original_study_d_routes_and_times_as_a_replay_control() {
     let old = compare(Some(PlanSource::StudyD));
-    let trial = compare(None);
+    let trial = compare(Some(PlanSource::StoppingTrial));
     assert!(replay_operating_session(&old).unwrap() == old);
     assert_eq!(old.operating_session.movements.len(), 13);
     assert_eq!(trial.operating_session.movements.len(), 13);
@@ -509,4 +509,76 @@ fn losing_starter_proof_before_or_after_passage_protects_the_turnout() {
             assert!(replay_handover(&result).unwrap() == result);
         }
     }
+}
+
+#[test]
+fn replay_the_stopping_trial_and_compare_the_same_thirteen_routes() {
+    let baseline = compare(Some(PlanSource::StoppingTrial));
+    let current = compare(None);
+    assert_eq!(baseline.operating_session.edition, None);
+    assert_eq!(current.operating_session.edition, Some(TimetableEdition::FiveMinute));
+    assert!(replay_operating_session(&baseline).unwrap() == baseline);
+    assert!(replay_operating_session(&current).unwrap() == current);
+    // The tested PR #72 journal fixes the original grant and completion
+    // times. Only the bookings change. Geometry, proof and speed limits stay.
+    let original = [
+        (0, 39),
+        (39, 59),
+        (40, 64),
+        (42, 75),
+        (69, 124),
+        (90, 101),
+        (101, 120),
+        (126, 150),
+        (135, 155),
+        (137, 172),
+        (187, 198),
+        (198, 217),
+        (232, 252),
+    ];
+    let old = &baseline.operating_session.movements;
+    let new = &current.operating_session.movements;
+    assert_eq!(old.len(), original.len());
+    assert_eq!(new.len(), original.len());
+    assert_eq!(baseline.handover.initial, current.handover.initial);
+    let mut plan = baseline.handover.scenario.clone();
+    plan.events.clear();
+    let mut revised = current.handover.scenario.clone();
+    revised.events.clear();
+    assert_eq!(plan, revised);
+    for ((a, b), (start, end)) in old.iter().zip(new).zip(original) {
+        assert_eq!((a.departed_tick, a.arrived_tick), (Some(start), Some(end)));
+        assert_eq!(a.id, b.id);
+        assert_eq!(a.locomotive, b.locomotive);
+        assert_eq!(a.route, b.route);
+        assert_eq!(b.departed_tick, Some(b.due_tick));
+        assert!(b.arrived_tick.unwrap() <= b.due_arrival_tick);
+    }
+    let opening = old.iter().find(|m| m.id == "up-open").unwrap();
+    assert_eq!(opening.departed_tick.unwrap() - opening.due_tick, 14);
+    assert_eq!(opening.wait_reason.as_deref(), Some("Route conflict"));
+    let directory = Path::new("target/evidence");
+    if directory.is_dir() {
+        let path = directory.join("r13-pr72.json");
+        std::fs::write(path, serde_json::to_vec_pretty(&baseline).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn reject_relabelled_journals_and_substituted_allowances() {
+    let mut current = compare(None);
+    let mut previous = compare(Some(PlanSource::StoppingTrial));
+    std::mem::swap(
+        &mut current.operating_session.edition,
+        &mut previous.operating_session.edition,
+    );
+    assert!(replay_operating_session(&current).is_err());
+    assert!(replay_operating_session(&previous).is_err());
+    current.operating_session.edition = Some(TimetableEdition::FiveMinute);
+    // Even an internally plausible earlier arrival cannot rewrite a booking.
+    current.operating_session.movements[0].due_arrival_tick = 39;
+    assert!(replay_operating_session(&current).is_err());
+    let mut older = compare(Some(PlanSource::StudyD));
+    older.operating_session.edition = Some(TimetableEdition::FiveMinute);
+    assert!(replay_operating_session(&older).is_err());
 }

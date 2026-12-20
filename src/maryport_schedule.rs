@@ -17,9 +17,19 @@ pub(super) const PASSENGER_UP: &str = "passenger-via-up";
 pub(super) const PASSENGER_DOWN: &str = "passenger-via-down";
 const ENGINE_DRIVER_PASSENGER_DELAY_TICKS: u64 = 17;
 
+/// An absent edition identifies the bookings used through the stopping trial.
+/// A journal selects built-in timings, never user-supplied dispatch times.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimetableEdition {
+    FiveMinute,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperatingTimetableSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<TimetableEdition>,
     pub tick: u64,
     pub movements: Vec<OperatingMovementSnapshot>,
 }
@@ -163,7 +173,45 @@ const MOVEMENTS: [Movement; 9] = [
     },
 ];
 
+/// Absolute slots use three-second ticks from 16:30. Passenger allowances
+/// are durations. The dispatcher still requires the route and actual dwell.
+struct AutomaticTimes {
+    opening: u64,
+    entries: [u64; 4],
+    up_in_out: (u64, u64),
+    down_in_out: (u64, u64),
+    set_out: (u64, u64),
+    withdraw: (u64, u64),
+    pickup: (u64, u64),
+    goods_return: (u64, u64),
+}
+
+const ORIGINAL: AutomaticTimes = AutomaticTimes {
+    opening: 25,
+    entries: [42, 90, 137, 186],
+    up_in_out: (15, 15),
+    down_in_out: (25, 7),
+    set_out: (0, 35),
+    withdraw: (36, 56),
+    pickup: (61, 114),
+    goods_return: (117, 137),
+};
+
+const FIVE_MINUTE: AutomaticTimes = AutomaticTimes {
+    opening: 40,
+    // Down can take the short authority nine seconds after the Up leaves.
+    // Up needs the complete platform route after the opposing Down exit.
+    entries: [43, 105, 143, 205],
+    up_in_out: (20, 21),
+    down_in_out: (35, 12),
+    set_out: (0, 40),
+    withdraw: (41, 66),
+    pickup: (71, 127),
+    goods_return: (130, 155),
+};
+
 pub(super) struct OperatingTimetable {
+    edition: Option<TimetableEdition>,
     movements: Vec<Movement>,
     progress: Vec<MovementProgress>,
 }
@@ -232,6 +280,7 @@ impl OperatingTimetable {
             movements.sort_by_key(|movement| movement.due_tick);
         }
         Self {
+            edition: None,
             progress: vec![MovementProgress::default(); movements.len()],
             movements,
         }
@@ -240,16 +289,21 @@ impl OperatingTimetable {
     /// A call consists of an inbound authority to the platform, a dwell
     /// measured from the actual stop and a new authority towards the exit.
     /// The two distant berths are the staging limits of this model railway.
-    pub(super) fn use_automatic_calls(&mut self) {
+    pub(super) fn use_automatic_calls(&mut self, edition: Option<TimetableEdition>) {
         const DWELL: u64 = 15; // 45 seconds at three railway seconds per tick.
+        self.edition = edition;
+        let times = match edition {
+            Some(TimetableEdition::FiveMinute) => FIVE_MINUTE,
+            None => ORIGINAL,
+        };
         let up = Movement {
             id: "up-open",
             label: "Up to Workington",
             locomotive: PASSENGER,
             route: "platform-to-up-east",
             destination: "up-east",
-            due_tick: 25,
-            due_arrival_tick: 40,
+            due_tick: times.opening,
+            due_arrival_tick: times.opening + times.up_in_out.1,
             dwell_ticks: DWELL,
             kind: MovementKind::Running,
         };
@@ -261,31 +315,27 @@ impl OperatingTimetable {
             ..up
         };
         self.movements.retain(|m| m.locomotive == SHUNTER);
-        // Book time for the full XO3 shunt, the 60 mm/tick pickup and
-        // separate brake observations. Keep the original trial unchanged.
         for m in &mut self.movements {
             (m.due_tick, m.due_arrival_tick) = match m.kind {
-                MovementKind::Propel => (0, 35),
-                MovementKind::SetOutWithdrawal => (36, 56),
-                MovementKind::Pickup => (61, 114),
-                MovementKind::PickupWithdrawal => (117, 137),
+                MovementKind::Propel => times.set_out,
+                MovementKind::SetOutWithdrawal => times.withdraw,
+                MovementKind::Pickup => times.pickup,
+                MovementKind::PickupWithdrawal => times.goods_return,
                 MovementKind::Running => unreachable!("R13 shunter only has yard bookings"),
             };
         }
         self.movements.push(up);
-        // The Down approach is longer, the Up exit is longer. Leave a
-        // margin between each exit and the opposing approach to recover
-        // the initial delay without ever shortening a platform stop.
+        let [down1, up1, down2, up2] = times.entries;
         for (arrival, departure, due, outbound, inbound) in [
-            ("down-1-in", "down-1-out", 42, down, PASSENGER_DOWN),
-            ("up-1-in", "up-1-out", 90, up, PASSENGER_UP),
-            ("down-2-in", "down-2-out", 137, down, PASSENGER_DOWN),
-            ("up-2-in", "up-2-out", 186, up, PASSENGER_UP),
+            ("down-1-in", "down-1-out", down1, down, PASSENGER_DOWN),
+            ("up-1-in", "up-1-out", up1, up, PASSENGER_UP),
+            ("down-2-in", "down-2-out", down2, down, PASSENGER_DOWN),
+            ("up-2-in", "up-2-out", up2, up, PASSENGER_UP),
         ] {
             let (approach, exit) = if inbound == PASSENGER_DOWN {
-                (25, 7)
+                times.down_in_out
             } else {
-                (15, 15)
+                times.up_in_out
             };
             let stop = due + approach;
             self.movements.push(Movement {
@@ -342,7 +392,11 @@ impl OperatingTimetable {
                 wait_reason: progress.wait_reason.map(str::to_owned),
             })
             .collect();
-        OperatingTimetableSnapshot { tick, movements }
+        OperatingTimetableSnapshot {
+            edition: self.edition,
+            tick,
+            movements,
+        }
     }
 
     pub(super) fn running(&self, index: usize) -> bool {

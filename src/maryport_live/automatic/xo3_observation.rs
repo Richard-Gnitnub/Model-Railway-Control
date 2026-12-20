@@ -11,7 +11,7 @@ use crate::{
         GOODS_SIDING, OperatingTimetableSnapshot, PASSENGER, SHUNTER, UP_TO_SIDING,
     },
     passing_loop::PointPosition,
-    shunting::{BlockEnd, Direction, ShuntingResult},
+    shunting::{BlockEnd, Direction, ShuntingResult, WagonConfig},
 };
 
 const UP: &str = "up-east";
@@ -19,6 +19,13 @@ const LEAD: &str = "xo3-lead";
 const MAIN: &str = "xo3-main";
 const YARD: &str = "xo3-yard";
 const EXIT: &str = "platform-to-up-east";
+const SHUNT_LOCKS: [&str; 5] = [
+    "block:up-east",
+    "block:xo3-lead",
+    "block:goods-siding",
+    "point:xo3-main",
+    "point:xo3-yard",
+];
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -27,8 +34,13 @@ pub struct Xo3Observation {
     pub up_east_clear_tick: u64,
     pub siding_entered_tick: u64,
     pub rear_inside_tick: u64,
+    /// On a punctual run the contained stop can precede the Up request.
+    /// Earlier delayed journals already identify it by the grant tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shunt_stop_tick: Option<u64>,
     pub booked_tick: u64,
     /// Signed distance from the lead/siding joint, positive inside the siding.
+    /// The position and both point ends are sampled before the Up request.
     pub rear_at_booking_mm: i64,
     pub main_at_booking: PointPosition,
     pub yard_at_booking: PointPosition,
@@ -73,28 +85,40 @@ fn rear_mm(state: &HandoverState, blocks: [i64; 3], length: i64, previous: i64) 
     Some(rear)
 }
 
-fn check_shunt(state: &HandoverState, wagon_length: u32) -> Option<()> {
+fn check_shunt(state: &HandoverState, config: &WagonConfig, stopped: bool) -> Option<()> {
     let r = &state.railway;
     let wagon = r.wagon.as_ref()?;
     let train = unique(r.locomotives.iter().filter(|t| t.id == SHUNTER))?;
-    if !wagon.leading
+    if wagon.id != config.id
+        || !wagon.leading
         || wagon.attached_to.as_deref() != Some(SHUNTER)
-        || wagon.length_mm != wagon_length
+        || wagon.length_mm != config.length_mm
         || train.direction != Direction::Reverse
-        || train.active_route.as_deref() != Some(UP_TO_SIDING)
     {
         return None;
     }
-    for key in [
-        "block:up-east",
-        "block:xo3-lead",
-        "block:goods-siding",
-        "point:xo3-main",
-        "point:xo3-yard",
-    ] {
-        let lock = r.locks.get(key)?;
-        if lock.locomotive != SHUNTER || lock.route != UP_TO_SIDING {
+    if stopped {
+        // Reaching the buffer end is not enough. One sample can still show
+        // motion there with all five locks held. Require verified standstill
+        // and a completed route before the passenger booking.
+        if train.block != GOODS_SIDING
+            || train.position_mm != 0
+            || train.speed_mm_per_tick != 0
+            || state.leases.get(SHUNTER)?.requested_speed_mm_per_tick != 0
+            || train.active_route.is_some()
+            || SHUNT_LOCKS.iter().any(|key| r.locks.contains_key(*key))
+        {
             return None;
+        }
+    } else {
+        if train.active_route.as_deref() != Some(UP_TO_SIDING) {
+            return None;
+        }
+        for key in SHUNT_LOCKS {
+            let lock = r.locks.get(key)?;
+            if lock.locomotive != SHUNTER || lock.route != UP_TO_SIDING {
+                return None;
+            }
         }
     }
     let signals = &state.route_signals;
@@ -127,7 +151,8 @@ pub(crate) fn observe(
     let up = movement("up-open")?;
     let booked = up.due_tick;
     let grant = up.departed_tick?;
-    if movement("goods-set-out")?.arrived_tick? != grant || grant <= booked {
+    let stop = movement("goods-set-out")?.arrived_tick?;
+    if grant != booked.max(stop) {
         return None;
     }
     let scenario = &report.scenario;
@@ -164,8 +189,17 @@ pub(crate) fn observe(
         {
             return None;
         }
-        if advanced && tick < grant {
-            check_shunt(state, wagon.length_mm)?;
+        // At a punctual booking the tick sample still has the coupled set
+        // at rest and both points Reverse. The grant changes 34B to Normal
+        // in a separate event on that same tick.
+        if advanced {
+            check_shunt(state, wagon, tick >= stop)?;
+            // Older shunts reached the buffer and reported zero speed on
+            // the same tick. Their earlier booking already has a measured
+            // rear position. Check the stop without extrapolating that step.
+            if tick == grant && booked < grant {
+                continue;
+            }
             let rear = rear_mm(state, [up_east, lead, siding], length, previous)?;
             previous = rear;
             if r.occupancy.get(LEAD)?.is_some() {
@@ -196,7 +230,7 @@ pub(crate) fn observe(
                 return None;
             }
             if tick < grant {
-                check_shunt(state, wagon.length_mm)?;
+                check_shunt(state, wagon, false)?;
                 if decision.result != ShuntingResult::RouteConflict
                     || starter.aspect != SignalAspect::Red
                 {
@@ -205,15 +239,21 @@ pub(crate) fn observe(
                 next_request += 1;
                 continue;
             }
-            let lock = r.locks.get("point:xo3-main")?;
+            let main = unique(starter.points.iter().filter(|p| p.id == MAIN))?;
             if tick != grant
                 || decision.result != ShuntingResult::Granted
                 || starter.aspect != SignalAspect::Green
-                || lock.locomotive != PASSENGER
-                || lock.route != EXIT
+                || main.commanded != PointPosition::Normal
+                || main.observed != Some(PointPosition::Normal)
                 || r.points.get(MAIN) != Some(&PointPosition::Normal)
             {
                 return None;
+            }
+            for key in ["point:xo3-main", "block:up-east"] {
+                let lock = r.locks.get(key)?;
+                if lock.locomotive != PASSENGER || lock.route != EXIT {
+                    return None;
+                }
             }
             let (rear_at_booking_mm, main_at_booking, yard_at_booking) = at_booking?;
             let rear_inside_tick = inside?;
@@ -222,6 +262,7 @@ pub(crate) fn observe(
                 up_east_clear_tick: up_clear?,
                 siding_entered_tick: in_siding?,
                 rear_inside_tick,
+                shunt_stop_tick: (grant == booked).then_some(stop),
                 booked_tick: booked,
                 rear_at_booking_mm,
                 main_at_booking,

@@ -6,8 +6,9 @@
 
 [How coverage is measured](docs/verification.md#coverage-badges) · [Latest verified main commit and counts](https://github.com/Richard-Gnitnub/Model-Railway-Control/tree/coverage-badges)
 
-Watch two passenger trains share the platform at Maryport while 08317
-shunts a wagon. One Rust controller runs the virtual railway, protects
+Watch Up and Down trains share Maryport’s platform on a
+[five-minute timetable](docs/r13-automatic.md#five-minute-working) while
+08317 shunts a wagon. One Rust controller runs the virtual railway, protects
 routes and records each movement for replay.
 
 ## Run Maryport R13
