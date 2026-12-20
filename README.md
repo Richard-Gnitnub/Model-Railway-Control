@@ -1,13 +1,13 @@
 # Maryport line coverage
 
-Measured for [PR #74](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/74) at `cc4ee2dc19ec4d46128b7496dcb3eafb3038cc0f` · [Run 50666858798, attempt 1](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/50666858798/attempts/1)
+Measured for [PR #75](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/75) at `564a06e2314665f845dca44ed49fcaf931768a75` · [Run 50671375117, attempt 1](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/50671375117/attempts/1)
 
-Verified on `main` · [Commit `8c6ececb8b24eddcf049bbe0dfb814799557f0d7`](https://github.com/Richard-Gnitnub/Model-Railway-Control/commit/8c6ececb8b24eddcf049bbe0dfb814799557f0d7) · [Run 50669008878, attempt 1](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/50669008878/attempts/1)
+Verified on `main` · [Commit `a3859ece5e1ed9c8f474fba1ea5e9fb9c5429213`](https://github.com/Richard-Gnitnub/Model-Railway-Control/commit/a3859ece5e1ed9c8f474fba1ea5e9fb9c5429213) · [Run 50680954227, attempt 1](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/50680954227/attempts/1)
 
 | Language | Covered lines | Total lines | Coverage |
 | --- | ---: | ---: | ---: |
-| Rust | 18,423 | 19,665 | 93.7% |
-| JavaScript | 4,423 | 4,557 | 97.1% |
+| Rust | 18,429 | 19,665 | 93.7% |
+| JavaScript | 4,425 | 4,557 | 97.1% |
 | CSS | 1,084 | 1,091 | 99.4% |
 
 The table and badges show the PR results. See `post_merge_lines` in `summary.json` for the separate main measurements.
