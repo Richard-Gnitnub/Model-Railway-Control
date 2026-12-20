@@ -130,7 +130,10 @@ fn late_shunt_retains_xo3_and_the_down_approach_stops_at_ms48() {
         }
         assert_eq!(aspect(state, "platform-up"), SignalAspect::Red);
     }
-    assert_eq!(aspect(at(&run, release), "platform-up"), SignalAspect::Green);
+    assert_eq!(
+        aspect(at(&run, release), "platform-up"),
+        SignalAspect::Green
+    );
 
     // Down 1 has its own protected approach and can leave on time.
     let down = working(&run, "down-1-in");
@@ -169,7 +172,10 @@ fn late_down_release_holds_the_up_entry_and_preserves_dwell() {
         assert_eq!(aspect(state, "up-lift-out"), SignalAspect::Red);
         assert_eq!(state.railway.occupancy["up-ne-liftout"], None);
     }
-    assert_eq!(aspect(at(&run, release), "up-lift-out"), SignalAspect::Green);
+    assert_eq!(
+        aspect(at(&run, release), "up-lift-out"),
+        SignalAspect::Green
+    );
     let arrival = up.arrived_tick.unwrap();
     assert!(arrival > 125);
     let dep = working(&run, "up-1-out");

@@ -516,7 +516,10 @@ fn replay_the_stopping_trial_and_compare_the_same_thirteen_routes() {
     let baseline = compare(Some(PlanSource::StoppingTrial));
     let current = compare(None);
     assert_eq!(baseline.operating_session.edition, None);
-    assert_eq!(current.operating_session.edition, Some(TimetableEdition::FiveMinute));
+    assert_eq!(
+        current.operating_session.edition,
+        Some(TimetableEdition::FiveMinute)
+    );
     assert!(replay_operating_session(&baseline).unwrap() == baseline);
     assert!(replay_operating_session(&current).unwrap() == current);
     // The tested PR #72 journal fixes the original grant and completion

@@ -599,7 +599,17 @@ fn five_minute_calls_keep_every_slot_and_allow_time_for_brake_proof() {
     let state = &run.handover.steps.last().unwrap().state;
     let brake = state.brake_test.as_ref().unwrap();
     assert_eq!(brake.started_tick, 126);
-    assert_eq!(brake.passed_tick, Some(128));
+    // A pass at tick 128 would expire before the booking at 130.
+    let mut samples = Vec::new();
+    let events = &run.handover.scenario.events;
+    for (event, step) in events.iter().zip(&run.handover.steps) {
+        if let HandoverEvent::SampleBrakeTest { sample_id, .. } = event {
+            assert_eq!(step.outcome, Some(Outcome::Applied));
+            samples.push((*sample_id, step.state.railway.tick));
+        }
+    }
+    assert_eq!(samples, [(1, 129), (2, 130)]);
+    assert_eq!(brake.passed_tick, Some(130));
     assert!(brake.withdrawn);
     assert_eq!(table.tick, 260);
     assert_eq!(state.railway.tick, 260);

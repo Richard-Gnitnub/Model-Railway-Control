@@ -246,7 +246,7 @@
     "replay": "tests/maryport_automatic.rs | reject_a_changed_stopping_point_or_impossible_restart"
   },
   {
-    "requirement": "Operate all 13 R13 movements on the reviewed five-minute timetable and replay the earlier working with its original times.",
+    "requirement": "Operate all 13 R13 movements on the reviewed five-minute timetable, obtain fresh brake proof before withdrawal and replay the earlier working with its original times.",
     "accept": "tests/maryport_automatic.rs | five_minute_calls_keep_every_slot_and_allow_time_for_brake_proof",
     "reject": "src/lib.rs | maryport_live::automatic::tests::reject_relabelled_journals_and_substituted_allowances",
     "replay": "src/lib.rs | maryport_live::automatic::tests::replay_the_stopping_trial_and_compare_the_same_thirteen_routes"

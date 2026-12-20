@@ -118,6 +118,12 @@ impl MaryportLive<'_, '_> {
         }
         let state = self.state();
         let test = state.brake_test.as_ref().expect("pending test");
+        if test.stage == BrakeTestStage::AwaitingApplication
+            && let Some(table) = &self.operating_timetable
+            && !table.brake_application_due(state.railway.tick)
+        {
+            return;
+        }
         let test_id = test.test_id;
         // The automatic virtual wagon applies and releases on separate ticks.
         // A recovery requires a new test, never continuation of the old sample pair.

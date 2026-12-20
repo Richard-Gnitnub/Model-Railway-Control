@@ -358,6 +358,16 @@ impl OperatingTimetable {
         self.progress = vec![MovementProgress::default(); self.movements.len()];
     }
 
+    // Apply on the tick before withdrawal so the release sample is fresh
+    // when booked. If coupling runs late the two observations still take
+    // separate ticks. Older workings start immediately after coupling.
+    pub(super) fn brake_application_due(&self, tick: u64) -> bool {
+        match self.edition {
+            Some(TimetableEdition::FiveMinute) => tick >= FIVE_MINUTE.goods_return.0 - 1,
+            None => true,
+        }
+    }
+
     pub(super) fn use_platform_loop(&mut self) {
         for movement in &mut self.movements {
             if movement.locomotive == PASSENGER {

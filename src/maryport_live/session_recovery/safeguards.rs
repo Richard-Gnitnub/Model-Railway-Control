@@ -72,7 +72,10 @@ fn restore_checks_initial_state_and_all_operating_modes_before_replay() -> Resul
     let incompatible: [fn(&mut OperatingSessionReport); 8] = [
         |r| r.handover.scenario.roster[0].address = "S7".into(),
         |r| r.handover.initial.railway.tick += 1,
-        |r| r.operating_session.edition = Some(crate::maryport_schedule::TimetableEdition::FiveMinute),
+        |r| {
+            r.operating_session.edition =
+                Some(crate::maryport_schedule::TimetableEdition::FiveMinute)
+        },
         |r| r.engine_driver_demo = true,
         |r| r.driving_physics = Some(PhysicsPreset::Heavy),
         |r| r.locomotive_cab = Some(CabKind::Class37),

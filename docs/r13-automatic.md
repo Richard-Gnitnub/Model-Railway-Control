@@ -65,7 +65,10 @@ Allow 105 seconds for each Down approach, including braking under
 caution. The 36-second Down exit precedes a 60-second Up approach.
 Up exits have 63 seconds. If the train arrives early it waits for the
 booked departure. A late train must still complete its minimum dwell.
-The nine seconds between pickup and return leave time for brake proof.
+The nine seconds between booked pickup and return allow for brake proof.
+The virtual wagon applies its brakes at 16:36:27 and releases them at
+16:36:30. An earlier pass could expire before departure. Late coupling
+still requires two separate observations before the set can move.
 A due time alone can never authorise movement.
 
 ## Study D signalling
