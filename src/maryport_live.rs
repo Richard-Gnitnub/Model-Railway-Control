@@ -7,6 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+mod automatic;
 mod brake_test;
 mod layout_effects;
 mod live_language;
@@ -435,6 +436,8 @@ pub struct LiveSnapshot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub platform_loop: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_timetable: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub separation_recovery_drill: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signalled_timetable: bool,
@@ -473,6 +476,8 @@ pub struct OperatingSessionReport {
     pub study_c: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub platform_loop: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_timetable: bool,
     pub inputs: Vec<OperatingSessionInput>,
     pub handover: HandoverReport,
     pub operating_session: OperatingTimetableSnapshot,
@@ -553,7 +558,9 @@ fn verify_operating_session(
     recorded: &OperatingSessionReport,
 ) -> Result<(OperatingSessionReport, LiveStatus), String> {
     let brake_test = recorded.handover.scenario.brake_test;
-    let pilot = if recorded.platform_loop {
+    let pilot = if recorded.automatic_timetable {
+        MaryportPilot::Automatic
+    } else if recorded.platform_loop {
         MaryportPilot::PlatformLoop
     } else if recorded.study_c {
         MaryportPilot::StudyC
@@ -618,6 +625,9 @@ impl MaryportLive<'_, '_> {
             effects.prepare_clock_for_replay(recorded_effects);
         }
         for input in &recorded.inputs {
+            if self.automatic_timetable && !automatic::valid_input(input) {
+                return Err("Unexpected automatic timetable control.".into());
+            }
             match input {
                 OperatingSessionInput::ManualGoods { operation } => {
                     if self.goods_order(*operation) != Outcome::Applied {
@@ -810,6 +820,7 @@ pub enum MaryportPilot {
     UpDown,
     StudyC,
     PlatformLoop,
+    Automatic,
     EngineDriverDemo,
     DrivingPhysics(PhysicsPreset),
     LocomotiveCab(CabKind),
@@ -860,6 +871,7 @@ pub struct MaryportLive<'track, 'run> {
     up_down: bool,
     study_c: bool,
     platform_loop: bool,
+    automatic_timetable: bool,
     north_stops: Option<[NorthStop; 2]>,
     separation_recovery_drill: bool,
     engine_driver_demo: bool,
@@ -1023,7 +1035,8 @@ fn with_plan<T>(
         Some(MaryportPilot::LocomotiveCab(kind)) => Some(kind),
         _ => None,
     };
-    let platform_loop = pilot == Some(MaryportPilot::PlatformLoop);
+    let automatic_timetable = pilot == Some(MaryportPilot::Automatic);
+    let platform_loop = automatic_timetable || pilot == Some(MaryportPilot::PlatformLoop);
     let study_c = platform_loop || pilot == Some(MaryportPilot::StudyC);
     let up_down = study_c || pilot == Some(MaryportPilot::UpDown);
     if up_down {
@@ -1196,6 +1209,9 @@ fn with_plan<T>(
         if platform_loop {
             study_c::configure(&mut scenario, None)?;
             platform_loop::configure(&mut scenario)?;
+            if automatic_timetable {
+                automatic::configure(&mut scenario);
+            }
         } else if study_c {
             study_c::configure(&mut scenario, source)?;
         }
@@ -1235,6 +1251,7 @@ fn with_plan<T>(
             up_down,
             study_c,
             platform_loop,
+            automatic_timetable,
             north_stops,
             separation_recovery_drill,
             engine_driver_demo,
@@ -1249,14 +1266,20 @@ fn with_plan<T>(
                     maryport_r13,
                     brake_test.is_some(),
                 );
-                if platform_loop {
+                if automatic_timetable {
+                    table.use_automatic_calls();
+                } else if platform_loop {
                     table.use_platform_loop();
                 }
                 table
             }),
             operating_inputs: Vec::new(),
             goods_mode: GoodsMode::Booked,
-            layout_effects: layout_effects.then(LayoutEffects::default),
+            layout_effects: if automatic_timetable {
+                Some(LayoutEffects::automatic(layout_effects))
+            } else {
+                layout_effects.then(LayoutEffects::default)
+            },
             live_language,
             session_recovery,
             cab_contacts: BTreeMap::new(),
@@ -1331,6 +1354,7 @@ impl MaryportLive<'_, '_> {
             up_down: self.up_down,
             study_c: self.study_c,
             platform_loop: self.platform_loop,
+            automatic_timetable: self.automatic_timetable,
             separation_recovery_drill: self.separation_recovery_drill,
             signalled_timetable: self.is_signalled_timetable(),
             engine_driver_demo: self.engine_driver_demo,
@@ -1368,6 +1392,7 @@ impl MaryportLive<'_, '_> {
             up_down: self.up_down,
             study_c: self.study_c,
             platform_loop: self.platform_loop,
+            automatic_timetable: self.automatic_timetable,
             inputs: self.operating_inputs.clone(),
             handover: self.report(),
             operating_session: timetable,
@@ -1547,6 +1572,9 @@ impl MaryportLive<'_, '_> {
         }
         if !valid_cab_client(client) {
             return Err("Invalid cab identifier.".to_owned());
+        }
+        if self.automatic_timetable && !automatic::valid_command(&request) {
+            return Ok(Outcome::NoAuthority);
         }
 
         match request {
@@ -2233,7 +2261,8 @@ impl MaryportLive<'_, '_> {
     }
 
     fn resume_automation(&mut self) {
-        for id in [SHUNTER, PASSENGER] {
+        let down = self.automatic_timetable.then_some(automatic::DOWN);
+        for id in [SHUNTER, PASSENGER].into_iter().chain(down) {
             if self.goods_mode.manual_throttle(id) {
                 continue;
             }
@@ -2339,6 +2368,7 @@ impl MaryportLive<'_, '_> {
 
     fn xo3_available(&self) -> bool {
         self.status == LiveStatus::Ready
+            && !self.automatic_timetable
             && self.maryport_r13
             && self.is_signalled_timetable()
             && !self.engine_driver_demo
@@ -2509,7 +2539,7 @@ impl MaryportLive<'_, '_> {
     }
 
     fn operating_arrival(&mut self, movement: &Movement, owner: Owner) -> bool {
-        if self.platform_loop && movement.locomotive == PASSENGER {
+        if self.platform_loop && !self.automatic_timetable && movement.locomotive == PASSENGER {
             self.continue_platform_run(movement.route, owner);
         }
         if movement.kind == MovementKind::Pickup {
@@ -2577,10 +2607,16 @@ impl MaryportLive<'_, '_> {
         let route = movement.route;
         let result = match movement.kind {
             MovementKind::Running => {
-                if self.up_down {
-                    self.face_passenger_route(route)?;
-                }
-                let route = self.departure_route(route);
+                let route = if self.automatic_timetable {
+                    // Inbound and onward authorities are separate bookings.
+                    // A wrong-facing consist must be refused by the interlocking.
+                    route
+                } else {
+                    if self.up_down {
+                        self.face_passenger_route(route)?;
+                    }
+                    self.departure_route(route)
+                };
                 self.record(HandoverEvent::ReserveRoutes {
                     requests: vec![request(movement.locomotive, route)],
                 })

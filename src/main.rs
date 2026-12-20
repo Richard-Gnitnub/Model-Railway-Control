@@ -52,7 +52,7 @@ Usage:
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
       [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
       [--operator-station <private-ip:port>] [--maryport-r13] [--layout-effects] [--live-language] [--session-recovery]
-      [--operating-session | --signalled-timetable | --r13-up-down | --r13-study-c | --r13-platform-loop |
+      [--operating-session | --signalled-timetable | --r13-automatic | --r13-up-down | --r13-study-c | --r13-platform-loop |
        --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
        --signal-pilot | --point-proof-pilot | --wagon-setout |
@@ -374,6 +374,10 @@ fn run() -> Result<(), String> {
                         maryport_r13 = true;
                         pilot = Some(MaryportPilot::PlatformLoop);
                     }
+                    flag if flag == "--r13-automatic" && pilot.is_none() => {
+                        maryport_r13 = true;
+                        pilot = Some(MaryportPilot::Automatic);
+                    }
                     flag if flag == "--engine-driver-demo" && pilot.is_none() => {
                         pilot = Some(MaryportPilot::EngineDriverDemo);
                     }
@@ -440,7 +444,12 @@ fn run() -> Result<(), String> {
             }
             if matches!(
                 pilot,
-                Some(MaryportPilot::UpDown | MaryportPilot::StudyC | MaryportPilot::PlatformLoop)
+                Some(
+                    MaryportPilot::UpDown
+                        | MaryportPilot::StudyC
+                        | MaryportPilot::PlatformLoop
+                        | MaryportPilot::Automatic
+                )
             ) && (operator_address.is_some()
                 || withrottle.is_some()
                 || live_language
@@ -458,6 +467,7 @@ fn run() -> Result<(), String> {
                         | MaryportPilot::UpDown
                         | MaryportPilot::StudyC
                         | MaryportPilot::PlatformLoop
+                        | MaryportPilot::Automatic
                         | MaryportPilot::BrakeTest
                         | MaryportPilot::EngineDriverDemo
                         | MaryportPilot::DrivingPhysics(_)
