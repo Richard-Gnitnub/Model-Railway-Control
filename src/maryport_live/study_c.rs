@@ -21,6 +21,7 @@ fn signal(
         approach_block: from.into(),
         protected_block: to.into(),
         post_distance_mm: None,
+        running: None,
         approach_speed_mm_per_tick: speed,
         braking_mm_per_tick_squared: braking,
     }

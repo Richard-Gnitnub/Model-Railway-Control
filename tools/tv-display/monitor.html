@@ -1500,8 +1500,16 @@
         // Two independent passenger sets share the same geometry and length.
         const trains = passenger.trains.map(train => train.id === "passenger" ? { ...train, label: "Up passenger" } : train);
         const up = trains.find(train => train.id === "passenger");
+        // Study D can lock just the path to MS48. The train and its tail
+        // follow the same rails when that authority extends to the platform.
+        const down = metadata.platformLoopRoutes["passenger-via-down"];
+        const routes = {
+          ...metadata.platformLoopRoutes,
+          "down-approach": { blocks: down.blocks.slice(0, 3), directions: down.directions.slice(0, 3) },
+        };
         liveLayouts[id].automatic = {
-          ...liveLayouts[id].platformLoop, trains: [...trains, { ...up, id: "passenger-down", label: "Down passenger" }],
+          ...liveLayouts[id].platformLoop, metadata: { ...metadata, routes },
+          trains: [...trains, { ...up, id: "passenger-down", label: "Down passenger" }],
         };
       }
     }
@@ -1747,6 +1755,33 @@
     "down-from-platform": "t2", "passenger-via-down": "t1",
   };
 
+  // Study D uses the same posts. In this timetable every arrival takes
+  // the platform and must be prepared to stop at its own red starter.
+  const aspects = {
+    ms14: 3, ms48: 3, ms18: 3, "down-circuit": 3,
+    "platform-up": 2, ms47: 2, "up-lift-out": 3, "down-lift-out": 3,
+  };
+  const shortApproach = snapshot => snapshot.automatic_timetable === true
+    && snapshot.state.railway.locomotives.some(t => t.id === "passenger-down" && t.active_route === "down-approach");
+
+  function validIndication(signal, signals) {
+    const { id, aspect, feather, route } = signal;
+    const next = name => signals.find(other => other.id === name)?.aspect;
+    // The right-hand feather selects the platform on MS14. MS48's
+    // feather selects Down Through, which has no passenger booking.
+    if (signal.aspects !== aspects[id] || feather !== (id === "ms14" && aspect === "yellow" ? true : undefined)) return false;
+    if (aspect === "red") return true;
+    switch (id) {
+      case "ms14": return aspect === "yellow" && next("platform-up") === "red";
+      case "ms48": return aspect === "yellow" && next("ms47") === "red";
+      case "up-lift-out": return aspect === "green" && next("ms14") === "yellow";
+      case "down-lift-out": return route === "down-approach"
+        ? aspect === "yellow" && next("ms48") === "red"
+        : aspect === "green" && next("ms48") === "yellow";
+      default: return aspect === "green";
+    }
+  }
+
   // A route can remain locked after the train clears the protected block.
   // A fresh clear sample behind the train cannot authorise another pass.
   function approachingPost(train, signal, route) {
@@ -1813,24 +1848,31 @@
     const valid = ([id, spec]) => {
       const s = signals.find(item => item.id === id);
       const down = automatic && ["ms47", "ms48", "down-lift-out", "down-circuit"].includes(id);
-      if (!s || s.route !== spec.route || s.approach_block !== spec.from || s.protected_block !== spec.to
+      const short = id === "down-lift-out" && shortApproach(snapshot);
+      if (!s || s.route !== (short ? "down-approach" : spec.route) || s.approach_block !== spec.from || s.protected_block !== spec.to
           || s.post_distance_mm !== spec.postDistanceMm
           || s.locomotive !== (spec.kind ? "shunter" : down ? "passenger-down" : "passenger") || !Array.isArray(s.points)) return false;
+      if (automatic && !spec.kind) {
+        if (!validIndication(s, signals)) return false;
+      } else if (s.aspects !== undefined || s.feather !== undefined || s.aspect === "yellow") return false;
       if (s.aspect === "red" && s.restricted === false) return true;
+      if (snapshot.state.emergency_stop || snapshot.state.recovery_required) return false;
       // Matching commanded and observed positions on a through road cannot
       // prove a platform movement. Neither through starter is booked here.
-      if (loop && !spec.kind && !s.points.some(p =>
+      if (loop && !spec.kind && !short && !s.points.some(p =>
         p.id === platformTurnout[s.route] && p.commanded === "reverse")) return false;
       const route = liveScenario(snapshot).metadata.routes[s.route];
       const locked = key => railway.locks[key]?.route === s.route && railway.locks[key].locomotive === s.locomotive;
       const points = Object.keys(railway.locks).filter(key => key.startsWith("point:") && locked(key));
       const indication = spec.kind === "pickup" ? s.restricted === true && s.aspect === "red"
         && railway.wagon?.block === spec.to && railway.wagon.attached_to === null
-        : s.restricted === false && s.aspect === "green" && s.clear_sample_tick === railway.tick
+        : s.restricted === false && ["green", "yellow"].includes(s.aspect) && s.clear_sample_tick === railway.tick
         && railway.occupancy[spec.to] === null;
       return indication && s.proof === "ready" && s.holds_movement === false
-        && route && route.blocks.every(block => locked("block:" + block))
-        && points.length > 0 && points.length === s.points.length
+        && route && route.blocks.every(block => locked("block:" + block)
+          && (!s.aspects || railway.occupancy[block] === null || railway.occupancy[block] === s.locomotive))
+        && (short ? points.length === 0 && railway.occupancy["down-east"] === null : points.length > 0)
+        && points.length === s.points.length
         && points.every(key => s.points.some(p => "point:" + p.id === key
           && p.observed === p.commanded && p.commanded === railway.points[p.id]))
         && railway.locomotives.some(t => t.id === s.locomotive && t.active_route === s.route
@@ -1867,7 +1909,7 @@
       const span = routeSignals.filter(s => s.protected_block.endsWith("-ne-liftout")
         || s.approach_block.endsWith("-ne-liftout") || s.id.endsWith("-lift-out"));
       const entry = (road, from) => span.some(s => s.id === road + "-lift-out"
-        && s.route === "passenger-via-" + road
+        && s.route === (road === "down" && shortApproach(snapshot) ? "down-approach" : "passenger-via-" + road)
         && s.locomotive === (snapshot.automatic_timetable && road === "down" ? "passenger-down" : "passenger")
         && s.approach_block === road + "-" + from && s.protected_block === road + "-ne-liftout");
       if (span.length !== 2 || !entry("up", "east") || !entry("down", "north")) {
@@ -2321,25 +2363,45 @@
     return { x, y, dx: Math.cos(angle), dy: Math.sin(angle) };
   }
 
+  // Position 4 as seen by the driver. Keep the unlit housing visible.
+  function paintFeather(top, radius, lit) {
+    const tip = 4 * radius;
+    const arm = [[0, top], [tip, top - tip]];
+    strokePath(arm, "#7895a2", 2 * radius + 2);
+    strokePath(arm, "#0b141a", 2 * radius);
+    context.fillStyle = lit ? "#fffefa" : "#364f5b";
+    for (let n = 0; n < 5; n++) {
+      context.beginPath();
+      context.arc(n * radius, top - n * radius, radius * .47, 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+
   function paintSignal(signal, tracks, widthUnit, captions, compact = false, r13 = false, post34B = null) {
     const study = post34B !== null;
     const downHome = study && signal.id === "ms48";
     const bearing = downHome ? downHomeBearing(signal, tracks) : signalBearing(signal, tracks);
     if (!bearing) return null;
     const { x, y, dx, dy, span } = bearing;
+    const junction = signal.aspects === 3 && (signal.id === "ms48" || signal.id === "ms14");
+    const radius = signal.aspects ? Math.max(3.5, Math.min(7, widthUnit * 1.25))
+      : compact ? Math.max(3, Math.min(5, widthUnit * .72)) : Math.max(3, Math.min(6, widthUnit * .95));
+    const ground = r13 && groundSignal(signal);
+    const halfWidth = ground ? radius * 2 + 4 : radius + 3;
+    const halfHeight = ground ? halfWidth : signal.aspects === 3 ? radius * 3 + 6 : radius * 2 + 5;
+    const arm = junction ? 5 * radius + 2 : 0;
     const upstream = downHome ? 0 : compact ? Math.min(span * .65, Math.max(8, widthUnit * 1.5))
       : Math.max(10, widthUnit * 2.6);
     // Keep the home slightly outside the disc column, even on the curve.
-    const offset = downHome ? Math.min(Math.max(14, x - post34B.x + 6), x - 14) / -dy
+    const offset = downHome ? Math.min(Math.max(14, x - post34B.x + 6 + arm / 2), x - 14) / -dy
+      : junction ? 11 * radius
       : study && ["ms14", "ms18"].includes(signal.id) ? Math.max(20, widthUnit * 8)
+      : signal.aspects ? 6 * radius
       : compact ? Math.max(14, widthUnit * 4.3) : Math.max(15, widthUnit * 4);
     const anchor = [x - dx * upstream, y - dy * upstream];
     // Only the lamp moves to keep its chevron and focus ring clear of disc 35.
-    const lampY = downHome ? Math.min(post34B.bottom + 40, Math.max(post34B.bottom + 30, y)) : anchor[1];
-    const radius = compact ? Math.max(3, Math.min(5, widthUnit * .72)) : Math.max(3, Math.min(6, widthUnit * .95));
-    const ground = r13 && groundSignal(signal);
-    const halfWidth = ground ? radius * 2 + 4 : radius + 3;
-    const halfHeight = ground ? halfWidth : radius * 2 + 5;
+    const lampY = downHome && junction ? Math.max(post34B.bottom + arm + halfHeight + 8, y)
+      : downHome ? Math.min(post34B.bottom + 40, Math.max(post34B.bottom + 30, y)) : anchor[1];
     const arrow = r13 ? Math.min(halfWidth / (Math.abs(dx) || 1e-6),
       halfHeight / (Math.abs(dy) || 1e-6)) + 5 : 0;
     // Keep stems outside the double track. The Up road is on the inside
@@ -2355,10 +2417,11 @@
       return {
         center: [cx, cy],
         area: {
-          left: cx - halfWidth - 2 + Math.min(0, dx * arrow / 2),
-          right: cx + halfWidth + 2 + Math.max(0, dx * arrow / 2),
-          top: cy - halfHeight - 2 + Math.min(0, dy * arrow / 2),
+          left: cx - halfWidth - 2 + (junction ? -10 : Math.min(0, dx * arrow / 2)),
+          right: cx + Math.max(halfWidth, arm) + 2 + Math.max(0, dx * arrow / 2),
+          top: cy - halfHeight - 2 + (junction ? -arm : Math.min(0, dy * arrow / 2)),
           bottom: cy + halfHeight + 2 + Math.max(0, dy * arrow / 2),
+          lampY: cy,
         },
       };
     });
@@ -2371,6 +2434,7 @@
     strokePath([study ? [x, y] : anchor, center], "#55717c", 2);
     context.save();
     context.translate(...center);
+    if (junction) paintFeather(-halfHeight - radius, radius, signal.feather === true);
     context.beginPath();
     if (ground) {
       context.moveTo(halfWidth, 0);
@@ -2402,11 +2466,17 @@
       lamp(gap, gap, stop || shunt ? "#fff5dc" : dark);
       lamp(-gap, gap, stop ? "#ff626f" : dark);
       lamp(-gap, -gap, shunt ? "#fff5dc" : dark);
+    } else if (signal.aspects) {
+      const end = (signal.aspects - 1) * gap;
+      lamp(0, -end, signal.aspect === "green" ? "#61f38d" : dark);
+      if (signal.aspects === 3) lamp(0, 0, signal.aspect === "yellow" ? "#ffda45" : dark);
+      lamp(0, end, signal.aspect === "red" ? "#ff626f" : dark);
     } else {
       lamp(0, -gap, signal.aspect === "red" ? "#ff626f" : dark);
       lamp(0, gap, signal.aspect === "green" ? "#61f38d" : dark);
     }
-    if (r13) paintApproach(dx, dy, arrow);
+    if (junction) context.translate(-halfWidth - 6, 0);
+    if (r13) paintApproach(dx, dy, junction ? halfHeight / 2 : arrow);
     if (signal.restricted && signal.aspect !== "unavailable") {
       context.fillStyle = "#fff5dc";
       context.beginPath();
@@ -2452,7 +2522,7 @@
       const right = Number(marker.left > viewport.width / 2);
       const side = right ? 1 : -1;
       const x = right ? viewport.width - margin : margin;
-      const y = (marker.top + marker.bottom) / 2;
+      const y = marker.lampY;
       const row = Math.max(y, previous[right] + 2.05 * size);
       previous[right] = row;
       const edge = x + side * 3.25 * size;
@@ -2461,11 +2531,13 @@
       context.globalCompositeOperation = "source-over";
       context.beginPath();
       context.arc(edge + side * .55 * size, row, size * .24, 0, Math.PI * 2);
-      context.fillStyle = signal.aspect === "green" ? "#61f38d" : signal.aspect === "red" ? "#ff7282" : "#768795";
+      context.fillStyle = signal.aspect === "yellow" ? "#ffda45"
+        : signal.aspect === "green" ? "#61f38d" : signal.aspect === "red" ? "#ff7282" : "#768795";
       context.fill();
       context.fillStyle = "#cee4f1";
       context.textAlign = right ? "left" : "right";
-      context.fillText(spec.label, edge + side * 1.25 * size, row, margin - size * 5);
+      const label = signal.aspect === "yellow" ? spec.label + " · Caution" : spec.label;
+      context.fillText(label, edge + side * 1.25 * size, row, margin - size * 5);
     }
     context.restore();
   }
@@ -3021,22 +3093,25 @@
       }
       const progress = row.insertCell();
       const held = frame.emergencyStop && row.dataset.state !== "completed" && row.dataset.state !== "scheduled";
-      const waiting = current.status === "waiting" && !(dwelling && current.wait_reason === "Scheduled dwell");
       const running = current.status === "running";
       const approaching = incoming && current === move;
+      const train = frame.trains[move.locomotive];
+      const short = !layoutStale && approaching && running && train.activeRoute === "down-approach";
+      const stoppedAtHome = short && train.block === "down-east" && train.speed === 0;
+      const waiting = stoppedAtHome || (current.status === "waiting" && !(dwelling && current.wait_reason === "Scheduled dwell"));
       const end = goods || approaching ? move.arrived_tick : next.departed_tick;
       const due = goods || approaching ? move.due_arrival_tick : next.due_tick;
-      const late = 3 * Math.max(0, (end ?? frame.tick) - due, waiting ? frame.tick - current.due_tick : 0);
-      if (held) row.dataset.state = "waiting";
+      const late = 3 * Math.max(0, (end ?? frame.tick) - due, waiting && !stoppedAtHome ? frame.tick - current.due_tick : 0);
+      if (held || stoppedAtHome) row.dataset.state = "waiting";
       const title = held ? "Emergency stop" : waiting ? "Waiting" : dwelling ? "At platform"
         : running ? approaching ? "Approaching" : goods ? "Moving" : "Departed"
         : current.status === "completed" ? "Complete" : "Scheduled";
       progress.textContent = title + (late > 0 ? " · " + late + "s late" : "");
       const reason = current.wait_reason === "Scheduled dwell" && move.wait_reason
         ? move.wait_reason : current.wait_reason || move.wait_reason;
-      const detail = held ? "Route locks held" : waiting ? reason
+      const detail = held ? "Route locks held" : stoppedAtHome ? "MS48 at Stop" : waiting ? reason
         : dwelling ? status === "ready" ? "" : "Stopped for " + 3 * (frame.tick - (incoming ? move.arrived_tick : 0)) + "s"
-        : running ? displayLabel(frame.trains[move.locomotive].block, scenario.blocks)
+        : short ? "Caution to MS48" : running ? displayLabel(train.block, scenario.blocks)
         : late && reason ? "Last wait · " + reason : "";
       if (detail) {
         const explanation = document.createElement("span");
@@ -3343,6 +3418,7 @@
       ? "Take over the moving shunter in Engine Driver before the passenger departs."
       : frame.locomotiveCab ? "Live locomotive control on the signalled Maryport timetable."
       : frame.drivingPhysics ? "Live traction and braking on the signalled Maryport timetable."
+      : liveSnapshot?.automatic_timetable ? "Study D · Automatic timetable · Up from East · Down from North"
       : frame.platformLoop ? "Study C · Platform loop · Up from East · Down from North"
       : frame.studyC ? "Study C · Lift-out entries · Up from East · Down from North"
       : frame.upDown ? "Lift-out entries · Up from East · Down from North"
@@ -3528,6 +3604,15 @@
   function signalDescription(scenario, frame, signal) {
     if (frame.studyC) {
       const { name, movement: route, kind } = (frame.platformLoop ? platformSignals : studyC)[signal.id];
+      if (signal.aspects) {
+        const next = { ms14: "MS31", ms48: "MS47", "down-lift-out": "MS48" }[signal.id];
+        const feather = signal.id === "ms14" ? "platform" : signal.id === "ms48" ? "Down Through" : null;
+        const indication = signal.aspect === "yellow" ? "Yellow · Caution. Prepare to stop at " + next
+          : signal.aspect === "green" ? "Green · Proceed" : signal.aspect === "red" ? "Red · Stop" : "Unavailable";
+        const detail = feather && signal.aspect !== "unavailable"
+          ? " · Right feather " + (signal.feather ? "lit" : "unlit") + " for " + feather : "";
+        return { name, route: route + " · " + signal.aspects + " aspects", aspect: indication + detail };
+      }
       const aspect = signal.restricted ? "Restricted pickup"
         : signal.aspect === "unavailable" ? "Unavailable"
         : kind === "disc" ? (signal.aspect === "green" ? "Disc · Shunt" : "Disc · Stop")
@@ -5135,7 +5220,7 @@
           signal: liveFrame.signal && { ...liveFrame.signal, aspect: "unavailable" },
           northEntries: liveFrame.northEntries == null ? null : [],
           routeSignals: liveFrame.routeSignals?.map((signal) => ({
-            ...signal, aspect: "unavailable", restricted: false, holds_movement: false,
+            ...signal, aspect: "unavailable", feather: undefined, restricted: false, holds_movement: false,
             proof: null, effective_speed_limit_mm_per_tick: null,
           })),
           xo3: liveFrame.xo3 && { phase: "unavailable" },

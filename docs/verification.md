@@ -44,8 +44,16 @@ nightly, LLVM tools and locked dependencies. The release uses stable Rust.
 
 | Scope | Required branch coverage | Files |
 | --- | --- | --- |
-| Interlocking | 95% per file and across the group | [Passing loop](../src/passing_loop.rs), [route signals](../src/handover/route_signals.rs), [XO3](../src/handover/xo3.rs), [route locks](../src/route_locking.rs) |
+| Interlocking | 95% per file and across the group | [Passing loop](../src/passing_loop.rs), [route signals](../src/handover/route_signals.rs), [XO3](../src/handover/xo3.rs), [route locks](../src/route_locking.rs), [running signals](../src/handover/running.rs), [approach locks and braking](../src/shunting/approach.rs) |
 | Recovery | 95% per file and across the group | [Recovery checks](../src/handover/session_recovery.rs), [live session](../src/maryport_live/session_recovery.rs), [checkpoints](../src/maryport_checkpoint.rs) |
+
+Both Study D modules require measured lines and at least 95% branch
+coverage from their first pull request. A dash in the base column means
+no earlier measurement exists. For these modules the policy permits that
+only when the file is also absent from the archived base tree. The original
+interlocking group and the expanded group must each preserve the original
+branch percentage. Once a module exists, missing base measurements or a
+decrease in either its line or branch coverage blocks the change.
 
 The lock map has no instrumented decisions today. Its line coverage still
 has to hold. Its first measured branch will be subject to the same 95% rule.
@@ -90,7 +98,8 @@ and the current 13 movements in the regression artifact.
 
 The [drawing checks](../scripts/test_automatic_drawing.py) pin the README
 launch, platform routes and entry signals to the reviewed R13 geometry.
-They reject displaced posts, a swapped disc and a stale timetable.
+They reject displaced posts, a swapped disc, a stale timetable, incorrect
+aspect counts and missing, reversed or misassigned junction indicators.
 The [browser tests](../tools/gui-checks/r13-automatic.spec.mjs) run the
 same timetable from the cab and compare the displayed times with the live
 controller. The `r13-review-<sha>` artifact contains the plan, screenshots

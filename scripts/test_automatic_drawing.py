@@ -1,4 +1,4 @@
-"""Keep the README's automatic plan aligned with the R13 cab and approved Study C."""
+"""Keep the automatic plan aligned with R13, Study D and the Study C ground discs."""
 
 from copy import deepcopy
 from math import dist
@@ -27,6 +27,11 @@ POSTS = {
     "post-34A": ("goods-siding", -1, ["34A", "36", "33"]),
     "post-34B": ("up-east", -1, ["34B", "32", "35"]),
 }
+
+# Study D equipment, independent of which routes the timed session books.
+TWO = {"platform-up", "ms47"}
+THREE = {"ms14", "ms48", "ms18", "down-circuit", "up-lift-out", "down-lift-out"}
+FEATHERS = {"ms14": "the platform", "ms48": "Down Through"}
 
 
 def points(rail):
@@ -62,6 +67,8 @@ class AutomaticDrawing(unittest.TestCase):
 
     def assert_readme(self, home):
         self.assertRegex(home, r"!\[[^\]]+\]\(" + re.escape(DRAWING) + r"\)")
+        self.assertIn("[Study D](docs/r13-automatic.md)", home)
+        self.assertIn("the platform at MS14 and Down Through at MS48", " ".join(home.split()))
         rows = re.findall(r"^\| (?:Up|Down) \|.*$", home, re.MULTILINE)
         self.assertCountEqual(rows, ["| Up | MS14 | MS31 | Workington | East |",
                                      "| Down | MS48 | MS47 | Carlisle | North |"])
@@ -80,6 +87,7 @@ class AutomaticDrawing(unittest.TestCase):
     def test_rejects_stale_readme(self):
         home = (ROOT / "README.md").read_text(encoding="utf-8")
         for current, stale in ((DRAWING, "docs/maryport-r13-signals.svg"),
+                               ("Down Through at MS48", "the platform at MS48"),
                                ("MS47", "MS45"), ("--r13-automatic", "--r13-platform-loop")):
             with self.subTest(stale=stale), self.assertRaises(AssertionError):
                 self.assert_readme(home.replace(current, stale))
@@ -95,7 +103,7 @@ class AutomaticDrawing(unittest.TestCase):
         for node in self.plan.iter():
             self.assertNotIn(node.tag, [SVG + "script", SVG + "image", SVG + "foreignObject"])
             if node.tag == SVG + "use":
-                self.assertIn(node.get(HREF), {"#post", "#disc"})
+                self.assertIn(node.get(HREF), {"#post", "#disc", "#two-aspect", "#three-aspect", "#position-4"})
                 self.element(node.get(HREF)[1:])
 
     def assert_geometry(self):
@@ -112,13 +120,14 @@ class AutomaticDrawing(unittest.TestCase):
     def assert_posts(self):
         signals = self.element("signals")
         self.assertCountEqual([node.get("id") for node in signals.findall(SVG + "g")], POSTS)
-        self.assertEqual(len(list(self.plan.iter(SVG + "use"))), len(POSTS) + 4)
+        # One location per post, four discs, eight heads, two dark feathers and a lit key.
+        self.assertEqual(len(list(self.plan.iter(SVG + "use"))), len(POSTS) + 4 + 8 + 2 + 1)
         for key, (road, end, expected) in POSTS.items():
             group = self.element(key)
             self.assertEqual(labels(group), expected, key)
             name = expected[0].replace(" entry", " lift-out entry")
             self.assertIn(name, group.findtext(SVG + "title", ""), key)
-            mark, *discs = group.findall(SVG + "use")
+            mark, *symbols = group.findall(SVG + "use")
             self.assertEqual(mark.get(HREF), "#post", key)
             rail = self.rails[road]
             position = rail[end] if end is not None else down_home(rail)
@@ -127,6 +136,7 @@ class AutomaticDrawing(unittest.TestCase):
                 drawn = tuple(float(node.get(axis + suffix)) for axis in "xy")
                 self.assertLess(dist(drawn, position), 0.1, key)
             if key.startswith("post-"):
+                discs = symbols
                 self.assertEqual([d.get(HREF) for d in discs], ["#disc", "#disc"], key)
                 numbers = group.findall(f"{SVG}text[@class='number']")
                 self.assertEqual([n.text for n in numbers], expected[1:], key)
@@ -135,7 +145,36 @@ class AutomaticDrawing(unittest.TestCase):
                     self.assertEqual(disc.get("x"), number.get("x"), key)
                     self.assertLess(abs(float(disc.get("y")) - float(number.get("y"))), 24, key)
             else:
-                self.assertFalse(discs, key)
+                self.assertIn(key, TWO | THREE)
+                count = "two" if key in TWO else "three"
+                expected = [("head", f"#{count}-aspect")]
+                title = group.findtext(SVG + "title")
+                self.assertIn(count.capitalize() + " aspects", title, key)
+                if key in FEATHERS:
+                    expected.insert(0, ("feather", "#position-4"))
+                    self.assertIn("Feather for " + FEATHERS[key], title, key)
+                self.assertEqual([(s.get("class"), s.get(HREF)) for s in symbols], expected, key)
+                for symbol in symbols:
+                    for axis in "xy":
+                        self.assertEqual(symbol.get(axis), stem.get(axis + "2"), key)
+
+    def assert_heads(self):
+        for head, lenses in (("two-aspect", ["green", "red"]),
+                             ("three-aspect", ["green", "yellow", "red"])):
+            lamps = self.element(head).findall(SVG + "circle")
+            self.assertEqual([lamp.get("class") for lamp in lamps], lenses, head)
+            heights = [float(lamp.get("cy")) for lamp in lamps]
+            self.assertEqual(heights, sorted(set(heights)), head)
+        # Position 4 rises to the right as seen by the approaching driver.
+        lights = self.element("position-4").findall(SVG + "circle")
+        self.assertEqual(len(lights), 5)
+        points = [(float(lamp.get("cx", "0")), float(lamp.get("cy"))) for lamp in lights]
+        for (x, y), (next_x, next_y) in zip(points, points[1:]):
+            self.assertGreater(next_x, x)
+            self.assertEqual(next_x - x, y - next_y)
+        key = self.element("feather-routes")
+        self.assertEqual(key.find(SVG + "use").get(HREF), "#position-4")
+        self.assertEqual(labels(key), ["Feather lit", "MS14 · Platform", "MS48 · Down Through"])
 
     def assert_running_routes(self):
         for direction, home, starter, onward, shape, angle in (
@@ -173,8 +212,38 @@ class AutomaticDrawing(unittest.TestCase):
     def test_current_automatic_plan(self):
         self.assert_geometry()
         self.assert_posts()
+        self.assert_heads()
         self.assert_running_routes()
         self.assert_shunting_routes()
+
+    def test_rejects_swapped_up_starter_and_entry(self):
+        starter = self.element("platform-up").find(f"{SVG}use[@class='head']")
+        entry = self.element("up-lift-out").find(f"{SVG}use[@class='head']")
+        starter.set(HREF, "#three-aspect")
+        entry.set(HREF, "#two-aspect")
+        with self.assertRaises(AssertionError):
+            self.assert_posts()
+
+    def test_rejects_missing_yellow_lens(self):
+        head = self.element("three-aspect")
+        head.remove(head.find(f"{SVG}circle[@class='yellow']"))
+        with self.assertRaises(AssertionError):
+            self.assert_heads()
+
+    def test_rejects_missing_or_misassigned_feather(self):
+        group = self.element("ms14")
+        group.remove(group.find(f"{SVG}use[@class='feather']"))
+        with self.assertRaises(AssertionError):
+            self.assert_posts()
+        self.element("feather-routes").findall(SVG + "text")[1].text = "MS14 · Up Through"
+        with self.assertRaises(AssertionError):
+            self.assert_heads()
+
+    def test_rejects_left_hand_feather(self):
+        for light in self.element("position-4").findall(SVG + "circle"):
+            light.set("cx", str(-float(light.get("cx", "0"))))
+        with self.assertRaises(AssertionError):
+            self.assert_heads()
 
     def test_rejects_missing_platform_connection(self):
         for group in self.plan.findall(SVG + "g"):

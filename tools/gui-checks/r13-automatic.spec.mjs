@@ -9,6 +9,8 @@ const uhd = { width: 3840, height: 2160 };
 const output = name => fileURLToPath(new URL(`../../target/displays/r13-automatic-${name}`, import.meta.url));
 const calls = page => page.locator('#passenger-calls tr');
 const call = (page, id) => page.locator(`#passenger-calls tr[data-movement="${id}"]`);
+const head = (page, id) => page.locator(`#signal-targets [data-head="${id}"]`);
+const signal = (state, id) => state.route_signals.find(s => s.id === id);
 const timeAt = tick => new Date(Date.UTC(2026, 2, 21, 16, 30, 3 * tick)).toISOString().slice(11, 19);
 
 test.use({ viewport: hd });
@@ -217,6 +219,136 @@ test('R13 TV keeps the live map and timetable readable at Full HD and 4K',
       await press(cab, '#live-start', 'start');
       await cab.locator('#freight-moves tr').last().scrollIntoViewIfNeeded();
       await expect(cab.locator('#live-emergency-stop')).toBeInViewport({ ratio: 1 });
+    } finally {
+      await live.close();
+    }
+  });
+
+// Check the actual canvas under a tooltip, independently of the wording.
+// Bright white pixels on a junction head belong to the five feather lamps.
+async function lamps(tv, id, aspect, feather = false) {
+  const observed = await head(tv, id).evaluate(target => {
+    const canvas = document.querySelector('#diagram');
+    const map = canvas.getBoundingClientRect(), box = target.getBoundingClientRect();
+    const sx = canvas.width / map.width, sy = canvas.height / map.height;
+    const { data, width, height } = canvas.getContext('2d').getImageData(
+      (box.left - map.left) * sx, (box.top - map.top) * sy, box.width * sx, box.height * sy);
+    const colours = new Set(), white = new Set();
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (r > 220 && g < 130 && b < 150) colours.add('red');
+      if (r < 130 && g > 215 && b < 175) colours.add('green');
+      if (r > 240 && g > 207 && g < 230 && b < 85) colours.add('yellow');
+      if (i / 4 < width * height / 2 && r > 240 && g > 240 && b > 230) white.add(i / 4);
+    }
+    // Count distinct white lights, increasing in height towards the right.
+    const bulbs = [];
+    for (const start of white) {
+      const adjacent = [start];
+      while (adjacent.length) {
+        const n = adjacent.pop();
+        if (white.delete(n)) adjacent.push(n - 1, n + 1, n - width, n + width);
+      }
+      bulbs.push([start % width, Math.floor(start / width)]);
+    }
+    return { colours: [...colours], bulbs };
+  });
+  expect(observed.colours, id).toEqual(aspect ? [aspect] : []);
+  expect(observed.bulbs, id).toHaveLength(feather ? 5 : 0);
+  observed.bulbs.slice(1).forEach(([x, y], i) => {
+    expect(x).toBeLessThan(observed.bulbs[i][0]);
+    expect(y).toBeGreaterThan(observed.bulbs[i][1]);
+  });
+}
+
+test('R13 Study D shows proved cautions and a platform feather and rejects false clearances',
+  async ({ page: cab, context }) => {
+    test.setTimeout(85_000);
+    const live = await launchMaryport(settings);
+    try {
+      await visit(cab, live.origin + '/cab');
+      await press(cab, '#live-start', 'start');
+      // Keep the live timetable, clock and train positions together for each capture.
+      const samples = {};
+      await expect.poll(async () => {
+        const snapshot = await live.state();
+        for (const id of ['ms48', 'ms14']) {
+          if (signal(snapshot.state, id).aspect === 'yellow') samples[id] ??= snapshot;
+        }
+        return Object.keys(samples).length;
+      }, { intervals: [60], timeout: 30_000 }).toBe(2);
+      await expect(cab.locator('#live-recording')).toBeVisible({ timeout: 35_000 });
+      const response = await cab.request.get(live.origin + '/api/replay');
+      expect(response.ok()).toBe(true);
+      const { handover } = await response.json();
+      const states = handover.steps.map(step => step.state);
+      // A single tick can be shorter than one display poll. Present those
+      // transitions from the actual journal through the TV's normal API.
+      let frame = await live.state();
+      function show(snapshot, state = snapshot.state) {
+        frame = { ...snapshot, revision: frame.revision + 1, state,
+          operating_session: { ...snapshot.operating_session, tick: state.railway.tick } };
+      }
+      const tv = await context.newPage();
+      await tv.route('**/api/state', route => route.fulfill({ json: frame }));
+      await visit(tv, live.origin + '/tv');
+      const tip = tv.locator('#signal-tip');
+      for (const [id, count] of Object.entries({
+        'down-lift-out': 3, 'up-lift-out': 3, ms48: 3, ms14: 3, ms18: 3, 'down-circuit': 3, ms47: 2, 'platform-up': 2,
+      })) {
+        await expect(head(tv, id)).toHaveAttribute('data-detail', new RegExp(count + ' aspects · Red · Stop'));
+      }
+      const short = states.find(s => signal(s, 'down-lift-out').aspect === 'yellow');
+      expect(signal(short, 'down-lift-out')).toMatchObject({ route: 'down-approach', points: [] });
+      show(samples.ms48, short);
+      await head(tv, 'down-lift-out').focus();
+      await expect(tip).toContainText('Yellow · Caution. Prepare to stop at MS48');
+      await expect(head(tv, 'ms48')).toHaveAttribute('data-detail', /Red · Stop/);
+      await lamps(tv, 'down-lift-out', 'yellow');
+      await tv.keyboard.press('Escape');
+      for (const [home, next, feather] of [['ms48', 'MS47', false], ['ms14', 'MS31', true]]) {
+        const snapshot = samples[home];
+        show(snapshot);
+        await head(tv, home).focus();
+        await expect(tip).toContainText('Yellow · Caution. Prepare to stop at ' + next);
+        await expect(tip).toContainText(feather ? 'Right feather lit for platform' : 'Right feather unlit for Down Through');
+        for (const [name, size] of [['1080p', hd], ['4k', uhd]]) {
+          await tv.setViewportSize(size);
+          await checkScreen(tv);
+          await lamps(tv, home, 'yellow', feather);
+          await tv.screenshot({ path: output(`study-d-${home}-${name}.png`) });
+        }
+        const after = states.find(s => s.railway.tick > snapshot.state.railway.tick && signal(s, home).aspect === 'red');
+        show(snapshot, after);
+        await expect(tip).toContainText('Red · Stop');
+        await lamps(tv, home, 'red');
+      }
+      // Only the observer sees damaged copies. A rejected frame must
+      // extinguish the actual indication as well as its open tooltip.
+      const up = states.find(s => signal(s, 'up-lift-out').aspect === 'green');
+      for (const [snapshot, state, id, damage] of [
+        [samples.ms14, up, 'ms14', s => { delete signal(s, 'ms14').aspects; }],
+        [samples.ms14, up, 'ms14', s => { delete signal(s, 'ms14').feather; }],
+        [samples.ms14, up, 'ms14', s => { signal(s, 'ms14').clear_sample_tick--; }],
+        [samples.ms14, up, 'ms14', s => { signal(s, 'ms14').aspect = 'green'; delete signal(s, 'ms14').feather; }],
+        [samples.ms14, up, 'ms14', s => { signal(s, 'up-lift-out').aspect = 'yellow'; }],
+        [samples.ms14, up, 'ms14', s => { signal(s, 'up-lift-out').aspects = 2; }],
+        [samples.ms14, up, 'ms14', s => { s.railway.occupancy['down-platform'] = 'passenger-down'; }],
+        [samples.ms48, samples.ms48.state, 'ms48', s => { signal(s, 'ms48').feather = true; }],
+        [samples.ms48, short, 'down-lift-out', s => { signal(s, 'down-lift-out').aspect = 'green'; }],
+        [samples.ms48, short, 'down-lift-out', s => { delete s.railway.locks['block:down-east']; }],
+        [samples.ms48, short, 'down-lift-out', s => { s.railway.occupancy['down-east'] = 'shunter'; }],
+      ]) {
+        show(snapshot, state);
+        await head(tv, id).focus();
+        await expect(tip).toContainText('Yellow · Caution');
+        const bad = structuredClone(state);
+        damage(bad);
+        show(snapshot, bad);
+        await expect(tip).toContainText('Unavailable');
+        await expect(tv.locator('#service-progress')).toContainText('Connection lost');
+        await lamps(tv, id, null);
+      }
     } finally {
       await live.close();
     }

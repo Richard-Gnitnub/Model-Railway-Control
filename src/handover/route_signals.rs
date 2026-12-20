@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Effects, Outcome, Session, SignalAspect, Xo3Phase, Xo3Snapshot};
+use super::{Effects, Outcome, RunningHead, Session, SignalAspect, Xo3Phase, Xo3Snapshot};
 use crate::{
     passing_loop::{PointPosition, RouteRequest},
     shunting::{ShuntingResult, SignalApproach, Simulation},
@@ -20,6 +20,8 @@ pub struct RouteSignalConfig {
     /// the post stands at the entrance to the protected block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_distance_mm: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<RunningHead>,
     pub approach_speed_mm_per_tick: u32,
     pub braking_mm_per_tick_squared: u32,
 }
@@ -35,6 +37,10 @@ pub struct RouteSignalObservation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_distance_mm: Option<u32>,
     pub aspect: SignalAspect,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspects: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub feather: bool,
     pub restricted: bool,
     pub holds_movement: bool,
     pub clear_sample_tick: Option<u64>,
@@ -61,9 +67,9 @@ pub struct RouteSignalPointObservation {
 }
 
 pub(super) struct RouteSignal {
-    config: RouteSignalConfig,
+    pub(super) config: RouteSignalConfig,
     post_mm: Option<u64>,
-    proof: RouteSignalProof,
+    pub(super) proof: RouteSignalProof,
     sample: Option<Sample>,
 }
 
@@ -149,13 +155,13 @@ impl RouteSignal {
     }
 
     fn on_route(&self, request: &RouteRequest) -> bool {
-        self.config.route == request.route && self.config.locomotive == request.locomotive
+        self.config.applies_to(request)
     }
 
     fn boundary(&self, simulation: &Simulation<'_>) -> Option<SignalApproach> {
         simulation.signal_approach(
             &self.config.locomotive,
-            &self.config.route,
+            self.config.active_route(simulation),
             &self.config.approach_block,
             &self.config.protected_block,
             self.post_mm,
@@ -193,7 +199,7 @@ impl RouteSignal {
                 BTreeMap::new()
             } else {
                 simulation
-                    .route_point_requirements(&self.config.route)
+                    .route_point_requirements(self.config.active_route(simulation))
                     .into_iter()
                     .filter_map(|(id, _)| {
                         let observed = super::xo3::observed_point(simulation, xo3, id);
@@ -215,7 +221,7 @@ impl RouteSignal {
         if sample.tick != simulation.tick()
             || sample.entrance != self.observe_entrance(simulation, feedback_unavailable)
             || !simulation
-                .route_point_requirements(&self.config.route)
+                .route_point_requirements(self.config.active_route(simulation))
                 .iter()
                 .all(|(point, position)| sample.points.get(*point) == Some(position))
         {
@@ -339,6 +345,28 @@ impl Session<'_> {
     }
 
     fn authorized_entrance(&self, signal: &RouteSignal) -> EntranceObservation {
+        let c = &signal.config;
+        if c.running.is_some() && self.detector_holds_route(c.active_route(&self.simulation)) {
+            return EntranceObservation::Unproved;
+        }
+        // A full booking cannot cross the deck with a failed home.
+        // The separate approach instead has its own locked stopping limit.
+        if let Some(RunningHead::Entry { home } | RunningHead::Approach { home, .. }) = &c.running
+            && c.active_route(&self.simulation) == c.route
+        {
+            let next = self
+                .route_signals
+                .iter()
+                .find(|s| s.config.id == *home)
+                .unwrap();
+            if self.local_proof(next) != EntranceObservation::Clear {
+                return EntranceObservation::Unproved;
+            }
+        }
+        self.local_proof(signal)
+    }
+
+    fn local_proof(&self, signal: &RouteSignal) -> EntranceObservation {
         if self.emergency_stop.is_some()
             || self.recovery_required()
             || self.effective_proof(signal) != RouteSignalProof::Ready
@@ -393,6 +421,7 @@ impl Session<'_> {
             .iter()
             .map(|signal| {
                 let config = &signal.config;
+                let route = config.active_route(&self.simulation);
                 let boundary = signal.boundary(&self.simulation);
                 let approaching = boundary.is_some();
                 let entrance = if approaching {
@@ -403,18 +432,21 @@ impl Session<'_> {
                 let holds_movement = approaching && entrance == EntranceObservation::Unproved;
                 // Replacing the lamp behind a train does not revoke its route.
                 let passed = boundary.is_some_and(|approach| approach.passed_post);
+                let (aspect, feather) = if !passed && entrance == EntranceObservation::Clear {
+                    config.indication(route)
+                } else {
+                    (SignalAspect::Red, false)
+                };
                 RouteSignalObservation {
                     id: config.id.clone(),
-                    route: config.route.clone(),
+                    route: route.to_owned(),
                     locomotive: config.locomotive.clone(),
                     approach_block: config.approach_block.clone(),
                     protected_block: config.protected_block.clone(),
                     post_distance_mm: config.post_distance_mm,
-                    aspect: if !passed && entrance == EntranceObservation::Clear {
-                        SignalAspect::Green
-                    } else {
-                        SignalAspect::Red
-                    },
+                    aspect,
+                    aspects: config.running.as_ref().map(RunningHead::count),
+                    feather,
                     restricted: !passed && entrance == EntranceObservation::ParkedPickupWagon,
                     holds_movement,
                     clear_sample_tick: signal.sample.as_ref().and_then(|sample| {
@@ -423,7 +455,7 @@ impl Session<'_> {
                     proof: self.effective_proof(signal),
                     points: self
                         .simulation
-                        .route_point_requirements(&config.route)
+                        .route_point_requirements(route)
                         .into_iter()
                         .map(|(id, commanded)| RouteSignalPointObservation {
                             id: id.to_owned(),

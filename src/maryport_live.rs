@@ -609,7 +609,7 @@ fn verify_operating_session(
     {
         return Err("Weather-only recordings require a dated R13 timetable.".to_owned());
     }
-    let source = Some(&recorded.handover.scenario);
+    let source = Some(PlanSource::Replay(&recorded.handover.scenario));
     with_plan(1, None, Some(pilot), features, plan, source, |live| {
         if let (Some(effects), Some(recorded_effects)) =
             (&mut live.layout_effects, &recorded.layout_effects)
@@ -1015,13 +1015,20 @@ pub fn with_maryport_plan<T>(
     })
 }
 
+#[derive(Clone, Copy)]
+enum PlanSource<'a> {
+    Replay(&'a HandoverScenario),
+    #[cfg(test)]
+    BrakingOnly,
+}
+
 fn with_plan<T>(
     run_id: u64,
     mut rates: Option<BrakingRates>,
     pilot: Option<MaryportPilot>,
     features: LiveFeatures,
     plan: Plan,
-    source: Option<&HandoverScenario>,
+    source: Option<PlanSource<'_>>,
     run: impl FnOnce(&mut MaryportLive<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let LiveFeatures {
@@ -1220,10 +1227,14 @@ fn with_plan<T>(
             study_c::configure(&mut scenario, None)?;
             platform_loop::configure(&mut scenario)?;
             if automatic_timetable {
-                automatic::configure(&mut scenario);
+                automatic::configure(&mut scenario, source)?;
             }
         } else if study_c {
-            study_c::configure(&mut scenario, source)?;
+            let recording = match source {
+                Some(PlanSource::Replay(recording)) => Some(recording),
+                _ => None,
+            };
+            study_c::configure(&mut scenario, recording)?;
         }
         None
     } else if maryport_r13 && signalled_timetable {
@@ -2549,7 +2560,9 @@ impl MaryportLive<'_, '_> {
     }
 
     fn operating_arrival(&mut self, movement: &Movement, owner: Owner) -> bool {
-        if self.platform_loop && !self.automatic_timetable && movement.locomotive == PASSENGER {
+        if self.automatic_timetable {
+            self.extend_down_approach(movement, owner);
+        } else if self.platform_loop && movement.locomotive == PASSENGER {
             self.continue_platform_run(movement.route, owner);
         }
         if movement.kind == MovementKind::Pickup {
@@ -2617,16 +2630,13 @@ impl MaryportLive<'_, '_> {
         let route = movement.route;
         let result = match movement.kind {
             MovementKind::Running => {
-                let route = if self.automatic_timetable {
-                    // Inbound and onward authorities are separate bookings.
-                    // A wrong-facing consist must be refused by the interlocking.
-                    route
-                } else {
-                    if self.up_down {
-                        self.face_passenger_route(route)?;
-                    }
-                    self.departure_route(route)
-                };
+                if self.automatic_timetable {
+                    return Ok(self.dispatch_automatic(movement));
+                }
+                if self.up_down {
+                    self.face_passenger_route(route)?;
+                }
+                let route = self.departure_route(route);
                 self.record(HandoverEvent::ReserveRoutes {
                     requests: vec![request(movement.locomotive, route)],
                 })

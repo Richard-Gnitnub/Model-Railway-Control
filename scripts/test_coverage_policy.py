@@ -13,6 +13,8 @@ from coverage_policy import (
     export_rust_lines, measurements, protect_tests,
 )
 
+STUDY_D = ("src/shunting/approach.rs", "src/handover/running.rs")
+
 
 def summary(covered=95, count=100):
     return {"branches": {"covered": covered, "count": count}, "lines": {"covered": 100, "count": 100}}
@@ -36,6 +38,7 @@ class CoveragePolicy(unittest.TestCase):
         self.assertTrue({
             "src/route_locking.rs", "src/passing_loop.rs",
             "src/handover/route_signals.rs", "src/handover/xo3.rs",
+            *STUDY_D,
         }.issubset(GROUPS["Interlocking"]))
         self.assertTrue({
             "src/handover/session_recovery.rs", "src/maryport_live/session_recovery.rs",
@@ -50,6 +53,73 @@ class CoveragePolicy(unittest.TestCase):
         before = results()
         before["src/handover/xo3.rs"] = summary(76)
         compare(before, results())
+
+    def test_new_interlocking_files_require_full_measurements_and_branch_floor(self):
+        before = {k: v for k, v in results().items() if k not in STUDY_D}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaisesRegex(ValueError, "Missing base checkout"):
+                compare(before, results(), root)
+            (root / "Cargo.toml").touch()
+            compare(before, results(), root)  # Both measured at exactly 95%.
+            legacy_missing = before.copy()
+            del legacy_missing["src/handover/route_signals.rs"]
+            with self.assertRaisesRegex(ValueError, "Missing coverage for src/handover/route_signals.rs"):
+                compare(legacy_missing, results(), root)
+            for name in STUDY_D:
+                with self.subTest(name=name):
+                    missing = results()
+                    del missing[name]
+                    with self.assertRaisesRegex(ValueError, f"Missing coverage for {name}"):
+                        compare(before, missing, root)
+                    for metric in ("lines", "branches"):
+                        empty = results()
+                        empty[name][metric] = dict(covered=0, count=0)
+                        with self.assertRaisesRegex(ValueError, f"No {metric} measured for {name}"):
+                            compare(before, empty, root)
+                    low = results()
+                    low[name] = summary(94999, 100000)
+                    low["src/passing_loop.rs"] = summary(100)
+                    with self.assertRaisesRegex(ValueError, f"{name} branches below 95%"):
+                        compare(before, low, root)
+
+    def test_existing_interlocking_source_requires_baseline_and_non_decrease(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Cargo.toml").touch()
+            for name in STUDY_D:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            for name in STUDY_D:
+                before = results()
+                del before[name]
+                with self.assertRaisesRegex(ValueError, f"Missing coverage for {name}"):
+                    compare(before, results(), root)
+                for metric in ("lines", "branches"):
+                    before, after = results(), results()
+                    before[name][metric] = dict(covered=99, count=100)
+                    after[name][metric] = dict(covered=98, count=100)
+                    after["src/passing_loop.rs"] = summary(100)
+                    with self.assertRaisesRegex(ValueError, f"{name} {metric} decreased"):
+                        compare(before, after, root)
+
+    def test_both_original_and_expanded_interlocking_groups_must_hold(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Cargo.toml").touch()
+            before = {k: v for k, v in results().items() if k not in STUDY_D}
+            before["src/passing_loop.rs"] = summary(100)
+            after = results()
+            after["src/passing_loop.rs"] = summary(100)
+            with self.assertRaisesRegex(ValueError, "Interlocking branches decreased"):
+                compare(before, after, root)
+            # The 100% file shrinks. New branches mask a drop across the old
+            # group even though each individual file maintained its percentage.
+            after["src/passing_loop.rs"] = summary(1, 1)
+            for name in STUDY_D:
+                after[name] = summary(100)
+            with self.assertRaisesRegex(ValueError, r"Interlocking \(existing\) branches decreased"):
+                compare(before, after, root)
 
     def test_readme_badge_uses_candidate_lines_and_rejects_missing_or_stale_copies(self):
         candidate = results()
