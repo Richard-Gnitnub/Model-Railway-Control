@@ -38,7 +38,8 @@ impl Calendar {
     }
 
     fn utc(self, tick: u64) -> i128 {
-        let elapsed = i128::from(self.held_tick.unwrap_or(tick)) * i128::from(self.seconds_per_tick);
+        let elapsed =
+            i128::from(self.held_tick.unwrap_or(tick)) * i128::from(self.seconds_per_tick);
         self.origin + elapsed / 60
     }
 

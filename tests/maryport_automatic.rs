@@ -22,7 +22,12 @@ const DOWN: &str = "passenger-down";
 const PLATFORM: &str = "down-platform";
 
 fn train<'a>(state: &'a HandoverState, id: &str) -> &'a ShuntingObservation {
-    state.railway.locomotives.iter().find(|t| t.id == id).unwrap()
+    state
+        .railway
+        .locomotives
+        .iter()
+        .find(|t| t.id == id)
+        .unwrap()
 }
 
 fn session(interrupt: bool) -> OperatingSessionReport {
@@ -52,7 +57,10 @@ fn session(interrupt: bool) -> OperatingSessionReport {
             let view = live.snapshot();
             let state = &view.state;
             let clock = view.layout_effects.unwrap();
-            assert_eq!(u64::from(clock.minute_of_day), 990 + state.railway.tick / 20);
+            assert_eq!(
+                u64::from(clock.minute_of_day),
+                990 + state.railway.tick / 20
+            );
             if view.status == LiveStatus::Complete {
                 break;
             }
@@ -94,7 +102,12 @@ fn session(interrupt: bool) -> OperatingSessionReport {
         }
         let end = live.snapshot();
         assert_eq!(stopped, interrupt);
-        assert_eq!(end.status, LiveStatus::Complete, "{:?}", end.operating_session);
+        assert_eq!(
+            end.status,
+            LiveStatus::Complete,
+            "{:?}",
+            end.operating_session
+        );
         assert!(end.state.railway.locks.is_empty());
         Ok(live.operating_session_report().unwrap())
     })
@@ -162,8 +175,14 @@ fn both_services_stop_and_continue_under_their_own_signals() {
         (UP, "up-2"),
     ]) {
         assert_eq!(*id, expected);
-        let inbound = moves.iter().find(|m| m.id == format!("{booking}-in")).unwrap();
-        let onward = moves.iter().find(|m| m.id == format!("{booking}-out")).unwrap();
+        let inbound = moves
+            .iter()
+            .find(|m| m.id == format!("{booking}-in"))
+            .unwrap();
+        let onward = moves
+            .iter()
+            .find(|m| m.id == format!("{booking}-out"))
+            .unwrap();
         assert_eq!(inbound.arrived_tick, Some(*arrival));
         assert_eq!(onward.locomotive, *id);
         assert!(onward.departed_tick.unwrap() >= arrival + 15);
@@ -218,7 +237,9 @@ fn every_booked_post_protects_the_correct_train_and_replaces_on_passage() {
             } else {
                 a.block != b.block
             };
-            if a.active_route.as_ref() == Some(&old.route) && a.block == old.approach_block && crossed
+            if a.active_route.as_ref() == Some(&old.route)
+                && a.block == old.approach_block
+                && crossed
             {
                 let block = format!("block:{}", old.protected_block);
                 assert_eq!(before.railway.locks[&block].locomotive, loco);
@@ -260,7 +281,10 @@ fn reject_turnbacks_through_roads_and_fabricated_departures() {
     assert!(replay_operating_session(&bad).is_err());
     let mut bad = original.clone();
     let routes = &mut bad.handover.scenario.handover.routes;
-    let route = routes.iter_mut().find(|r| r.id == "passenger-via-up").unwrap();
+    let route = routes
+        .iter_mut()
+        .find(|r| r.id == "passenger-via-up")
+        .unwrap();
     *route.blocks.last_mut().unwrap() = "down-west".into();
     assert!(replay_operating_session(&bad).is_err());
     let mut bad = original;

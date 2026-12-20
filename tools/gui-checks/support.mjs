@@ -26,9 +26,10 @@ function operatorAddress() {
   return host;
 }
 
-export async function launchMaryport({args = [], tickMs = 450, operator = false, checkpoint} = {}) {
+export async function launchMaryport({args = [], tickMs = 450, operator = false, checkpoint, withrottle = false} = {}) {
   await Promise.all([access(binaryPath), access(displayPath)]);
   const options = ['serve-maryport', displayPath, '127.0.0.1:0', String(tickMs)];
+  if (withrottle) options.push('127.0.0.1:0');
   if (operator) options.push('--operator-station', `${operatorAddress()}:0`);
   if (checkpoint) options.push('--checkpoint', checkpoint);
   const child = spawn(binaryPath, [...options, ...args], {stdio: ['ignore', 'pipe', 'pipe']});
@@ -37,12 +38,15 @@ export async function launchMaryport({args = [], tickMs = 450, operator = false,
   child.stderr.setEncoding('utf-8').on('data', (data) => log.push(data));
   let origin;
   let operatorOrigin;
+  let throttlePort;
   const ready = new Promise((accept, reject) => {
     lines.on('line', (line) => {
       log.push(line);
       if (line.startsWith('Live Maryport at ')) origin = line.slice('Live Maryport at '.length);
       if (line.startsWith('Phone operator station at ')) operatorOrigin = line.slice('Phone operator station at '.length);
-      if (origin && (!operator || operatorOrigin)) accept();
+      const listener = line.match(/^WiThrottle listening on 127\.0\.0\.1:(\d+)$/);
+      if (listener) throttlePort = Number(listener[1]);
+      if (origin && (!operator || operatorOrigin) && (!withrottle || throttlePort)) accept();
     });
     child.once('error', reject);
     child.once('close', (status, signal) => reject(new Error(
@@ -76,6 +80,7 @@ export async function launchMaryport({args = [], tickMs = 450, operator = false,
   return {
     origin,
     operatorOrigin,
+    throttlePort,
     async state() {
       const response = await fetch(`${origin}/api/state`, {signal: AbortSignal.timeout(4000)});
       if (!response.ok) throw new Error(`Maryport state returned HTTP ${response.status}.`);
