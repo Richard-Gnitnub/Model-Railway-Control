@@ -1,7 +1,7 @@
 //! Infer the range at the last speed decision from delivered data only.
 //! Keep the same possible clock shift through both marker pairs.
 
-use super::instruments::{Bounds, FIRST, Pair, SAMPLE, Section, markers};
+use super::instruments::{Bounds, FIRST, Pair, Section, markers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Range {
@@ -71,17 +71,21 @@ impl Step {
         let Some(reading) = section else {
             return false;
         };
-        if !(SAMPLE..=3000).contains(&reading.received)
+        let first = limits.sample_ms - limits.jitter_ms;
+        let last = (limits.sample_ms + limits.jitter_ms).min(reading.received);
+        if first > last
+            || reading.received > 3000
             || !(1600..=1770).contains(&reading.edge)
             || !reading.edge.is_multiple_of(pitch)
         {
             return false;
         }
-        let front = self.scaled(SAMPLE);
-        (-limits.grid..=limits.grid).any(|offset| {
-            let low = reading.edge.checked_add_signed(offset).unwrap() * 3000;
-            (low..low + pitch * 3000).contains(&front)
-        })
+        // Forward motion is monotone. Intersect possible measured positions
+        // with the half-open section. One micrometre is three scaled units.
+        // A packet can never describe a sample taken after receipt.
+        let tolerance = 3 * limits.alignment_um;
+        self.scaled(last) + tolerance >= reading.edge * 3000
+            && self.scaled(first) < (reading.edge + pitch) * 3000 + tolerance
     }
 }
 
