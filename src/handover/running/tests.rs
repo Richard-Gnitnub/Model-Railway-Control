@@ -42,6 +42,16 @@ impl Session<'_> {
         // No automatic restart after a short stop, even with a clear link.
         self.simulation.restrict_signal_speed(id, 0, rate);
     }
+
+    // Phase 6C. Vary only the station response. Keep the existing service
+    // stop as well as the booked berth. Zero latches the final stop demand.
+    pub(crate) fn study_brake_response(&mut self, id: &str, rate: u32, stop: bool) {
+        assert!((61..=73).contains(&rate));
+        let train = self.simulation.control_observation(id).unwrap();
+        assert!(train.route_locked && train.position_reconciled);
+        let limit = if stop { 0 } else { 360 };
+        self.simulation.restrict_signal_speed(id, limit, rate);
+    }
 }
 
 fn automatic() -> HandoverScenario {
