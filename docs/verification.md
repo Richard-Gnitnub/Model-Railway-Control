@@ -189,6 +189,52 @@ timetable records confirmed completion. Compare the unlock with the
 equivalent longer journey in `r13-running-times.json`. A late start can
 consume the next train's allowance.
 
+### Combined running time and detector trials
+
+The [combined tests](../src/maryport_live/automatic/tests/detector_latency/combined.rs)
+pair the 86 speed settings from the running time study with 12 response
+profiles from the detector study. Each of the 1,032 sessions runs the
+same 13 movements. The first speed setting and the first response
+profile serve as controls.
+
+| Feedback case | XO3 lead (ms) | First T2 (ms) | Second T2 (ms) |
+| --- | ---: | ---: | ---: |
+| Immediate | 0 | 0 | 0 |
+| Short, unequal | 100 | 500 | 1,000 |
+| Normal stop boundary | 42,000 | 3,000 | 3,000 |
+| Just beyond normal stop | 42,001 | 3,001 | 3,001 |
+| Normal Up booking | 45,000 | 6,000 | 6,000 |
+| Just beyond normal booking | 45,001 | 6,001 | 6,001 |
+| Repeated delay | 48,001 | 9,001 | 9,001 |
+| Longest selected responses | 66,001 | 15,001 | 15,001 |
+| First T2 only | 0 | 12,001 | 0 |
+| Second T2 only | 0 | 0 | 12,001 |
+| Longer first response at T2 | 45,001 | 9,001 | 3,001 |
+| Longer second response at T2 | 48,001 | 6,001 | 12,001 |
+
+The response clock starts again at each observed rear clearance.
+Independently, the test sums the distance travelled in the matching
+speed-only run. The rear must travel beyond 4,045 mm at XO3. The Down
+head must travel beyond 1,742 mm to clear the T2 section with its full
+1,174 mm train. The time left until standstill varies with speed.
+Only proof still outstanding after that interval adds a hold.
+For example, 08317 at 174 mm per tick clears the lead at tick 26 and
+stops at tick 40. Feedback at 42 seconds is just in time. Another
+millisecond costs the opening Up one three-second tick.
+
+Each trial checks the moving samples against its speed-only run, the
+full route locks, signal aspects, dwell, freight brake proof and final
+berth. The second T2 timer follows its own route grant even if the
+first service ran late. Sectional release remains observation only.
+
+In the regression artifact, compare `r13-combined-delays.json` with
+`r13-running-times.json` by `shunt` and `exits`, and with
+`r13-detector-latency.json` by the three `response_ms` values.
+Use `unlock` minus `standstill` to isolate waiting for proof.
+All ticks are three railway seconds from 16:30. The selected cases
+describe sensitivity to timing. They do not estimate hardware response
+or how frequently disruption occurs.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select
