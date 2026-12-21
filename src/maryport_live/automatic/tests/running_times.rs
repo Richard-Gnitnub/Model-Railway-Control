@@ -59,7 +59,7 @@ pub(super) fn run(shunt: u32, exits: [u32; 2]) -> OperatingSessionReport {
 // Independent bound. On moving tick i, acceleration limits speed from
 // the start and braking limits it backwards from rest. Sum the envelope
 // until the route fits, then count the separate zero-speed observation.
-fn duration(distance: u32, limit: u32, acceleration: u32, braking: u32) -> u64 {
+pub(super) fn duration(distance: u32, limit: u32, acceleration: u32, braking: u32) -> u64 {
     for n in 1..100 {
         let capacity: u32 = (1..=n)
             .map(|i| limit.min(i * acceleration).min((n + 1 - i) * braking))

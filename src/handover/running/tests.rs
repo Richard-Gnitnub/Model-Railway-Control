@@ -16,6 +16,13 @@ impl Session<'_> {
     pub(crate) fn offset_service_stop(&mut self, id: &str, error_mm: i32) {
         self.simulation.offset_service_stop(id, error_mm);
     }
+
+    // Test only, after the MS47 grant. Keep the 360 mm/tick ceiling,
+    // route, service acceleration and original destination margin.
+    pub(crate) fn study_exit_braking(&mut self, id: &str, rate: u32) {
+        assert!((30..=69).contains(&rate));
+        self.simulation.restrict_signal_speed(id, 360, rate);
+    }
 }
 
 fn automatic() -> HandoverScenario {

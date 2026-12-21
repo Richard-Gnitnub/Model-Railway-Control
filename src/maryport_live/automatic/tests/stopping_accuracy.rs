@@ -6,6 +6,8 @@ use super::*;
 use crate::timetable::MovementStatus;
 use serde_json::{Value, json};
 
+mod sections;
+
 const EXIT: &str = "down-from-platform";
 const END: u64 = 260; // Normal end of the timetable, 16:43.
 
