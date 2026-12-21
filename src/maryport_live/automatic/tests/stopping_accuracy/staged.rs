@@ -7,6 +7,7 @@ use feedback::{Mode, Reading, approach, choose, fixed, sample};
 mod controls;
 mod evidence;
 mod feedback;
+mod repeated;
 
 #[derive(Clone, Copy, Debug)]
 struct Case {

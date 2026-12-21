@@ -504,6 +504,84 @@ reading records missing feedback or the separate fixed control. A null
 grant, unlock or finish means no such event was observed by the cutoff.
 No recovery movement or physical performance is qualified.
 
+### Repeated observations at T2
+
+In the [Phase 6D trials](../src/maryport_live/automatic/tests/stopping_accuracy/staged/repeated.rs),
+can a second observation distinguish two fronts in the same 5 mm section?
+Keep the 360 and 219 mm/tick staged profiles above. Neither is in passenger
+service. Only the virtual station and test instruments vary. The 135 mm
+platform setbacks, 28 mm rear and 100 mm front gaps, Study D signals and
+all six locks remain mandatory. T2 and XO3 sectional release stays
+observation only. Down North remains one protected block.
+
+Vary one Down departure at a time. As in Phase 6C, change the braking rate
+from 69 to one of 61–73 mm/tick² on the first boundary at or beyond 900 mm.
+The transfer step starts after 21 s at 360 and 27 s at 219. The respective
+front positions at that point must be in 1,417–1,429 or 1,599–1,609 mm
+from B2. These bounds follow from the demands and brake limits, without
+knowing which rate the station used.
+
+#### Which observations reach the speed decision?
+
+The [virtual detectors](../src/maryport_live/automatic/tests/stopping_accuracy/staged/repeated/detectors.rs)
+assume uniform movement within the measured transfer step. This assumption
+permits fractional crossing times. The railway clock still advances by
+three seconds. Use one of two instruments.
+
+- Read the lower edge of the occupied 5 mm section at 0 ms, at 0 and
+  1,500 ms, or at 0, 330, 660, 990 and 1,320 ms. The five readings deliberately
+  span all five whole-millimetre offsets modulo 5 under nominal motion.
+  A 110 mm step advances 55 mm in half a tick, so a half-tick pair can
+  repeat exactly the same uncertainty.
+- Time crossings of two fixed markers. At 360 place them 1,450 and
+  1,550 mm from B2. At 219 use 1,620 and 1,680 mm. Round each crossing
+  up to a whole millisecond before adding any timestamp error.
+
+Normal delivery is 250 ms after the last observation. Require a complete
+and consistent set by 3,000 ms inclusive. Receipt constrains whether an
+observation could have arrived in time. The planner cannot assume a known
+network latency to reconstruct a crossing. If observations are missing,
+late or impossible, latch zero demand. Never resume on a late report.
+
+| Conditions | Variations | Count |
+| --- | --- | ---: |
+| Section sampling | One, two or five calibrated observations | 3 |
+| Grid placement | Five readings with a shared ±1 mm bound, realised at −1, 0 or +1 mm | 3 |
+| Grid delivery | Complete at 3,000 or 3,001 ms, or final reading lost | 3 |
+| Grid with uncertain travel | Five readings, nominal travel or 1 mm short | 2 |
+| Marker crossings | Calibrated reference, then uncertain travel at both values | 3 |
+| Marker placement | Independent ±1 mm bounds, both early or both late | 2 |
+| Timestamp error | Independent ±10 ms bounds, all four combinations of endpoints including shared clock shifts | 4 |
+| Marker loss | Second crossing report missing | 1 |
+| Combined marker errors | Offsets −1 and +1 mm, timestamp errors +10 and −10 ms, both travel values | 2 |
+
+#### Which stops can the reports establish?
+
+Enumerate starts and travel distances consistent with every observation.
+Use the furthest compatible front to plan the final demands. The station
+normally covers 174 or 110 mm. In uncertain travel cases it can also cover
+173 or 109 mm respectively, with the original command still recorded.
+This is a one-sided sensitivity test. At 360 with the weakest brake,
+1,429 + 175 + 114 + 53 would reach 1,771 mm. The existing service limit
+would clip that motion. The [controls](../src/maryport_live/automatic/tests/stopping_accuracy/staged/repeated/controls.rs)
+reject that assumption. At 219 keep the last demand at or below 61 even
+when the remaining distance is 62 mm.
+
+Both departures, two profiles, 13 rates and 23 conditions give 1,196
+trials. Recreate each from its external inputs. Check measured motion,
+occupancy, signals, locks, stopping gaps and the complete timetable
+against the same checks as Phase 6C. Only an exact stop at rest can
+release the route. Every miss must hold the following Up through tick 260.
+
+Actions retains `r13-t2-repeated.json`. The `reports` array holds section
+edges in mm or crossing times in ms since the transfer began. A missing
+report is null. The `low` and `high` values bound the front at the decision.
+They are null when no valid estimate exists. The `proven` field requires
+all compatible positions to give the exact berth under the modelled
+final steps. A measured exact stop can occur without that prediction.
+Neither the prediction nor a clear link authorises a release. These
+selected cases give no physical accuracy or failure probability estimate.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select
