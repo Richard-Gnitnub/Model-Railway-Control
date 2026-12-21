@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn motion(case: Case, trial: &Trial) -> Vec<u32> {
+pub(super) fn motion(case: Case, trial: &Trial, transfer_loss: u32) -> Vec<u32> {
     let h = &trial.report.handover;
     let mut speeds = Vec::new();
     let mut front = 0;
@@ -27,7 +27,10 @@ fn motion(case: Case, trial: &Trial) -> Vec<u32> {
                 change.get_or_insert(tick - 1);
             }
             let rate = if change.is_some() { case.rate } else { 69 };
-            let demand = trial.demands[speeds.len()];
+            let mut demand = trial.demands[speeds.len()];
+            if tick == case.decision() {
+                demand -= transfer_loss;
+            }
             let target = demand.min(previous + 60);
             assert_eq!(speed, target.max(previous.saturating_sub(rate)));
             assert!(speed <= case.cap);
@@ -44,7 +47,7 @@ fn motion(case: Case, trial: &Trial) -> Vec<u32> {
                 assert!((r.low..=r.high).contains(&front));
             }
             if tick == case.decision() {
-                assert_eq!(speed, *approach(case.cap).last().unwrap());
+                assert_eq!(speed + transfer_loss, *approach(case.cap).last().unwrap());
             }
         }
         let origin = match down.block.as_str() {
@@ -78,7 +81,13 @@ fn motion(case: Case, trial: &Trial) -> Vec<u32> {
     speeds
 }
 
-fn timetable(case: Case, trial: &Trial, control: &OperatingSessionReport, stop: u64, exact: bool) {
+pub(super) fn timetable(
+    case: Case,
+    trial: &Trial,
+    control: &OperatingSessionReport,
+    stop: u64,
+    exact: bool,
+) {
     let table = &trial.report.operating_session;
     let exit = format!("down-{}-out", case.cycle);
     let down = movement(&trial.report, &exit);
@@ -114,7 +123,7 @@ fn timetable(case: Case, trial: &Trial, control: &OperatingSessionReport, stop: 
 }
 
 pub(super) fn measure(case: Case, trial: &Trial, control: &OperatingSessionReport) -> Value {
-    let speeds = motion(case, trial);
+    let speeds = motion(case, trial, 0);
     let stop = case.depart() + speeds.len() as u64;
     let error = i32::try_from(speeds.iter().sum::<u32>()).unwrap() - 1770;
     let decision = case.decision();

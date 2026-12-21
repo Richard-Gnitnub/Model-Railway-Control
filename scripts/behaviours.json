@@ -358,5 +358,17 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::controls::only_delivered_position_information_can_change_the_choice",
     "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::controls::reject_an_unjustified_exact_position",
     "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::controls::reject_late_or_missing_positions_and_changed_replay"
+  },
+  {
+    "requirement": "Compare repeated virtual section readings with timed crossings. Bound placement and timing errors. Reject unavailable or impossible observations and distinguish measured success from a provable stop.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::controls::distinguish_positions_in_the_same_section",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::controls::reject_lost_late_impossible_and_changed_packets",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::compare_repeated_sections_and_timed_markers"
+  },
+  {
+    "requirement": "Retain the staged speed demands during a bounded station shortfall. Never infer the realised transfer from the commanded speed. Keep the berth, timetable and all six locks under the original authority.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::controls::respect_the_weakest_brake_and_the_last_speed_limit",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::controls::reject_hidden_position_and_transfer_information",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::compare_repeated_sections_and_timed_markers"
   }
 ]

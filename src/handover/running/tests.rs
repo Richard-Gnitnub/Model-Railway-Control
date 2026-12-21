@@ -52,6 +52,18 @@ impl Session<'_> {
         let limit = if stop { 0 } else { 360 };
         self.simulation.restrict_signal_speed(id, limit, rate);
     }
+
+    // Phase 6D. Under-deliver one accepted speed request at the virtual
+    // station. The recorded command and both stopping limits stay intact.
+    pub(crate) fn study_transfer_loss(&mut self, id: &str, demand: u32) {
+        let train = self.simulation.control_observation(id).unwrap();
+        assert!(train.route_locked && train.position_reconciled);
+        assert!(matches!(demand, 174 | 110));
+        assert_eq!(train.requested_speed_mm_per_tick, demand);
+        self.simulation
+            .set_handover_speed(id, demand - 1)
+            .expect("lower transfer speed within the existing authority");
+    }
 }
 
 fn automatic() -> HandoverScenario {
