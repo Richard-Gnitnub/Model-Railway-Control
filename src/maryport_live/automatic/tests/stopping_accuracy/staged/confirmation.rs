@@ -5,6 +5,7 @@ use super::*;
 use estimate::{Estimate, estimate, last_demand, starts};
 use instruments::{Condition, FIRST, Pair, Section, markers, scenarios};
 
+mod calibration;
 mod controls;
 mod estimate;
 mod instruments;
@@ -48,6 +49,7 @@ struct Run {
 fn run(setup: Setup) -> Run {
     let Setup { case, mode, pitch } = setup;
     let limits = mode.bounds(pitch);
+    let [early, late] = mode.losses();
     let pilot = Some(MaryportPilot::Automatic);
     let features = LiveFeatures::default();
     with_plan(1, None, pilot, features, Plan::R13, None, |live| {
@@ -123,7 +125,7 @@ fn run(setup: Setup) -> Run {
             if send {
                 assert_eq!(live.record(command).outcome, Some(Outcome::Applied));
             }
-            if mode.loss() == 1 && (index == 9 || (index == 7 && case.cap == 360)) {
+            if (index == 9 && late == 1) || (index == 7 && case.cap == 360 && early == 1) {
                 assert!(send && !held);
                 live.session.study_transfer_loss(DOWN, demand);
             }
@@ -151,9 +153,12 @@ fn measure(setup: Setup, run: &Run, control: &OperatingSessionReport) -> Value {
     let Setup { case, mode, pitch } = setup;
     let trial = &run.trial;
     let data = &run.data;
-    let loss = mode.loss();
-    let later = if case.cap == 360 { loss } else { 0 };
-    let speeds = evidence::check_motion(case, trial, loss, later);
+    let [early, late] = mode.losses();
+    let speeds = if case.cap == 360 {
+        evidence::check_motion(case, trial, early, late)
+    } else {
+        evidence::motion(case, trial, late)
+    };
     let stop = case.depart() + speeds.len() as u64;
     let error = i32::try_from(speeds.iter().sum::<u32>()).unwrap() - 1770;
     let exact = error == 0;
@@ -183,6 +188,7 @@ fn measure(setup: Setup, run: &Run, control: &OperatingSessionReport) -> Value {
     };
     use Condition::*;
     match mode {
+        Calibration(probe) => probe.check_delivery(bounds.is_some()),
         Missing | NoMarkers | Overdue => assert!(bounds.is_none()),
         Clean | Deadline => assert!(proven),
         _ => assert!(bounds.is_some()),

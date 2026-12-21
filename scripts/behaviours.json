@@ -382,5 +382,17 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::controls::resolve_shifted_markers_only_with_an_independent_reference",
     "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::controls::reject_absent_conflicting_and_late_confirmation",
     "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::compare_late_confirmation_on_both_departures"
+  },
+  {
+    "requirement": "Determine when the final 1 mm section alone resolves a unique whole-mm front despite alignment, sample time, motion and travel uncertainty. Check both sides of each tolerance boundary.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::controls::locate_the_front_with_bounded_motion_and_clock_error",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::controls::reject_one_extra_millisecond_or_micrometre",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::compare_calibration_on_both_departures"
+  },
+  {
+    "requirement": "Compare two sample times with independently varied losses on each observed step. Require the original berth, braking limit, bookings and protected hold on any miss. Reject late, missing and altered evidence.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::controls::separate_early_and_late_transfer_loss",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::controls::reject_missing_late_or_altered_measurements",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::compare_calibration_on_both_departures"
   }
 ]

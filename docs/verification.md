@@ -668,6 +668,100 @@ the berth under the chosen demand. The simulator still checks actual
 motion and the full timetable. No physical accuracy or recovery movement
 is qualified.
 
+### Detector calibration at T2
+
+The [Phase 6F study](../src/maryport_live/automatic/tests/stopping_accuracy/staged/confirmation/calibration.rs)
+tests how accurately the 1 mm section must be aligned and timed. It
+retains the slower 360 approach and the 219 comparison from Phase 6E.
+Keep Study D, automatic operation, 135 mm platform setbacks, both
+lift-out protections and all six locks. Down North remains one block.
+T2 and XO3 sectional release remains observation only.
+
+#### What the section can establish alone
+
+The [calculation](../src/maryport_live/automatic/tests/stopping_accuracy/staged/confirmation/calibration/windows.rs)
+uses a whole-mm front at the end of a three-second step. During the
+second half the train moves at a constant rate. The rate, expressed
+in mm per full tick, equals actual step travel minus twice the midpoint
+displacement. The following bounds include all permitted combinations.
+
+| Model | Travel loss | Midpoint displacement | Rate at 360 | Rate at 219 |
+| --- | --- | --- | --- | --- |
+| Uniform | None | None | 53 | 110 |
+| Bounded | 0 or 1 mm | ±1 mm | 50–55 | 107–112 |
+| Wide | 0 or 1 mm | ±2 mm | 48–57 | 105–114 |
+
+Let `d` be the milliseconds remaining at the nominal sample, `j` the
+maximum sample error in ms and `a` the maximum grid displacement in µm.
+A positive displacement means the physical edge is further along the
+track than its label. In units of 1/3,000 mm, remaining travel plus
+displacement ranges from `slow × (d − j) − 3a` to `fast × (d + j) + 3a`.
+If the whole range lies in `(3000 × (k − 1), 3000 × k]`, adding `k` mm
+to the reported edge gives the exact front at the decision. A front
+exactly on an edge belongs to the section beginning there.
+
+Scan every whole ms from 1,500 to 2,750. Keep the earliest sample in
+the second half and allow 250 ms after the latest sample for delivery.
+For each of the 7,506 rows, find the largest symmetric alignment error
+at ±5 ms and the largest symmetric timing error at ±50 µm, separately.
+Null means even zero error in the varied quantity fails that bound.
+Check each boundary against the forward instrument and try one unit
+further. A missing common offset leaves the timed markers available
+to narrow the range when all required readings arrive.
+
+At 2,685 ms, ±5 ms and ±50 µm, the bounded model gives 15,350–17,750
+scaled units at 360 and 33,020–35,990 at 219. These imply offsets of
+6 and 12 mm respectively. This is why the second sample is 35 ms later
+than the original 2,650 ms. These are virtual assumptions.
+
+#### Timetable trials
+
+Compare the two sample times under identical disturbances. Keep both
+Down departures, 13 brake rates and the change at or beyond 900 mm.
+The controller sees only declared bounds and received reports. Its
+[estimator](../src/maryport_live/automatic/tests/stopping_accuracy/staged/confirmation/estimate.rs)
+allows independent ±1 mm placement for each marker, one shared marker
+clock error and separate section timing and alignment errors. It
+intersects the possible positions with the reported section. A sample
+cannot be later than receipt. Normal receipt is fixed at 2,950 ms to
+separate sampling from delivery. The sweep above uses fixed latency.
+
+| Case | Applied disturbance |
+| --- | --- |
+| Aligned | Move every marker 1 mm early or late. Keep the section aligned and its sample exact. |
+| Position | Same markers. Displace the section 200 µm in the same direction. |
+| Time | Same markers. Sample 12 ms later for early markers and 12 ms earlier for late markers. |
+| Common | Move all markers and the section together by −1 or +1 mm. |
+| Combined | Use the bounded motion model, ±10 ms marker clock, ±50 µm grid displacement and ±5 ms sample error. |
+| Wide | Same combinations with twice the midpoint displacement. |
+| Delivery | Undisturbed motion and instruments. Receive at 3,000 ms, at 3,001 ms or never. |
+
+For combined and wide cases, early markers have a clock 10 ms behind,
+an early grid and a late sample. Motion is ahead at the last midpoint
+and behind at the first. Reverse the signs for late markers. Vary
+1 mm loss independently on each observed step. There are two steps
+at 360 and one at 219. The estimator considers independent motion on
+each step. The selected trials exercise both extremes. They do not
+give failure probabilities.
+
+This gives 27 cases at 360 and 19 at 219 per departure, rate and sample
+time. Run each of the 2,392 trials twice from external inputs. The
+[controls](../src/maryport_live/automatic/tests/stopping_accuracy/staged/confirmation/calibration/controls.rs)
+include changed readings, loss of a lock and separate travel losses.
+A unique position can still require more than the final 61 mm limit.
+Require the exact 1,770 mm berth at rest, leaving 28 mm behind and
+100 mm ahead. Exact stops must preserve all 13 booked starts. Both
+profiles use all 36 seconds. A miss holds all six locks and the
+following Up through tick 260. No recovery movement is attempted.
+
+Actions retains `r13-t2-calibration.json`. The `windows` array reports
+the two separate limits and the offset at ±5 ms and ±50 µm. The
+`trials` array retains the Phase 6E measurements and adds nominal sample,
+actual shift, displacement, declared bounds, marker direction, clock
+shift, final midpoint displacement in half-mm units and both losses.
+Only a predictable stop reaches the berth from every compatible front.
+Release always depends on the actual stop.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select
