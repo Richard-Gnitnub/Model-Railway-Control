@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 mod final_approach;
 mod sections;
+mod staged;
 
 const EXIT: &str = "down-from-platform";
 const END: u64 = 260; // Normal end of the timetable, 16:43.

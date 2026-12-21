@@ -346,5 +346,17 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::sampling::separate_c1_and_e_before_the_first_braking_decision",
     "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::sampling::reject_late_missing_and_ambiguous_observations",
     "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::sampling::reject_late_missing_and_ambiguous_observations"
+  },
+  {
+    "requirement": "Compare earlier staged Down braking under unknown station response. Confirm measured motion, the original berth, all six locks and the following Up on both departures. Reject a hidden position clamp or premature release.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::controls::reproduce_hand_calculated_stops_and_the_weak_brake_bound",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::controls::reject_late_or_missing_positions_and_changed_replay",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::compare_staged_braking_on_both_departures"
+  },
+  {
+    "requirement": "Use only a timely virtual position interval to choose final speed. Preserve uncertainty, stop on missing or late feedback and reconstruct the complete trial from its external inputs.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::controls::only_delivered_position_information_can_change_the_choice",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::controls::reject_an_unjustified_exact_position",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::controls::reject_late_or_missing_positions_and_changed_replay"
   }
 ]
