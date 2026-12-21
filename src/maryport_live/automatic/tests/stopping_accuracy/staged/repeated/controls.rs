@@ -36,6 +36,26 @@ fn distinguish_positions_in_the_same_section() {
 }
 
 #[test]
+fn distinguish_clock_bias_from_opposite_timestamp_errors() {
+    // At 360 one millimetre takes about 17 ms. Two clocks each
+    // reading 10 ms ahead can mimic a front one millimetre behind.
+    // The receipt time only sets a deadline. Latency is unknown.
+    let ahead = MarkAhead.observe(360, 1421, 174);
+    assert_eq!(ahead.reports, [Some(510), Some(2235)]);
+    let limits = MarkAhead.limits();
+    let possible = limits.positions(360, &ahead);
+    assert_eq!(possible, Some((1594, 1595)));
+    let behind = MarkBehind.observe(360, 1421, 174);
+    assert_eq!(limits.positions(360, &behind), Some((1595, 1596)));
+    let inward = MarkIn.observe(360, 1421, 174);
+    assert_eq!(limits.positions(360, &inward), Some((1595, 1595)));
+
+    // At 219 the same step of one millimetre takes over 27 ms.
+    let slow = MarkAhead.observe(219, 1601, 110);
+    assert_eq!(limits.positions(219, &slow), Some((1711, 1711)));
+}
+
+#[test]
 fn reject_hidden_position_and_transfer_information() {
     let normal = run(profile(1, 360, 69), Steady);
     let slower = run(profile(1, 360, 69), Slow);

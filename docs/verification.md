@@ -551,7 +551,7 @@ late or impossible, latch zero demand. Never resume on a late report.
 | Grid with uncertain travel | Five readings, nominal travel or 1 mm short | 2 |
 | Marker crossings | Calibrated reference, then uncertain travel at both values | 3 |
 | Marker placement | Independent ±1 mm bounds, both early or both late | 2 |
-| Timestamp jitter | Independent ±10 ms bounds, stamps moved together or apart | 2 |
+| Timestamp error | Independent ±10 ms bounds, all four combinations of endpoints including shared clock shifts | 4 |
 | Marker loss | Second crossing report missing | 1 |
 | Combined marker errors | Offsets −1 and +1 mm, timestamp errors +10 and −10 ms, both travel values | 2 |
 
@@ -567,7 +567,7 @@ would clip that motion. The [controls](../src/maryport_live/automatic/tests/stop
 reject that assumption. At 219 keep the last demand at or below 61 even
 when the remaining distance is 62 mm.
 
-Both departures, two profiles, 13 rates and 21 conditions give 1,092
+Both departures, two profiles, 13 rates and 23 conditions give 1,196
 trials. Recreate each from its external inputs. Check measured motion,
 occupancy, signals, locks, stopping gaps and the complete timetable
 against the same checks as Phase 6C. Only an exact stop at rest can

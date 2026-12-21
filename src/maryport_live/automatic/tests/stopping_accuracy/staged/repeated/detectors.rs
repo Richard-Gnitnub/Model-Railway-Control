@@ -24,6 +24,8 @@ pub(super) enum Experiment {
     MarkLate,
     MarkIn,
     MarkOut,
+    MarkAhead,
+    MarkBehind,
     MarkMissing,
     MarkMixed,
     MarkMixedSlow,
@@ -31,7 +33,7 @@ pub(super) enum Experiment {
 
 use Experiment::*;
 
-pub(super) const MODES: [Experiment; 21] = [
+pub(super) const MODES: [Experiment; 23] = [
     Single,
     Pair,
     Five,
@@ -50,6 +52,8 @@ pub(super) const MODES: [Experiment; 21] = [
     MarkLate,
     MarkIn,
     MarkOut,
+    MarkAhead,
+    MarkBehind,
     MarkMissing,
     MarkMixed,
     MarkMixedSlow,
@@ -102,14 +106,11 @@ impl Experiment {
         let mixed = matches!(self, MarkMixed | MarkMixedSlow);
         let displaced = matches!(self, Early | Centre | Late | MarkEarly | MarkLate);
         let variable = matches!(self, Steady | Slow | MarkSteady | MarkSlow);
+        let timed = matches!(self, MarkIn | MarkOut | MarkAhead | MarkBehind);
         Limits {
             sensor,
             placement: i32::from(displaced || mixed),
-            jitter: if mixed || matches!(self, MarkIn | MarkOut) {
-                10
-            } else {
-                0
-            },
+            jitter: if mixed || timed { 10 } else { 0 },
             loss: u32::from(variable || mixed),
         }
     }
@@ -143,6 +144,8 @@ impl Experiment {
                 let jitter = match self {
                     MarkIn | MarkMixed | MarkMixedSlow => [10, -10],
                     MarkOut => [-10, 10],
+                    MarkAhead => [10, 10],
+                    MarkBehind => [-10, -10],
                     _ => [0, 0],
                 };
                 let mut readings = Vec::new();

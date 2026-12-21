@@ -182,7 +182,7 @@ fn compare_repeated_sections_and_timed_markers() {
             }
         }
     }
-    assert_eq!(trials.len(), 1092);
+    assert_eq!(trials.len(), 1196);
     let directory = Path::new("target/evidence");
     if directory.is_dir() {
         let path = directory.join("r13-t2-repeated.json");
