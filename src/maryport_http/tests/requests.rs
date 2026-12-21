@@ -1,0 +1,156 @@
+//! Loopback failure handling, phone permissions and completed session replay.
+
+use super::*;
+use crate::maryport_http::timeouts::{CAB, RUN, exchange, post};
+use model_railway_control::maryport_live::{OperatingSessionReport, replay_operating_session};
+
+#[test]
+fn invalid_cab_requests_cannot_start_or_record_a_session() -> Result<(), String> {
+    let mut server = test_server();
+    let start = json!({"action":"start", "client":CAB, "run_id":RUN});
+    let valid = post(&server, &start);
+    let (head, _) = valid.split_once("Content-Length:").unwrap();
+    let length = start.to_string().len();
+    let target = "X-Maryport-Locomotive: shunter\r\nContent-Type:";
+    let get = format!("GET /api/state HTTP/1.1\r\nHost: {}\r\n", server.host);
+    let rejected = [
+        (valid.replacen("POST", "PUT", 1), 405),
+        (valid.replace("HTTP/1.1", "HTTP/1.0"), 400),
+        (valid.replace("Host:", "Host: other"), 403),
+        (valid.replace("application/json", "text/plain"), 415),
+        (valid.replace("Content-Type:", target), 400),
+        (format!("{head}Transfer-Encoding: chunked\r\n\r\n"), 400),
+        (format!("{head}Content-Length: invalid\r\n\r\n"), 400),
+        (format!("{head}Content-Length: 1025\r\n\r\n"), 413),
+        (format!("{head}\r\n{start}"), 411),
+        (format!("{get}Content-Length: {length}\r\n\r\n{start}"), 400),
+        ("x".repeat(HEADER_LIMIT), 431),
+        (post(&server, &json!({"action":"start"})), 400),
+    ];
+    with_maryport_live_features(RUN, None, None, LiveFeatures::default(), |live| {
+        let initial = live.report();
+        for (request, expected) in rejected {
+            let (code, reply) = exchange(&mut server, live, &request, true);
+            assert_eq!(code, expected, "{reply}");
+            assert!(reply["error"].is_string());
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.report(), initial);
+        }
+        let (code, reply) = exchange(&mut server, live, &valid, true);
+        assert_eq!(code, 200);
+        assert_eq!(reply["outcome"], "applied");
+        assert_eq!(live.snapshot().status, LiveStatus::Running);
+        Ok(())
+    })
+}
+
+#[test]
+fn stale_reset_preserves_the_download_until_the_current_cab_resets() {
+    let mut server = test_server();
+    let address = server.listener.local_addr().unwrap();
+    let reset = |run_id| {
+        let command = json!({"action":"reset", "run_id":run_id, "client":CAB});
+        post(&server, &command)
+    };
+    let stale = reset(RUN - 1);
+    let current = reset(RUN);
+    let (change, received) = std::sync::mpsc::sync_channel(1);
+    // The real request loop remains in charge until it accepts a reset.
+    // The client bounds both the response time and the wait for that handoff.
+    let worker = thread::spawn(move || {
+        let pilot = Some(MaryportPilot::Automatic);
+        let features = LiveFeatures::default();
+        let result = with_maryport_plan(RUN, None, pilot, features, true, |live| {
+            let start = CabRequest::Start {
+                run_id: RUN,
+                client: CAB.into(),
+            };
+            let now = Instant::now();
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            for _ in 0..260 {
+                live.tick(now);
+            }
+            assert_eq!(live.snapshot().status, LiveStatus::Complete);
+            server.run(live, None)
+        });
+        change.send(result).unwrap();
+    });
+
+    let timeout = Duration::from_secs(15);
+    let send = |message: &str| {
+        let mut socket = TcpStream::connect_timeout(&address, timeout).unwrap();
+        socket.set_read_timeout(Some(timeout)).unwrap();
+        socket.set_write_timeout(Some(timeout)).unwrap();
+        socket.write_all(message.as_bytes()).unwrap();
+        socket
+    };
+    let mut refused = String::new();
+    send(&stale).read_to_string(&mut refused).unwrap();
+    assert!(refused.starts_with("HTTP/1.1 409 Conflict"));
+    let download = format!("GET /api/replay HTTP/1.1\r\nHost: {address}\r\n\r\n");
+    let mut recording = String::new();
+    send(&download).read_to_string(&mut recording).unwrap();
+    let (headers, body) = recording.split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with("HTTP/1.1 200 OK"));
+    assert!(headers.contains("filename=\"maryport-operating-session.json\""));
+    assert!(headers.contains(&format!("Content-Length: {}\r\n", body.len())));
+    let report: OperatingSessionReport = serde_json::from_str(body).unwrap();
+    assert_eq!(report.operating_session.movements.len(), 13);
+    assert_eq!(report.operating_session.tick, 260);
+    assert!(replay_operating_session(&report).unwrap() == report);
+
+    let cab = send(&current);
+    let result = received.recv_timeout(timeout).unwrap().unwrap();
+    let SessionChange::Reset(Responder::Local(reply)) = result else {
+        panic!("expected a local cab reset");
+    };
+    assert_eq!(reply.peer_addr().unwrap(), cab.local_addr().unwrap());
+    worker.join().unwrap();
+}
+
+#[test]
+fn pairing_failure_keeps_the_observer_view_and_replay_permissions_distinct() {
+    let mut server = test_server();
+    let invitation = server.phone.as_ref().unwrap().metadata(true, false, &[]);
+    let (_, code) = invitation["join_url"]
+        .as_str()
+        .unwrap()
+        .split_once("#join=")
+        .unwrap();
+    with_maryport_live_features(12, None, None, LiveFeatures::default(), |live| {
+        let initial = live.report();
+        let mut call = |path: &str, credential: Option<&str>, body: Option<Value>| {
+            let (reply, response) = mpsc::sync_channel(1);
+            let mut request = test_request(path, body);
+            request.credential = credential.map(str::to_owned);
+            let change = server.serve_request(request, Responder::Phone(reply), live)?;
+            assert!(change.is_none());
+            Ok::<_, String>(response.try_recv().unwrap())
+        };
+        let join = "/api/operator/join";
+        let invalid = call(join, None, Some(json!({"code":42})))?;
+        assert_eq!(invalid.status, "400 Bad Request");
+        let wrong = call(join, None, Some(json!({"code":"expired"})))?;
+        assert_eq!(wrong.status, "403 Forbidden");
+        let joined = call(join, None, Some(json!({"code":code})))?;
+        let identity: Value = serde_json::from_slice(&joined.body).unwrap();
+        assert_eq!(identity["client"], "phone-1");
+        let token = identity["credential"].as_str().unwrap();
+        for (credential, state, replay) in [
+            (None, "200 OK", "403 Forbidden"),
+            (Some("expired"), "403 Forbidden", "403 Forbidden"),
+            (Some(token), "200 OK", "409 Conflict"),
+        ] {
+            let info = call("/api/operator", credential, None)?;
+            let metadata: Value = serde_json::from_slice(&info.body).unwrap();
+            assert_eq!(metadata["authorized"], credential == Some(token));
+            assert!(metadata.get("join_url").is_none());
+            assert!(metadata.get("qr").is_none());
+            assert_eq!(call("/api/state", credential, None)?.status, state);
+            assert_eq!(call("/api/replay", credential, None)?.status, replay);
+        }
+        assert_eq!(live.report(), initial);
+        Ok(())
+    })
+    .unwrap();
+}

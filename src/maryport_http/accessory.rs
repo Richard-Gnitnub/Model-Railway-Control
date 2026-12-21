@@ -157,6 +157,8 @@ mod tests {
         drill.command(body.to_string().as_bytes()).status
     }
 
+    mod recording;
+
     #[test]
     fn delayed_commands_must_be_based_on_the_current_proof() {
         let mut drill = Drill::new(1);

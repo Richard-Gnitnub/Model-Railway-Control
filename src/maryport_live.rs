@@ -3340,6 +3340,8 @@ mod tests {
     use super::*;
     use crate::handover::{SignalAspect, replay_handover};
 
+    mod siding;
+
     #[test]
     fn checkpoint_restart_requires_point_and_detector_recovery_independently() -> Result<(), String>
     {

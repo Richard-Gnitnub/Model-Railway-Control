@@ -686,6 +686,8 @@ fn alert_for(outcome: Option<Outcome>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    mod gateway;
+
     use super::*;
     use crate::{
         handover::replay_handover,
