@@ -23,6 +23,25 @@ impl Session<'_> {
         assert!((30..=69).contains(&rate));
         self.simulation.restrict_signal_speed(id, 360, rate);
     }
+
+    // Phase 6B, immediately before the recorded zero demand. The virtual
+    // station would otherwise clip a weak brake to the exact service stop.
+    // Inject only the excess coasting distance as a stopping fault. Never
+    // move the booked berth, the end of authority or the release check.
+    pub(crate) fn study_final_brake(&mut self, id: &str, rate: u32) {
+        assert!((61..=73).contains(&rate));
+        let train = self.simulation.control_observation(id).unwrap();
+        assert!(train.route_locked && train.position_reconciled);
+        let speed = train.observation.speed_mm_per_tick;
+        let coast = |b| distance_to_stop(speed.saturating_sub(b), b);
+        let excess = coast(rate).saturating_sub(coast(69));
+        assert!(excess <= 87);
+        if excess > 0 {
+            self.offset_service_stop(id, i32::try_from(excess).unwrap());
+        }
+        // No automatic restart after a short stop, even with a clear link.
+        self.simulation.restrict_signal_speed(id, 0, rate);
+    }
 }
 
 fn automatic() -> HandoverScenario {

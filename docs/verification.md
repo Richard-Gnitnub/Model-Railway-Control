@@ -361,6 +361,71 @@ The other times are ticks from 16:30, except the three relative `lead`
 values. In `stops`, `ambiguous` marks a displaced stop that can imitate
 the nominal pattern. Compare `projections` against the 69 mm/tick² control.
 
+### T2 final approach and finer detection
+
+The [Phase 6B trials](../src/maryport_live/automatic/tests/stopping_accuracy/final_approach.rs)
+repeat both MS47 departures separately. Down North remains one protected
+block. Keep Study D, the 135 mm platform margins, the 1,770 mm berth from
+B2, 28 mm behind the set and 100 mm ahead. Only the exact berth at rest
+permits release. Sectional release at T2 and XO3 remains observation only.
+
+#### How does a slower approach affect an unexpected brake change?
+
+Request a speed cap at departure using the ordinary automatic speed
+command. The decision precedes the first speed step below free acceleration
+under that cap. Commit to that step with the original 69 mm/tick² brake.
+The five examples have exact nominal braking distances. They include both
+sides of the following Up booking and allow a direct comparison without
+a rounding adjustment in the remaining moving steps.
+
+| Demand cap (mm/tick) | Decision from B2 (mm) | Committed step (mm) | Remaining nominal moving steps (mm) |
+| ---: | ---: | ---: | --- |
+| 360 | 900 | 312 | 243, 174, 105, 36 |
+| 260 | 1,380 | 199 | 130, 61 |
+| 240 | 1,320 | 216 | 147, 78, 9 |
+| 219 | 1,455 | 174 | 105, 36 |
+| 200 | 1,560 | 139 | 70, 1 |
+
+After commitment, apply zero demand and hold it through standstill. Only
+then does the test station use the realised braking rate, from 61 through
+73 mm/tick². No approach decision sees that rate. This models one final
+brake application without further traction or recovery. The time and
+position of the change depend on the approach. The tests do not model
+an adhesion fault at a fixed point on the rails.
+
+Ordinary simulation limits each step to fit the service stop. This would
+hide an overrun. For a weak brake the [test station](../src/handover/running/tests.rs)
+injects the excess coasting distance as a service stopping fault after
+commitment. The booked berth, destination margin, signal barriers and
+release rule stay fixed. A separate check subtracts the realised rate
+from each measured speed down to zero. It rejects any clipped step,
+reapplication of power or premature unlock. Clean runs without injection
+must reproduce the nominal motion and timing for each speed cap.
+
+Run 130 cases. Confirm position from both the measured speeds and block
+coordinates. Check the T2 link, all six locks, lift-out signals and the
+following Up. A missed berth must keep the route locked through tick 260.
+An absent release or grant gives no measured recovery time. Replay must
+reproduce each step with the external setting and reject an altered rate
+or fabricated release.
+
+#### What can faster detection resolve?
+
+The [sampling study](../src/maryport_live/automatic/tests/stopping_accuracy/final_approach/sampling.rs)
+uses nine latched front crossings. Travel within a measured three-second
+step is assumed uniform. Sample from departure at intervals of 3,000,
+1,000, 500, 250 and 100 ms. Repeat each mark 1 mm either side. An exact
+boundary counts immediately. A front at 1,742 mm still leaves the rear
+on E. A missing observation is unknown. These readings cannot change
+the three-second controller clock, speed, signals or movement authority.
+
+Actions retains `r13-t2-final-approach.json` with the regression results.
+Each row gives absolute ticks from 16:30, observed displacement per tick
+through the first zero, both clearances and the signed error. The three
+marker arrays use milliseconds from departure in `periods_ms` order.
+Null indicates no crossing, unlock, grant or completion by the cutoff.
+No physical performance or new tolerance is inferred.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select

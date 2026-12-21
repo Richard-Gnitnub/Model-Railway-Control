@@ -6,6 +6,7 @@ use super::*;
 use crate::timetable::MovementStatus;
 use serde_json::{Value, json};
 
+mod final_approach;
 mod sections;
 
 const EXIT: &str = "down-from-platform";
