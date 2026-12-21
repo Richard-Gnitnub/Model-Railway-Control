@@ -22,6 +22,9 @@ use model_railway_control::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[path = "maryport_operating_session_cli/commands.rs"]
+mod commands;
+
 const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
 const RECOVERY_OPTIONS: &[&str] = &["--session-recovery", "--layout-effects"];
 const XO3_OPTIONS: &[&str] = &[
@@ -49,7 +52,7 @@ impl Drop for Process {
 }
 
 struct Server {
-    _process: Process,
+    process: Process,
     address: SocketAddr,
 }
 
@@ -110,11 +113,11 @@ impl Server {
     }
 
     fn spawn_at(options: &[&str], checkpoint: Option<&Path>, tick_ms: &str) -> Self {
-        let mut process = Process(
-            Self::program(options, checkpoint, tick_ms)
-                .spawn()
-                .expect("start live Maryport operating session"),
-        );
+        Self::launch(&mut Self::program(options, checkpoint, tick_ms))
+    }
+
+    fn launch(command: &mut Command) -> Self {
+        let mut process = Process(command.spawn().expect("start Maryport"));
         let stdout = process.0.stdout.take().expect("read startup address");
         let (ready, notice) = mpsc::sync_channel(1);
         thread::spawn(move || {
@@ -134,17 +137,14 @@ impl Server {
             .unwrap_or_else(|| panic!("unexpected startup message: {line:?}"))
             .parse()
             .expect("parse loopback address");
-        Self {
-            _process: process,
-            address,
-        }
+        Self { process, address }
     }
 
     fn request(&self, path: &str, command: Option<Value>) -> Vec<u8> {
         self.request_with_status(path, command, 200)
     }
 
-    fn request_with_status(&self, path: &str, command: Option<Value>, status: u16) -> Vec<u8> {
+    fn exchange(&self, path: &str, command: Option<Value>) -> Vec<u8> {
         let timeout = Duration::from_secs(3);
         let mut stream =
             TcpStream::connect_timeout(&self.address, timeout).expect("connect to Maryport");
@@ -175,6 +175,11 @@ impl Server {
         stream
             .read_to_end(&mut response)
             .unwrap_or_else(|error| panic!("read Maryport {path}: {error}"));
+        response
+    }
+
+    fn request_with_status(&self, path: &str, command: Option<Value>, status: u16) -> Vec<u8> {
+        let mut response = self.exchange(path, command);
         assert!(
             response.starts_with(format!("HTTP/1.1 {status} ").as_bytes()),
             "{}",
@@ -238,6 +243,20 @@ impl Drop for TestCheckpoint {
     }
 }
 
+fn expect_failure(child: &mut Process, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "Maryport did not exit");
+        thread::sleep(Duration::from_millis(10));
+    };
+    let stderr = std::io::read_to_string(child.0.stderr.take().unwrap()).unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert!(stderr.contains(expected), "{stderr}");
+}
+
 fn assert_recovery_refused(path: &Path, expected: &str) {
     let original = std::fs::read(path).unwrap();
     let mut child = Process(
@@ -246,20 +265,47 @@ fn assert_recovery_refused(path: &Path, expected: &str) {
             .spawn()
             .expect("attempt recovery"),
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let status = loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "Maryport startup did not exit");
-        thread::sleep(Duration::from_millis(10));
-    };
+    expect_failure(&mut child, expected);
     let stdout = std::io::read_to_string(child.0.stdout.take().unwrap()).unwrap();
-    let stderr = std::io::read_to_string(child.0.stderr.take().unwrap()).unwrap();
-    assert!(!status.success());
     assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains(expected), "{stderr}");
     assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn failed_checkpoint_commit_withholds_the_reply_and_preserves_the_last_grant() {
+    let checkpoint = TestCheckpoint::new();
+    let directory = checkpoint.0.join("active");
+    let offline = checkpoint.0.join("offline");
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("session.json");
+    // Keep the clock between ticks so the command itself must commit the next revision.
+    let mut command = Server::program(RECOVERY_OPTIONS, Some(&path), "60000");
+    let mut server = Server::launch(command.stderr(Stdio::piped()));
+    let ready = server.state();
+    let start = recovery_command(&server, &ready, "start", json!({}));
+    assert_eq!(start.outcome, Outcome::Applied);
+    let railway = &start.snapshot.state.railway;
+    assert!(!railway.locks.is_empty());
+    let committed = std::fs::read(&path).unwrap();
+
+    // Take away the journal directory, even on runners that can bypass write permissions.
+    std::fs::rename(&directory, &offline).unwrap();
+    let fault = json!({
+        "action": "inject_session_fault", "fault": "detector",
+        "run_id": ready.run_id, "client": CAB
+    });
+    let reply = server.exchange("/api/cab", Some(fault));
+    assert!(reply.is_empty(), "uncommitted command received a reply");
+    expect_failure(&mut server.process, "cannot commit Maryport checkpoint");
+    std::fs::rename(&offline, &directory).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), committed);
+
+    let restarted = Server::recovery(&path);
+    let held = restarted.state();
+    assert_ne!(held.run_id, ready.run_id);
+    assert_eq!(held.session_recovery["hold"]["reason"], "restart");
+    assert_eq!(held.state.railway.locks, railway.locks);
+    assert_eq!(held.state.railway.occupancy, railway.occupancy);
 }
 
 fn recovery_command(server: &Server, snapshot: &Snapshot, action: &str, fields: Value) -> CabReply {

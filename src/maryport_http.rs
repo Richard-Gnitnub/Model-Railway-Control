@@ -787,6 +787,19 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
+    mod requests;
+
+    pub(super) fn test_request(path: &str, body: Option<Value>) -> Request {
+        Request {
+            post: body.is_some(),
+            path: path.into(),
+            client: None,
+            credential: None,
+            locomotive: None,
+            body: body.map(|v| v.to_string().into_bytes()).unwrap_or_default(),
+        }
+    }
+
     pub(super) fn test_server() -> Server {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let phone =

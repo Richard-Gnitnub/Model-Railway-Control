@@ -9,10 +9,10 @@ use model_railway_control::{
 
 use super::{tests::test_server, *};
 
-const RUN: u64 = 17;
-const CAB: &str = "local-driver";
+pub(super) const RUN: u64 = 17;
+pub(super) const CAB: &str = "local-driver";
 
-fn exchange(
+pub(super) fn exchange(
     server: &mut Server,
     live: &mut MaryportLive<'_, '_>,
     message: &str,
@@ -42,7 +42,7 @@ fn exchange(
     (code, serde_json::from_str(body).unwrap())
 }
 
-fn post(server: &Server, body: &Value) -> String {
+pub(super) fn post(server: &Server, body: &Value) -> String {
     let payload = body.to_string();
     format!(
         "POST /api/cab HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\n\

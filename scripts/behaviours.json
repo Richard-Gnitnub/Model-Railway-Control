@@ -292,5 +292,35 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::measure_each_down_stop_against_both_boundaries",
     "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::reject_unrecorded_stop_errors_and_invented_release",
     "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::reject_unrecorded_stop_errors_and_invented_release"
+  },
+  {
+    "requirement": "A WiThrottle handset may resume only with a current lease and acknowledged protection. Rejected frames must preserve the train state and an overlong frame must suspend control under lock.",
+    "accept": "src/lib.rs | withrottle::tests::gateway::lost_proof_stops_the_cab_and_requires_both_acknowledgements",
+    "reject": "src/lib.rs | withrottle::tests::gateway::malformed_frames_do_not_drive_the_selected_train_or_hide_the_next_query",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_detector_drill_shares_authority_with_withrottle_and_replays"
+  },
+  {
+    "requirement": "A cab must start with compatible settings and refuse missing displays or busy ports before announcing a service.",
+    "accept": "tests/maryport_operating_session_cli.rs | live_tv_and_browser_cab_share_the_timetable_and_replay",
+    "reject": "tests/maryport_operating_session_cli.rs | commands::missing_displays_and_busy_cab_or_throttle_ports_abort_startup",
+    "replay": "tests/maryport_operating_session_cli.rs | live_tv_and_browser_cab_share_the_timetable_and_replay"
+  },
+  {
+    "requirement": "Commit each recovery command before replying. After a failed write, restart under the last committed locks and occupancy.",
+    "accept": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart",
+    "reject": "tests/maryport_operating_session_cli.rs | failed_checkpoint_commit_withholds_the_reply_and_preserves_the_last_grant",
+    "replay": "tests/maryport_operating_session_cli.rs | xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves"
+  },
+  {
+    "requirement": "A wagon still blocks the siding after a false clear. A restart must retain the route and reject damaged evidence, stale feedback and premature acknowledgement.",
+    "accept": "src/lib.rs | maryport_live::tests::siding::fresh_feedback_keeps_the_wagon_blocking_the_siding",
+    "reject": "src/lib.rs | maryport_live::tests::siding::restart_rejects_damaged_proof_and_premature_acknowledgement",
+    "replay": "src/lib.rs | maryport_live::tests::siding::restart_rejects_damaged_proof_and_premature_acknowledgement"
+  },
+  {
+    "requirement": "Reject invalid cab traffic without changing railway state and preserve the completed R13 replay until the current session resets.",
+    "accept": "src/main.rs | maryport_http::tests::requests::stale_reset_preserves_the_download_until_the_current_cab_resets",
+    "reject": "src/main.rs | maryport_http::tests::requests::invalid_cab_requests_cannot_start_or_record_a_session",
+    "replay": "src/main.rs | maryport_http::tests::requests::stale_reset_preserves_the_download_until_the_current_cab_resets"
   }
 ]

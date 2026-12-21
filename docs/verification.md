@@ -88,6 +88,24 @@ restart, jam, conflicting contacts, proof loss after Proceed and the
 Reviewers check that the assertions
 exercise the stated behaviour, including the failed condition and its repair.
 
+### Cab, command and recovery failures
+
+The [command tests](../tests/maryport_operating_session_cli/commands.rs)
+start the real executable. A missing display, a busy port or incompatible
+options must cause a diagnostic and a failed exit before a cab address is
+announced. The [checkpoint test](../tests/maryport_operating_session_cli.rs)
+takes the journal directory offline after a successful route grant. The
+server must close without acknowledging the next command. Restoring the
+directory and reopening the saved session must preserve the locks and
+occupancy under a new recovery hold.
+
+The [WiThrottle tests](../src/withrottle/tests/gateway.rs) use loopback
+sockets and advance the railway clock explicitly. They check the replies
+on the wire and the resulting ownership, speed requests and route locks.
+The [siding tests](../src/maryport_live/tests/siding.rs) replay the false
+clear and restart drills. Even after feedback recovers, the parked wagon
+still prevents entry. All of these checks use the simulator.
+
 ### Automatic R13 evidence
 
 The [R13 movement tests](../tests/maryport_automatic.rs) observe both passenger
