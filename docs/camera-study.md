@@ -7,11 +7,37 @@ Four proposed pelmet cameras cover most of the
 planning stage. All distances below come from the model. Physical work
 remains [parked](bench.md).
 
-![Maryport pelmet views A to D, blind return and the Down train stopped 28 mm beyond the T2 clearance boundary at the rear and 100 mm short of the lift-out entry at the front](maryport-r13-camera.svg)
+![Maryport pelmet views A to D with the Study D signals, blind return and T2 stopping margins](maryport-r13-camera.svg)
 
 Open the SVG directly and use Tab or hover to highlight a camera view.
 Yellow rings and pink lines show the 13 proposed spots and six sampled
 lengths. Mint diamonds mark survey references. They add no sensor channels.
+
+## Reading the Study D signals
+
+Follow each leader to the rail for the signal position. White triangles
+point **towards the approaching driver**. The open arrows on the East
+roads show train movement. The heads stay upright so you can read them
+as a driver would. Hover over a head for its name and purpose, or use
+Tab to highlight its triangle. The drawing shows all signals at Stop.
+
+| Signal | Faces trains approaching from | Equipment and route |
+| --- | --- | --- |
+| MS48 · A1 | Down East | Three aspects. Right-hand feather for Down Through. |
+| MS14 · C2 | Up North | Three aspects. Right-hand feather for the platform. This selection is inferred. |
+| MS31 | Platform towards Workington | Red and green. The post is the white dot 135 mm beyond B1. |
+| MS47 | Platform towards Carlisle | Red and green. The post is the mint diamond 135 mm beyond B2. |
+| MS18 · A6 | Up Through | Three aspects. Freight towards Workington at XO1. |
+| MS45 · C1 | Down Through | Three aspects. Freight towards Carlisle at T2. |
+| Down entry · C3 | Down North | Three aspects. Protects entry to the lift-out. |
+| Up entry · D1 | Up East | Three aspects. The current working uses only red and green. |
+| 34A · A3 | Up siding | Top 36 to the headshunt. Bottom 33 to the Up Main towards Workington. |
+| 34B · A2 | Up Main | Top 32 towards the station. Bottom 35 to the Up siding. |
+
+The [Study D working](r13-automatic.md#study-d-signalling) keeps both
+feathers dark until their indicated route is proved. The restricted
+pickup from the headshunt has separate protection. The camera labels
+refer to existing spots. The signal layer adds no detectors.
 
 ## Measuring the Down departure at T2
 

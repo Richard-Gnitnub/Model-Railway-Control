@@ -63,6 +63,26 @@ test('R13 pelmet study highlights all four views and keeps the blind return visi
   await page.screenshot({
     path: fileURLToPath(new URL('../../target/displays/r13-pelmet-study.png', import.meta.url)),
   });
+  // Check the visible signal layer and the triangles independently of the camera targets.
+  const signals = page.locator('#signals > g');
+  await expect(signals).toHaveCount(10);
+  await expect(page.locator('#signals .head')).toHaveCount(8);
+  await expect(page.locator('#signals .disc')).toHaveCount(4);
+  await expect(page.locator('#signals .feather')).toHaveCount(2);
+  for (const signal of await signals.all()) {
+    await expect(signal.locator('.name')).toBeInViewport({ ratio: 1 });
+    await expect(signal.locator('.facing')).toBeVisible();
+    await signal.focus();
+    await expect(signal.locator('.facing')).toHaveCSS('fill', 'rgb(255, 225, 113)');
+  }
+  // C1 is shared with MS45. Keep the Down Through caption clear of boundary E.
+  const through = await page.locator('#down-circuit .detail').last().boundingBox();
+  const boundary = await page.locator('#t2-e + text').boundingBox();
+  expect(through.y + through.height).toBeLessThan(boundary.y);
+  await page.locator('#ms47 .name').hover();
+  await expect(page.locator('#ms47 .facing')).toHaveCSS('fill', 'rgb(255, 225, 113)');
+  await page.mouse.move(10, 10);
+  await expect(page.locator('#ms47 .facing')).toHaveCSS('fill', 'rgb(255, 255, 255)');
   // Operate the drawing through both pointer and keyboard at cab-plan scale.
   for (const key of lenses) {
     await page.locator('#camera-' + key).hover();
