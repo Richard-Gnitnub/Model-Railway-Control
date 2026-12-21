@@ -1,8 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="2020" height="1420" style="max-width:100%;height:auto" viewBox="0 0 2020 1420" role="img" aria-labelledby="title desc">
-  <title id="title">Maryport R13 · Pelmet camera coverage study</title>
+     width="2020" height="1800" style="max-width:100%;height:auto" viewBox="0 0 2020 1800" role="img" aria-labelledby="title desc">
+  <title id="title">Maryport R13 · Pelmet camera coverage and T2 stopping study</title>
   <desc id="desc">Four proposed EX-SensorCAM views over the R13 cab drawing. North is to the right.
     Yellow rings mark thirteen observations and pink lines mark six sampled lengths.
+    Mint diamonds are survey references. The lower strip follows the Down train from B2 towards Carlisle.
+    Its modelled rear clears E by 28 mm when its front stops 100 mm short of C3. No physical measurements exist.
     The hatched Workington return falls outside the proposed views. Orange rings mark possible occlusion.
     Six optional indications could replace separate infrared detectors after trials. Keep independent
     block, tail, turnout and lift-out proof. No detector removal has been approved.</desc>
@@ -23,6 +25,15 @@
       .rail {fill:none;stroke-linejoin:round;stroke-linecap:round}
       .plot text {font-size:46px;fill:#f4fcff;font-weight:bold;paint-order:stroke;stroke:#0e273b;stroke-width:10px;stroke-linejoin:round}
       .plot .code {fill:#ffe171}
+      .plot .survey {fill:#70ffdf}
+      .callout {stroke:#70ffdf;stroke-width:4;fill:none;pointer-events:none}
+      .mark {color:#70ffdf;outline:none}
+      .mark:hover,.mark:focus {color:white}
+      #t2-profile text {fill:#f3f9fc}
+      #t2-profile .accent {fill:#70ffdf}
+      #t2-profile .ring {fill:#ffe171}
+      #t2-profile .note {fill:#c4dce8;font-size:20px}
+      .measure {fill:none;stroke:#70ffdf;stroke-width:2}
       .plot .pink {fill:#ff96b6}
       .plot .minor {font-size:41px;font-weight:normal;fill:#cfe1eb}
       .plot .zone {font-size:39px;letter-spacing:5px;fill:#c6dce8}
@@ -39,6 +50,18 @@
       .link {cursor:help}
       .spot:focus,.sample:focus {outline:5px solid #fff;outline-offset:8px}
     </style>
+    <path id="reference" d="M0 -24L24 0 0 24 -24 0Z" fill="currentColor" stroke="#0b2031" stroke-width="6"/>
+    <pattern id="panes" width="40" height="22" patternUnits="userSpaceOnUse">
+      <rect x="3" y="2" width="33" height="18" rx="3" fill="#102e40"/>
+      <path d="M16 3H26L19 19H9Z" fill="#214963"/>
+      <path d="M20 3V19" stroke="#376174" stroke-width="1.5"/>
+    </pattern>
+    <g id="cab-end">
+      <path d="M0 0Q0 -24 14 -24H36V24H14Q0 24 0 0" fill="#ffca56"/>
+      <path d="M7 -3L11 -16H28V-3ZM7 3L11 16H28V3Z" fill="#13394b"/>
+      <rect x="43" y="-18" width="20" height="36" rx="3" fill="#b6e2ed"/>
+      <path d="M47 -8H59V5H47Z" fill="#102e40"/>
+    </g>
     <pattern id="grid" patternUnits="userSpaceOnUse" width="250" height="250">
       <path d="M0 250V0H250" stroke="#458199" stroke-opacity=".34" stroke-width="3" fill="none"/>
       <path d="M0 16V0H16M234 0H250V16M0 234V250H16M234 250H250V234" stroke="#6c9aaf" stroke-width="3" opacity=".55" fill="none"/>
@@ -71,7 +94,7 @@
       <circle r="91" fill="#ff9b42" fill-opacity=".12" stroke="#ffa452" stroke-width="7" stroke-dasharray="12 10"/>
     </g>
   </defs>
-  <rect width="2020" height="1420" fill="#f7f8f1"/>
+  <rect width="2020" height="1800" fill="#f7f8f1"/>
   <path d="M54 0H544" stroke="#008477" stroke-width="14"/>
   <path d="M544 0H1000" stroke="#3877b3" stroke-width="14"/>
   <path d="M1000 0H1500" stroke="#e89b30" stroke-width="14"/>
@@ -102,21 +125,23 @@
     <path d="M28 96H66M30 103H64M37 90V110M57 90V110" stroke="#fdbc76" stroke-width="2"/>
     <path d="M31 111H63M34 111v9M60 111v9" stroke="#112f40" stroke-width="6"/>
   </g>
-  <text x="1966" y="67" class="eyebrow end">PROPOSAL   /   01</text>
-  <text x="1966" y="106" class="sub end">Sightlines unverified</text>
+  <text x="1966" y="67" class="eyebrow end">PROPOSAL   /   02</text>
+  <text x="1966" y="106" class="sub end">Unbuilt layout</text>
   <rect x="40" y="145" width="1364" height="1220" rx="9" fill="#0b2031"/>
   <g transform="translate(0 177)">
     <use xlink:href="#lens" transform="translate(90 0) scale(.2)" color="#80ead5"/>
-    <text class="key" x="123" y="7">Camera centre</text>
-    <use xlink:href="#spot" transform="translate(353 0) scale(.4)" color="#ffe16d"/>
-    <text class="key" x="378" y="7">Spot</text>
-    <path d="M492 0h46" stroke="#ff779f" stroke-width="9" stroke-linecap="round"/>
-    <path d="M492 0h46" stroke="#481731" stroke-dasharray="4 6" stroke-width="4"/>
-    <text class="key" x="555" y="7">Sampled line</text>
-    <rect x="758" y="-11" width="40" height="22" fill="url(#blind-key)" stroke="#fa907a"/>
-    <text class="key" x="814" y="7">Blind area</text>
-    <use xlink:href="#risk" transform="translate(1009 0) scale(.15)" style="stroke-width:9"/>
-    <text class="key" x="1034" y="7">Occlusion risk</text>
+    <text class="key" x="123" y="7">Lens centre</text>
+    <use xlink:href="#spot" transform="translate(297 0) scale(.4)" color="#ffe16d"/>
+    <text class="key" x="320" y="7">Spot</text>
+    <path d="M412 0h39" stroke="#ff779f" stroke-width="9" stroke-linecap="round"/>
+    <path d="M412 0h39" stroke="#481731" stroke-dasharray="4 6" stroke-width="4"/>
+    <text class="key" x="468" y="7">Sampled line</text>
+    <use xlink:href="#reference" transform="translate(654 0) scale(.46)" color="#70ffdf"/>
+    <text class="key" x="677" y="7">T2 reference</text>
+    <rect x="850" y="-11" width="34" height="22" fill="url(#blind-key)" stroke="#fa907a"/>
+    <text class="key" x="898" y="7">Blind area</text>
+    <use xlink:href="#risk" transform="translate(1055 0) scale(.15)" style="stroke-width:9"/>
+    <text class="key" x="1080" y="7">Occlusion risk</text>
     <path d="M1280 0H1362L1344 -9M1362 0L1344 9" stroke="#fff" stroke-width="3" fill="none"/>
     <text x="1267" y="7" class="key heavy end">N</text>
   </g>
@@ -334,6 +359,12 @@
     </g></g>
     <use xlink:href="#rail" stroke="#c3dce9" stroke-width="17" stroke-linecap="round"/>
     <use xlink:href="#rail" stroke="#35576b" stroke-width="6" stroke-linecap="round"/>
+    <!-- Follow the Down rail from B2 to the proposed stopping position. -->
+    <g id="t2-run" stroke="#5bf3ce" stroke-width="10" fill="none" pointer-events="none">
+      <use xlink:href="#down-platform-north"/>
+      <use xlink:href="#down-t2-xo2"/>
+      <use xlink:href="#down-north" stroke-dasharray="1202.29 101"/>
+    </g>
     <path d="M2434 494l12 -81M296 2020l72 -29" stroke="#d9e8f2" stroke-width="13"/>
     <!-- Each coloured length is a sampling target. Real sensor banks must be aligned in the camera image. -->
     <g stroke="#ff779f" stroke-width="23">
@@ -428,13 +459,13 @@
       </g>
       <g>
         <path class="leader" d="M1046 202L880 74H744"/>
-        <use id="B1" x="1046.29" y="202.28" xlink:href="#spot" class="spot link" tabindex="0"><title>B1 · Up platform starter · Workington end</title></use>
-        <text x="714" y="90" text-anchor="end"><tspan class="code">B1</tspan>  MS31</text>
+        <use id="B1" x="1046.29" y="202.28" xlink:href="#spot" class="spot link" tabindex="0"><title>B1 · Up platform stop · MS31 stands 135 mm farther towards Workington</title></use>
+        <text x="714" y="90" text-anchor="end"><tspan class="code">B1</tspan>  Up stop</text>
       </g>
       <g>
         <path class="leader" d="M2294 202L2460 74H2602"/>
-        <use id="B2" x="2293.71" y="202.28" xlink:href="#spot" class="spot link" tabindex="0"><title>B2 · Down platform starter · Carlisle end</title></use>
-        <text x="2630" y="90" text-anchor="start"><tspan class="code">B2</tspan>  MS47</text>
+        <use id="B2" x="2293.71" y="202.28" xlink:href="#spot" class="spot link" tabindex="0"><title>B2 · Down platform stop · Zero for the T2 run towards Carlisle</title></use>
+        <text x="2630" y="90" text-anchor="start"><tspan class="code">B2</tspan>  Start</text>
       </g>
       <g>
         <path class="leader" d="M2391 446L2461 566V651"/>
@@ -443,8 +474,27 @@
       </g>
       <g>
         <path class="leader" d="M2780 389L2898 301H2970"/>
-        <use id="C1" x="2779.92" y="388.87" xlink:href="#spot" class="spot link" tabindex="0"><title>C1 · Carlisle end · T2 platform turnout beside the Down end of XO2</title></use>
+        <use id="C1" x="2779.92" y="388.87" xlink:href="#spot" class="spot link" tabindex="0"><title>C1 · Carlisle end · T2 platform turnout · Start timing the front here, 525 mm from B2</title></use>
         <text x="2995" y="323" text-anchor="start"><tspan class="code">C1</tspan>  T2</text>
+      </g>
+      <g id="t2-references">
+        <path class="callout" d="M2426 228L2555 177H2610M2816 412L2922 384H2970M3100 763L2966 790H2906M3158 1500H2985"/>
+        <use id="t2-ms47" x="2426.11" y="227.57" xlink:href="#reference" class="mark link" tabindex="0">
+          <title>View B · Down starter MS47 · Record front passage 135 mm beyond B2</title>
+        </use>
+        <text x="2630" y="193" class="survey">MS47</text>
+        <use id="t2-e" x="2816.32" y="412.36" xlink:href="#reference" class="mark link" tabindex="0">
+          <title>View C · E · Watch the physical rear at the end of the 43 mm T2 link. Survey the actual fouling and detector limits separately.</title>
+        </use>
+        <text x="2995" y="404"><tspan class="survey">E</tspan>  Boundary</text>
+        <use id="t2-m" x="3100.12" y="762.57" xlink:href="#reference" class="mark link" tabindex="0">
+          <title>View C · M · Time the same front edge 500 mm along the rails beyond C1</title>
+        </use>
+        <text x="2882" y="806" class="end"><tspan class="survey">M</tspan>  Timing</text>
+        <use id="t2-stop" x="3157.5" y="1499.98" xlink:href="#reference" class="mark link" tabindex="0">
+          <title>View C · Down North stop · Front 100 mm short of C3, rear 28 mm beyond E in the model</title>
+        </use>
+        <text x="2956" y="1516" class="end survey">Front stop</text>
       </g>
       <g>
         <path class="leader" d="M3105 1092L2870 896H2795"/>
@@ -514,7 +564,7 @@
       <text x="1519" y="2" class="label">Station</text>
       <text x="1965" y="1" class="setting end">1670  /  675</text>
       <text x="1519" y="36" class="sm">Platform loop and wagon berth</text>
-      <text x="1519" y="65" class="setting">B1–B3    ·    L2, L4</text>
+      <text x="1519" y="65" class="setting">B1–B3   ·   L2, L4   ·   MS47</text>
     </g>
     <g transform="translate(0 437)">
       <rect x="1448" y="-19" width="52" height="54" rx="9" fill="#ffc160"/>
@@ -522,7 +572,7 @@
       <text x="1519" y="2" class="label">Carlisle</text>
       <text x="1965" y="1" class="setting end">2665  /  1150</text>
       <text x="1519" y="36" class="sm">XO2 and Down lift-out entry</text>
-      <text x="1519" y="65" class="setting">C1–C3</text>
+      <text x="1519" y="65" class="setting">C1–C3   ·   E, M and front stop</text>
     </g>
     <g transform="translate(0 548)">
       <rect x="1448" y="-19" width="52" height="54" rx="9" fill="#c1a2ff"/>
@@ -555,6 +605,69 @@
     <text x="1448" y="1301" class="sm">Test shadows at 34A, the parked wagon</text>
     <text x="1448" y="1332" class="sm">and both deck roads with adjacent stock.</text>
   </g>
-  <text x="54" y="1401" class="sm" style="fill:#35596a">Assumed fixed wide lens   ·   Check the pelmet edge, viewing angle and lighting on site. Symbols are enlarged for clarity.</text>
-  <text x="1966" y="1401" class="setting end">STUDY C    /    PLATFORM LOOP</text>
+  <!-- Straightened Down route. One horizontal unit per model millimetre from B2. -->
+  <rect x="40" y="1387" width="1940" height="361" rx="9" fill="#0b2031"/>
+  <g id="t2-profile" transform="translate(75 1400)">
+    <title>T2 · Proposed positions along the Down route, with both ends of the set at rest</title>
+    <text x="0" y="32" class="label">T2   /   Down to Carlisle</text>
+    <text x="392" y="31" class="note">Model distances along the rail from B2 in mm</text>
+    <text x="1870" y="31" class="accent heavy end">Sectional release remains observation only</text>
+    <path d="M0 52H1870M0 283H1870" stroke="#375467" stroke-width="2"/>
+
+    <!-- Measure front passage at C1 and M. Read E at the rear independently. -->
+    <g class="measure">
+      <path d="M0 96V87H135V96M525 96V87H1025V96"/>
+      <line id="axis-b2" x1="0" x2="0" y1="138" y2="196"/>
+      <line id="axis-ms47" x1="135" x2="135" y1="138" y2="196"/>
+      <line id="axis-c1" x1="525" x2="525" y1="105" y2="216"/>
+      <line id="axis-e" x1="568" x2="568" y1="144" y2="254" stroke-width="3"/>
+      <line id="axis-m" x1="1025" x2="1025" y1="105" y2="170"/>
+      <line id="axis-stop" x1="1770" x2="1770" y1="136" y2="238"/>
+      <line id="axis-c3" x1="1870" x2="1870" y1="136" y2="238"/>
+    </g>
+    <rect x="13" y="70" width="109" height="31" fill="#0b2031"/>
+    <text x="67" y="94" class="mid heavy accent">135 mm</text>
+    <rect x="617" y="70" width="316" height="31" fill="#0b2031"/>
+    <text x="775" y="94" class="mid heavy accent">500 mm   ·   time the front</text>
+    <text x="0" y="128"><tspan class="ring heavy">B2</tspan>  0</text>
+    <text x="135" y="128"><tspan class="accent heavy">MS47</tspan>  +135</text>
+    <text x="510" y="128" class="end"><tspan class="ring heavy">C1</tspan>  T2  +525</text>
+    <text x="1041" y="128"><tspan class="accent heavy">M</tspan>  +1,025</text>
+    <text x="1754" y="128" class="end"><tspan class="accent heavy">Front stop</tspan>  +1,770</text>
+    <text x="1870" y="94" class="end"><tspan class="ring heavy">C3</tspan>  +1,870</text>
+    <path d="M1870 104V136" class="measure"/>
+    <path d="M0 173H1870" stroke="#315268" stroke-width="30" stroke-dasharray="5 11"/>
+    <path d="M0 165H1870M0 181H1870" stroke="#a7c7d4" stroke-width="3"/>
+    <g color="#ffe16d">
+      <use xlink:href="#spot" transform="translate(0 173) scale(.42)"/>
+      <use xlink:href="#spot" transform="translate(525 173) scale(.42)"/>
+      <use xlink:href="#spot" transform="translate(1870 173) scale(.42)"/>
+    </g>
+    <g color="#70ffdf">
+      <use xlink:href="#reference" transform="translate(135 173) scale(.48)"/>
+      <use xlink:href="#reference" transform="translate(568 173) scale(.48)"/>
+      <use xlink:href="#reference" transform="translate(1025 137) scale(.48)"/>
+      <use xlink:href="#reference" transform="translate(1770 137) scale(.48)"/>
+    </g>
+    <path d="M568 201H596M1770 201H1870" stroke="#70ffdf" stroke-width="5"/>
+    <rect id="t2-set" x="596" width="1174" y="149" height="48" rx="13" fill="#2681a2"/>
+    <path d="M630 154H1736M630 192H1736" stroke="#84c7d5" stroke-width="3"/>
+    <use xlink:href="#cab-end" transform="translate(596 173)"/>
+    <use xlink:href="#cab-end" transform="translate(1770 173) scale(-1 1)"/>
+    <path transform="translate(660 162)" d="M0 0H320V22H0Z" fill="url(#panes)"/>
+    <path transform="translate(1386 162)" d="M0 0H320V22H0Z" fill="url(#panes)"/>
+    <rect x="980" y="153" width="406" height="40" rx="5" fill="#0b3549"/>
+    <text x="1183" y="181" class="mid heavy">1,174 mm passenger set at rest</text>
+
+    <path class="measure" d="M432 213H568M525 206V221M596 195V238H625M568 238H596M1770 231H1870M1820 231V246H1797"/>
+    <text x="419" y="220" class="end accent heavy">43 mm link</text>
+    <text x="552" y="260" class="end"><tspan class="accent heavy">E</tspan>  Clearance boundary  +568</text>
+    <text x="640" y="245"><tspan class="accent heavy">28 mm clear</tspan>  ·  Rear +596</text>
+    <text x="1782" y="253" class="end"><tspan class="accent heavy">100 mm</tspan>  short of the Down lift-out entry</text>
+    <text x="0" y="322" class="note"><tspan class="heavy" style="fill:#73bdff">B</tspan>   Record departure and MS47.</text>
+    <text x="418" y="322" class="note"><tspan class="heavy" style="fill:#ffc160">C</tspan>   Watch the rear pass E once the front travels beyond 1,742 mm.</text>
+    <text x="1870" y="322" class="note end">Survey detector and fouling limits separately.</text>
+  </g>
+  <text x="54" y="1781" class="sm" style="fill:#35596a">Assumed fixed wide lens   ·   Check the pelmet edge, viewing angle and lighting on site. Symbols are enlarged for clarity.</text>
+  <text x="1966" y="1781" class="setting end">STUDY D    /    T2 MEASUREMENTS</text>
 </svg>

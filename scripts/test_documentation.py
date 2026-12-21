@@ -7,8 +7,11 @@ import unittest
 from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 
+from test_automatic_drawing import at_fraction, points
+
 
 ROOT = Path(__file__).resolve().parents[1]
+CAMERA_STUDY = ROOT / "docs/maryport-r13-camera.svg"
 SIGNAL_PLAN = ROOT / "docs/maryport-r13-signals.svg"
 CAB_STUDY = ROOT / "docs/maryport-cab-view-b.svg"
 CAB_STUDY_C = ROOT / "docs/maryport-cab-view-c.svg"
@@ -288,13 +291,10 @@ class MaryportDrawings(unittest.TestCase):
             self.assert_architecture(drawing)
 
     def camera_map(self):
-        drawing = ET.parse(ROOT / "docs/maryport-r13-camera.svg").getroot()
+        drawing = ET.parse(CAMERA_STUDY).getroot()
         return self.element(drawing, "g", "map")
 
     def assert_coverage(self, plan):
-        def points(shape):
-            return [tuple(map(float, pair.split(","))) for pair in shape.get("points").split()]
-
         def rect(key):
             shape = self.element(plan, "rect", key)
             return tuple(float(shape.get(k)) for k in ("x", "y", "width", "height"))
@@ -326,16 +326,7 @@ class MaryportDrawings(unittest.TestCase):
         self.assertEqual(rect("blind-return"), (0, 2050, 1540, 700))
 
         # A1 is MS48 at 3200 mm along Down East. A4 is short of the headshunt end.
-        east = track["down-east"]
-        remaining = sum(dist(a, b) for a, b in zip(east, east[1:])) * 3200 / 4763
-        for a, b in zip(east, east[1:]):
-            length = dist(a, b)
-            if remaining <= length:
-                ms48 = tuple(x + (y - x) * remaining / length for x, y in zip(a, b))
-                break
-            remaining -= length
-        else:
-            self.fail("MS48 missing from Down East")
+        ms48 = at_fraction(track["down-east"], 3200 / 4763)
         spots = {
             "A1": ms48, "A2": track["xo3-lead"][0], "A3": track["xo3-lead"][-1],
             "A4": (307, 1930.03), "A5": track["down-t1-xo1"][0], "A6": track["xo1-lead"][-1],
@@ -374,6 +365,71 @@ class MaryportDrawings(unittest.TestCase):
         spot.clear()
         with self.assertRaises(AssertionError):
             self.assert_coverage(plan)
+
+    def assert_t2(self, drawing):
+        plan = self.element(drawing, "g", "map")
+        cab = ET.parse(ROOT / "tools/tv-display/maryport-r13.svg").getroot()
+        # Use the R13 model lengths. The 500 mm run starts at C1.
+        for key, road, fraction in (
+            ("t2-ms47", "down-platform-north", 135 / 525),
+            ("t2-e", "down-t2-xo2", 1),
+            ("t2-m", "down-north", (500 - 43) / 1302),
+            ("t2-stop", "down-north", (1302 - 100) / 1302),
+        ):
+            rail = points(self.element(cab, "polyline", road))
+            mark = self.element(plan, "use", key)
+            self.assertNotIn("transform", mark.attrib, key)
+            position = tuple(float(mark.get(axis)) for axis in "xy")
+            self.assertLess(dist(position, at_fraction(rail, fraction)), 0.1, key)
+
+        profile = self.element(drawing, "g", "t2-profile")
+        self.assertNotIn(profile, plan.iter())
+        # The straightened profile measures from the Down platform stop at B2.
+        for key, mm in (("b2", 0), ("ms47", 135), ("c1", 525), ("e", 568),
+                        ("m", 1025), ("stop", 1770), ("c3", 1870)):
+            line = self.element(profile, "line", "axis-" + key)
+            self.assertNotIn("transform", line.attrib, key)
+            self.assertEqual((float(line.get("x1")), float(line.get("x2"))), (mm, mm), key)
+        train = profile.find(f"{SVG}rect[@id='t2-set']")
+        self.assertIsNotNone(train)
+        self.assertNotIn("transform", train.attrib)
+        self.assertEqual(float(train.get("x")), 568 + 28)
+        self.assertEqual(float(train.get("width")), 1174)
+        text = " ".join("".join(node.itertext()) for node in profile.iter(SVG + "text"))
+        text = " ".join(text.split())
+        for value in ("135", "43", "500", "28", "100", "1,174"):
+            self.assertRegex(text, rf"(?<![\d,]){value} mm\b")
+        for mm in (135, 525, 568, 596, 1025, 1770, 1870):
+            self.assertIn(f"+{mm:,}", text)
+        self.assertIn("beyond 1,742 mm", text)
+        self.assertIn("Sectional release remains observation only", text)
+
+    def test_t2_marks_clearance_and_stopping_margins(self):
+        self.assert_t2(ET.parse(CAMERA_STUDY).getroot())
+
+    def test_rejects_missing_boundary_or_boundary_at_turnout(self):
+        drawing = ET.parse(CAMERA_STUDY).getroot()
+        boundary = self.element(drawing, "use", "t2-e")
+        turnout = self.element(drawing, "use", "C1")
+        for axis in "xy":
+            boundary.set(axis, turnout.get(axis))
+        with self.assertRaises(AssertionError):
+            self.assert_t2(drawing)
+        boundary.clear()
+        with self.assertRaises(AssertionError):
+            self.assert_t2(drawing)
+
+    def test_rejects_wrong_measurement_origin_or_tail_at_boundary(self):
+        drawing = ET.parse(CAMERA_STUDY).getroot()
+        mark = self.element(drawing, "line", "axis-m")
+        for axis in ("x1", "x2"):
+            mark.set(axis, str(568 + 500))  # Wrong origin E instead of C1.
+        with self.assertRaises(AssertionError):
+            self.assert_t2(drawing)
+        drawing = ET.parse(CAMERA_STUDY).getroot()
+        self.element(drawing, "rect", "t2-set").set("x", "568")
+        with self.assertRaises(AssertionError):
+            self.assert_t2(drawing)
 
 
 class Handbook(unittest.TestCase):

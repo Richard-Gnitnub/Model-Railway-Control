@@ -2,18 +2,50 @@
 
 [Home](../README.md) · [Open the SVG](maryport-r13-camera.svg) · [R13 track](../tools/tv-display/maryport-r13.svg) · [Bench proposal](accessories/README.md)
 
-Start with the goods job. When 08317 withdraws into the headshunt, the
-wagon should still be visible in the siding. A current detector can miss
-that wagon if it draws no power. Can the cameras show the driver where
-the wagon is and whether it still fouls the crossover?
+Four proposed pelmet cameras cover most of the
+[Study D railway](maryport-r13-automatic.svg). The layout is still at the
+planning stage. All distances below come from the model. Physical work
+remains [parked](bench.md).
 
-![Proposed camera views A to D with thirteen spots, six sampled lines and a blind stretch of both return roads](maryport-r13-camera.svg)
+![Maryport pelmet views A to D, blind return and the Down train stopped 28 mm beyond the T2 clearance boundary at the rear and 100 mm short of the lift-out entry at the front](maryport-r13-camera.svg)
 
-Open the SVG directly to highlight each view with the mouse or Tab.
-Hover over a spot or line for its purpose. The study uses the
-[platform-loop timetable](r13-archive.md#passenger-stops-in-the-platform-loop)
-and the cab's original curves, platform and lift-out. The colours show
-the proposed fields of view. Only the marked spots and lines are sampled.
+Open the SVG directly and use Tab or hover to highlight a camera view.
+Yellow rings and pink lines show the 13 proposed spots and six sampled
+lengths. Mint diamonds mark survey references. They add no sensor channels.
+
+## Measuring the Down departure at T2
+
+Follow the mint line from the Down platform stop towards Carlisle. The
+strip below the map straightens the route at a uniform scale. Measure along
+the track centreline from B2, including the curve.
+
+| View | Mark | From B2 | Observation |
+| --- | --- | ---: | --- |
+| B | B2 | 0 mm | Record first movement from the platform stop. |
+| B | MS47 | 135 mm | Record the front passing the starter. |
+| C | C1 at T2 | 525 mm | Start timing the leading edge. |
+| C | E | 568 mm | Watch the rear pass the far end of the 43 mm link into Down North. |
+| C | M | 1,025 mm | Time the same leading edge 500 mm beyond C1. |
+| C | Front stop | 1,770 mm | Record both ends at sustained rest. |
+| C | C3 | 1,870 mm | The Down lift-out entry lies 100 mm beyond the stop. |
+
+A 1,174 mm set clears E only when its front travels **beyond 1,742 mm**.
+At the proposed stop the rear is at 596 mm, just **28 mm clear**. The
+[stopping trial](r13-automatic.md#stopping-trial-and-scale-speed) uses all
+1,302 mm of Down North for the rear margin, the train and the front margin.
+Stopping 28 mm early would put the rear on E.
+
+For a future trial, synchronise both views to one clock. Divide the surveyed
+C1–M distance by elapsed seconds for mean speed in mm/s. Survey the physical
+fouling point and detector exit separately. Record when the rear crosses
+each, when the last pickup leaves detection and when the controller receives
+clear feedback. Use independent reference footage if testing the camera
+itself. Allow for overhang, stopping variation and measurement uncertainty.
+
+**Sectional release remains observation only at T2 and XO3.** Neither a
+camera sighting nor elapsed time releases a lock. The
+[combined trials](verification.md#combined-running-time-and-detector-trials)
+retain the full route until standstill, containment and fresh proof.
 
 ## What could be left out
 
@@ -24,7 +56,7 @@ of six installed sensors and no approval to remove protective equipment.
 | Spots | Camera observation | What it might replace |
 | --- | --- | --- |
 | A1 at MS48 and C2 at MS14 | Leading end past each home signal | Two passage detectors used for display and replay |
-| B1 at MS31 and B2 at MS47 | Passenger at the two ends of the platform | Two platform position indicators |
+| B1 and B2, 135 mm before MS31 and MS47 respectively | Passenger at the two ends of the platform | Two platform position indicators |
 | A4 in the headshunt and B3 at the wagon berth | Shunter approaching the end and stock remaining in the siding | Two local presence indicators |
 
 Retain current sensing, independent tail and fouling checks, turnout
@@ -70,11 +102,12 @@ the usable view. The drawing cannot establish physical coverage.
    crops. Keep conventional detection here. If visual continuity proves
    useful, trial a fifth landscape view centred at (900, 2075) with the
    same height and lens. No fifth camera is included in the drawing.
-2. **Goods first.** Compare A2, A3, L1 and L2 with independent observations
-   at the marked fouling limit. Place an unpowered wagon across the limit,
-   then wholly inside the siding. Verify B3 still detects it after the
-   shunter leaves. Repeat with a short wagon between sample points, tall
-   stock on the next road, changing light and a camera restart.
+2. **Goods first.** A current detector can miss an unpowered wagon after
+   08317 withdraws into the headshunt. Compare A2, A3, L1 and L2 with
+   independent observations at the marked fouling limit. Place the wagon
+   across the limit, then wholly inside the siding. Verify B3 still detects
+   it after the shunter leaves. Repeat with a short wagon between sample
+   points, tall stock on the next road, changing light and a camera restart.
 3. **Passenger and lift-out.** Compare both platform directions. Check
    for masking between deck roads. Record missed vehicles, false changes
    and detection delay against independent observations. Retain both
@@ -91,5 +124,3 @@ a wagon. Calibrate the spacing against the shortest vehicle. The
 describes a startup background capture and response delays up to half a
 second. A stationary wagon can become part of that background. A spot
 does not identify a vehicle or prove standstill.
-
-This is a drawing study only. Physical work remains [parked](bench.md).
