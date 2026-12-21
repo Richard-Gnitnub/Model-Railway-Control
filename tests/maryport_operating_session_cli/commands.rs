@@ -120,7 +120,10 @@ fn recovery_and_operator_options_require_a_compatible_timetable() {
 fn timetable_cabs_reject_unknown_presets_and_external_braking_rates() {
     let physics = "--driving-physics";
     let cab = "--locomotive-cab";
-    reject_options(&[physics, "class-37"], "expects light, heavy or low-adhesion");
+    reject_options(
+        &[physics, "class-37"],
+        "expects light, heavy or low-adhesion",
+    );
     reject_options(&[cab, "heavy"], "expects class-37 or distributed-freight");
     let profile = "--braking-profile";
     let file = "tests/fixtures/maryport-braking-profile.json";
