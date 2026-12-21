@@ -268,9 +268,10 @@ fn reject_clipped_braking_and_a_fabricated_unlock() {
 
         // Independently summed tails at 68 and 70. At 200 the final
         // 1 mm nominal step disappears when the brake is stronger.
-        for ((cap, prefix), (long, short)) in APPROACHES
-            .into_iter()
-            .zip([(10, -10), (3, -3), (6, -6), (3, -3), (3, -2)])
+        for ((cap, prefix), (long, short)) in
+            APPROACHES
+                .into_iter()
+                .zip([(10, -10), (3, -3), (6, -6), (3, -3), (3, -2)])
         {
             assert_eq!(record(cycle, cap, prefix, 68)["error_mm"], long);
             assert_eq!(record(cycle, cap, prefix, 70)["error_mm"], short);
