@@ -1,7 +1,7 @@
-"""Keep the automatic plan aligned with R13, Study D and the Study C ground discs."""
+"""Keep the automatic and camera plans aligned with R13, Study D and the Study C ground discs."""
 
 from copy import deepcopy
-from math import dist
+from math import atan2, degrees, dist
 from pathlib import Path
 import re
 import unittest
@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 DRAWING = "docs/maryport-r13-automatic.svg"
+CAMERA = ROOT / "docs/maryport-r13-camera.svg"
 SVG = "{http://www.w3.org/2000/svg}"
 HREF = "{http://www.w3.org/1999/xlink}href"
 
@@ -73,8 +74,9 @@ class AutomaticDrawing(unittest.TestCase):
         self.cab = ET.parse(ROOT / "tools/tv-display/maryport-r13.svg").getroot()
         self.rails = {node.get("id"): points(node) for node in self.cab.iter(SVG + "polyline")}
 
-    def element(self, key):
-        matches = self.plan.findall(f".//*[@id='{key}']")
+    def element(self, key, drawing=None):
+        root = self.plan if drawing is None else drawing
+        matches = root.findall(f".//*[@id='{key}']")
         self.assertEqual(len(matches), 1, key)
         return matches[0]
 
@@ -260,6 +262,109 @@ class AutomaticDrawing(unittest.TestCase):
         self.assert_heads()
         self.assert_running_routes()
         self.assert_shunting_routes()
+
+    def assert_camera_facing(self, key, group, rail, fraction):
+        arrows = group.findall(f"{SVG}use[@class='facing']")
+        self.assertEqual([a.get(HREF) for a in arrows], ["#face"], key)
+        rotation = re.fullmatch(r"translate\(([\d.]+) ([\d.]+)\) rotate\(([-\d.]+)\)",
+                                arrows[0].get("transform", ""))
+        self.assertIsNotNone(rotation, key)
+        # Sample the cab rail towards the approaching driver. SVG y increases downwards.
+        towards_b = key in {"ms14", "ms18", "platform-up", "up-lift-out"}
+        x, y = at_fraction(rail, fraction)
+        self.assertLess(dist((float(rotation[1]), float(rotation[2])), (x, y)), 0.1, key)
+        tx, ty = at_fraction(rail, fraction + (0.0001 if towards_b else -0.0001))
+        bearing = degrees(atan2(ty - y, tx - x))
+        error = (float(rotation[3]) - bearing + 180) % 360 - 180
+        self.assertLessEqual(abs(error), 2, key)
+
+    def assert_camera_signals(self, drawing):
+        for key in ("two-aspect", "three-aspect", "position-4"):
+            actual = ET.canonicalize(ET.tostring(self.element(key, drawing)), strip_text=True)
+            approved = ET.canonicalize(ET.tostring(self.element(key)), strip_text=True)
+            self.assertEqual(actual, approved, key)
+        face = self.element("face", drawing)
+        self.assertEqual([p.get("d") for p in face.iter(SVG + "path")], ["M34 -21L69 0 34 21Z"])
+        signals = self.element("signals", self.element("map", drawing))
+        self.assertCountEqual([node.get("id") for node in signals.findall(SVG + "g")], POSTS)
+        for node in signals.iter():
+            if node.get("class") != "facing":
+                self.assertNotIn("transform", node.attrib, node.get("id"))
+        spots = {"ms48": "A1", "post-34B": "A2", "post-34A": "A3", "ms18": "A6",
+                 "down-circuit": "C1", "ms14": "C2", "down-lift-out": "C3", "up-lift-out": "D1"}
+        for key, (road, fraction, expected) in POSTS.items():
+            group = self.element(key, signals)
+            names = group.findall(f"{SVG}text[@class='name']")
+            self.assertEqual([n.text for n in names], expected[:1], key)
+            title = group.findtext(SVG + "title", "")
+            self.assertIn(expected[0].replace(" entry", " lift-out entry"), title, key)
+            stem = group.find(f"{SVG}line[@class='stem']")
+            self.assertIsNotNone(stem, key)
+            anchor = tuple(float(stem.get(axis + "1")) for axis in "xy")
+            self.assertLess(dist(anchor, at_fraction(self.rails[road], fraction)), 0.1, key)
+            self.assert_camera_facing(key, group, self.rails[road], fraction)
+            codes = [n.text for n in group.findall(f".//{SVG}tspan[@class='code']")]
+            self.assertEqual(codes, [spots[key]] if key in spots else [], key)
+            if codes or key == "ms47":
+                mark = self.element(spots.get(key, "t2-ms47"), drawing)
+                self.assertEqual(anchor, tuple(float(mark.get(axis)) for axis in "xy"), key)
+            symbols = [s for s in group.findall(SVG + "use")
+                       if s.get("class") in {"head", "feather", "disc"}]
+            drawn = [(s.get("class"), s.get(HREF)) for s in symbols]
+            if key.startswith("post-"):
+                numbers = group.findall(f"{SVG}text[@class='number']")
+                self.assertEqual([n.text for n in numbers], expected[1:], key)
+                self.assertEqual(drawn, [("disc", "#disc")] * 2, key)
+                self.assertLess(float(symbols[0].get("y")), float(symbols[1].get("y")), key)
+                destinations = {"36": "Headshunt", "33": "Up Main", "32": "Up Main", "35": "Up siding"}
+                for disc, number in zip(symbols, numbers):
+                    self.assertEqual(disc.get("x"), stem.get("x2"), key)
+                    self.assertLess(abs(float(disc.get("y")) - float(number.get("y"))), 24, key)
+                    route = group.find(f"{SVG}text[@class='detail'][@y='{number.get('y')}']")
+                    self.assertIsNotNone(route, key)
+                    self.assertEqual(route.text, destinations[number.text], key)
+            else:
+                equipment = [("head", "#two-aspect" if key in TWO else "#three-aspect")]
+                if key in FEATHERS:
+                    equipment.append(("feather", "#position-4"))
+                    self.assertIn("Feather for " + FEATHERS[key], title, key)
+                self.assertCountEqual(drawn, equipment, key)
+                for symbol in symbols:
+                    for axis in "xy":
+                        self.assertEqual(float(symbol.get(axis)), float(stem.get(axis + "2")), key)
+
+    def test_camera_signals_match_study_d_and_face_the_approach(self):
+        self.assert_camera_signals(ET.parse(CAMERA).getroot())
+
+    def test_rejects_missing_camera_signal_feather_or_lamp(self):
+        for key, child in (("signals", "g[@id='up-lift-out']"), ("ms48", "use[@class='feather']"),
+                           ("three-aspect", "circle[@class='yellow']")):
+            with self.subTest(missing=child):
+                drawing = ET.parse(CAMERA).getroot()
+                group = self.element(key, drawing)
+                group.remove(group.find(SVG + child))
+                with self.assertRaises(AssertionError):
+                    self.assert_camera_signals(drawing)
+
+    def test_rejects_camera_starter_at_stop_or_entry_facing_away(self):
+        drawing = ET.parse(CAMERA).getroot()
+        stem = self.element("ms47", drawing).find(f"{SVG}line[@class='stem']")
+        x, y = self.rails["down-platform"][-1]
+        stem.attrib.update(x1=str(x), y1=str(y))
+        with self.assertRaises(AssertionError):
+            self.assert_camera_signals(drawing)
+        drawing = ET.parse(CAMERA).getroot()
+        arrow = self.element("down-lift-out", drawing).find(f"{SVG}use[@class='facing']")
+        arrow.set("transform", re.sub(r"rotate\([^)]+\)", "rotate(90)", arrow.get("transform")))
+        with self.assertRaises(AssertionError):
+            self.assert_camera_signals(drawing)
+
+    def test_rejects_camera_ground_disc_swap(self):
+        drawing = ET.parse(CAMERA).getroot()
+        top, bottom = self.element("post-34B", drawing).findall(f"{SVG}text[@class='number']")
+        top.text, bottom.text = bottom.text, top.text
+        with self.assertRaises(AssertionError):
+            self.assert_camera_signals(drawing)
 
     def test_rejects_starter_at_platform_stop(self):
         for name in ("platform-up", "ms47"):
