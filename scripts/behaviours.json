@@ -334,5 +334,17 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::braking::distinguish_planned_braking_from_a_change_after_commitment",
     "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::braking::reject_late_or_absent_marks_and_substituted_braking",
     "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::braking::reject_late_or_absent_marks_and_substituted_braking"
+  },
+  {
+    "requirement": "Vary realised final braking after commitment on both Down departures. Compare slower approaches with the clean timetable. Only the exact berth at rest may release all six locks or allow the next Up.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::match_the_unmodified_timetable_and_each_clean_speed_control",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::reject_clipped_braking_and_a_fabricated_unlock",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::compare_final_approaches_with_unannounced_braking_changes"
+  },
+  {
+    "requirement": "Resolve front crossings within an observed tick without changing the railway clock. Distinguish missing, late and misplaced reports from timely observations. No observation grants authority.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::sampling::separate_c1_and_e_before_the_first_braking_decision",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::sampling::reject_late_missing_and_ambiguous_observations",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::final_approach::sampling::reject_late_missing_and_ambiguous_observations"
   }
 ]
