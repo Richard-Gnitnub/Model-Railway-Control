@@ -299,6 +299,68 @@ missed stop has no measured recovery time. Ordinary replay must reject
 the unrecorded error. The test replays selected cases with the same error
 and rejects changed errors and invented releases.
 
+### T2 virtual detection sections and braking sensitivity
+
+The [Phase 6A tests](../src/maryport_live/automatic/tests/stopping_accuracy/sections.rs)
+observe both departures from MS47. Down North remains one locked block.
+The observations are read from completed runs. They cannot change a speed,
+grant a movement or release a section. Study D, the 135 mm platform margins
+and the booked stop 100 mm before C3 remain in force.
+
+#### Can smaller sections distinguish a missed stop?
+
+Measure along the [track from B2](camera-study.md#measuring-the-down-departure-at-t2).
+Divide Down North into three virtual lengths. Count a strip as occupied
+when the body of the train overlaps a positive length of it.
+
+| From B2 (mm) | Length (mm) | At the booked stop |
+| --- | ---: | --- |
+| 568 to 596 | 28 | Clear behind the train |
+| 596 to 1,770 | 1,174 | Occupied by the whole set |
+| 1,770 to 1,870 | 100 | Clear ahead of the train |
+
+These are ideal observations of the entire body. Wheel pickups may see
+less. The existing T2 link still counts a rear exactly on E as occupied.
+Repeat the 282 stopping cases with the existing protections. Move each
+inner observation boundary independently by −1, 0 and +1 mm. Count the
+nine combinations that give the nominal pattern at each stop. A short
+or long stop can look correct. Missing observations are unknown. Only
+the original arrival checks confirm the berth.
+
+#### When could a report inform a braking decision?
+
+The [braking study](../src/maryport_live/automatic/tests/stopping_accuracy/sections/braking.rs)
+changes the known braking rate for one Down departure at a time, from
+30 to 69 mm/tick² in whole steps. Acceleration stays at 60 mm/tick².
+These 80 simulations include two controls at 69. Each keeps the same
+booking and records the following Up grant and the full timetable finish.
+An independent speed envelope checks the journey time. Replay supplies the
+same external rate at the grant. No live control exposes this setting.
+
+For each run, take the last sample before braking first limits the next
+speed below free acceleration. Compare this decision tick with the first
+sample where the front reaches or passes C1 (525 mm), E (568 mm), the
+600 and 900 mm marks and M (1,025 mm). Count feedback available on the
+decision tick as just in time. Report lead in ticks for zero, one and two
+ticks of delay and sample each mark 1 mm either side. A negative lead
+means late. A missing mark has no lead. A timely reading only gives an
+opportunity to observe the approach. It cannot predict a later fault.
+
+#### What if the actual braking differs from the plan?
+
+A separate calculation starts at 900 mm and commits to the nominal next
+step of 312 mm. Subtract 61 to 73 mm/tick² on subsequent ticks until rest,
+without further speed adjustments. Compare the resulting distance with
+the 1,770 mm berth. These projections never move a train. The rate range
+covers both short and long stops inside the earlier displacement study.
+No physical braking distribution, recovery or new tolerance is assumed.
+
+Actions retains `r13-t2-sections.json` in the regression artifact. In
+`profiles`, `speeds` starts one tick after `depart` and ends at standstill.
+The other times are ticks from 16:30, except the three relative `lead`
+values. In `stops`, `ambiguous` marks a displaced stop that can imitate
+the nominal pattern. Compare `projections` against the 69 mm/tick² control.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select

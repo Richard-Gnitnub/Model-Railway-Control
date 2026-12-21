@@ -322,5 +322,17 @@
     "accept": "src/main.rs | maryport_http::tests::requests::stale_reset_preserves_the_download_until_the_current_cab_resets",
     "reject": "src/main.rs | maryport_http::tests::requests::invalid_cab_requests_cannot_start_or_record_a_session",
     "replay": "src/main.rs | maryport_http::tests::requests::stale_reset_preserves_the_download_until_the_current_cab_resets"
+  },
+  {
+    "requirement": "Observe three virtual Down North sections against both margins on each T2 stop. Preserve all six locks on a miss even if incorrect section boundaries mimic the booked berth.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::compare_virtual_sections_and_braking_on_both_exits",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::reject_missing_or_misplaced_sections_and_false_arrival",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::reject_missing_or_misplaced_sections_and_false_arrival"
+  },
+  {
+    "requirement": "Compare the timing of Down approach observations with known braking variation at MS47. Retain the exact stop, route protection and timetable order. Distinguish unplanned braking projections from actual movement.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::braking::distinguish_planned_braking_from_a_change_after_commitment",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::braking::reject_late_or_absent_marks_and_substituted_braking",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::sections::braking::reject_late_or_absent_marks_and_substituted_braking"
   }
 ]
