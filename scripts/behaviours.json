@@ -286,5 +286,11 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::detector_latency::combined::combine_running_times_and_feedback_under_full_route_protection",
     "reject": "src/lib.rs | maryport_live::automatic::tests::detector_latency::combined::reject_substituted_speed_or_early_proof_when_both_margins_are_used",
     "replay": "src/lib.rs | maryport_live::automatic::tests::detector_latency::combined::reject_substituted_speed_or_early_proof_when_both_margins_are_used"
+  },
+  {
+    "requirement": "Vary each Down stop at T2 without moving the booked berth. Distinguish strict rear clearance and the C3 setback from confirmed arrival. Retain every route lock and hold the following Up for any missed stop.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::measure_each_down_stop_against_both_boundaries",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::reject_unrecorded_stop_errors_and_invented_release",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::reject_unrecorded_stop_errors_and_invented_release"
   }
 ]
