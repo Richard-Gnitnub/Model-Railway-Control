@@ -582,6 +582,92 @@ final steps. A measured exact stop can occur without that prediction.
 Neither the prediction nor a clear link authorises a release. These
 selected cases give no physical accuracy or failure probability estimate.
 
+### Late position confirmation at T2
+
+The [Phase 6E study](../src/maryport_live/automatic/tests/stopping_accuracy/staged/confirmation.rs)
+uses the three seconds spare under the experimental 360 profile. Can a
+slower final approach and an independent reading improve the evidence
+for the exact berth before the following Up? Keep the staged 219 profile
+as the comparison. The five-minute service and Study D remain unchanged.
+The 135 mm platform setbacks, 28 mm rear and 100 mm front gaps, six Down
+locks and both lift-out protections stay in force. Down North remains one
+protected block. Sectional release at T2 and XO3 remains observation only.
+
+#### Final approach
+
+Vary one Down departure at a time. Use the Phase 6D brake change at the
+first tick boundary at or beyond 900 mm from B2. Retain the initial
+demands and the 61–73 mm/tick² braking range.
+
+| Cap (mm/tick) | Observations and demands |
+| ---: | --- |
+| 360 | Keep the 174 demand from 21 to 24 s and the 1,450 and 1,550 mm crossings. Require both reports before continuing. Demand 113 and then 53. Time a second pair of crossings at 1,725 and 1,744 mm during the 53 step. |
+| 219 | Keep the 110 demand from 27 to 30 s and the 1,620 and 1,680 mm crossings. |
+
+Both profiles now make the last speed choice at 30 s. Use the furthest
+compatible front to choose the remaining distance in one step, capped
+at 61 mm to permit a stop under the weakest brake. Demand zero until
+standstill. An exact stop takes 36 s, using the full interval before
+the next Up. A missed berth must hold all six locks and withhold the Up
+through tick 260. A prediction alone never releases anything.
+
+#### Independent reading
+
+The [instruments](../src/maryport_live/automatic/tests/stopping_accuracy/staged/confirmation/instruments.rs)
+observe measured steps. The first and second halves can run at different
+speeds. Moving the midpoint forward or back by 1 mm preserves both
+endpoints. Crossing times round up to a whole millisecond. All marker
+timestamps in the trial share one possible clock error. The independent
+section uses a separate, exact sample clock 2,650 ms into the last
+observation step. It reports the lower edge of the section containing
+the front. Normal delivery takes 250 ms.
+
+The [estimator](../src/maryport_live/automatic/tests/stopping_accuracy/staged/confirmation/estimate.rs)
+uses only readings and declared bounds. It enumerates whole-mm starts,
+travel and placement, half-mm midpoint changes and whole-ms clock shifts.
+At 360 it carries every possible position and clock shift from the first
+pair to the second. All observations within one step must agree with
+the same motion. Each marker can move independently within its placement
+bound. The section can have its own alignment uncertainty. Reject missing,
+contradictory or late required reports and latch zero demand. Marker-only
+trials are separate controls and never a fallback.
+
+#### Trial grid
+
+Each of the first eleven conditions runs twice, with markers alone and
+with a 1 mm confirmation section. Compare only like conditions.
+
+| Conditions | Realisations |
+| --- | --- |
+| Calibrated reference and travel loss | Nominal travel, then 1 mm less than demanded on each observed step |
+| Uneven motion | Midpoint 1 mm ahead or behind |
+| Clock | All marker timestamps 10 ms ahead or behind |
+| Marker displacement | Both markers of each pair 1 mm early or late |
+| Shared displacement | All markers and the section 1 mm late, each subject to a ±1 mm bound |
+| Combined errors | First marker 1 mm early, second 1 mm late, clock 10 ms behind, midpoint 1 mm ahead, nominal travel. Reverse the signs and lose 1 mm per observed step in the second case. |
+
+Repeat both combined cases with a calibrated 5 mm section, then with a
+1 mm section displaced 1 mm early or late respectively within a ±1 mm
+bound. Four further cases use 1 mm confirmation. Deliver it at 3,000 or
+3,001 ms, lose it entirely, or lose the second crossing of the first
+required pair. That last loss stops the 360 plan at its 24 s decision
+and the 219 plan at 30 s. Braking still takes time.
+
+These 30 cases across both departures, both profiles and 13 brake rates
+give 1,560 trials. Each is repeated from external inputs. The
+[controls](../src/maryport_live/automatic/tests/stopping_accuracy/staged/confirmation/controls.rs)
+include hand-summed motion, a loss confined to the later step, shared
+alignment ambiguity, inconsistent clocks and fabricated evidence.
+
+Actions retains `r13-t2-confirmation.json`. Pitch zero denotes markers
+alone. Times are ticks from 16:30, except observation and delivery times
+in milliseconds from the relevant step start. Bounds before and after
+confirmation are distances from B2. Null means unavailable or inapplicable.
+An exact stop is predictable only if every compatible position reaches
+the berth under the chosen demand. The simulator still checks actual
+motion and the full timetable. No physical accuracy or recovery movement
+is qualified.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select
