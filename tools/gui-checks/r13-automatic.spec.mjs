@@ -307,7 +307,14 @@ test('R13 TV keeps the live map and timetable readable at Full HD and 4K',
       expect(await cab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await cab.screenshot({ path: output('ready-cab-phone.png'), fullPage: true });
       await press(cab, '#live-start', 'start');
-      await cab.locator('#freight-moves tr').last().scrollIntoViewIfNeeded();
+      // Each live update replaces the rows. Find and scroll the current
+      // last row in one browser task, then check the refreshed timetable.
+      await cab.locator('#freight-moves').evaluate(body => {
+        body.lastElementChild.scrollIntoView({ block: 'center', behavior: 'instant' });
+      });
+      const last = cab.locator('#freight-moves tr').last();
+      await expect(last).toHaveAttribute('data-movement', 'goods-return');
+      await expect(last).toBeInViewport({ ratio: 1 });
       await expect(cab.locator('#live-emergency-stop')).toBeInViewport({ ratio: 1 });
     } finally {
       await live.close();
