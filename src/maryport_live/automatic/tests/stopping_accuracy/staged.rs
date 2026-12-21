@@ -4,6 +4,7 @@
 use super::*;
 use feedback::{Mode, Reading, approach, choose, fixed, sample};
 
+mod confirmation;
 mod controls;
 mod evidence;
 mod feedback;

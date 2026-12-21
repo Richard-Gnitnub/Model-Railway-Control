@@ -4,6 +4,15 @@
 use super::*;
 
 pub(super) fn motion(case: Case, trial: &Trial, transfer_loss: u32) -> Vec<u32> {
+    check_motion(case, trial, transfer_loss, 0)
+}
+
+pub(super) fn check_motion(
+    case: Case,
+    trial: &Trial,
+    transfer_loss: u32,
+    later_loss: u32,
+) -> Vec<u32> {
     let h = &trial.report.handover;
     let mut speeds = Vec::new();
     let mut front = 0;
@@ -30,6 +39,10 @@ pub(super) fn motion(case: Case, trial: &Trial, transfer_loss: u32) -> Vec<u32> 
             let mut demand = trial.demands[speeds.len()];
             if tick == case.decision() {
                 demand -= transfer_loss;
+            }
+            if tick == case.depart() + 10 && later_loss != 0 {
+                assert_eq!((case.cap, demand, later_loss), (360, 53, 1));
+                demand -= later_loss;
             }
             let target = demand.min(previous + 60);
             assert_eq!(speed, target.max(previous.saturating_sub(rate)));
@@ -88,6 +101,18 @@ pub(super) fn timetable(
     stop: u64,
     exact: bool,
 ) {
+    let duration = if case.cap == 360 { 11 } else { 12 };
+    check_bookings(case, trial, control, stop, exact, duration);
+}
+
+pub(super) fn check_bookings(
+    case: Case,
+    trial: &Trial,
+    control: &OperatingSessionReport,
+    stop: u64,
+    exact: bool,
+    duration: u64,
+) {
     let table = &trial.report.operating_session;
     let exit = format!("down-{}-out", case.cycle);
     let down = movement(&trial.report, &exit);
@@ -109,7 +134,7 @@ pub(super) fn timetable(
         }
     }
     if exact {
-        assert_eq!(stop, case.depart() + if case.cap == 360 { 11 } else { 12 });
+        assert_eq!(stop, case.depart() + duration);
         assert_eq!(down.arrived_tick, Some(stop));
         assert_eq!(up.departed_tick, Some(up.due_tick));
         let last = &trial.report.handover.steps.last().unwrap().state;

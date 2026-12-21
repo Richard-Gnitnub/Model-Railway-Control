@@ -370,5 +370,17 @@
     "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::controls::respect_the_weakest_brake_and_the_last_speed_limit",
     "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::controls::reject_hidden_position_and_transfer_information",
     "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::repeated::compare_repeated_sections_and_timed_markers"
+  },
+  {
+    "requirement": "Compare a slower final approach with the 219 profile by the next Up booking. Verify every step, both stopping gaps, all six locks, absence of restart and the full timetable.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::controls::reproduce_slow_final_steps_without_moving_the_berth",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::controls::reject_changed_replay_and_unlock_after_a_lost_report",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::compare_late_confirmation_on_both_departures"
+  },
+  {
+    "requirement": "Use a separate section to confirm bounded marker observations. Account for motion within each step, one shared clock shift and placement errors. Never substitute markers for a failed mandatory confirmation.",
+    "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::controls::resolve_shifted_markers_only_with_an_independent_reference",
+    "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::controls::reject_absent_conflicting_and_late_confirmation",
+    "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::compare_late_confirmation_on_both_departures"
   }
 ]
