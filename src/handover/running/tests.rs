@@ -11,6 +11,13 @@ use crate::{
 const ENTRY: &str = "down-lift-out";
 const HOME: &str = "ms48";
 
+// Test-only access. No cab command, replay event or route setting exposes this fault.
+impl Session<'_> {
+    pub(crate) fn offset_service_stop(&mut self, id: &str, error_mm: i32) {
+        self.simulation.offset_service_stop(id, error_mm);
+    }
+}
+
 fn automatic() -> HandoverScenario {
     let pilot = Some(MaryportPilot::Automatic);
     let mut plan = with_maryport_plan(1, None, pilot, LiveFeatures::default(), true, |live| {

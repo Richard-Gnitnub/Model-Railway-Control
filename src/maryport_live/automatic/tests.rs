@@ -10,6 +10,7 @@ use std::{path::Path, time::Instant};
 
 mod detector_latency;
 mod running_times;
+mod stopping_accuracy;
 
 pub(super) fn compare(source: Option<PlanSource<'_>>) -> OperatingSessionReport {
     let pilot = Some(MaryportPilot::Automatic);

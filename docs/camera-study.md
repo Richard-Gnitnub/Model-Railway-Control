@@ -59,7 +59,9 @@ A 1,174 mm set clears E only when its front travels **beyond 1,742 mm**.
 At the proposed stop the rear is at 596 mm, just **28 mm clear**. The
 [stopping trial](r13-automatic.md#stopping-trial-and-scale-speed) uses all
 1,302 mm of Down North for the rear margin, the train and the front margin.
-Stopping 28 mm early would put the rear on E.
+Stopping 28 mm early would put the rear on E. The
+[stopping accuracy trials](verification.md#stopping-accuracy-at-t2) check
+both ends and the following Up service for each millimetre of error.
 
 For a future trial, synchronise both views to one clock. Divide the surveyed
 C1–M distance by elapsed seconds for mean speed in mm/s. Survey the physical

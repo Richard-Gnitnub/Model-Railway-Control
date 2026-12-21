@@ -235,6 +235,52 @@ All ticks are three railway seconds from 16:30. The selected cases
 describe sensitivity to timing. They do not estimate hardware response
 or how frequently disruption occurs.
 
+### Stopping accuracy at T2
+
+The [stopping trials](../src/maryport_live/automatic/tests/stopping_accuracy.rs)
+vary one Down departure at a time. The first leaves B2 at tick 93 and the
+second at 193. The five-minute timetable runs to its normal end at tick
+260. Each departure gets 141 trials, from 40 mm short to 100 mm long in
+1 mm steps. These are deliberate errors, with no assumed distribution or
+claim about a physical locomotive.
+
+After MS47 clears, the test shifts only the service braking target. The
+train runs under the existing acceleration and braking limits. The booked
+berth stays at 1,770 mm from B2. Moving that berth would also change the
+initial staging position and the condition for releasing the route.
+Bookings, detector response, speed demands and all protection rules stay
+unchanged. The longest trial ends at C3. No trial enters the deck beyond it.
+
+Read the [pelmet drawing](camera-study.md#measuring-the-down-departure-at-t2)
+along the rails. The 1,174 mm set has 128 mm spare in Down North. For a
+signed error in mm, the rear clearance past E is `28 + error` and the
+distance remaining to C3 is `100 - error`.
+
+| Stop error | Rear past E | Short of C3 | Meaning |
+| ---: | ---: | ---: | --- |
+| −28 mm | 0 mm | 128 mm | Rear on E, T2 link still occupied |
+| −27 mm | 1 mm | 127 mm | First whole millimetre clear |
+| 0 mm | 28 mm | 100 mm | Booked berth |
+| +1 mm | 29 mm | 99 mm | Front margin reduced |
+| +99 mm | 127 mm | 1 mm | Last whole millimetre before C3 |
+| +100 mm | 128 mm | 0 mm | Front on C3 |
+
+Both clearances are positive from −27 through +99 mm. Keeping the full
+100 mm front setback narrows that range to −27 through 0 mm. **Only the
+booked stop confirms arrival.** The controls must reproduce the complete
+13 movements, release at ticks 104 and 204 and allow the next Up at ticks
+105 and 205. Every displaced stop must retain all six locks with both
+lift-out entries red and the following Up waiting through tick 260.
+Sectional release remains observation only at T2 and XO3.
+
+Actions writes `r13-t2-stopping.json` in the regression artifact. The test
+sums observed speeds once per tick and checks the T2 occupation and final
+position separately. Times are ticks from 16:30. A null clearance, unlock
+or grant means the event was absent through the observation window. A
+missed stop has no measured recovery time. Ordinary replay must reject
+the unrecorded error. The test replays selected cases with the same error
+and rejects changed errors and invented releases.
+
 ### Coverage badges
 
 The [README](../README.md) shows three line coverage percentages. Select

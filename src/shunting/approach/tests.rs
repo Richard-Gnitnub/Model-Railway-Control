@@ -9,6 +9,19 @@ use crate::{
     },
 };
 
+// Inject a signed error into the braking target after authority. Keep the
+// original booked berth for the independent arrival and release decision.
+impl Simulation<'_> {
+    pub(crate) fn offset_service_stop(&mut self, id: &str, error_mm: i32) {
+        let movement = self.signalled_movement(id);
+        let booked = movement.berth_mm();
+        assert_eq!(movement.service_stop_mm, Some(booked));
+        let target = booked.checked_add_signed(i64::from(error_mm)).unwrap();
+        assert!(target > movement.station.position_mm && target <= movement.endpoint());
+        movement.service_stop_mm = Some(target);
+    }
+}
+
 fn request(route: &str) -> RouteRequest {
     RouteRequest {
         locomotive: "train".into(),
