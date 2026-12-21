@@ -20,7 +20,10 @@ fn motion(case: Case, trial: &Trial) -> Vec<u32> {
         let down = train(state, DOWN);
         let speed = down.speed_mm_per_tick;
         if !stopped && matches!(event, HandoverEvent::Tick {}) {
-            if case.trigger.map_or(tick > last_choice, |mark| front >= mark) {
+            if case
+                .trigger
+                .map_or(tick > last_choice, |mark| front >= mark)
+            {
                 change.get_or_insert(tick - 1);
             }
             let rate = if change.is_some() { case.rate } else { 69 };
