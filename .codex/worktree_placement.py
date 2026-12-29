@@ -25,17 +25,22 @@ def destination(args):
 
 
 def permitted(command):
-    command = command.strip().replace("\\\n", "")
-    if "worktree" not in re.sub(r"""['"\\]""", "", command):
+    command = command.strip(" \t\n")
+    # A continuation can split the verb. Validate the original spelling below.
+    scan = command.replace("\\\n", "")
+    if "worktree" not in re.sub(r"""['"\\]""", "", scan):
         return True
-    shell = shlex.shlex(command, posix=True, punctuation_chars=True)
+    shell = shlex.shlex(scan, posix=True, punctuation_chars=True)
     shell.whitespace_split = True
     shell.commenters = ""
     words = list(shell)
-    # Separate actual operands from quoted documentation and ordinary searches.
-    if not any(word in {"worktree", "$worktree"} and
-               any(arg in {"add", "move"} or "$" in arg or "`" in arg for arg in words[i + 1:])
-               for i, word in enumerate(words)):
+    for word, verb in zip(words, words[1:]):
+        if word not in {"worktree", "$worktree"}:
+            continue
+        # Redirections and expansions can hide the operation from a shell lexer.
+        if verb in {"add", "move"} or re.search(r"[$<>`]|^\d+$", verb):
+            break
+    else:
         return True
 
     # Only a standalone Git command with literal operands proves placement.
