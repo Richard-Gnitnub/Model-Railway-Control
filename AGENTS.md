@@ -1,29 +1,10 @@
-# Project guidance
-
-- Start with the README, applicable requirements and the current project status. Run `./scripts/verify.sh` from a committed checkout before reporting verification.
-- Keep the railway control model independent of operating rules, external protocols and AI providers. Follow the accepted architecture in `docs/architecture/ADR-001.md`.
-- For a behaviour change, identify affected requirements, expected outcomes, invariants, rejection cases and evidence that could disprove the result. Review the complete change and retain test scope, candidate revision and skipped checks.
-- Preserve failure evidence and accepted fixtures. Use an independent expected outcome for claims about railway behaviour.
-- Use focused branches and pull requests. Keep credentials, host paths, private specifications and private validation material out of the public repository.
-- Obtain owner acceptance before committing to an architecture, making a licensing decision beyond the bootstrap, exercising live layouts or publishing a beta. Use simulation for routine checks.
-
-## Mandatory agent operating mode
-
-**Caveman Ultra is always enabled within this repository.**
-
-All AI agents must explicitly activate `$caveman ultra` at the beginning of every session and task, including new sessions, resumed sessions, delegated tasks and code reviews.
-
-This instruction applies throughout the repository, including all Rust crates, supporting tools, documentation, workflows and tests.
-
-Minimise token consumption, repetitive analysis, unnecessary context loading and duplicated work.
-
-Token efficiency must never compromise code quality, engineering assurance, functional correctness, security, documentation or regression testing.
-
-If the skill is unavailable, report the limitation and apply equivalent token-efficient working practices.
-
-## Verification and standing authority
-
-- Run all formal compilation, formatting checks, analysis, testing, validation, qualification and regression through GitHub Actions. The committed checkout for `./scripts/verify.sh` above is the Actions checkout. Use the workstation for inspection, editing and Git operations.
-- Routine development, defect correction, regression testing and CI execution within agreed scope are authorised. Use focused pull requests. Preserve branch protection, mandatory checks and security controls. Never bypass a failure or publish an unverified release.
-- Obtain owner approval for changes to scope, architecture, licensing, hardware spending, operational safeguards or established requirements. The live layout and beta approvals above still apply. Keep physical testing separate from simulation and use an approved self-hosted Actions runner for hardware qualification.
-- Diff revised instructions against the preceding approved version. Record additions, changes, removals and conflicts. Preserve requirements unless the owner authorises a change. Link each material change to its requirement, independent regression evidence, exact tested revision and outstanding limitations. Add a permanent regression for each confirmed defect where feasible.
+- Start with the [README](README.md), applicable requirements and [progress](docs/PROGRESS.md). Load only the skills and references needed for the task.
+- Activate `$caveman ultra` for every session and task, including resumes, delegates and reviews. If unavailable, report it and use equivalent brevity. Avoid duplicate work. Compress chat only, preserving quality and assurance.
+- Follow [ADR-001](docs/architecture/ADR-001.md). Keep the control model independent of operating rules, protocols and AI providers.
+- Routine development, fixes, regression and CI within scope are authorised. Follow [CONTRIBUTING](CONTRIBUTING.md). Keep credentials, host paths, private specifications and private validation material out of the repository.
+- Get owner approval for changes to scope, architecture, licensing, hardware spending, safeguards or requirements, and before live layout use or beta publication.
+- Use simulation routinely. Follow [verification](docs/verification.md#verify) for all formal checks. Limit workstation use to inspection, editing and Git. Hardware qualification requires an approved self-hosted Actions runner.
+- Preserve branch protection, mandatory checks and security controls. Never bypass failures or publish an unverified release.
+- Use independent expectations for railway claims. For behaviour changes, define invariants, rejection cases and evidence that would disprove success. Review the full diff and link each material change to its requirement, independent regression evidence, tested revision, test scope, skips and limitations.
+- When revising instructions, follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) to compare against the approved version.
+- Before adding or moving a worktree, follow [worktree-placement](.agents/skills/worktree-placement/SKILL.md) in a trusted repository session.
