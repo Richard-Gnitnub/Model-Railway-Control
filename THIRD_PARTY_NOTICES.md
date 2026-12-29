@@ -24,6 +24,7 @@ to this project. They stay outside the simulator package.
 - **Research and handoff** · `research`, `handoff`.
 - **Requirements** · `domain-modeling`, `grilling`.
 - **Design** · `codebase-design`, `prototype`, `improve-codebase-architecture`.
+- **Planning** · `wayfinder`, `to-spec`, `to-tickets`.
 
 The `grilling` adaptation includes `grill-me` and `grill-with-docs`.
 

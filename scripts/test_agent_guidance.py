@@ -23,10 +23,16 @@ TOPICS = {
     "codebase-design": "interface|module",
     "prototype": "prototype",
     "improve-codebase-architecture": "architecture",
+    "wayfinder": "decision",
+    "to-spec": "specification",
+    "to-tickets": "ticket",
 }
 EXPLICIT = {
     "handoff",
     "improve-codebase-architecture",
+    "wayfinder",
+    "to-spec",
+    "to-tickets",
 }
 
 

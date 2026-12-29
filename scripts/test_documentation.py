@@ -480,7 +480,7 @@ class Handbook(unittest.TestCase):
     def test_local_links_and_navigation(self):
         home = ROOT / "README.md"
         pages = [home, ROOT / "CONTRIBUTING.md", *ROOT.glob("docs/**/*.md")]
-        pages.extend([ROOT / "AGENTS.md", *ROOT.glob(".agents/skills/*/SKILL.md")])
+        pages.extend([ROOT / "AGENTS.md", *ROOT.glob(".agents/skills/**/*.md")])
         destinations = set()
         for page in pages:
             for line in prose(page):
