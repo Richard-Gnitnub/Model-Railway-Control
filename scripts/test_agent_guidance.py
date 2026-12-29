@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -38,13 +39,38 @@ class AgentGuidance(unittest.TestCase):
                 descriptions.add(description)
                 self.assertTrue(body.strip())
 
-    def test_worktree_placement(self):
+    def hook_command(self):
         config = json.loads((ROOT / ".codex/hooks.json").read_text(encoding="utf-8"))
         rule, = config["hooks"]["PreToolUse"]
         self.assertEqual(rule["matcher"], "Bash")
         hook, = rule["hooks"]
         self.assertEqual(hook["type"], "command")
-        self.assertEqual(hook["command"], 'python3 "$(git rev-parse --show-toplevel)/.codex/worktree_placement.py"')
+        self.assertEqual(hook["command"], (
+            'root=$(git rev-parse --show-toplevel) && python3 "$root/.codex/worktree_placement.py" '
+            "|| { echo 'Worktree guard unavailable. Check the checkout, Python and /hooks.' >&2; exit 2; }"
+        ))
+        return hook["command"]
+
+    def test_unavailable_guard_blocks_execution(self):
+        command = self.hook_command()
+        with TemporaryDirectory() as directory:
+            empty = Path(directory)
+            (empty / "git").symlink_to(shutil.which("git"))
+            for failure in ("missing root", "missing script", "missing interpreter"):
+                with self.subTest(failure=failure):
+                    if failure == "missing script":
+                        subprocess.run(["git", "init", "-q"], cwd=empty, check=True)
+                    no_python = failure == "missing interpreter"
+                    result = subprocess.run(
+                        ["/bin/bash", "-c", command],
+                        cwd=ROOT if no_python else empty, input="{}", capture_output=True, text=True,
+                        env={"PATH": directory if no_python else os.environ["PATH"], "HOME": directory},
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("Worktree guard unavailable", result.stderr)
+
+    def test_worktree_placement(self):
+        guard = self.hook_command()
 
         with TemporaryDirectory() as home:
             base = Path(home) / ".codex/worktrees"
@@ -59,6 +85,13 @@ class AgentGuidance(unittest.TestCase):
             (base / "linked" / project).symlink_to(Path(home) / "missing")
             for command, deny in (
                 ("git status", False),
+                ("git status # worktree add", False),
+                ("printf '%s %s\\n' worktree add", False),
+                (f"git $(echo worktree) add --detach {home}/elsewhere", True),
+                ('git "$operation" add /tmp/elsewhere', True),
+                (f"git worktree add --detach --no-checkout {target} HEAD", False),
+                (f"git worktree add -b 'topic' --no-checkout ~/.codex/worktrees/signals/{project} HEAD", False),
+                (f"git worktree add --no-checkout -b topic {target} main", False),
                 ("rg worktree .codex", False),
                 ("git grep worktree AGENTS.md", False),
                 (f"git $'worktree' add {home}/elsewhere", True),
@@ -96,7 +129,7 @@ class AgentGuidance(unittest.TestCase):
                         "tool_name": "Bash", "tool_input": {"command": command},
                     }
                     result = subprocess.run(
-                        ["bash", "-c", hook["command"]], cwd=ROOT,
+                        ["bash", "-c", guard], cwd=ROOT,
                         env={"PATH": os.environ["PATH"], "HOME": home},
                         input=json.dumps(event), capture_output=True, text=True, timeout=10,
                     )

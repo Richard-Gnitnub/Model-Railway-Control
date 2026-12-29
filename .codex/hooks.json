@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/.codex/worktree_placement.py\""
+            "command": "root=$(git rev-parse --show-toplevel) && python3 \"$root/.codex/worktree_placement.py\" || { echo 'Worktree guard unavailable. Check the checkout, Python and /hooks.' >&2; exit 2; }"
           }
         ]
       }
