@@ -25,8 +25,11 @@ to this project. They stay outside the simulator package.
 - **Requirements** · `domain-modeling`, `grilling`.
 - **Design** · `codebase-design`, `prototype`, `improve-codebase-architecture`.
 - **Planning** · `wayfinder`, `to-spec`, `to-tickets`.
+- **Delivery** · `implement`, `pr`.
 
 The `grilling` adaptation includes `grill-me` and `grill-with-docs`.
+The upstream `pr` skill credits [show-me](https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md)
+by Dex Horthy of HumanLayer.
 
 ```text
 MIT License

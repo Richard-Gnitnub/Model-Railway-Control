@@ -26,6 +26,8 @@ TOPICS = {
     "wayfinder": "decision",
     "to-spec": "specification",
     "to-tickets": "ticket",
+    "implement": "implement",
+    "pr": "pull request",
 }
 EXPLICIT = {
     "handoff",
@@ -33,6 +35,7 @@ EXPLICIT = {
     "wayfinder",
     "to-spec",
     "to-tickets",
+    "implement",
 }
 
 
