@@ -60,7 +60,7 @@ The server reports a storage error and stops. A directory sync failure leaves du
 - [ADR-001](architecture/ADR-001.md) remains in force. The Rust writer owns route grants, occupancy, point proof, signal aspects, movement and lease epochs. [Text](../src/natural_language.rs) and [live transcripts](../src/maryport_live/live_language.rs) submit typed intents. No model or speech provider issues station commands. TV radio is a projection of verified events. Stock Engine Driver remains external.
 - B00–B07 and B09–B11 retain their fixtures, input schemas, scheduled movements and replay checks. B08 remains separate. The protected branch, licence, accepted architecture, demonstration targets and operating approvals are unchanged.
 - The root guidance adds the operating mode, Actions-only verification, standing authority and revision comparison. Existing instructions remain. The committed verification checkout is now on Actions. No subordinate instruction file conflicted. The prior review prompt was unavailable, so comparison used the approved repository guidance and product requirements. No product requirement was retired.
-- TrackTemplate contributed the use of independent reference outcomes, negative controls and revision-specific evidence. The reviewed Engineering Regression Framework snapshot contained no executable harness. This project uses its own [verification entry point](../scripts/verify.sh) and [workflow](../.github/workflows/bootstrap.yml).
+- TrackTemplate informed how the railway checks use independent expected results, challenge faulty behaviour and record the tested revision. The [verification entry point](../scripts/verify.sh) runs in the [project workflow](../.github/workflows/bootstrap.yml).
 
 ## Boundaries and follow-up
 
