@@ -56,15 +56,17 @@ class AgentGuidance(unittest.TestCase):
         with TemporaryDirectory() as directory:
             empty = Path(directory)
             (empty / "git").symlink_to(shutil.which("git"))
+            isolated = {"PATH": os.environ["PATH"], "HOME": directory,
+                        "GIT_CEILING_DIRECTORIES": str(empty.parent)}
             for failure in ("missing root", "missing script", "missing interpreter"):
                 with self.subTest(failure=failure):
                     if failure == "missing script":
-                        subprocess.run(["git", "init", "-q"], cwd=empty, check=True)
+                        subprocess.run(["git", "init", "-q"], cwd=empty, env=isolated, check=True)
                     no_python = failure == "missing interpreter"
                     result = subprocess.run(
                         ["/bin/bash", "-c", command],
                         cwd=ROOT if no_python else empty, input="{}", capture_output=True, text=True,
-                        env={"PATH": directory if no_python else os.environ["PATH"], "HOME": directory},
+                        env={"PATH": directory, "HOME": directory} if no_python else isolated,
                     )
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("Worktree guard unavailable", result.stderr)
@@ -72,8 +74,12 @@ class AgentGuidance(unittest.TestCase):
     def test_worktree_placement(self):
         guard = self.hook_command()
 
-        with TemporaryDirectory() as home:
-            base = Path(home) / ".codex/worktrees"
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            actual = Path(directory) / "actual"
+            actual.mkdir()
+            home.symlink_to(actual, target_is_directory=True)
+            base = home / ".codex/worktrees"
             base.mkdir(parents=True)
             (base / "escape").symlink_to(home, target_is_directory=True)
             project = "Model-Railway-Control"
@@ -85,6 +91,10 @@ class AgentGuidance(unittest.TestCase):
             (base / "linked" / project).symlink_to(Path(home) / "missing")
             for command, deny in (
                 ("git status", False),
+                (f"$'git' worktree add --detach {home}/elsewhere HEAD", True),
+                (f"$GIT worktree add {home}/elsewhere", True),
+                (f"git --no-pager `printf worktree` add {home}/elsewhere", True),
+                (f"git --no-pager worktree add {home}/elsewhere", True),
                 ("git status # worktree add", False),
                 ("printf '%s %s\\n' worktree add", False),
                 (f"git $(echo worktree) add --detach {home}/elsewhere", True),
@@ -100,6 +110,7 @@ class AgentGuidance(unittest.TestCase):
                 ("git log --grep='git worktree add'", False),
                 (f"git worktree add -b feature/signals ~/.codex/worktrees/signals/{project} main", False),
                 (f"git worktree add ~/{target}", True),
+                (f"git worktree add {actual}/.codex/worktrees/signals/{project}", True),
                 (f"git worktree add {base}/linked/{project}", True),
                 (f"git worktree move {source} {existing}", True),
                 (f"git worktree 2>/dev/null add {home}/elsewhere", True),
@@ -130,7 +141,7 @@ class AgentGuidance(unittest.TestCase):
                     }
                     result = subprocess.run(
                         ["bash", "-c", guard], cwd=ROOT,
-                        env={"PATH": os.environ["PATH"], "HOME": home},
+                        env={"PATH": os.environ["PATH"], "HOME": str(home)},
                         input=json.dumps(event), capture_output=True, text=True, timeout=10,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)

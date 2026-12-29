@@ -29,21 +29,23 @@ def destination(args):
 
 def needs_check(words):
     for i, word in enumerate(words[:-1]):
-        if Path(word).name != "git":
+        # A shell expansion can supply the executable as well as the subcommand.
+        if Path(word).name != "git" and not re.search(r"[$`*?{}]", word):
             continue
         args = words[i + 1:]
-        while args and args[0] in {"-C", "-c", "--git-dir", "--work-tree"}:
-            args = args[2:]
+        while args and args[0].startswith("-"):
+            takes_value = args[0] in {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+            args = args[2:] if takes_value else args[1:]
         if not args:
             continue
         # A substituted subcommand could be a worktree operation.
-        if "$" in args[0] or "`" in args[0]:
+        if re.search(r"[$`*?{}]", args[0]) and (Path(word).name == "git" or "worktree" in args):
             return True
         if args[0] == "worktree" and len(args) > 1:
             if args[1] not in {"list", "lock", "unlock", "prune", "remove", "repair", "-h"}:
                 return True
-        # Unrecognised global options and redirections can precede worktree.
-        if re.match(r"(-|\d*[<>]|\d+$)", args[0]) and "worktree" in args:
+        # Redirections can precede worktree.
+        if re.match(r"(\d*[<>]|\d+$)", args[0]) and "worktree" in args:
             return True
     return False
 
@@ -53,7 +55,7 @@ def permitted(command):
     # A continuation can split the verb. Validate the original spelling below.
     scan = command.replace("\\\n", "")
     plain = re.sub(r"""['"\\]""", "", scan)
-    if "git" not in plain or not any(text in plain for text in ("worktree", "$", "`")):
+    if "worktree" not in plain and ("git" not in plain or not re.search(r"[$`*?{}]", plain)):
         return True
     shell = shlex.shlex(scan, posix=True, punctuation_chars=True)
     shell.whitespace_split = True
@@ -84,7 +86,7 @@ def permitted(command):
         and ".." not in path.parts
         and not path.exists()
         and not path.is_symlink()
-        and path.resolve() == path
+        and path.resolve() == Path.home().resolve() / path.relative_to(Path.home())
     )
 
 
