@@ -23,6 +23,7 @@ to this project. They stay outside the simulator package.
 - **Core guidance** · `writing-for-agents`, `tdd`, `diagnosing-bugs`, `code-review`.
 - **Research and handoff** · `research`, `handoff`.
 - **Requirements** · `domain-modeling`, `grilling`.
+- **Design** · `codebase-design`, `prototype`, `improve-codebase-architecture`.
 
 The `grilling` adaptation includes `grill-me` and `grill-with-docs`.
 

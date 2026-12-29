@@ -20,9 +20,13 @@ TOPICS = {
     "handoff": "handoff|resume",
     "domain-modeling": "domain|terminology",
     "grilling": "interview",
+    "codebase-design": "interface|module",
+    "prototype": "prototype",
+    "improve-codebase-architecture": "architecture",
 }
 EXPLICIT = {
     "handoff",
+    "improve-codebase-architecture",
 }
 
 
