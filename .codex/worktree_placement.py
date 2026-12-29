@@ -7,6 +7,9 @@ import shlex
 import sys
 
 
+EXPANSION = re.compile(r"[$`*?{}\[\]]")
+
+
 def destination(args):
     if args[:1] == ["-C"]:
         args = args[2:]
@@ -30,7 +33,7 @@ def destination(args):
 def needs_check(words):
     for i, word in enumerate(words[:-1]):
         # A shell expansion can supply the executable as well as the subcommand.
-        if Path(word).name != "git" and not re.search(r"[$`*?{}]", word):
+        if Path(word).name != "git" and not EXPANSION.search(word):
             continue
         args = words[i + 1:]
         while args and args[0].startswith("-"):
@@ -39,7 +42,9 @@ def needs_check(words):
         if not args:
             continue
         # A substituted subcommand could be a worktree operation.
-        if re.search(r"[$`*?{}]", args[0]) and (Path(word).name == "git" or "worktree" in args):
+        if EXPANSION.search(args[0]) and (
+            Path(word).name == "git" or {"worktree", "add", "move"}.intersection(args)
+        ):
             return True
         if args[0] == "worktree" and len(args) > 1:
             if args[1] not in {"list", "lock", "unlock", "prune", "remove", "repair", "-h"}:
@@ -55,7 +60,9 @@ def permitted(command):
     # A continuation can split the verb. Validate the original spelling below.
     scan = command.replace("\\\n", "")
     plain = re.sub(r"""['"\\]""", "", scan)
-    if "worktree" not in plain and ("git" not in plain or not re.search(r"[$`*?{}]", plain)):
+    if "worktree" not in plain and not (
+        EXPANSION.search(plain) and any(token in plain for token in ("git", "add", "move"))
+    ):
         return True
     shell = shlex.shlex(scan, posix=True, punctuation_chars=True)
     shell.whitespace_split = True
