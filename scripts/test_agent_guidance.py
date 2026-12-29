@@ -28,6 +28,8 @@ TOPICS = {
     "to-tickets": "ticket",
     "implement": "implement",
     "pr": "pull request",
+    "retro": "retrospective",
+    "perfect-docs": "documentation",
 }
 EXPLICIT = {
     "handoff",
@@ -36,6 +38,7 @@ EXPLICIT = {
     "to-spec",
     "to-tickets",
     "implement",
+    "retro",
 }
 
 

@@ -15,7 +15,10 @@ answer to narrow the next question. Skip settled points.
   terms and capture agreed decisions once. Use the agreed record or offer
   a private draft if the destination or authority to edit is unclear.
 
-For example, if a manual shunt holds XO3, ask whether an unrelated service
-can still depart. Finish with agreed behaviour, unresolved questions and
-what would demonstrate success. Confirm understanding before any further
-work. An interview alone does not approve implementation or publication.
+For example, the [manual takeover proposal](../../../docs/ROADMAP.md#manual-takeover-proposal)
+already lets independent services run. If a shunt holds XO3, ask how to
+show the extra delay to a conflicting service that was already late.
+
+Finish with agreed behaviour, unresolved questions and what would demonstrate
+success. Confirm understanding before any further work. An interview alone
+does not approve implementation or publication.
