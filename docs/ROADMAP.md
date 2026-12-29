@@ -20,14 +20,21 @@ Defer changes to manual takeover until the automated session is accepted.
 
 For a future manual drive, retain the current train's authority, occupied
 blocks and route locks. Delay only services that need a conflicting route.
-Allow independent services to run. Keep booked order among waiting services
-that compete for a resource. When it clears, recheck route availability,
-point and detector proof, dwell and train ownership before granting movement.
+Allow independent services to run. In the first trial, both
+waiting trains can finish within their agreed limits in booked order.
+When the resource clears, recheck route availability, point and detector
+proof, dwell and train ownership before granting movement.
 Keep the original times and report the reason and accumulated lateness.
 
 Test a manual shunt that holds XO3, an independent service that can still
 run, and two conflicting departures. Verify their order and lateness after
 release. Include a lost connection and an emergency stop under retained locks.
+
+In a separate late-running trial, follow normal priorities while all services
+can meet their agreed limits. Give a waiting train its last feasible path when
+reordering still lets every affected train finish within its limit. Recheck
+all movement protections before each grant. Hold and explain an impossible
+movement.
 
 ## Roadmap to the Afton Canyon demonstrations
 
