@@ -17,10 +17,11 @@ The optional BD4N monitor build links against the [Raspberry Pi Pico SDK 2.2.0](
 
 ## Agent skills
 
-The repository skills `writing-for-agents`, `tdd`, `diagnosing-bugs` and
-`code-review` adapt [Matt Pocock’s skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills)
-to this project's workflow. They contain guidance only and stay outside the
-simulator package.
+These repository skills adapt [Matt Pocock’s skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills)
+to this project. They stay outside the simulator package.
+
+- **Core guidance** · `writing-for-agents`, `tdd`, `diagnosing-bugs`, `code-review`.
+- **Research and handoff** · `research`, `handoff`.
 
 ```text
 MIT License
