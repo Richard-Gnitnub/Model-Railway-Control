@@ -3,9 +3,10 @@ name: handoff
 description: Prepare a private handoff for another session to resume a named task.
 ---
 
-Date the note and name the next decision. Give the approved scope, owner,
+Start with the outcome title and issue link when available. Date the note
+and name the next decision. Give the approved scope, owner,
 repository, task worktree, branch or detached HEAD, base, commit and local
-changes. Link the issue, PR, diff and relevant evidence instead of copying
+changes. Link the PR, diff and relevant evidence instead of copying
 them. Keep host details private and omit credentials. Return the note in the
 private conversation unless a private destination was agreed.
 

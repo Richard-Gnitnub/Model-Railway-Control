@@ -1,4 +1,5 @@
 - Start with the [README](README.md), applicable requirements and [progress](docs/PROGRESS.md). Load only the skills and references needed for the task.
+- For planned work, follow the [GitHub Issues workflow](CONTRIBUTING.md#keeping-the-documentation-current). Use the outcome title and link in plans, updates and handoffs.
 - Activate `$caveman ultra` for every session and task, including resumes, delegates and reviews. If unavailable, report it and use equivalent brevity. Avoid duplicate work. Compress chat only, preserving quality and assurance.
 - Follow [ADR-001](docs/architecture/ADR-001.md). Keep the control model independent of operating rules, protocols and AI providers.
 - Routine development, fixes, regression and CI within scope are authorised. Follow [CONTRIBUTING](CONTRIBUTING.md). Keep credentials, host paths, private specifications and private validation material out of the repository.

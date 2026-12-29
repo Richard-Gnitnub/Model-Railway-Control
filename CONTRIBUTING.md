@@ -24,11 +24,20 @@ Use the [security policy](SECURITY.md) for sensitive vulnerability reports.
 
 - Keep the README focused on the first run. Aim for 80 characters per line of
   prose. Keep links, tables and copyable commands intact.
-- Record each planned outcome once in the [roadmap](docs/ROADMAP.md). Include a
-  visible result and the failure that should prevent it. Link any tracking issue.
-- When the outcome passes, move it into the [progress table](docs/PROGRESS.md).
-  Link the operator guide and regression tests. Put exact commits, run evidence,
-  limitations and follow-up defects in the pull request.
+- Use [GitHub Issues](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues) as the backlog.
+  Name work in plain English. Use the issue title and link in plans, updates
+  and handoffs. Let GitHub number the work. Keep existing identifiers for
+  test results, equipment, drawings and approved records.
+- Use `$to-spec` for one outcome, its visible result and what would disprove it.
+  Use `$to-tickets` for independently checkable sub-issues. Mark real blockers
+  in GitHub. Check for existing work and follow the [publication rules](.agents/skills/to-spec/references/github-issues.md).
+- Start with the approved specification and check its open tickets and blockers.
+  For an authorised change, use `$implement` on one ready ticket. Link the
+  ticket in the PR with the exact commit, run evidence, limits and follow-up
+  defects. A ticket alone grants no authority to act.
+- Use the [roadmap](docs/ROADMAP.md) for demonstration goals. Record a verified
+  outcome in [progress](docs/PROGRESS.md) with its issue, guide and regression
+  tests. Keep the live task list and dependencies in GitHub.
 - Keep operating instructions with their topic in `docs/`. Record accepted
   architecture decisions in [architecture](docs/architecture/README.md).
   Keep private bench records outside this repository.

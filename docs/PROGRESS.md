@@ -2,11 +2,19 @@
 
 [Home](../README.md) · [Roadmap](ROADMAP.md)
 
-Each row links a working feature or a parked stage to its guide and evidence.
+Follow [Verify the existing railway controller](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/90)
+for the current review and [GitHub Issues](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues)
+for outstanding work. The results below apply to their original checks.
+
+Each row links an outcome to its guide and evidence.
 **Passing** means the specified digital checks passed. **Virtual** identifies
 simulated behaviour. Neither authorises physical operation.
 
 ## Simulation stages
+
+<details>
+<summary>Original simulation results and their test references</summary>
+
 
 | Stage | Status | Outcome | In the repository |
 | --- | --- | --- | --- |
@@ -23,6 +31,8 @@ simulated behaviour. Neither authorises physical operation.
 | B10 | Benchmarked | Fleets of 2, 4, 8, 16, 32 and 64 virtual trains complete and replay their timetables. | [Workloads](../src/benchmark_workload.rs) · [Tests](../tests/b10_cli.rs) · [Benchmark](reference.md#benchmark-timetable-scalability) |
 | B11 | Passing | Passenger and goods movements share the full Maryport R12 track plan. | [Scenario](../tests/fixtures/b11.json) · [Tests](../tests/b11_cli.rs) · [Track mapping](start.md#run-the-maryport-r12-scenario) · [TV display](start.md#watch-the-simulation-on-a-tv) |
 | P11 | Passing | Drive one virtual Maryport shunter from a browser cab while the TV shows live traffic and route authority. | [Live session](operations.md#operate-live-maryport) · [Controller](../src/maryport_live.rs) · [Tests](../tests/maryport_live_cli.rs) |
+
+</details>
 
 ## Protection and goods drills
 

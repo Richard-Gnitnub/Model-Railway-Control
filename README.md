@@ -50,5 +50,6 @@ is 100 mm.
 - **Operations** · [Timetable and signalling](docs/r13-automatic.md) · [Goods](docs/goods.md) · [Protection and recovery](docs/protection.md) · [WiThrottle](docs/operations.md#rehearse-moving-takeover-with-engine-driver) · [Effects](docs/effects.md)
 - **Layout** · [Camera study](docs/camera-study.md) · [Coverage plan](docs/maryport-r13-camera.svg) · [Study C](docs/maryport-cab-view-c.svg) · [Study B](docs/maryport-cab-view-b.svg) · [Earlier sessions](docs/r13-archive.md)
 - **Engineering** · [Architecture](docs/architecture/README.md) · [Hardware](docs/accessories/README.md) · [B08 parts](docs/accessories/B08-BOM-R02.xlsx) · [Bench](docs/bench.md) · [Accessory drill](docs/accessory-drill.md)
+- **Planned work** · [GitHub Issues](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues) · [Verify the existing railway controller](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/90)
 - **Development** · [Agent instructions](AGENTS.md) · [Contributing](CONTRIBUTING.md) · [Checks](docs/verification.md) · [Commands](docs/reference.md) · [Progress](docs/PROGRESS.md) · [Roadmap](docs/ROADMAP.md)
 - **Project** · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [GPL-3.0-only](LICENSE)
