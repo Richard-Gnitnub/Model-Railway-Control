@@ -7,4 +7,3 @@
 - Preserve branch protection, mandatory checks and security controls. Never bypass failures or publish an unverified release.
 - Use independent expectations for railway claims. For behaviour changes, define invariants, rejection cases and evidence that would disprove success. Review the full diff and link each material change to its requirement, independent regression evidence, tested revision, test scope, skips and limitations.
 - When revising instructions, follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) to compare against the approved version.
-- Before adding or moving a worktree, follow [worktree-placement](.agents/skills/worktree-placement/SKILL.md) in a trusted repository session.
