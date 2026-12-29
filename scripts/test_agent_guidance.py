@@ -18,6 +18,8 @@ TOPICS = {
     "code-review": "review",
     "research": "research|primary source",
     "handoff": "handoff|resume",
+    "domain-modeling": "domain|terminology",
+    "grilling": "interview",
 }
 EXPLICIT = {
     "handoff",
