@@ -164,7 +164,26 @@ def read_blockers(data, numbers):
     return edges
 
 
-def readiness(data, tickets, edges, verified):
+def compare_blockers(data, approved, edges):
+    """An inherited hold does not replace an approved direct link."""
+    findings = defaultdict(list)
+    for number, expected in approved.items():
+        actual = set(edges.get(number, []))
+        for blocker in sorted(expected - actual):
+            pair = f"{data.link(number)} → {data.link(blocker)}"
+            if number in edges.get(blocker, []):
+                reverse = f"{data.link(blocker)} → {data.link(number)}"
+                findings[number].append(f"Reversed blocker {reverse}. Change it to {pair}.")
+            else:
+                findings[number].append(f"Missing blocker {pair}. Restore the approved link.")
+        for blocker in sorted(actual - expected):
+            if number not in approved.get(blocker, set()):
+                findings[number].append(f"Unexpected blocker {data.link(number)} → {data.link(blocker)}. "
+                                        "Check the approved breakdown.")
+    return findings
+
+
+def readiness(data, tickets, edges, verified, findings):
     """Parent links pass on holds without requiring the parent to close."""
     def completed(number):
         issue = data.issues[number]
@@ -182,6 +201,7 @@ def readiness(data, tickets, edges, verified):
             if number in seen:
                 continue
             seen.add(number)
+            doubts.extend(f"{path}. {finding}" for finding in findings[number])
             if number in data.parents:
                 parent = data.parents[number]
                 pending.append((parent, f"{path} via parent {data.link(parent)}"))
@@ -201,6 +221,28 @@ def readiness(data, tickets, edges, verified):
         lines.append(f"- {status} {data.link(ticket)}")
         lines.extend(f"  - {reason}" for reason in holds + doubts)
     return lines
+
+
+def dependency_report(data, parent, tickets, blockers, verified):
+    approved = {n: set() for n in tickets | {parent}}
+    if blockers.strip() != "none":
+        pairs = blockers.split()
+        if not pairs:
+            return ["Unverified readiness. Supply the approved blockers or `none`."]
+        for pair in pairs:
+            if not re.fullmatch(r"[1-9][0-9]{0,18}=[1-9][0-9]{0,18}", pair):
+                return ["Unverified readiness. Supply issue=prerequisite pairs separated by spaces."]
+            number, blocker = map(int, pair.split("="))
+            if number not in approved or blocker in approved[number]:
+                return ["Unverified readiness. Check the scope and duplicates in the blocker list."]
+            approved[number].add(blocker)
+    if verified and not re.fullmatch(r"[1-9][0-9]{0,18}(,[1-9][0-9]{0,18})*", verified):
+        return ["Unverified readiness. Check completion numbers."]
+    checked = set(map(int, verified.split(","))) if verified else set()
+    numbers = set(approved).union(*approved.values())
+    edges = read_blockers(data, numbers)
+    findings = compare_blockers(data, approved, edges)
+    return readiness(data, tickets, edges, checked, findings)
 
 
 def report(repository, expectations, blockers="", verified=""):
@@ -266,12 +308,8 @@ def report(repository, expectations, blockers="", verified=""):
     heading = f"## {title} for {link(parent)}"
     if confirmed or not incomplete:
         heading += f" — {confirmed} confirmed"
-    if blockers:
-        if verified and not re.fullmatch(r"[1-9][0-9]{0,18}(,[1-9][0-9]{0,18})*", verified):
-            return "\n".join([heading, "", *lines, "", "Unverified readiness. Check completion numbers."])
-        checked = set(map(int, verified.split(","))) if verified else set()
-        edges = read_blockers(data, expected | {parent})
-        lines.extend(["", "## Ticket readiness", "", *readiness(data, expected, edges, checked)])
+    lines.extend(["", "## Ticket readiness", "",
+                  *dependency_report(data, parent, expected, blockers, verified)])
     return "\n".join([heading, "", *lines])
 
 
