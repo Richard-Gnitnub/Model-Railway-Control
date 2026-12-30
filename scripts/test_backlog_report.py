@@ -288,6 +288,20 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("Reversed blocker", summary)
         self.assertNotIn("- Ready", summary)
 
+    def test_new_parent_claim_on_a_prerequisite_cannot_clear_inherited_work(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        for url in (f"https://api.github.com/{API}/42", "foreign diagnostic", None):
+            with self.subTest(url=url):
+                self.pages[blockers(147)][0][0]["parent_issue_url"] = url
+                result = self.readiness(verified="90,147")
+                self.assertIn(f"{ticket(147)} → {ticket(90)}. Conflicting parent", result)
+                self.assertIn("Verify inherited blockers", result)
+                self.assertNotIn("foreign diagnostic", result)
+                self.assertNotIn("- Ready", result)
+                self.assertNotIn("- Completed", result)
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = self.workflow()
         self.assertIn("3 confirmed", output)
