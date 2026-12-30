@@ -15,6 +15,7 @@ class Backlog:
     parents: dict[int, int] = field(default_factory=dict)
     failures: dict[int, str] = field(default_factory=dict)
     unverified: dict[int, str] = field(default_factory=dict)
+    disputed_states: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
 
     def link(self, number):
@@ -60,6 +61,10 @@ def local_parent(api, url):
     return None
 
 
+def same_state(left, right):
+    return all(left.get(key) == right.get(key) for key in ("state", "state_reason"))
+
+
 def read_backlog(repository, parent):
     data = Backlog(repository)
     api = f"https://api.github.com/repos/{repository}/issues"
@@ -95,6 +100,8 @@ def read_backlog(repository, parent):
 
         for child, record in children.items():
             claims[child].add(number)
+            if child in data.issues and not same_state(data.issues[child], record):
+                data.disputed_states.add(child)
             named = local_parent(api, record.get("parent_issue_url"))
             if named is not None:
                 claims[child].add(named)
@@ -153,7 +160,7 @@ def resolve_parents(data, claims, api):
 def blocker_discrepancy(data, number, records):
     for other, record in records.items():
         listed = data.issues.get(other)
-        if not listed or any(record.get(key) != listed.get(key) for key in ("state", "state_reason")):
+        if not listed or not same_state(listed, record):
             return f"Unknown or inconsistent prerequisite {data.link(other)}."
     if "issue_dependencies_summary" in data.issues[number]:
         summary = data.issues[number]["issue_dependencies_summary"]
@@ -197,6 +204,8 @@ def read_blockers(data, numbers):
 def compare_blockers(data, approved, edges, failures):
     """An inherited hold does not replace an approved direct link."""
     findings = defaultdict(list)
+    for number in data.disputed_states:
+        findings[number].append("Conflicting issue state across reads. Verify the outcome and retry.")
     for number, reason in failures.items():
         expected = ", ".join(data.link(n) for n in sorted(approved.get(number, set())))
         if expected:
@@ -259,6 +268,9 @@ def readiness(data, tickets, edges, verified, findings):
                 pending.append((parent, f"{path} via parent {data.link(parent)}"))
             for blocker in edges.get(number, []):
                 chain = f"{path} → {data.link(blocker)}"
+                if blocker in data.disputed_states:
+                    pending.append((blocker, chain))
+                    continue
                 if data.issues[blocker]["state"] == "open":
                     holds.append(f"{chain} is open. Complete the prerequisite first.")
                 elif not completed(blocker):
