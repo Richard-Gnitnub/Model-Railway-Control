@@ -257,6 +257,19 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", reversed_link)
         self.assertNotIn("via parent", reversed_link)
 
+    def test_missing_link_is_proven_even_if_reverse_lookup_fails(self):
+        self.maryport()
+        self.pages[blockers(147)] = [[]]
+        self.pages[blockers(90)] = None
+        summary = self.readiness()
+        self.assertIn(f"- Blocked {ticket(147)}", summary)
+        self.assertIn(f"{ticket(147)} via parent {SPEC} → {ticket(90)} is open", summary)
+        self.assertIn(f"Missing blocker {ticket(147)} → {ticket(90)}. "
+                      "Check the reverse link before restoring it.", summary)
+        self.assertIn("Incomplete blocker list", summary)
+        self.assertNotIn("Reversed blocker", summary)
+        self.assertNotIn("- Ready", summary)
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
