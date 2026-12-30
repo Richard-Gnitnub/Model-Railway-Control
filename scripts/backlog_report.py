@@ -168,6 +168,8 @@ def blocker_discrepancy(data, number, records):
             named = local_parent(api, record["parent_issue_url"])
             if named is None or named != data.parents.get(other):
                 data.unverified[other] = "Conflicting parent in blocker data. Verify inherited blockers."
+                data.standalone.discard(other)
+                data.standalone.discard(named)
         listed = data.issues.get(other)
         if not listed:
             inconsistent.append(data.link(other))
@@ -213,6 +215,9 @@ def read_blockers(data, numbers):
             continue
         edges[number] = sorted(records)
         pending.update(records.keys() - edges.keys())
+    # Resolve disputes after the final page so lookup order cannot affect traversal.
+    for disputed in data.unverified:
+        data.parents.pop(disputed, None)
     return edges, failures
 
 
@@ -359,6 +364,8 @@ def report(repository, expectations, blockers="", verified=""):
         return (f"## Incomplete membership report for {link(parent)}\n\n"
                 f"{data.failures[parent]} Unverified tickets — {tickets}.")
 
+    # Dependency records can contradict a parent observed in the child lists.
+    readiness_lines = dependency_report(data, parent, expected, blockers, verified)
     confirmed = 0
     lines = []
     for number in sorted(expected):
@@ -403,8 +410,7 @@ def report(repository, expectations, blockers="", verified=""):
     heading = f"## {title} for {link(parent)}"
     if confirmed or not incomplete:
         heading += f" — {confirmed} confirmed"
-    lines.extend(["", "## Ticket readiness", "",
-                  *dependency_report(data, parent, expected, blockers, verified)])
+    lines.extend(["", "## Ticket readiness", "", *readiness_lines])
     return "\n".join([heading, "", *lines])
 
 
