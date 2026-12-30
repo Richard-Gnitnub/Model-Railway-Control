@@ -67,6 +67,13 @@ class BacklogReport(unittest.TestCase):
         self.pages[f"{API}/42/sub_issues?per_page=100"] = [[issue(149)]]
         self.assertIn("Wrong parent for [#149]", self.run_report())
 
+    def test_child_listing_cannot_contradict_its_own_parent(self):
+        self.pages[CHILDREN][1][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        result = self.run_report()
+        self.assertIn("Incomplete", result)
+        self.assertIn("#86", result)
+        self.assertNotIn("confirmed", result)
+
     def test_inconsistent_or_inaccessible_membership_is_incomplete(self):
         other = dict(issue(149), repository_url="https://api.github.com/repos/other/repo")
         for pages in ([[issue(147)]], [[issue(147), issue(148), other]], [], [None]):
