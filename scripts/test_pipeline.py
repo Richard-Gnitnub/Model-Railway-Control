@@ -1,5 +1,6 @@
 """Check the verification entry point without compiling a second copy of the railway."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -47,6 +48,42 @@ esac
                 run = self.verify(*args)
                 self.assertNotEqual(run.returncode, 0)
                 self.assertNotIn("cargo ", run.stdout)
+
+
+class VerificationWorkflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Read the actual job graph using the hosted runner's standard Ruby YAML library.
+        cls.jobs = json.loads(subprocess.check_output([
+            "ruby", "-ryaml", "-rjson", "-e", 'puts YAML.safe_load_file(ARGV[0]).fetch("jobs").to_json',
+            ".github/workflows/bootstrap.yml",
+        ], text=True))
+
+    def test_preflight_precedes_expensive_work(self):
+        for name in ("simulation", "audit", "coverage"):
+            with self.subTest(name=name):
+                self.assertEqual(self.jobs[name].get("needs"), "preflight")
+                self.assertNotIn("if", self.jobs[name])
+        self.assertEqual(self.jobs["browser-guis"]["needs"], "simulation")
+        self.assertNotIn("if", self.jobs["browser-guis"])
+        self.assertIn("./scripts/verify.sh quick", [s.get("run") for s in self.jobs["preflight"]["steps"]])
+
+    def test_protected_check_refuses_every_incomplete_result(self):
+        gate = self.jobs["bootstrap"]
+        self.assertEqual(gate["name"], "Bootstrap checks")
+        self.assertEqual(gate["if"], "always()")
+        required = {"preflight", "simulation", "browser-guis", "audit", "coverage"}
+        self.assertEqual(set(gate["needs"]), required)
+        check = next(s for s in gate["steps"] if s.get("name") == "Require every applicable check")
+        bindings = {key: value.split(".")[1] for key, value in check["env"].items()}
+        self.assertEqual(set(bindings.values()), required)
+        success = dict.fromkeys(bindings, "success")
+        subprocess.run(["bash", "-eu", "-c", check["run"]], env=success, check=True)
+        for key in bindings:
+            for state in ("failure", "cancelled", "skipped", ""):
+                with self.subTest(job=key, result=state):
+                    result = subprocess.run(["bash", "-eu", "-c", check["run"]], env={**success, key: state})
+                    self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":
