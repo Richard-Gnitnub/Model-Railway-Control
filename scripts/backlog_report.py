@@ -236,6 +236,7 @@ def readiness(data, tickets, edges, verified, findings):
         active = set()
         holds = []
         doubts = []
+        satisfied = set()
         while pending:
             number, path = pending.pop()
             if path is None:
@@ -262,15 +263,20 @@ def readiness(data, tickets, edges, verified, findings):
                     holds.append(f"{chain} is open. Complete the prerequisite first.")
                 elif not completed(blocker):
                     doubts.append(f"{chain} lacks confirmed completion. Verify the outcome and closure.")
+                else:
+                    satisfied.add(blocker)
                 pending.append((blocker, chain))
         if data.issues.get(ticket, {}).get("state") == "closed" and not completed(ticket):
             doubts.append(f"{data.link(ticket)} is closed. Verify the outcome and closure.")
         if holds or doubts:
             status = "Blocked" if holds else "Unverified"
+            lines.append(f"- {status} {data.link(ticket)}")
+            lines.extend(f"  - {reason}" for reason in holds + doubts)
         else:
             status = "Completed" if completed(ticket) else "Ready"
-        lines.append(f"- {status} {data.link(ticket)}")
-        lines.extend(f"  - {reason}" for reason in holds + doubts)
+            links = ", ".join(data.link(n) for n in sorted(satisfied))
+            reason = f"Verified prerequisites include {links}." if links else "No prerequisites."
+            lines.append(f"- {status} {data.link(ticket)}. {reason}")
     return lines
 
 
