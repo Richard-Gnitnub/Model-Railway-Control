@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field
 import json
+import os
+import re
 import subprocess
 
 
@@ -12,41 +14,79 @@ class Backlog:
     failures: list[str] = field(default_factory=list)
 
 
-def pages(endpoint):
+def read_issues(repository, path):
+    """Read the entire collection or discard it. A partial list cannot prove absence."""
+    api = f"repos/{repository}"
     response = subprocess.run(
-        ["gh", "api", "--method", "GET", "--paginate", "--slurp", endpoint],
+        ["gh", "api", "--method", "GET", "--paginate", "--slurp", f"{api}/{path}"],
         check=True, capture_output=True, text=True, timeout=60,
     )
-    return [item for page in json.loads(response.stdout) for item in page]
+    pages = json.loads(response.stdout)
+    if not isinstance(pages, list) or not pages:
+        raise ValueError("No page returned")
+    result = {}
+    for page in pages:
+        if not isinstance(page, list):
+            raise ValueError("Invalid page")
+        for item in page:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid issue")
+            if "pull_request" in item:
+                continue
+            number = item.get("number")
+            if (type(number) is not int or number < 1 or number in result
+                    or item.get("state") not in ("open", "closed")
+                    or item.get("repository_url") != f"https://api.github.com/{api}"):
+                raise ValueError("Ambiguous issue identity or state")
+            result[number] = item
+    return result
 
 
 def read_backlog(repository, parent):
-    api = f"repos/{repository}/issues"
     data = Backlog()
     try:
-        issues = pages(f"{api}?state=all&per_page=100")
+        data.issues = read_issues(repository, "issues?state=all&per_page=100")
     except (OSError, subprocess.SubprocessError, ValueError):
         data.failures.append("repository issue pages")
         return data
 
-    data.issues = {item["number"]: item for item in issues if "pull_request" not in item}
+    if parent not in data.issues:
+        data.failures.append(f"approved specification #{parent}")
     for number, item in data.issues.items():
-        if number != parent and not item["sub_issues_summary"]["total"]:
+        summary = item.get("sub_issues_summary")
+        total = summary.get("total") if isinstance(summary, dict) else None
+        if number != parent and total == 0:
             continue
         try:
-            children = pages(f"{api}/{number}/sub_issues?per_page=100")
+            children = read_issues(repository, f"issues/{number}/sub_issues?per_page=100")
+            if total is not None and total != len(children):
+                raise ValueError("GitHub child count disagrees with links")
+            if not children.keys() <= data.issues.keys() or children.keys() & data.parents.keys():
+                raise ValueError("Unknown child or conflicting parents")
         except (OSError, subprocess.SubprocessError, ValueError):
             data.failures.append(f"sub-issue links for #{number}")
             continue
-        for child in children:
-            data.parents[child["number"]] = number
+        data.parents.update(dict.fromkeys(children, number))
+
+    # The issue listing can expose a relationship hidden from the child listing.
+    for number, item in data.issues.items():
+        url = item.get("parent_issue_url")
+        if url and url != f"https://api.github.com/repos/{repository}/issues/{data.parents.get(number)}":
+            data.failures.append(f"parent of #{number}")
     return data
 
 
 def report(repository, expectations):
+    invalid = ("## Incomplete membership report\n\n"
+               "Supply one approved parent and distinct ticket numbers, e.g. `86=147,148,149`.")
+    if not re.fullmatch(r"[1-9][0-9]{0,18}=[1-9][0-9]{0,18}(?:,[1-9][0-9]{0,18})*", expectations):
+        return invalid
     parent, tickets = expectations.split("=")
     parent = int(parent)
-    expected = set(map(int, tickets.split(",")))
+    expected = list(map(int, tickets.split(",")))
+    if parent in expected or len(set(expected)) != len(expected):
+        return invalid
+    expected = set(expected)
     data = read_backlog(repository, parent)
     if data.failures:
         return ("## Incomplete membership report\n\nCould not verify " +
@@ -74,7 +114,11 @@ def report(repository, expectations):
             confirmed += 1
             lines.append(f"- {ticket} ({issues[number]['state']})")
 
-    for number in sorted(issues.keys() - expected - parents.keys() - set(parents.values()) - {parent}):
+    for number, actual in sorted(parents.items()):
+        if actual == parent and number not in expected:
+            lines.append(f"- Review unlisted child {link(number)}. Check the approved breakdown.")
+    standalone = issues.keys() - expected - parents.keys() - set(parents.values()) - {parent}
+    for number in sorted(standalone):
         lines.append(f"- Review standalone issue {link(number)}. Confirm its role before linking it.")
 
-    return "\n".join([f"## {link(parent)} — {confirmed} confirmed", "", *lines])
+    return "\n".join([f"## Membership for {link(parent)} — {confirmed} confirmed", "", *lines])

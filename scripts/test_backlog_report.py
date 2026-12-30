@@ -1,6 +1,11 @@
 """Exercise the advisory report against fixed GitHub CLI responses."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
+import os
+from pathlib import Path
+import runpy
 from subprocess import CalledProcessError, CompletedProcess
 import unittest
 from unittest.mock import patch
@@ -43,6 +48,24 @@ class BacklogReport(unittest.TestCase):
     def run_report(self, expected="86=147,148,149"):
         with patch("subprocess.run", self.github):
             return report(REPO, expected)
+
+    def test_workflow_entry_point_emits_the_summary(self):
+        output = StringIO()
+        env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
+        with patch.dict(os.environ, env), patch("subprocess.run", self.github), redirect_stdout(output):
+            runpy.run_path(str(Path(__file__).with_name("backlog_report.py")), run_name="__main__")
+        self.assertIn("3 confirmed", output.getvalue())
+        self.assertIn("https://github.com/example/railway/issues/148", output.getvalue())
+
+    def test_each_omission_can_be_reproduced_independently(self):
+        self.pages[ISSUES][0][0] = issue(86, children=2)
+        self.pages[CHILDREN] = [[issue(147), issue(148)]]
+        self.assertIn("Missing parent for [#149]", self.run_report())
+        with patch.dict(self.pages, {ISSUES: [self.pages[ISSUES][0], [issue(148)]]}):
+            self.assertIn("Missing ticket [#149]", self.run_report())
+        self.pages[ISSUES][1].append(issue(42, children=1))
+        self.pages[f"{API}/42/sub_issues?per_page=100"] = [[issue(149)]]
+        self.assertIn("Wrong parent for [#149]", self.run_report())
 
     def test_inconsistent_or_inaccessible_membership_is_incomplete(self):
         other = dict(issue(149), repository_url="https://api.github.com/repos/other/repo")
