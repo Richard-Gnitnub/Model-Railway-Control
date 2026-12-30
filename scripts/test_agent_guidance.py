@@ -1,45 +1,14 @@
-"""Check the repository instructions, skill triggers and Codex invocation policy."""
+"""Check the project instructions and the one repository-owned skill."""
 
 from pathlib import Path
 import re
-import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / ".agents/skills"
-
-# These are independent expectations, not a list inferred from the checkout.
-TOPICS = {
-    "writing-for-agents": "instruction|skill",
-    "tdd": "test",
-    "diagnosing-bugs": "failure|bug|regression",
-    "code-review": "review",
-    "research": "research|primary source",
-    "handoff": "handoff|resume",
-    "domain-modeling": "domain|terminology",
-    "grilling": "interview",
-    "codebase-design": "interface|module",
-    "prototype": "prototype",
-    "improve-codebase-architecture": "architecture",
-    "wayfinder": "decision",
-    "to-spec": "specification",
-    "to-tickets": "ticket",
-    "implement": "implement",
-    "pr": "pull request",
-    "retro": "retrospective",
-    "perfect-docs": "documentation",
-}
-EXPLICIT = {
-    "handoff",
-    "improve-codebase-architecture",
-    "wayfinder",
-    "to-spec",
-    "to-tickets",
-    "implement",
-    "retro",
-}
+GUIDE = Path("perfect-docs/SKILL.md")
 
 
 class AgentGuidance(unittest.TestCase):
@@ -49,62 +18,51 @@ class AgentGuidance(unittest.TestCase):
         self.assertLessEqual(len(text.splitlines()), 10)
 
     def check_skills(self, root):
-        manifests = {path.relative_to(root) for path in root.rglob("SKILL.md")}
-        self.assertEqual(manifests, {Path(name) / "SKILL.md" for name in TOPICS})
-        descriptions = set()
-        for name, topic in TOPICS.items():
-            folder = root / name
-            text = (folder / "SKILL.md").read_text(encoding="utf-8")
-            start, metadata, body = text.split("---\n", 2)
-            self.assertEqual(start, "", name)
-            self.assertEqual(re.findall(r"^name: (.+)$", metadata, re.M), [name], name)
-            matches = re.findall(r"^description: (.+)$", metadata, re.M)
-            self.assertEqual(len(matches), 1, name)
-            description = " ".join(matches[0].casefold().split())
-            self.assertNotIn(description, descriptions, f"duplicate trigger for {name}")
-            descriptions.add(description)
-            self.assertRegex(description, topic, name)
-            self.assertTrue(body.strip(), name)
+        # An extra policy could disable automatic selection. Keep the skill portable.
+        files = {p.relative_to(root) for p in root.rglob("*") if p.is_file() or p.is_symlink()}
+        self.assertEqual(files, {GUIDE})
+        path = root / GUIDE
+        self.assertFalse(path.is_symlink())
+        text = path.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("---\n"))
+        metadata, separator, body = text[4:].partition("\n---\n")
+        self.assertTrue(separator)
+        self.assertEqual(len(metadata.splitlines()), 2)
+        self.assertIn("name: perfect-docs", metadata.splitlines())
+        self.assertRegex(metadata, r"(?m)^description: .*(?i:\bdocumentation\b)")
+        self.assertTrue(body.strip())
 
-            # Only manual skills need a policy file. Keep its two lines unambiguous.
-            policy = folder / "agents/openai.yaml"
-            if name in EXPLICIT:
-                self.assertTrue(policy.is_file(), name)
-                self.assertEqual(policy.read_text(encoding="utf-8").splitlines(),
-                                 ["policy:", "  allow_implicit_invocation: false"], name)
-            else:
-                self.assertFalse(policy.exists(), name)
-
-    def test_skill_triggers(self):
+    def test_only_perfect_docs_is_installed(self):
         self.check_skills(SKILLS)
 
-    def skill_copy(self):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        return shutil.copytree(SKILLS, Path(temp.name) / "skills")
-
     def test_missing_skill_is_rejected(self):
-        root = self.skill_copy()
-        (root / "research/SKILL.md").unlink()
-        with self.assertRaisesRegex(AssertionError, "research"):
-            self.check_skills(root)
+        with TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(AssertionError, "perfect-docs"):
+                self.check_skills(Path(directory))
 
-    def test_duplicate_trigger_is_rejected(self):
-        root = self.skill_copy()
-        for name in ("research", "handoff"):
-            path = root / name / "SKILL.md"
-            text = path.read_text(encoding="utf-8")
-            path.write_text(re.sub(r"^description: .+$", "description: Research a handoff.",
+    def test_additional_skill_or_policy_is_rejected(self):
+        for extra in ("tdd/SKILL.md", "perfect-docs/agents/openai.yaml"):
+            with self.subTest(extra=extra), TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / GUIDE).parent.mkdir()
+                (root / GUIDE).write_bytes((SKILLS / GUIDE).read_bytes())
+                path = root / extra
+                path.parent.mkdir(parents=True)
+                path.write_text("policy:\n  allow_implicit_invocation: false\n"
+                                if path.suffix == ".yaml" else "---\nname: tdd\n---\n",
+                                encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, extra):
+                    self.check_skills(root)
+
+    def test_wrong_trigger_is_rejected(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / GUIDE
+            path.parent.mkdir()
+            text = (SKILLS / GUIDE).read_text(encoding="utf-8")
+            path.write_text(re.sub(r"^description: .+$", "description: Review code.",
                                    text, flags=re.M), encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "duplicate trigger"):
-            self.check_skills(root)
-
-    def test_accidental_automatic_activation_is_rejected(self):
-        root = self.skill_copy()
-        policy = root / "handoff/agents/openai.yaml"
-        policy.write_text("policy:\n  allow_implicit_invocation: true\n", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "handoff"):
-            self.check_skills(root)
+            with self.assertRaisesRegex(AssertionError, "documentation"):
+                self.check_skills(Path(directory))
 
 
 if __name__ == "__main__":
