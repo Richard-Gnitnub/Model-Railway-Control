@@ -2,7 +2,8 @@
 
 Keep exploratory drafts private. GitHub Issues holds approved specifications,
 decisions and tickets. Follow the [project record conventions](../../../../CONTRIBUTING.md#keeping-the-documentation-current)
-and link the roadmap outcome and PR evidence instead of copying them.
+for naming work. Link related issues, decisions and PR evidence. Keep
+suspected vulnerabilities and sensitive details [private](../../../../SECURITY.md).
 
 1. Confirm the repository and search open and closed issues by subject,
    requirement and related PRs. Read likely matches and their relationships.
