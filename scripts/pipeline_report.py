@@ -18,8 +18,13 @@ def outcome(job):
         return "timeout"
     if result != "failure":
         return result
-    step = next((s["name"] for s in job.get("steps", []) if s.get("conclusion") == "failure"), "")
+    steps = job.get("steps", [])
+    step = next((s["name"] for s in steps if s.get("conclusion") == "failure"), "")
+    if step == "Run cargo audit" and any(
+            s["name"] == "Report RustSec database failure" and s.get("conclusion") == "success" for s in steps):
+        return "setup failure"
     if "actions/upload-artifact@" in step or step in (
+            "Read job results across attempts", "Record observed checks and timings",
             "Upload delivery record", "Require complete verification evidence"):
         return "evidence failure"
     if step.startswith(("Set up job", "Run actions/", "Post ", "Install ", "Run taiki-e/")):

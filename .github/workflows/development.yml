@@ -34,10 +34,7 @@ jobs:
       - name: Install pinned Rust tools
         run: cargo fmt --version
       - name: Preflight
-        run: |
-          git log -1 --format='Tested commit %H tree %T'
-          ./scripts/verify.sh quick
-          python3 scripts/test_pipeline.py -v
+        run: sh scripts/preflight.sh
       - name: Install locked Rust dependencies
         run: cargo fetch --locked
       - name: Focused regression
