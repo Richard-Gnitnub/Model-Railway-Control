@@ -3,7 +3,6 @@ name: Development checks
 on:
   push:
     branches-ignore: [main, coverage-badges]
-
   workflow_dispatch:
     inputs:
       target:
@@ -36,3 +35,13 @@ jobs:
         env:
           TARGET: ${{ github.event_name == 'push' && 'b02_cli' || inputs.target }}
         run: ./scripts/verify.sh focused "$TARGET"
+
+  evidence:
+    needs: development
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/evidence.yml
+    with:
+      scope: development

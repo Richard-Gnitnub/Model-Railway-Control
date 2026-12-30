@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
+      extended: ${{ steps.scope.outputs.extended }}
       package: ${{ steps.package.outputs.sha256 }}
       built-by: ${{ steps.package.outputs.run }}
       download: ${{ steps.archive.outputs.artifact-url }}
@@ -430,3 +431,14 @@ jobs:
           path: delivery.json
           if-no-files-found: error
           retention-days: 30
+
+  evidence:
+    needs: [preflight, simulation, browser-guis, coverage, audit, bootstrap, publish-badges, delivery]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/evidence.yml
+    with:
+      scope: ${{ needs.simulation.outputs.extended == 'true' && 'extended' || needs.simulation.outputs.extended == 'false' && 'routine' || 'unselected' }}
+      package: ${{ needs.simulation.outputs.package }}
