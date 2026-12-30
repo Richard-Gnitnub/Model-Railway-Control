@@ -4,6 +4,14 @@ on:
   push:
     branches-ignore: [main, coverage-badges]
 
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Rust integration test target (without .rs)
+        type: string
+        default: b02_cli
+        required: true
+
 permissions:
   contents: read
 
@@ -20,5 +28,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Preflight
+        run: ./scripts/verify.sh quick
       - name: Exercise verification profiles
         run: python3 scripts/test_pipeline.py -v
+      - name: Focused regression
+        env:
+          TARGET: ${{ github.event_name == 'push' && 'b02_cli' || inputs.target }}
+        run: ./scripts/verify.sh focused "$TARGET"
