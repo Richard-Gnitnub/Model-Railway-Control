@@ -83,19 +83,20 @@ def report(pages, env):
             identity_matches = False
         if job["run_attempt"] != attempt:
             continue
-        if seconds is None or carried:
-            continue
-        starts.append(time(job["started_at"]))
-        ends.append(time(job["completed_at"]))
-        if name == "Preflight" and result in ("success", "check failure"):
-            feedback.append(ends[-1])
+        timed = seconds is not None and not carried
+        if timed:
+            starts.append(time(job["started_at"]))
+            ends.append(time(job["completed_at"]))
+            if name == "Preflight" and result in ("success", "check failure"):
+                feedback.append(ends[-1])
         if name == "Development checks":
             for step in job.get("steps", []):
-                if (step["name"] == "Preflight" and step.get("conclusion") in ("success", "failure")
+                if (timed and step["name"] == "Preflight" and step.get("conclusion") in ("success", "failure")
                         and duration(step) is not None):
                     feedback.append(time(step["completed_at"]))
                 if step["name"] == "Focused regression":
-                    focused.update(result=step.get("conclusion") or "missing", seconds=duration(step))
+                    focused.update(result=step.get("conclusion") or "missing",
+                                   seconds=duration(step) if timed else None)
 
     for name in required:
         if not any(row["name"] == name and row["attempt"] == attempt for row in rows):
@@ -110,7 +111,9 @@ def report(pages, env):
     history_present = {row["attempt"] for row in rows} == set(range(1, attempt + 1))
     complete = identity_matches and history_present and len(current) == len(required) and all(
         row["result"] == "success" and row["seconds"] is not None for row in current)
-    if scope != "development":
+    if focused:
+        complete = complete and focused["result"] == "success" and (not executed or focused["seconds"] is not None)
+    else:
         complete = complete and scope in ("routine", "extended") and bool(
             re.fullmatch(r"[0-9a-f]{64}", env.get("PACKAGE_SHA256", "")))
     comparison = None

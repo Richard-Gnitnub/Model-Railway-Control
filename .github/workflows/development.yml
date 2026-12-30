@@ -38,6 +38,8 @@ jobs:
           git log -1 --format='Tested commit %H tree %T'
           ./scripts/verify.sh quick
           python3 scripts/test_pipeline.py -v
+      - name: Install locked Rust dependencies
+        run: cargo fetch --locked
       - name: Focused regression
         run: ./scripts/verify.sh focused "$TARGET"
 
