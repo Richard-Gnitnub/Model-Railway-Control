@@ -174,7 +174,7 @@ def report(repository, expectations):
         actual = parents.get(number)
         reason = data.unverified.get(number)
         if not reason and number in issues and actual is None and data.failures:
-            reason = "A child list is unavailable. Check access and retry."
+            reason = "An incomplete child list may contain this ticket. Resolve the reported issue and retry."
         if reason:
             lines.append(f"- Unverified parent for {ticket}, expected {link(parent)}. {reason}")
         elif parent not in issues:
