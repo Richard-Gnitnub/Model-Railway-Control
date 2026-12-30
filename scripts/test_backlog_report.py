@@ -123,6 +123,31 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Blocked", released)
         self.assertNotIn("- Unverified", released)
 
+    def test_expected_direction_is_checked_separately_from_inheritance(self):
+        self.maryport()
+        self.pages[blockers(147)] = [[]]
+        expected = f"{ticket(147)} → {ticket(90)}"
+        missing = self.readiness()
+        self.assertIn(f"Missing blocker {expected}. Restore the approved link.", missing)
+        self.assertIn(f"- Blocked {ticket(147)}", missing)
+        self.assertIn(f"{ticket(147)} via parent {SPEC} → {ticket(90)}", missing)
+        self.close_issue(90)
+        self.assertIn(f"- Unverified {ticket(147)}", self.readiness(verified="90"))
+        self.pages[blockers(90)] = [[issue(147)]]
+        reversed_link = self.readiness(verified="90")
+        self.assertIn(f"Reversed blocker {ticket(90)} → {ticket(147)}. "
+                      f"Change it to {expected}.", reversed_link)
+        self.assertNotIn("- Ready", reversed_link)
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.assertIn("Unexpected blocker", self.readiness("none", "90,147"))
+        for invalid in ("", "garbage", "86=90 147=90 extra", "42=147"):
+            with self.subTest(invalid=invalid):
+                result = self.readiness(invalid, "90,147")
+                self.assertIn("Unverified readiness", result)
+                self.assertNotIn("- Ready", result)
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
