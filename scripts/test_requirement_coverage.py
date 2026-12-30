@@ -149,6 +149,13 @@ class PrivateCoverage(unittest.TestCase):
                 self.assertEqual({g["group"] for g in result["findings"]}, {"parents", "children"})
                 self.output.unlink()
 
+    def test_same_identifier_in_both_groups_cannot_count_as_two_mappings(self):
+        self.records["children"]["P0"] = self.records["children"].pop("C0")
+        result = self.report()
+        self.assertEqual(result["parents"], {"mapped": 38, "unmapped": 0, "unverified": 1})
+        self.assertEqual(result["children"], {"mapped": 174, "unmapped": 0, "unverified": 1})
+        self.assertEqual([gap["id"] for gap in result["findings"]], ["P0", "P0"])
+
 
 if __name__ == "__main__":
     unittest.main()
