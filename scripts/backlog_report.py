@@ -194,13 +194,23 @@ def readiness(data, tickets, edges, verified, findings):
     for ticket in sorted(tickets):
         pending = [(ticket, data.link(ticket))]
         seen = set()
+        active = set()
         holds = []
         doubts = []
         while pending:
             number, path = pending.pop()
+            if path is None:
+                active.remove(number)
+                continue
+            if number in active:
+                holds.append(f"Cycle {path}. Break the cycle against the approved breakdown.")
+                continue
             if number in seen:
                 continue
             seen.add(number)
+            # Leave the active path only after exploring all its outgoing links.
+            active.add(number)
+            pending.append((number, None))
             doubts.extend(f"{path}. {finding}" for finding in findings[number])
             if number in data.parents:
                 parent = data.parents[number]
