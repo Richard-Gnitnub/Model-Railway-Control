@@ -100,6 +100,22 @@ class PrivateCoverage(unittest.TestCase):
             self.assertEqual(gap["status"], "unmapped")
             self.assertTrue(gap["next_check"])
 
+    def test_disputed_and_inaccessible_links_leave_independent_evidence_intact(self):
+        self.pages[ALL][0].extend([issue(7101, 1), issue(7102)])
+        self.pages[f"{ISSUES}/7101/sub_issues?per_page=100"] = None
+        self.records["parents"]["P0"] = {"specifications": [7101], "tickets": [7102]}
+        self.records["children"]["C0"] = {"specifications": [7101], "tickets": []}
+        self.records["children"]["C1"]["tickets"] = [7999]
+        self.records["children"]["C2"]["tickets"] = [7002, 7102]
+        result = self.report()
+        self.assertEqual(result["parents"], {"mapped": 38, "unmapped": 0, "unverified": 1})
+        self.assertEqual(result["children"], {"mapped": 172, "unmapped": 0, "unverified": 3})
+        self.assertEqual(result["github_read"], "incomplete")
+        self.assertEqual({gap["id"] for gap in result["findings"]}, {"P0", "C0", "C1", "C2"})
+        for gap in result["findings"]:
+            self.assertEqual(gap["status"], "unverified")
+            self.assertTrue(gap["reason"] and gap["next_check"] and gap["links"])
+
 
 if __name__ == "__main__":
     unittest.main()
