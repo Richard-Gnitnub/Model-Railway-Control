@@ -170,6 +170,45 @@ class VerificationWorkflow(unittest.TestCase):
         self.assertEqual(data["focused"], dict(target="b02_cli", seconds=7, result="success"))
         self.assertIn("b02_cli", summary(data))
 
+    def test_development_retry_keeps_focused_result_without_charging_time(self):
+        from pipeline_report import report, summary
+
+        env = dict(self.env, SCOPE="development", TARGET="b02_cli", GITHUB_RUN_ATTEMPT="2")
+        preflight = self.checks[0]
+        focus = dict(self.checks[1], name="Focused regression", started_at=preflight["completed_at"])
+        job = dict(self.checks[1], name="Development checks", steps=[preflight, focus])
+        copy = dict(job, run_attempt=2, id=51)
+        data = report([{"jobs": [copy, job]}], env)
+        self.assertTrue(data["complete"])
+        self.assertEqual(data["focused"], dict(target="b02_cli", result="success", seconds=None))
+        self.assertIn("Focused `b02_cli` — success", summary(data))
+        self.assertIsNone(data["feedback_seconds"])
+        self.assertIsNone(data["elapsed_seconds"])
+        self.assertIsNone(data["runner_seconds"])
+        self.assertFalse(data["goals"])
+        missing = dict(job, steps=[preflight])
+        self.assertFalse(report([{"jobs": [missing]}], dict(env, GITHUB_RUN_ATTEMPT="1"))["complete"])
+
+    def test_dependency_downloads_precede_rust_checks(self):
+        from pipeline_report import outcome
+
+        development = self.workflow("development")["development"]
+        for job, check in [(development, "Focused regression"),
+                           (self.jobs["simulation"], "Verify committed source, replay, loopback and firmware logic"),
+                           (self.jobs["coverage"], "Check policy and measure the candidate")]:
+            steps = job["steps"]
+            index = next(i for i, step in enumerate(steps) if step.get("name") == check)
+            install = steps[index - 1]
+            self.assertIn("cargo fetch --locked", install["run"])
+            if job == self.jobs["coverage"]:
+                self.assertIn("$RUNNER_TEMP/base", install["run"])
+            failure = dict(name=install["name"], conclusion="failure")
+            self.assertEqual(outcome(dict(conclusion="failure", steps=[failure])), "setup failure")
+        audit = self.jobs["audit"]["steps"]
+        before = audit[:next(i for i, step in enumerate(audit) if step.get("run") == "cargo audit")]
+        self.assertTrue(any(s.get("name", "").startswith("Install ") and "cargo fmt --version" in s.get("run", "")
+                            for s in before))
+
     def test_only_trusted_main_can_offer_the_browser_tested_package(self):
         delivery = self.jobs.get("delivery")
         self.assertIsNotNone(delivery, "The upload precedes browser checks and needs verified delivery")
