@@ -11,20 +11,30 @@ COUNTS = {"parents": 39, "children": 175}
 
 
 def assess(specs, tickets, backlog):
+    numbers = specs | tickets
+    if not backlog.issues or not numbers <= backlog.issues.keys():
+        return ("unverified", "GitHub could not confirm every referenced issue.",
+                "Check the approved numbers and issue visibility, then retry.")
+    if (numbers.intersection(backlog.failures) or numbers.intersection(backlog.unverified)
+            or numbers & backlog.disputed_states
+            or (backlog.failures and not tickets <= backlog.parents.keys())):
+        return ("unverified", "GitHub evidence is incomplete or contradictory.",
+                "Review the affected issue and sub-issue reads and retry.")
     if not specs or not tickets:
         missing = ("specification and implementation ticket" if not specs and not tickets
                    else "specification" if not specs else "implementation ticket")
         return ("unmapped", f"Missing {missing} link.",
                 "Check the explicit links in the approved mapping for this requirement.")
-    if (specs | tickets <= backlog.issues.keys()
-            and {backlog.parents.get(t) for t in tickets} == specs):
-        return "mapped", "", ""
-    return ("unverified", "Cannot verify the linked issues.",
-            "Check access and native ticket membership, then retry.")
+    if specs & tickets or {backlog.parents.get(t) for t in tickets} != specs:
+        return ("unverified", "Ticket membership does not match the approved specifications.",
+                "Compare each native parent with the private mapping.")
+    return "mapped", "", ""
 
 
 def coverage(records, backlog):
-    report = {"scope": "Traceability only", "findings": []}
+    incomplete = bool(backlog.failures or backlog.unverified or backlog.disputed_states)
+    report = {"scope": "Traceability only", "findings": [],
+              "github_read": "incomplete" if incomplete else "complete"}
     for group, count in COUNTS.items():
         totals = report[group] = {"mapped": 0, "unmapped": 0, "unverified": count}
         rows = records.get(group)
