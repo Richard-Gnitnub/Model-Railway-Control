@@ -302,6 +302,24 @@ class BacklogReport(unittest.TestCase):
                 self.assertNotIn("- Ready", result)
                 self.assertNotIn("- Completed", result)
 
+    def test_parent_dispute_in_blocker_read_precedes_membership_advice(self):
+        self.maryport()
+        record = self.pages[blockers(148)][0][0]
+        record["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        disputed = self.readiness()
+        self.assertIn(f"Unverified parent for {ticket(147)}", disputed)
+        self.assertIn("2 confirmed", disputed)
+        self.assertNotIn("3 confirmed", disputed)
+        self.assertNotIn(f"{ticket(147)} via parent", disputed)
+        self.pages[ISSUES][0][0] = issue(86, children=2)
+        self.pages[CHILDREN][0].pop(0)
+        record["parent_issue_url"] = f"https://api.github.com/{API}/86"
+        uncertain = self.readiness()
+        self.assertIn(f"Unverified parent for {ticket(147)}", uncertain)
+        self.assertNotIn("Attach the ticket", uncertain)
+        self.assertNotIn("Missing parent", uncertain)
+        self.assertNotIn("- Ready", uncertain)
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = self.workflow()
         self.assertIn("3 confirmed", output)
