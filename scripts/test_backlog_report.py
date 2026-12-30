@@ -243,6 +243,20 @@ class BacklogReport(unittest.TestCase):
                 self.assertNotIn("- Ready", result)
                 self.assertNotIn("- Completed", result)
 
+    def test_orphaned_spec_still_reports_its_own_blocker_corrections(self):
+        self.maryport()
+        self.pages[ISSUES][0][0] = issue(86)
+        self.pages[CHILDREN] = [[]]
+        self.pages[blockers(86)] = [[]]
+        missing = self.readiness()
+        pair = f"{SPEC} → {ticket(90)}"
+        self.assertIn(f"Missing blocker {pair}. Restore the approved link.", missing)
+        self.pages[blockers(90)] = [[issue(86)]]
+        reversed_link = self.readiness()
+        self.assertIn(f"Reversed blocker {ticket(90)} → {SPEC}. Change it to {pair}.", reversed_link)
+        self.assertNotIn("- Ready", reversed_link)
+        self.assertNotIn("via parent", reversed_link)
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
