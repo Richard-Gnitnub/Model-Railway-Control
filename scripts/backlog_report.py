@@ -49,6 +49,15 @@ def read_issues(repository, path):
     return result
 
 
+def local_parent(api, url):
+    """Only link canonical issue URLs from this repository. Never echo API text."""
+    if isinstance(url, str):
+        match = re.fullmatch(re.escape(api) + r"/([1-9][0-9]{0,18})", url)
+        if match:
+            return int(match[1])
+    return None
+
+
 def read_backlog(repository, parent):
     data = Backlog(repository)
     api = f"https://api.github.com/repos/{repository}/issues"
@@ -82,8 +91,11 @@ def read_backlog(repository, parent):
             data.failures[number] = "Invalid sub-issue data. Check the child list and retry."
             continue
 
-        for child in children:
+        for child, record in children.items():
             claims[child].add(number)
+            named = local_parent(api, record.get("parent_issue_url"))
+            if named is not None:
+                claims[child].add(named)
         parent_url = f"{api}/{number}"
         if total is not None and (type(total) is not int or total < 0):
             data.failures[number] = "Invalid child count. Check the child list and retry."
@@ -105,9 +117,20 @@ def read_backlog(repository, parent):
 
 def resolve_parents(data, claims, api):
     """A failed page can hide a link, but cannot disprove a verified one."""
+    linked = set()
     for number in data.issues.keys() | claims.keys():
         candidates = claims.get(number, set())
         url = data.issues.get(number, {}).get("parent_issue_url")
+        named = local_parent(api, url)
+        linked.update(candidates)
+        if named is not None:
+            linked.add(named)
+            if not candidates:
+                # A reference alone cannot establish membership or a standalone role.
+                data.unverified[number] = (f"Could not verify the link to {data.link(named)}. "
+                                           "Check access and retry.")
+                continue
+            candidates = candidates | {named}
         if len(candidates) > 1:
             links = ", ".join(data.link(n) for n in sorted(candidates))
             data.unverified[number] = f"GitHub lists conflicting parents {links}. Reconcile the links and retry."
@@ -124,7 +147,6 @@ def resolve_parents(data, claims, api):
 
     if not data.failures:
         # Only a complete set of child lists can establish that an issue stands alone.
-        linked = {n for group in claims.values() for n in group}
         data.standalone = data.issues.keys() - claims.keys() - linked - data.unverified.keys()
 
 
