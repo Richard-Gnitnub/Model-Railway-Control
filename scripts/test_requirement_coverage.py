@@ -113,6 +113,8 @@ class PrivateCoverage(unittest.TestCase):
         self.assertEqual(result["children"], {"mapped": 172, "unmapped": 0, "unverified": 3})
         self.assertEqual(result["github_read"], "incomplete")
         self.assertEqual({gap["id"] for gap in result["findings"]}, {"P0", "C0", "C1", "C2"})
+        child = next(g for g in result["findings"] if g["id"] == "C0")
+        self.assertIn("implementation ticket", child["reason"])
         for gap in result["findings"]:
             self.assertEqual(gap["status"], "unverified")
             self.assertTrue(gap["reason"] and gap["next_check"] and gap["links"])
@@ -135,11 +137,12 @@ class PrivateCoverage(unittest.TestCase):
         self.assertEqual(set(gaps), {"P0", "P1", "P2", "C0", "C1", "C2", "C3", "C4"})
         self.assertEqual(len(gaps["P0"]["links"]), 1)
         self.assertEqual(len(gaps["C3"]["links"]), 2)
+        self.assertEqual(len(gaps["C4"]["links"]), 2)
 
     def test_missing_or_unreadable_source_reports_unknown_totals_privately(self):
         unreadable = StringIO("synthetic private diagnostic")
         unreadable.close()
-        for source in (StringIO(""), unreadable, StringIO('{"synthetic marker":'),
+        for source in (None, StringIO(""), unreadable, StringIO('{"synthetic marker":'),
                        StringIO("null"), StringIO("{}")):
             with self.subTest(source=type(source).__name__):
                 self.assertEqual(self.invoke(source), 0)
@@ -206,6 +209,30 @@ class PrivateCoverage(unittest.TestCase):
         self.assertEqual(result["parents"]["mapped"], 39)
         self.assertEqual(result["children"], {"mapped": 174, "unmapped": 0, "unverified": 1})
         self.assertIsNone(result["findings"][0]["id"])
+
+    def test_oversized_group_still_disputes_an_identifier_in_the_other_group(self):
+        self.records["children"]["P0"] = self.records["parents"]["P0"]
+        result = self.report()
+        self.assertEqual(result["parents"], {"mapped": 38, "unmapped": 0, "unverified": 1})
+        self.assertEqual(result["children"], {"mapped": 0, "unmapped": 0, "unverified": 175})
+        self.assertEqual({gap["id"] for gap in result["findings"]}, {"P0", None})
+
+    def test_wrong_parent_shows_both_the_declared_and_observed_links(self):
+        self.pages[ALL][0].extend([issue(7101, 1), issue(7102)])
+        self.pages[f"{ISSUES}/7101/sub_issues?per_page=100"] = [[issue(7102)]]
+        self.records["parents"]["P0"]["tickets"] = [7102]
+        result = self.report()
+        self.assertEqual(result["parents"]["unverified"], 1)
+        links = result["findings"][0]["links"]
+        self.assertEqual({url.rsplit("/", 1)[1] for url in links}, {"7001", "7101", "7102"})
+
+    def test_looping_destination_is_refused_before_reading_the_input(self):
+        loop = self.output.parent / "loop"
+        loop.symlink_to(loop)
+        self.output = loop / "report.json"
+        source = StringIO(json.dumps(self.records))
+        self.assertEqual(self.invoke(source), 2)
+        self.assertEqual(source.tell(), 0)
 
 
 if __name__ == "__main__":
