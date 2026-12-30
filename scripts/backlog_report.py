@@ -161,10 +161,17 @@ def resolve_parents(data, claims, api):
 
 
 def blocker_discrepancy(data, number, records):
+    inconsistent = []
     for other, record in records.items():
         listed = data.issues.get(other)
-        if not listed or not same_state(listed, record):
-            return f"Unknown or inconsistent prerequisite {data.link(other)}."
+        if not listed:
+            inconsistent.append(data.link(other))
+        elif not same_state(listed, record):
+            # This evidence also affects dependants reached through other reads.
+            data.disputed_states.add(other)
+            inconsistent.append(data.link(other))
+    if inconsistent:
+        return f"Unknown or inconsistent prerequisite {', '.join(inconsistent)}."
     if "issue_dependencies_summary" in data.issues[number]:
         summary = data.issues[number]["issue_dependencies_summary"]
         counts = {"total_blocked_by": len(records),
