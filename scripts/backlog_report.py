@@ -39,6 +39,8 @@ def read_issues(repository, path):
             if not isinstance(item, dict):
                 raise ValueError("Invalid issue")
             if "pull_request" in item:
+                if "/dependencies/" in path:
+                    raise ValueError("Unexpected pull request in issue dependencies")
                 continue
             number = item.get("number")
             if (type(number) is not int or number < 1 or number in result
@@ -148,30 +150,67 @@ def resolve_parents(data, claims, api):
         data.standalone = data.issues.keys() - claims.keys() - linked - data.unverified.keys()
 
 
+def blocker_discrepancy(data, number, records):
+    for other, record in records.items():
+        listed = data.issues.get(other)
+        if not listed or any(record.get(key) != listed.get(key) for key in ("state", "state_reason")):
+            return f"Unknown or inconsistent prerequisite {data.link(other)}."
+    if "issue_dependencies_summary" in data.issues[number]:
+        summary = data.issues[number]["issue_dependencies_summary"]
+        counts = {"total_blocked_by": len(records),
+                  "blocked_by": sum(item["state"] == "open" for item in records.values())}
+        if not isinstance(summary, dict) or any(
+                type(summary.get(key)) is not int or summary[key] != count for key, count in counts.items()):
+            return "Inconsistent blocker counts."
+    return None
+
+
 def read_blockers(data, numbers):
     """Read each reachable issue once, including parents of prerequisites."""
     pending = set(numbers)
     edges = {}
+    failures = {}
     while pending:
         number = pending.pop()
-        if number in edges or number not in data.issues:
+        if number in edges or number in failures:
+            continue
+        if number not in data.issues:
+            failures[number] = "Unknown issue."
             continue
         if number in data.parents:
             pending.add(data.parents[number])
-        records = read_issues(data.repository, f"issues/{number}/dependencies/blocked_by?per_page=100")
+        try:
+            path = f"issues/{number}/dependencies/blocked_by?per_page=100"
+            records = read_issues(data.repository, path)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            failures[number] = "Incomplete blocker list."
+            continue
+        problem = blocker_discrepancy(data, number, records)
+        if problem:
+            failures[number] = problem
+            continue
         edges[number] = sorted(records)
         pending.update(records.keys() - edges.keys())
-    return edges
+    return edges, failures
 
 
-def compare_blockers(data, approved, edges):
+def compare_blockers(data, approved, edges, failures):
     """An inherited hold does not replace an approved direct link."""
     findings = defaultdict(list)
+    for number, reason in failures.items():
+        expected = ", ".join(data.link(n) for n in sorted(approved.get(number, set())))
+        if expected:
+            reason += f" Expected prerequisites include {expected}."
+        findings[number].append(f"{reason} Check blocker access and retry.")
     for number, expected in approved.items():
-        actual = set(edges.get(number, []))
+        if number in failures:
+            continue
+        actual = set(edges[number])
         for blocker in sorted(expected - actual):
             pair = f"{data.link(number)} → {data.link(blocker)}"
-            if number in edges.get(blocker, []):
+            if blocker in failures:
+                findings[number].append(f"Unverified blocker {pair}. Check blocker access and retry.")
+            elif number in edges[blocker]:
                 reverse = f"{data.link(blocker)} → {data.link(number)}"
                 findings[number].append(f"Reversed blocker {reverse}. Change it to {pair}.")
             else:
@@ -250,8 +289,8 @@ def dependency_report(data, parent, tickets, blockers, verified):
         return ["Unverified readiness. Check completion numbers."]
     checked = set(map(int, verified.split(","))) if verified else set()
     numbers = set(approved).union(*approved.values())
-    edges = read_blockers(data, numbers)
-    findings = compare_blockers(data, approved, edges)
+    edges, failures = read_blockers(data, numbers)
+    findings = compare_blockers(data, approved, edges, failures)
     return readiness(data, tickets, edges, checked, findings)
 
 
