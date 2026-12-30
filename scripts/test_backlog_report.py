@@ -163,6 +163,26 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", summary)
         self.assertEqual(summary, self.readiness(verified="90,147"))
 
+    def test_incomplete_dependency_reads_do_not_invent_defects_or_readiness(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[ISSUES][0][3]["issue_dependencies_summary"] = {"total_blocked_by": 1, "blocked_by": 0}
+        for pages in ([[]], [[issue(147)]], [[issue(147, "closed")], None], None,
+                      [[dict(issue(80), pull_request={})]], [[issue(400)]], []):
+            with self.subTest(pages=pages), patch.dict(self.pages, {blockers(148): pages}):
+                result = self.readiness(verified="90,147")
+                self.assertIn(f"- Unverified {ticket(148)}", result)
+                self.assertIn("Check blocker access and retry", result)
+                self.assertNotIn("Missing blocker", result)
+                self.assertNotIn("private diagnostic", result)
+                self.assertIn(f"- Ready {ticket(149)}", result)
+
+        self.pages[blockers(90)] = None
+        result = self.readiness(verified="90,147")
+        self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)}", result)
+        self.assertNotIn("- Ready", result)
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
