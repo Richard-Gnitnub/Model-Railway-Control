@@ -28,6 +28,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install pinned Rust tools
+        run: cargo fmt --version
       - name: Preflight
         run: |
           git log -1 --format='Tested commit %H tree %T'
@@ -49,6 +51,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Install pinned Rust tools
+        run: cargo fmt --version
       - name: Record the tested tree and select qualification scope
         id: scope
         env:

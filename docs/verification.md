@@ -58,27 +58,39 @@ Use its job links for individual tests, tool versions, reports and exclusions.
 For simulator downloads check the [delivery record](start.md#run-the-headless-simulation)
 separately. A recorded build hash alone cannot establish delivery.
 
-Preflight time runs from the first runner start to the end of preflight.
-Elapsed time spans the recorded jobs. Runner time adds their individual
-durations, including parallel work. All three exclude queueing before the
-first job, skipped jobs, reporting and subsequent finalisation. On development
-branches the focused step names its integration target and records the time
-separately. Timings describe the current attempt. Earlier attempts stay visible. Each further failure of the same job
-in this run counts as a repeat. An installation or download failure can precede any
-test. Check the failing step before attributing a failure to the controller.
-A cancelled workflow may end before evidence upload. Use its original
-Actions record and leave unavailable measurements unknown.
+Actions uploads the report before checking its `complete` flag. Missing,
+duplicate, unsuccessful or untimed required results, a wrong run or source,
+a missing attempt or missing package identity in repository verification
+block **Bootstrap checks** and delivery. A cancelled workflow may end before
+upload. Use the original Actions record and leave unavailable measurements
+unknown.
 
-Compare like profiles. Before preflight, the [routine main run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52787457621)
-used 1,026 elapsed and 1,877 runner seconds through browser completion.
-The [extended PR run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52783641430)
-used 1,177 elapsed and 1,849 runner seconds for the same job boundaries.
-Both had zero repeat failures. Neither measured preflight separately.
-Compare repeat failures across attempts for matching profiles and triggers.
-Compare durations only for complete first attempts. A cancelled preflight
-cannot meet a feedback target. Compare the one-minute preflight,
-three-minute focused and ten-minute routine goals with observed results.
-Keep slower runs visible and preserve all mandatory checks.
+Preflight time runs from the first runner start through preflight. The
+development report also names the focused target and measures its step.
+Elapsed time spans verification jobs executed in the current attempt.
+Runner time adds their durations, including parallel work. Both exclude
+initial queueing, skipped jobs, reporting and subsequent finalisation.
+On partial retries, GitHub can copy a job with its original times under
+a new ID. Rows marked **carried** retain that result without adding time,
+meeting targets or counting another failure. Prior failures remain visible,
+including failed uploads and Bootstrap checks. Each further execution of
+the same job that fails or times out counts as a repeat. Check the linked
+step to distinguish installation, check and evidence failures.
+
+Compare matching profiles and triggers. First feedback measures time from
+the first runner start to the first completed verification job. That was
+the dependency audit on both baselines. Preflight now finishes first.
+
+| Baseline | First result | Elapsed through browser completion | Runner time | Repeat failures |
+| --- | --- | --- | --- | --- |
+| [Routine main push](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52787457621) | [22 s](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52787457621/job/163391738291) | 1,026 s | 1,877 s | 0 |
+| [Extended PR](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52783641430) | [21 s](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52783641430/job/163378919572) | 1,177 s | 1,849 s | 0 |
+
+Compare repeat failures across attempts and durations only for complete
+first attempts. A cancelled preflight or failed setup cannot meet the
+feedback target. Compare the one-minute preflight, three-minute focused
+and ten-minute routine goals with observed results. Keep slower runs
+visible and preserve all mandatory checks.
 
 ### Mandatory coverage
 

@@ -43,3 +43,5 @@ jobs:
           path: pipeline.json
           if-no-files-found: error
           retention-days: 30
+      - name: Require complete verification evidence
+        run: jq -e '.complete == true' pipeline.json
