@@ -93,6 +93,36 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", summary)
         self.assertEqual(summary, self.readiness())
 
+    def close_issue(self, number, reason="completed"):
+        for pages in self.pages.values():
+            for page in pages:
+                for record in page:
+                    if record["number"] == number:
+                        record.update(state="closed", state_reason=reason)
+
+    def test_only_verified_completion_releases_the_parallel_pair(self):
+        self.maryport()
+        self.assertNotIn("- Ready", self.readiness(verified="90,147"))
+        self.close_issue(90)
+        unknown = self.readiness()
+        self.assertIn(f"- Unverified {ticket(147)}", unknown)
+        self.assertIn(f"{ticket(147)} → {ticket(90)}", unknown)
+        self.assertIn("Verify the outcome", unknown)
+        first = self.readiness(verified="90")
+        self.assertIn(f"- Ready {ticket(147)}", first)
+        for number in (148, 149):
+            self.assertIn(f"- Blocked {ticket(number)}", first)
+        self.close_issue(147, "not_planned")
+        self.assertNotIn("- Ready", self.readiness(verified="90,147"))
+        self.close_issue(147)
+        self.assertNotIn("- Ready", self.readiness(verified="90"))
+        released = self.readiness(verified="90,147")
+        self.assertIn(f"- Completed {ticket(147)}", released)
+        self.assertIn(f"- Ready {ticket(148)}", released)
+        self.assertIn(f"- Ready {ticket(149)}", released)
+        self.assertNotIn("- Blocked", released)
+        self.assertNotIn("- Unverified", released)
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
