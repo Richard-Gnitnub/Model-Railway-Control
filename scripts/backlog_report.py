@@ -1,5 +1,6 @@
 """Build an advisory report from an approved breakdown and read-only GitHub data."""
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 import json
 import os
@@ -9,9 +10,15 @@ import subprocess
 
 @dataclass
 class Backlog:
+    repository: str
     issues: dict[int, dict] = field(default_factory=dict)
     parents: dict[int, int] = field(default_factory=dict)
-    failures: list[str] = field(default_factory=list)
+    failures: dict[int, str] = field(default_factory=dict)
+    unverified: dict[int, str] = field(default_factory=dict)
+    standalone: set[int] = field(default_factory=set)
+
+    def link(self, number):
+        return f"[#{number}](https://github.com/{self.repository}/issues/{number})"
 
 
 def read_issues(repository, path):
@@ -43,42 +50,82 @@ def read_issues(repository, path):
 
 
 def read_backlog(repository, parent):
-    data = Backlog()
+    data = Backlog(repository)
     api = f"https://api.github.com/repos/{repository}/issues"
     try:
         data.issues = read_issues(repository, "issues?state=all&per_page=100")
-    except (OSError, subprocess.SubprocessError, ValueError):
-        data.failures.append("repository issue pages")
+    except (OSError, subprocess.SubprocessError):
+        data.failures[parent] = "Could not read all issue pages. Check access and retry."
+        return data
+    except ValueError:
+        data.failures[parent] = "Invalid issue data. Check the repository issue list and retry."
         return data
 
     if parent not in data.issues:
-        data.failures.append(f"approved specification #{parent}")
+        data.failures[parent] = "Specification unavailable. Check the approved number and access."
+        return data
+
+    # Collect claims before resolving them. A second parent must invalidate the
+    # disputed link regardless of which page arrived first.
+    claims = defaultdict(set)
     for number, item in data.issues.items():
         summary = item.get("sub_issues_summary")
         total = summary.get("total") if isinstance(summary, dict) else None
-        if number != parent and total == 0:
+        if number != parent and type(total) is int and total == 0:
             continue
         try:
             children = read_issues(repository, f"issues/{number}/sub_issues?per_page=100")
-            if total is not None and total != len(children):
-                raise ValueError("GitHub child count disagrees with links")
-            parent_url = f"{api}/{number}"
-            if any(child.get("parent_issue_url", parent_url) != parent_url
-                   for child in children.values()):
-                raise ValueError("Child reports a different parent")
-            if not children.keys() <= data.issues.keys() or children.keys() & data.parents.keys():
-                raise ValueError("Unknown child or conflicting parents")
-        except (OSError, subprocess.SubprocessError, ValueError):
-            data.failures.append(f"sub-issue links for #{number}")
+        except (OSError, subprocess.SubprocessError):
+            data.failures[number] = "Could not read sub-issues. Check access and retry."
             continue
-        data.parents.update(dict.fromkeys(children, number))
+        except ValueError:
+            data.failures[number] = "Invalid sub-issue data. Check the child list and retry."
+            continue
 
-    # The issue listing can expose a relationship hidden from the child listing.
-    for number, item in data.issues.items():
-        url = item.get("parent_issue_url")
-        if url and url != f"{api}/{data.parents.get(number)}":
-            data.failures.append(f"parent of #{number}")
+        for child in children:
+            claims[child].add(number)
+        parent_url = f"{api}/{number}"
+        if total is not None and (type(total) is not int or total < 0):
+            data.failures[number] = "Invalid child count. Check the child list and retry."
+        elif total is not None and total != len(children):
+            data.failures[number] = (f"GitHub reports {total} children but returned {len(children)}. "
+                                     "Check the child list and retry.")
+        elif not children.keys() <= data.issues.keys():
+            data.failures[number] = "A child is absent from the issue list. Check access and retry."
+        else:
+            conflicts = [data.link(n) for n, child in sorted(children.items())
+                         if child.get("parent_issue_url", parent_url) != parent_url]
+            if conflicts:
+                data.failures[number] = (f"Conflicting parent on {', '.join(conflicts)}. "
+                                         "Reconcile the links and retry.")
+
+    resolve_parents(data, claims, api)
     return data
+
+
+def resolve_parents(data, claims, api):
+    """A failed page can hide a link, but cannot disprove a verified one."""
+    for number in data.issues.keys() | claims.keys():
+        candidates = claims.get(number, set())
+        url = data.issues.get(number, {}).get("parent_issue_url")
+        if len(candidates) > 1:
+            links = ", ".join(data.link(n) for n in sorted(candidates))
+            data.unverified[number] = f"GitHub lists conflicting parents {links}. Reconcile the links and retry."
+        elif candidates:
+            (actual,) = candidates
+            if actual in data.failures:
+                data.unverified[number] = f"Child list for {data.link(actual)} is incomplete. Verify it and retry."
+            elif url and url != f"{api}/{actual}":
+                data.unverified[number] = "Parent records disagree. Reconcile the links and retry."
+            else:
+                data.parents[number] = actual
+        elif url:
+            data.unverified[number] = "The listed parent link could not be verified. Check access and retry."
+
+    if not data.failures:
+        # Only a complete set of child lists can establish that an issue stands alone.
+        linked = {n for group in claims.values() for n in group}
+        data.standalone = data.issues.keys() - claims.keys() - linked - data.unverified.keys()
 
 
 def report(repository, expectations):
@@ -93,20 +140,24 @@ def report(repository, expectations):
     if parent in expected or len(expected) != len(numbers):
         return invalid
     data = read_backlog(repository, parent)
-    if data.failures:
-        return ("## Incomplete membership report\n\nCould not verify " +
-                ", ".join(data.failures) + ". Check access and retry.")
-    issues, parents = data.issues, data.parents
+    issues, parents, link = data.issues, data.parents, data.link
 
-    def link(number):
-        return f"[#{number}](https://github.com/{repository}/issues/{number})"
+    if parent not in issues:
+        tickets = ", ".join(link(n) for n in sorted(expected))
+        return (f"## Incomplete membership report for {link(parent)}\n\n"
+                f"{data.failures[parent]} Unverified tickets — {tickets}.")
 
     confirmed = 0
     lines = []
     for number in sorted(expected):
         ticket = link(number)
         actual = parents.get(number)
-        if number not in issues:
+        reason = data.unverified.get(number)
+        if not reason and number in issues and actual is None and data.failures:
+            reason = "An unread child list may contain this ticket. Retry the incomplete reads."
+        if reason:
+            lines.append(f"- Unverified parent for {ticket}, expected {link(parent)}. {reason}")
+        elif number not in issues:
             lines.append(f"- Missing ticket {ticket}, expected {link(parent)}. "
                          "Check the approved number and restore the missing work.")
         elif actual is None:
@@ -122,11 +173,21 @@ def report(repository, expectations):
     for number, actual in sorted(parents.items()):
         if actual == parent and number not in expected:
             lines.append(f"- Review unlisted child {link(number)}. Check the approved breakdown.")
-    standalone = issues.keys() - expected - parents.keys() - set(parents.values()) - {parent}
-    for number in sorted(standalone):
+
+    for number in sorted(data.failures):
+        lines.append(f"- Incomplete for {link(number)}. {data.failures[number]}")
+    for number in sorted(data.unverified.keys() - expected):
+        lines.append(f"- Unverified parent for {link(number)}. {data.unverified[number]}")
+
+    for number in sorted(data.standalone - expected - {parent}):
         lines.append(f"- Review standalone issue {link(number)}. Confirm its role before linking it.")
 
-    return "\n".join([f"## Membership for {link(parent)} — {confirmed} confirmed", "", *lines])
+    incomplete = bool(data.failures or data.unverified)
+    title = "Incomplete membership" if incomplete else "Membership"
+    heading = f"## {title} for {link(parent)}"
+    if confirmed or not incomplete:
+        heading += f" — {confirmed} confirmed"
+    return "\n".join([heading, "", *lines])
 
 
 if __name__ == "__main__":

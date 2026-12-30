@@ -113,7 +113,7 @@ class BacklogReport(unittest.TestCase):
         result = self.run_report()
         self.assertIn("2 confirmed", result)
         self.assertIn("Unverified parent for [#149]", result)
-        self.assertIn("conflicting parents", result)
+        self.assertIn(f"conflicting parents {OTHER}, {SPEC}. Reconcile the links and retry.", result)
         self.assertNotIn("Wrong parent", result)
         self.pages[ISSUES][0].reverse()
         self.assertEqual(self.run_report(), result)
@@ -130,7 +130,7 @@ class BacklogReport(unittest.TestCase):
         self.pages[CHILDREN][1][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
         result = self.run_report()
         self.assertIn("Incomplete", result)
-        self.assertIn("#86", result)
+        self.assertIn(f"Incomplete for {SPEC}. Conflicting parent on {ticket(149)}.", result)
         self.assertNotIn("confirmed", result)
 
     def test_inconsistent_or_inaccessible_membership_is_incomplete(self):
@@ -138,6 +138,8 @@ class BacklogReport(unittest.TestCase):
         for pages in ([[issue(147)]], [[issue(147), issue(148), other]], [], [None]):
             with self.subTest(pages=pages), patch.dict(self.pages, {CHILDREN: pages}):
                 self.assertIn("Incomplete", self.run_report())
+        with patch.dict(self.pages[ISSUES][0][0], {"sub_issues_summary": {"total": "three"}}):
+            self.assertIn("Invalid child count", self.run_report())
         self.pages[ISSUES][0][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
         self.assertIn("Incomplete", self.run_report())
 

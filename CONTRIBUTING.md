@@ -53,8 +53,10 @@ breakdown. Enter numbers only. Workflow inputs and summaries are public.
 Read the run summary. The check compares those expectations with open and
 closed issues and their native sub-issue links. It excludes pull requests.
 Check suggested corrections against the approved work before changing any
-link. Review standalone issues individually. For an incomplete read, check
-access and retry. A green workflow means only that the report ran.
+link. Review standalone issues individually. An incomplete report retains
+verified links and identifies affected reads or disputed parents. Follow the
+correction beside each finding and rerun before assuming a ticket is detached.
+A green workflow means only that the report ran.
 
 The report is advisory. Each run reads GitHub afresh. It does not edit
 issues or store another backlog. Membership alone cannot establish readiness
