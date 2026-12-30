@@ -164,13 +164,19 @@ def read_blockers(data, numbers):
     return edges
 
 
-def readiness(data, tickets, edges):
+def readiness(data, tickets, edges, verified):
     """Parent links pass on holds without requiring the parent to close."""
+    def completed(number):
+        issue = data.issues[number]
+        return (number in verified and issue["state"] == "closed"
+                and issue.get("state_reason") == "completed")
+
     lines = []
     for ticket in sorted(tickets):
         pending = [(ticket, data.link(ticket))]
         seen = set()
         holds = []
+        doubts = []
         while pending:
             number, path = pending.pop()
             if number in seen:
@@ -183,13 +189,21 @@ def readiness(data, tickets, edges):
                 chain = f"{path} → {data.link(blocker)}"
                 if data.issues[blocker]["state"] == "open":
                     holds.append(f"{chain} is open. Complete the prerequisite first.")
+                elif not completed(blocker):
+                    doubts.append(f"{chain} lacks confirmed completion. Verify the outcome and closure.")
                 pending.append((blocker, chain))
-        lines.append(f"- {'Blocked' if holds else 'Unverified'} {data.link(ticket)}")
-        lines.extend(f"  - {hold}" for hold in holds)
+        if data.issues[ticket]["state"] == "closed" and not completed(ticket):
+            doubts.append(f"{data.link(ticket)} is closed. Verify the outcome and closure.")
+        if holds or doubts:
+            status = "Blocked" if holds else "Unverified"
+        else:
+            status = "Completed" if completed(ticket) else "Ready"
+        lines.append(f"- {status} {data.link(ticket)}")
+        lines.extend(f"  - {reason}" for reason in holds + doubts)
     return lines
 
 
-def report(repository, expectations, blockers=""):
+def report(repository, expectations, blockers="", verified=""):
     invalid = ("## Incomplete membership report\n\n"
                "Supply one approved parent and distinct ticket numbers, e.g. `86=147,148,149`.")
     spec, _, tickets = expectations.partition("=")
@@ -253,11 +267,14 @@ def report(repository, expectations, blockers=""):
     if confirmed or not incomplete:
         heading += f" — {confirmed} confirmed"
     if blockers:
+        if verified and not re.fullmatch(r"[1-9][0-9]{0,18}(,[1-9][0-9]{0,18})*", verified):
+            return "\n".join([heading, "", *lines, "", "Unverified readiness. Check completion numbers."])
+        checked = set(map(int, verified.split(","))) if verified else set()
         edges = read_blockers(data, expected | {parent})
-        lines.extend(["", "## Ticket readiness", "", *readiness(data, expected, edges)])
+        lines.extend(["", "## Ticket readiness", "", *readiness(data, expected, edges, checked)])
     return "\n".join([heading, "", *lines])
 
 
 if __name__ == "__main__":
     print(report(os.environ["GITHUB_REPOSITORY"], os.environ["BREAKDOWN"],
-                 os.environ.get("BLOCKERS", "")))
+                 os.environ.get("BLOCKERS", ""), os.environ.get("VERIFIED", "")))
