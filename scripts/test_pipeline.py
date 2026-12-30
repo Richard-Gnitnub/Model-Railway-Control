@@ -119,6 +119,44 @@ class VerificationWorkflow(unittest.TestCase):
             package.unlink()
             self.assertNotEqual(check().returncode, 0)
 
+    def test_evidence_counts_parallel_jobs_and_preserves_failed_attempts(self):
+        self.assertIn("evidence", self.jobs, "Keep measurements when verification fails")
+        self.assertEqual(self.jobs["evidence"]["if"], "always()")
+
+        def job(name, start, end, result, attempt=2, step=""):
+            return dict(name=name, started_at=f"2026-12-30T12:00:{start:02d}Z",
+                        completed_at=f"2026-12-30T12:00:{end:02d}Z", conclusion=result,
+                        run_attempt=attempt, id=start + attempt * 100,
+                        steps=[dict(name=step, conclusion=result)])
+
+        jobs = [
+            job("Preflight", 0, 4, "success"),
+            job("Dependency audit", 5, 18, "failure", 1, "Set up job"),
+            job("Dependency audit", 7, 13, "failure", step="Run cargo audit"),
+            job("Rust and offline regression", 6, 24, "cancelled"),
+            job("Instrumented Rust coverage", 9, 9, "skipped"),
+            job("Browser GUI checks", 24, 24, "skipped"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary.md"
+            env = dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,
+                       GITHUB_REPOSITORY="example/railway", GITHUB_STEP_SUMMARY=str(summary),
+                       SCOPE="extended", HEAD_SHA="b" * 40)
+            result = subprocess.run(["python3", "scripts/pipeline_report.py"], text=True, env=env,
+                                    input=json.dumps([{"jobs": jobs}]), capture_output=True, check=True)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["elapsed_seconds"], 24)
+            self.assertEqual(report["runner_seconds"], 28)
+            self.assertEqual(report["feedback_seconds"], 4)
+            self.assertEqual(report["repeated_failures"], 1)
+            self.assertEqual(report["commit"], "a" * 40)
+            self.assertEqual(report["head"], "b" * 40)
+            self.assertEqual([row["result"] for row in report["jobs"] if row["name"] == "Dependency audit"],
+                             ["setup failure", "check failure"])
+            for status in ("setup failure", "check failure", "cancelled", "skipped", "missing"):
+                self.assertIn(status, summary.read_text())
+            self.assertIn("https://github.com/example/railway/actions/runs/123", summary.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
