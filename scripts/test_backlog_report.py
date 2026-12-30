@@ -227,6 +227,22 @@ class BacklogReport(unittest.TestCase):
             self.pages[blockers(number)] = [[]]
         self.assertIn(f"- Ready {ticket(149)}. No prerequisites.", self.readiness("none"))
 
+    def test_disputed_child_state_prevents_reliance_on_completion(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        for conflicting in (issue(147), dict(issue(147, "closed"), state_reason="not_planned")):
+            with self.subTest(conflicting=conflicting):
+                self.pages[CHILDREN][0][0] = conflicting
+                result = self.readiness(verified="90,147")
+                self.assertIn("3 confirmed", result)
+                self.assertIn(f"- Unverified {ticket(147)}", result)
+                for number in (148, 149):
+                    self.assertIn(f"- Unverified {ticket(number)}", result)
+                    self.assertIn(f"{ticket(number)} → {ticket(147)}. Conflicting issue state", result)
+                self.assertNotIn("- Ready", result)
+                self.assertNotIn("- Completed", result)
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
