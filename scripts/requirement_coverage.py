@@ -10,6 +10,35 @@ REPOSITORY = "Richard-Gnitnub/Model-Railway-Control"
 COUNTS = {"parents": 39, "children": 175}
 
 
+def unique_keys(pairs):
+    """A repeated field is ambiguous. Retain independent fields and records."""
+    result = {}
+    for name, value in pairs:
+        result[name] = None if name in result else value
+    return result
+
+
+def issue_numbers(values):
+    if not isinstance(values, list):
+        return set(), False
+    valid = [n for n in values if type(n) is int and 0 < n < 10**19]
+    return set(valid), len(valid) == len(values)
+
+
+def mapping(identifier, links, backlog):
+    if not isinstance(links, dict):
+        links = {}
+    specs, specs_ok = issue_numbers(links.get("specifications"))
+    tickets, tickets_ok = issue_numbers(links.get("tickets"))
+    if (not identifier.strip() or identifier.strip() != identifier
+            or links.keys() != {"specifications", "tickets"} or not (specs_ok and tickets_ok)):
+        verdict = ("unverified", "Private mapping is missing or ambiguous.",
+                   "Check the requirement ID, duplicate keys and both lists of issue numbers.")
+    else:
+        verdict = assess(specs, tickets, backlog)
+    return specs | tickets, verdict
+
+
 def assess(specs, tickets, backlog):
     numbers = specs | tickets
     if not backlog.issues or not numbers <= backlog.issues.keys():
@@ -41,16 +70,14 @@ def coverage(records, backlog):
         if not isinstance(rows, dict) or len(rows) != count:
             continue
         for identifier, links in rows.items():
-            specs = set(links["specifications"])
-            tickets = set(links["tickets"])
-            status, reason, check = assess(specs, tickets, backlog)
+            numbers, (status, reason, check) = mapping(identifier, links, backlog)
             totals["unverified"] -= 1
             totals[status] += 1
             if status != "mapped":
                 report["findings"].append({
                     "group": group, "id": identifier, "status": status,
                     "links": [f"https://github.com/{REPOSITORY}/issues/{n}"
-                              for n in sorted(specs | tickets)],
+                              for n in sorted(numbers)],
                     "reason": reason, "next_check": check,
                 })
     return report
@@ -66,7 +93,7 @@ def run(destination, read_backlog):
         if (folder.is_relative_to(Path(__file__).resolve().parents[1])
                 or any((p / ".git").exists() for p in (folder, *folder.parents))):
             return 2
-        records = json.load(sys.stdin)
+        records = json.load(sys.stdin, object_pairs_hook=unique_keys)
         result = coverage(records, read_backlog(REPOSITORY))
         fd = os.open(folder / path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as output:
