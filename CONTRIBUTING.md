@@ -146,3 +146,52 @@ the reported prerequisites are satisfied. **Completed** identifies a
 verified closed ticket. The report is advisory and grants no approval.
 Each run reads GitHub afresh. It does not edit issues, store another backlog
 or assess requirement coverage.
+
+### Check requirement links privately
+
+Use this read-only inspection in a private owner session on Linux with
+Python 3.10 or later and an authenticated GitHub CLI supporting `--slurp`.
+Keep real data outside Git and Actions, including workflow inputs, logs
+and artefacts. Public CI exercises only [synthetic cases](scripts/test_requirement_coverage.py).
+
+From the project root, supply a one-off JSON export of the approved
+records on standard input. Set `PRIVATE_DIR` to an existing private
+directory outside any checkout. Choose a new report filename.
+
+```sh
+python3 scripts/backlog_report.py --private-coverage "${PRIVATE_DIR:?}/report.json" < "$PRIVATE_DIR/approved.json"
+```
+
+The command reads open and closed issues and native sub-issue links
+afresh. It sends no requirement IDs or mappings to GitHub. It prints no
+findings. Exit 0 means an owner-only report was written, even with gaps.
+Exit 2 means the command was refused or could not write the report. Check
+the destination and permissions. Existing files are never replaced.
+
+Use 39 distinct IDs under `parents` and 175 under `children`. Keep IDs
+unique across the two groups. This synthetic excerpt shows the shape of two records.
+
+```json
+{
+  "parents": {"P0": {"specifications": [7001], "tickets": [7002]}},
+  "children": {"C0": {"specifications": [7001], "tickets": []}}
+}
+```
+
+Include both lists for each ID. Supply an empty list only for a confirmed
+missing link. Use `null` for an unknown mapping. Avoid a second index by
+generating the input from the approved records for each comparison.
+
+- **Mapped** counts an ID once when both lists are explicit and the
+  tickets' native parents match the specification numbers. Repeated issue
+  numbers count once. Titles and related requirements confer no links.
+- **Unmapped** identifies a missing specification or ticket link.
+- **Unverified** marks ambiguous IDs, absent data or uncertain GitHub
+  evidence. Missing IDs are counted by group. An invalid or oversized
+  group cannot establish its approved membership. If the source is
+  unreadable, all 214 remain unverified.
+
+Read `github_read` alongside the group totals. An incomplete read can
+preserve independent links. Review each private finding's issue URLs,
+reason and suggested check. Traceability alone establishes nothing about
+implementation, tests or compliance.

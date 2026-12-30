@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 
 
 ISSUE_NUMBER = r"[1-9][0-9]{0,18}"
@@ -16,7 +17,7 @@ class Backlog:
     repository: str
     issues: dict[int, dict] = field(default_factory=dict)
     parents: dict[int, int] = field(default_factory=dict)
-    failures: dict[int, str] = field(default_factory=dict)
+    failures: dict[int | None, str] = field(default_factory=dict)
     unverified: dict[int, str] = field(default_factory=dict)
     disputed_states: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
@@ -30,7 +31,7 @@ def read_issues(repository, path):
     api = f"repos/{repository}"
     response = subprocess.run(
         ["gh", "api", "--method", "GET", "--paginate", "--slurp", f"{api}/{path}"],
-        check=True, capture_output=True, text=True, timeout=60,
+        check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
     )
     pages = json.loads(response.stdout)
     if not isinstance(pages, list) or not pages:
@@ -68,7 +69,7 @@ def same_state(left, right):
     return all(left.get(key) == right.get(key) for key in ("state", "state_reason"))
 
 
-def read_backlog(repository, parent):
+def read_backlog(repository, parent=None):
     data = Backlog(repository)
     api = f"https://api.github.com/repos/{repository}/issues"
     try:
@@ -80,7 +81,7 @@ def read_backlog(repository, parent):
         data.failures[parent] = "Invalid issue data. Check the repository issue list and retry."
         return data
 
-    if parent not in data.issues:
+    if parent is not None and parent not in data.issues:
         # Other tickets can still have independently verifiable links.
         data.failures[parent] = "Specification unavailable. Check the approved number and access."
 
@@ -415,5 +416,11 @@ def report(repository, expectations, blockers="", verified=""):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--private-coverage"]:
+        from requirement_coverage import run
+
+        if len(sys.argv) != 3:
+            raise SystemExit(2)
+        raise SystemExit(run(sys.argv[2], read_backlog))
     print(report(os.environ["GITHUB_REPOSITORY"], os.environ["BREAKDOWN"],
                  os.environ.get("BLOCKERS", ""), os.environ.get("VERIFIED", "")))

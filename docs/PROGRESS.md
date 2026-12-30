@@ -12,6 +12,13 @@ simulated behaviour. Neither authorises physical operation.
 
 ## Backlog checks
 
+[Find unmapped parent and child requirements privately](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/153)
+adds a [private comparison](../CONTRIBUTING.md#check-requirement-links-privately)
+using the same issue reader. The [development run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52862052813)
+checked [synthetic records](../scripts/test_requirement_coverage.py) for
+separate totals, ambiguous links, failed reads and private output.
+It did not assess the approved requirements.
+
 [Check blocking dependencies and explain ticket readiness](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/152)
 extends the [on-demand report](../CONTRIBUTING.md#check-the-backlog-on-demand).
 [Fixed examples](../scripts/test_backlog_report.py) cover parallel work,
