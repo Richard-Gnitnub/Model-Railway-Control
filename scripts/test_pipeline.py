@@ -64,6 +64,19 @@ class VerificationWorkflow(unittest.TestCase):
     def setUpClass(cls):
         cls.jobs = cls.workflow("bootstrap")
 
+    def setUp(self):
+        self.env = dict(GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
+                        GITHUB_REPOSITORY="example/railway", SCOPE="routine", GITHUB_EVENT_NAME="push",
+                        HEAD_SHA="a" * 40, TREE="c" * 40, PACKAGE_SHA256="d" * 64)
+        self.checks = [
+            dict(name=name, started_at="2026-12-30T12:00:00Z",
+                 completed_at=f"2026-12-30T12:{minutes:02d}:00Z", conclusion="success",
+                 run_id=123, head_sha="a" * 40, run_attempt=1, id=minutes)
+            for name, minutes in [("Preflight", 2), ("Rust and offline regression", 5),
+                                  ("Dependency audit", 3), ("Instrumented Rust coverage", 9),
+                                  ("Browser GUI checks", 12)]
+        ]
+
     def test_preflight_precedes_expensive_work(self):
         for name in ("simulation", "audit", "coverage"):
             with self.subTest(name=name):
@@ -75,6 +88,31 @@ class VerificationWorkflow(unittest.TestCase):
         self.assertIn("./scripts/verify.sh quick", commands.splitlines())
         development = self.workflow("development")["development"]
         self.assertEqual(commands, next(s["run"] for s in development["steps"] if s.get("name") == "Preflight"))
+
+    def test_executed_target_is_the_reported_target(self):
+        jobs = self.workflow("development")
+        job = jobs["development"]
+        self.assertEqual(job["env"]["TARGET"], "${{ github.event_name == 'push' && 'b02_cli' || inputs.target }}")
+        step = next(s for s in job["steps"] if s.get("name") == "Focused regression")
+        self.assertNotIn("TARGET", step.get("env", {}))
+        self.assertIn('focused "$TARGET"', step["run"])
+        self.assertEqual(job["outputs"]["target"], "${{ env.TARGET }}")
+        self.assertEqual(jobs["evidence"]["with"]["target"], "${{ needs.development.outputs.target }}")
+
+    def test_rust_setup_failures_cannot_meet_preflight_target(self):
+        from pipeline_report import report
+
+        for job in (self.jobs["preflight"], self.workflow("development")["development"]):
+            steps = [s for s in job["steps"] if "run" in s]
+            install = next(s for s in steps if "cargo fmt --version" in s["run"])
+            self.assertLess(steps.index(install), next(i for i, s in enumerate(steps) if s["name"] == "Preflight"))
+            row = dict(self.checks[0], name=job["name"], conclusion="failure",
+                       steps=[dict(name=install["name"], conclusion="failure")])
+            scope = "routine" if job["name"] == "Preflight" else "development"
+            result = report([{"jobs": [row]}], dict(self.env, SCOPE=scope))
+            self.assertEqual(next(r for r in result["jobs"] if r["name"] == row["name"])["result"], "setup failure")
+            self.assertIsNone(result["feedback_seconds"])
+            self.assertNotIn("Preflight", result["goals"])
 
     def test_protected_check_refuses_every_incomplete_result(self):
         gate = self.jobs["bootstrap"]
@@ -170,21 +208,15 @@ class VerificationWorkflow(unittest.TestCase):
     def test_compare_only_complete_first_attempts_with_matching_baseline(self):
         from pipeline_report import report, summary
 
-        env = dict(GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
-                   GITHUB_REPOSITORY="example/railway", SCOPE="routine", GITHUB_EVENT_NAME="push",
-                   HEAD_SHA="a" * 40, TREE="c" * 40, GITHUB_REF="refs/heads/main")
-        jobs = [
-            dict(name=name, started_at="2026-12-30T12:00:00Z",
-                 completed_at=f"2026-12-30T12:{minutes:02d}:00Z", conclusion="success",
-                 run_attempt=1, id=minutes)
-            for name, minutes in [("Preflight", 2), ("Rust and offline regression", 5),
-                                  ("Dependency audit", 3), ("Instrumented Rust coverage", 9),
-                                  ("Browser GUI checks", 12)]
-        ]
+        jobs, env = self.checks, self.env
         result = report([{"jobs": jobs}], env)
         self.assertEqual(result["baseline"]["run"], 52787457621)
         self.assertEqual(result["baseline"]["elapsed_delta"], 720 - 1026)
         self.assertEqual(result["baseline"]["runner_delta"], 1860 - 1877)
+        self.assertEqual(result["baseline"]["feedback_delta"], 120 - 22)
+        self.assertIn("First result +98 s", summary(result))
+        extended = report([{"jobs": jobs}], dict(env, SCOPE="extended", GITHUB_EVENT_NAME="pull_request"))
+        self.assertEqual(extended["baseline"]["feedback_delta"], 120 - 21)
         self.assertIn("Preflight missed", summary(result))
         self.assertIn("Routine missed", summary(result))
         jobs[0]["conclusion"] = "cancelled"
@@ -193,6 +225,61 @@ class VerificationWorkflow(unittest.TestCase):
         self.assertIsNone(report([{"jobs": jobs}], env)["baseline"])
         jobs[0]["conclusion"] = "success"
         self.assertIsNone(report([{"jobs": jobs[:-1]}], env)["baseline"])
+
+    def test_upload_diagnostics_then_refuse_incomplete_evidence(self):
+        from pipeline_report import report
+
+        steps = self.workflow("evidence")["report"]["steps"]
+        self.assertEqual(steps[-2]["with"]["path"], "pipeline.json")
+        gate = steps[-1]
+        self.assertNotIn("if", gate)
+        self.assertNotIn("continue-on-error", gate)
+
+        def accepts(jobs, **changes):
+            data = report([{"jobs": jobs}], dict(self.env, **changes))
+            with tempfile.TemporaryDirectory() as directory:
+                Path(directory, "pipeline.json").write_text(json.dumps(data))
+                return subprocess.run(["bash", "-eu", "-c", gate["run"]], cwd=directory,
+                                      capture_output=True).returncode == 0
+
+        self.assertTrue(accepts(self.checks))
+        self.assertFalse(accepts(self.checks, PACKAGE_SHA256=""))
+        self.assertFalse(accepts(self.checks[:-1]))
+        self.assertFalse(accepts(self.checks + self.checks[:1]))
+        for changes in (dict(run_id=124), dict(head_sha="b" * 40), dict(run_attempt=2),
+                        dict(completed_at=None), dict(conclusion="failure"), dict(conclusion="skipped")):
+            with self.subTest(changes=changes):
+                self.assertFalse(accepts(self.checks[:-1] + [dict(self.checks[-1], **changes)]))
+
+    def test_partial_retry_counts_only_executed_jobs_and_keeps_gate_failures(self):
+        from pipeline_report import report, summary
+
+        # Run 52794498532 retried only the browser. GitHub copied earlier times under new IDs.
+        previous = self.checks[:-1] + [dict(self.checks[-1], conclusion="cancelled")]
+        for name, step in [("Bootstrap checks", "Require every applicable check"),
+                           ("evidence / Record pipeline evidence", "Run actions/upload-artifact@abc")]:
+            previous.append(dict(self.checks[0], name=name, id=len(previous) + 100, conclusion="failure",
+                                 steps=[dict(name=step, conclusion="failure")]))
+        retry = [dict(j, id=j["id"] + 200, run_attempt=2) for j in self.checks[:-1]]
+        retry.append(dict(self.checks[-1], run_attempt=2, id=300,
+                          started_at="2026-12-30T12:26:00Z", completed_at="2026-12-30T12:35:44Z"))
+        env = dict(self.env, GITHUB_RUN_ATTEMPT="2")
+        data = report([{"jobs": retry}, {"jobs": previous}], env)
+        self.assertTrue(data["complete"])
+        self.assertEqual(data["elapsed_seconds"], 584)
+        self.assertEqual(data["runner_seconds"], 584)
+        self.assertIsNone(data["feedback_seconds"])
+        self.assertFalse(data["goals"])
+        self.assertIsNone(data["baseline"])
+        self.assertEqual(sum(r.get("carried", False) for r in data["jobs"]), 4)
+        for label in ("cancelled", "carried", "Bootstrap checks", "evidence failure"):
+            self.assertIn(label, summary(data))
+        # A second real upload failure counts. A copied Bootstrap failure does not.
+        retry.extend([dict(previous[-2], run_attempt=2, id=301),
+                      dict(previous[-1], run_attempt=2, id=302, completed_at="2026-12-30T12:37:00Z")])
+        data = report([{"jobs": previous + retry}], dict(env, GITHUB_RUN_ATTEMPT="3"))
+        self.assertEqual(data["repeated_failures"], 1)
+        self.assertIsNone(data["runner_seconds"])
 
     def test_evidence_counts_parallel_jobs_and_preserves_failed_attempts(self):
         self.assertIn("evidence", self.jobs, "Keep measurements when verification fails")
