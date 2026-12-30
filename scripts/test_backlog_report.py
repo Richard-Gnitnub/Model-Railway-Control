@@ -183,6 +183,29 @@ class BacklogReport(unittest.TestCase):
         self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)}", result)
         self.assertNotIn("- Ready", result)
 
+    def test_missing_and_disputed_membership_cannot_clear_inherited_holds(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[ISSUES][0][0] = issue(86, children=2)
+        self.pages[CHILDREN][0].pop(1)
+        detached = self.readiness(verified="90,147")
+        self.assertIn(f"- Unverified {ticket(148)}", detached)
+        self.assertIn(f"Verify membership of {ticket(148)} under {SPEC}", detached)
+        self.assertIn(f"- Ready {ticket(149)}", detached)
+        self.pages[ISSUES][0].pop(3)
+        absent = self.readiness(verified="90,147")
+        self.assertIn(f"Missing ticket {ticket(148)}", absent)
+        self.assertIn(f"- Unverified {ticket(148)}", absent)
+        self.assertIn(f"- Ready {ticket(149)}", absent)
+        self.pages[ISSUES][0][1]["parent_issue_url"] = "invalid"
+        disputed = self.readiness(verified="90,147")
+        self.assertIn(f"- Unverified {ticket(149)}", disputed)
+        self.assertIn(f"{ticket(149)} → {ticket(147)} → {ticket(90)}", disputed)
+        self.assertNotIn("- Ready", disputed)
+        self.pages[CHILDREN] = None
+        self.assertNotIn("- Ready", self.readiness(verified="90,147"))
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
