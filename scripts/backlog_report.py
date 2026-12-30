@@ -315,7 +315,11 @@ def dependency_report(data, parent, tickets, blockers, verified):
         if data.parents.get(ticket) != parent:
             findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
                                     "before relying on inherited blockers.")
-    return readiness(data, tickets, edges, checked, findings)
+    lines = readiness(data, tickets, edges, checked, findings)
+    if not any(data.parents.get(ticket) == parent for ticket in tickets):
+        # No verified ticket path can carry the specification's findings.
+        lines.extend(f"- {data.link(parent)}. {reason}" for reason in findings[parent])
+    return lines
 
 
 def report(repository, expectations, blockers="", verified=""):
