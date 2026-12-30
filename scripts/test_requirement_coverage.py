@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
-from subprocess import CalledProcessError, CompletedProcess
+from subprocess import CalledProcessError, CompletedProcess, DEVNULL
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -43,6 +43,7 @@ class PrivateCoverage(unittest.TestCase):
 
     def github(self, args, **kwargs):
         self.assertEqual(args[:-1], ["gh", "api", "--method", "GET", "--paginate", "--slurp"])
+        self.assertEqual(kwargs["stdin"], DEVNULL)
         pages = self.pages[args[-1]]
         if pages is None:
             raise CalledProcessError(1, args, stderr="synthetic diagnostic")
@@ -63,7 +64,7 @@ class PrivateCoverage(unittest.TestCase):
                 code = stop.code
             else:
                 code = 0
-        self.assertFalse(console.getvalue(), "Private command wrote to the console")
+        self.assertEqual(len(console.getvalue()), 0, "Private command wrote to the console")
         return code
 
     def report(self):
@@ -155,6 +156,56 @@ class PrivateCoverage(unittest.TestCase):
         self.assertEqual(result["parents"], {"mapped": 38, "unmapped": 0, "unverified": 1})
         self.assertEqual(result["children"], {"mapped": 174, "unmapped": 0, "unverified": 1})
         self.assertEqual([gap["id"] for gap in result["findings"]], ["P0", "P0"])
+
+    def test_private_data_never_enters_actions_or_replaces_a_record(self):
+        marker = "synthetic-private-canary"
+        self.records["parents"][marker] = self.records["parents"].pop("P0")
+        self.records["parents"][marker]["tickets"] = []
+        payload = json.dumps(self.records)
+        blocked = StringIO(payload)
+        self.assertEqual(self.invoke(blocked, actions=True), 2)
+        self.assertEqual(blocked.tell(), 0)
+        self.assertFalse(self.output.exists())
+
+        destination = self.output
+        self.output = COMMAND.parent / "private-canary.json"
+        self.assertEqual(self.invoke(StringIO(payload)), 2)
+        self.assertFalse(self.output.exists())
+
+        self.output = destination
+        self.assertEqual(self.invoke(StringIO(payload)), 0)
+        original = self.output.read_bytes()
+        self.assertTrue(marker.encode() in original)
+        self.assertEqual(self.invoke(StringIO("{}")), 2)
+        self.assertTrue(self.output.read_bytes() == original)
+        self.output = destination.with_suffix(".link")
+        self.output.symlink_to(destination)
+        self.assertEqual(self.invoke(StringIO(payload)), 2)
+        self.assertTrue(destination.read_bytes() == original)
+
+    def test_failed_issue_read_cannot_prove_gaps_or_publish_raw_diagnostics(self):
+        self.pages[ALL] = None
+        self.records["children"]["C0"] = {"specifications": [], "tickets": []}
+        result = self.report()
+        self.assertEqual(result["github_read"], "incomplete")
+        self.assertEqual(result["parents"]["unverified"], 39)
+        self.assertEqual(result["children"]["unverified"], 175)
+        self.assertEqual(len(result["findings"]), 214)
+        self.assertNotIn("synthetic diagnostic", json.dumps(result))
+
+    def test_contradictory_ticket_state_on_another_page_invalidates_its_links(self):
+        self.pages[CHILDREN][0][0]["state"] = "closed"
+        result = self.report()
+        self.assertEqual(result["github_read"], "incomplete")
+        self.assertEqual(result["parents"]["unverified"], 39)
+        self.assertEqual(result["children"]["unverified"], 175)
+
+    def test_partial_group_holds_only_the_unidentified_records(self):
+        del self.records["children"]["C1"]
+        result = self.report()
+        self.assertEqual(result["parents"]["mapped"], 39)
+        self.assertEqual(result["children"], {"mapped": 174, "unmapped": 0, "unverified": 1})
+        self.assertIsNone(result["findings"][0]["id"])
 
 
 if __name__ == "__main__":

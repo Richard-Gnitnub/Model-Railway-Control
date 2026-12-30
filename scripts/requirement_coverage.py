@@ -78,6 +78,7 @@ def coverage(records, backlog):
         incomplete = backlog.failures or backlog.unverified or backlog.disputed_states
         report["github_read"] = "incomplete" if incomplete else "complete"
 
+    shared = records.get("parents", {}).keys() & records.get("children", {}).keys()
     for group, count in COUNTS.items():
         rows = records.get(group, {})
         missing = count - len(rows)
@@ -90,6 +91,10 @@ def coverage(records, backlog):
             })
         for identifier, links in rows.items():
             numbers, (status, reason, check) = mapping(identifier, links, backlog)
+            if identifier in shared:
+                status = "unverified"
+                reason = "The same ID occurs in both requirement groups."
+                check = "Confirm the approved ID and group for each record."
             totals[status] += 1
             if status != "mapped":
                 report["findings"].append({
