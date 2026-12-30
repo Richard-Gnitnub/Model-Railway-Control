@@ -10,6 +10,15 @@ Each row links an outcome to its guide and evidence.
 **Passing** means the specified digital checks passed. **Virtual** identifies
 simulated behaviour. Neither authorises physical operation.
 
+## Backlog checks
+
+[Check blocking dependencies and explain ticket readiness](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/152)
+extends the [on-demand report](../CONTRIBUTING.md#check-the-backlog-on-demand).
+[Fixed examples](../scripts/test_backlog_report.py) cover parallel work,
+missing and reversed links, cycles and incomplete evidence. The
+[development run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52844828254)
+passed with synthetic GitHub responses.
+
 ## Simulation stages
 
 <details>

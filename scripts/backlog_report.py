@@ -8,6 +8,9 @@ import re
 import subprocess
 
 
+ISSUE_NUMBER = r"[1-9][0-9]{0,18}"
+
+
 @dataclass
 class Backlog:
     repository: str
@@ -15,6 +18,7 @@ class Backlog:
     parents: dict[int, int] = field(default_factory=dict)
     failures: dict[int, str] = field(default_factory=dict)
     unverified: dict[int, str] = field(default_factory=dict)
+    disputed_states: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
 
     def link(self, number):
@@ -39,6 +43,8 @@ def read_issues(repository, path):
             if not isinstance(item, dict):
                 raise ValueError("Invalid issue")
             if "pull_request" in item:
+                if "/dependencies/" in path:
+                    raise ValueError("Unexpected pull request in issue dependencies")
                 continue
             number = item.get("number")
             if (type(number) is not int or number < 1 or number in result
@@ -52,10 +58,14 @@ def read_issues(repository, path):
 def local_parent(api, url):
     """Only link canonical issue URLs from this repository. Never echo API text."""
     if isinstance(url, str):
-        match = re.fullmatch(re.escape(api) + r"/([1-9][0-9]{0,18})", url)
+        match = re.fullmatch(re.escape(api) + rf"/({ISSUE_NUMBER})", url)
         if match:
             return int(match[1])
     return None
+
+
+def same_state(left, right):
+    return all(left.get(key) == right.get(key) for key in ("state", "state_reason"))
 
 
 def read_backlog(repository, parent):
@@ -93,6 +103,8 @@ def read_backlog(repository, parent):
 
         for child, record in children.items():
             claims[child].add(number)
+            if child in data.issues and not same_state(data.issues[child], record):
+                data.disputed_states.add(child)
             named = local_parent(api, record.get("parent_issue_url"))
             if named is not None:
                 claims[child].add(named)
@@ -148,12 +160,197 @@ def resolve_parents(data, claims, api):
         data.standalone = data.issues.keys() - claims.keys() - linked - data.unverified.keys()
 
 
-def report(repository, expectations):
+def blocker_discrepancy(data, number, records):
+    inconsistent = []
+    api = f"https://api.github.com/repos/{data.repository}/issues"
+    for other, record in records.items():
+        if "parent_issue_url" in record:
+            named = local_parent(api, record["parent_issue_url"])
+            if named is None or named != data.parents.get(other):
+                data.unverified[other] = "Conflicting parent in blocker data. Verify inherited blockers."
+                data.standalone.discard(other)
+                data.standalone.discard(named)
+        listed = data.issues.get(other)
+        if not listed:
+            inconsistent.append(data.link(other))
+        elif not same_state(listed, record):
+            # This evidence also affects dependants reached through other reads.
+            data.disputed_states.add(other)
+            inconsistent.append(data.link(other))
+    if inconsistent:
+        return f"Unknown or inconsistent prerequisite {', '.join(inconsistent)}."
+    if "issue_dependencies_summary" in data.issues[number]:
+        summary = data.issues[number]["issue_dependencies_summary"]
+        counts = {"total_blocked_by": len(records),
+                  "blocked_by": sum(item["state"] == "open" for item in records.values())}
+        if not isinstance(summary, dict) or any(
+                type(summary.get(key)) is not int or summary[key] != count for key, count in counts.items()):
+            return "Inconsistent blocker counts."
+    return None
+
+
+def read_blockers(data, numbers):
+    """Read each reachable issue once, including parents of prerequisites."""
+    pending = set(numbers)
+    edges = {}
+    failures = {}
+    while pending:
+        number = pending.pop()
+        if number in edges or number in failures:
+            continue
+        if number not in data.issues:
+            failures[number] = "Unknown issue."
+            continue
+        if number in data.parents:
+            pending.add(data.parents[number])
+        try:
+            path = f"issues/{number}/dependencies/blocked_by?per_page=100"
+            records = read_issues(data.repository, path)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            failures[number] = "Incomplete blocker list."
+            continue
+        problem = blocker_discrepancy(data, number, records)
+        if problem:
+            failures[number] = problem
+            continue
+        edges[number] = sorted(records)
+        pending.update(records.keys() - edges.keys())
+    # Resolve disputes after the final page so lookup order cannot affect traversal.
+    for disputed in data.unverified:
+        data.parents.pop(disputed, None)
+    return edges, failures
+
+
+def compare_blockers(data, approved, edges, failures):
+    """An inherited hold does not replace an approved direct link."""
+    findings = defaultdict(list)
+    for number in data.disputed_states:
+        findings[number].append("Conflicting issue state across reads. Verify the outcome and retry.")
+    for number, reason in failures.items():
+        expected = ", ".join(data.link(n) for n in sorted(approved.get(number, set())))
+        if expected:
+            reason += f" Expected prerequisites include {expected}."
+        findings[number].append(f"{reason} Check blocker access and retry.")
+    for number, expected in approved.items():
+        if number in failures:
+            continue
+        actual = set(edges[number])
+        for blocker in sorted(expected - actual):
+            pair = f"{data.link(number)} → {data.link(blocker)}"
+            if blocker not in data.issues:
+                findings[number].append(f"Unverified blocker {pair}. Check blocker access and retry.")
+            elif blocker in failures:
+                findings[number].append(f"Missing blocker {pair}. Check the reverse link before restoring it.")
+            elif number in edges[blocker]:
+                reverse = f"{data.link(blocker)} → {data.link(number)}"
+                findings[number].append(f"Reversed blocker {reverse}. Change it to {pair}.")
+            else:
+                findings[number].append(f"Missing blocker {pair}. Restore the approved link.")
+        for blocker in sorted(actual - expected):
+            if number not in approved.get(blocker, set()):
+                findings[number].append(f"Unexpected blocker {data.link(number)} → {data.link(blocker)}. "
+                                        "Check the approved breakdown.")
+    return findings
+
+
+def readiness(data, tickets, edges, verified, findings):
+    """Parent links pass on holds without requiring the parent to close."""
+    def completed(number):
+        issue = data.issues.get(number, {})
+        return (number in verified and issue.get("state") == "closed"
+                and issue.get("state_reason") == "completed")
+
+    lines = []
+    for ticket in sorted(tickets):
+        pending = [(ticket, data.link(ticket))]
+        seen = set()
+        active = set()
+        holds = []
+        doubts = []
+        satisfied = set()
+        while pending:
+            number, path = pending.pop()
+            if path is None:
+                active.remove(number)
+                continue
+            if number in active:
+                holds.append(f"Cycle {path}. Break the cycle against the approved breakdown.")
+                continue
+            if number in seen:
+                continue
+            seen.add(number)
+            # Leave the active path only after exploring all its outgoing links.
+            active.add(number)
+            pending.append((number, None))
+            doubts.extend(f"{path}. {finding}" for finding in findings[number])
+            if number in data.unverified:
+                doubts.append(f"{path}. {data.unverified[number]}")
+            elif data.failures and number not in data.parents:
+                doubts.append(f"{path}. Check incomplete parent links for inherited blockers.")
+            if number in data.parents:
+                parent = data.parents[number]
+                pending.append((parent, f"{path} via parent {data.link(parent)}"))
+            for blocker in edges.get(number, []):
+                chain = f"{path} → {data.link(blocker)}"
+                pending.append((blocker, chain))
+                if blocker in data.disputed_states:
+                    continue
+                if data.issues[blocker]["state"] == "open":
+                    holds.append(f"{chain} is open. Complete the prerequisite first.")
+                elif not completed(blocker):
+                    doubts.append(f"{chain} lacks confirmed completion. Verify the outcome and closure.")
+                else:
+                    satisfied.add(blocker)
+        if data.issues.get(ticket, {}).get("state") == "closed" and not completed(ticket):
+            doubts.append(f"{data.link(ticket)} is closed. Verify the outcome and closure.")
+        if holds or doubts:
+            status = "Blocked" if holds else "Unverified"
+            lines.append(f"- {status} {data.link(ticket)}")
+            lines.extend(f"  - {reason}" for reason in holds + doubts)
+        else:
+            status = "Completed" if completed(ticket) else "Ready"
+            links = ", ".join(data.link(n) for n in sorted(satisfied))
+            reason = f"Verified prerequisites include {links}." if links else "No prerequisites."
+            lines.append(f"- {status} {data.link(ticket)}. {reason}")
+    return lines
+
+
+def dependency_report(data, parent, tickets, blockers, verified):
+    approved = {n: set() for n in tickets | {parent}}
+    if blockers.strip() != "none":
+        pairs = blockers.split()
+        if not pairs:
+            return ["Unverified readiness. Supply the approved blockers or `none`."]
+        for pair in pairs:
+            if not re.fullmatch(rf"{ISSUE_NUMBER}={ISSUE_NUMBER}", pair):
+                return ["Unverified readiness. Supply issue=prerequisite pairs separated by spaces."]
+            number, blocker = map(int, pair.split("="))
+            if number not in approved or blocker in approved[number]:
+                return ["Unverified readiness. Check the scope and duplicates in the blocker list."]
+            approved[number].add(blocker)
+    if verified and not re.fullmatch(rf"{ISSUE_NUMBER}(,{ISSUE_NUMBER})*", verified):
+        return ["Unverified readiness. Check completion numbers."]
+    checked = set(map(int, verified.split(","))) if verified else set()
+    numbers = set(approved).union(*approved.values())
+    edges, failures = read_blockers(data, numbers)
+    findings = compare_blockers(data, approved, edges, failures)
+    for ticket in tickets:
+        if data.parents.get(ticket) != parent:
+            findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
+                                    "before relying on inherited blockers.")
+    lines = readiness(data, tickets, edges, checked, findings)
+    if not any(data.parents.get(ticket) == parent for ticket in tickets):
+        # No verified ticket path can carry the specification's findings.
+        lines.extend(f"- {data.link(parent)}. {reason}" for reason in findings[parent])
+    return lines
+
+
+def report(repository, expectations, blockers="", verified=""):
     invalid = ("## Incomplete membership report\n\n"
                "Supply one approved parent and distinct ticket numbers, e.g. `86=147,148,149`.")
     spec, _, tickets = expectations.partition("=")
     numbers = tickets.split(",")
-    if not all(re.fullmatch(r"[1-9][0-9]{0,18}", value) for value in [spec, *numbers]):
+    if not all(re.fullmatch(ISSUE_NUMBER, value) for value in [spec, *numbers]):
         return invalid
     parent = int(spec)
     expected = set(map(int, numbers))
@@ -167,6 +364,8 @@ def report(repository, expectations):
         return (f"## Incomplete membership report for {link(parent)}\n\n"
                 f"{data.failures[parent]} Unverified tickets — {tickets}.")
 
+    # Dependency records can contradict a parent observed in the child lists.
+    readiness_lines = dependency_report(data, parent, expected, blockers, verified)
     confirmed = 0
     lines = []
     for number in sorted(expected):
@@ -211,8 +410,10 @@ def report(repository, expectations):
     heading = f"## {title} for {link(parent)}"
     if confirmed or not incomplete:
         heading += f" — {confirmed} confirmed"
+    lines.extend(["", "## Ticket readiness", "", *readiness_lines])
     return "\n".join([heading, "", *lines])
 
 
 if __name__ == "__main__":
-    print(report(os.environ["GITHUB_REPOSITORY"], os.environ["BREAKDOWN"]))
+    print(report(os.environ["GITHUB_REPOSITORY"], os.environ["BREAKDOWN"],
+                 os.environ.get("BLOCKERS", ""), os.environ.get("VERIFIED", "")))
