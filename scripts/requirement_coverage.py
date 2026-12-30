@@ -10,50 +10,77 @@ REPOSITORY = "Richard-Gnitnub/Model-Railway-Control"
 COUNTS = {"parents": 39, "children": 175}
 
 
+class Repeated(list):
+    """All values of a repeated JSON key, retained for diagnosis only."""
+
+
 def unique_keys(pairs):
-    """A repeated field is ambiguous. Retain independent fields and records."""
     result = {}
     for name, value in pairs:
-        result[name] = None if name in result else value
+        if name not in result:
+            result[name] = value
+        else:
+            if not isinstance(result[name], Repeated):
+                result[name] = Repeated([result[name]])
+            result[name].append(value)
     return result
 
 
-def issue_numbers(values):
-    if not isinstance(values, list):
-        return set(), False
-    valid = [n for n in values if type(n) is int and 0 < n < 10**19]
-    return set(valid), len(valid) == len(values)
+def alternatives(value):
+    return value if isinstance(value, Repeated) else (value,)
+
+
+def role_numbers(rows, role):
+    numbers = set()
+    valid = True
+    for row in rows:
+        field = row.get(role)
+        if type(field) is not list:
+            valid = False
+        for values in alternatives(field):
+            if isinstance(values, list):
+                usable = [n for n in values if type(n) is int and 0 < n < 10**19]
+                numbers.update(usable)
+                if len(usable) != len(values):
+                    valid = False
+    return numbers, valid
 
 
 def mapping(identifier, links, backlog):
-    if not isinstance(links, dict):
-        links = {}
-    specs, specs_ok = issue_numbers(links.get("specifications"))
-    tickets, tickets_ok = issue_numbers(links.get("tickets"))
+    rows = [row for row in alternatives(links) if isinstance(row, dict)]
+    specs, specs_ok = role_numbers(rows, "specifications")
+    tickets, tickets_ok = role_numbers(rows, "tickets")
+    related = specs | tickets
     if (not identifier.strip() or identifier.strip() != identifier
-            or links.keys() != {"specifications", "tickets"} or not (specs_ok and tickets_ok)):
+            or not isinstance(links, dict) or links.keys() != {"specifications", "tickets"}
+            or not (specs_ok and tickets_ok)):
         verdict = ("unverified", "Private mapping is missing or ambiguous.",
                    "Check the requirement ID, duplicate keys and both lists of issue numbers.")
     else:
         verdict = assess(specs, tickets, backlog)
-    return specs | tickets, verdict
+        if specs and tickets:
+            related.update(backlog.parents[t] for t in tickets if t in backlog.parents)
+    return related, verdict
 
 
 def assess(specs, tickets, backlog):
     numbers = specs | tickets
+    missing = []
+    if not specs:
+        missing.append("specification")
+    if not tickets:
+        missing.append("implementation ticket")
+    gap = "Missing " + " and ".join(missing) + " link." if missing else ""
     if not backlog.issues or not numbers <= backlog.issues.keys():
-        return ("unverified", "GitHub could not confirm every referenced issue.",
+        return ("unverified", ("GitHub could not confirm every referenced issue. " + gap).strip(),
                 "Check the approved numbers and issue visibility, then retry.")
     if (numbers.intersection(backlog.failures) or numbers.intersection(backlog.unverified)
             or numbers & backlog.disputed_states
             or (backlog.failures and not tickets <= backlog.parents.keys())):
-        return ("unverified", "GitHub evidence is incomplete or contradictory.",
+        return ("unverified", ("GitHub evidence is incomplete or contradictory. " + gap).strip(),
                 "Review the affected issue and sub-issue reads and retry.")
-    if not specs or not tickets:
-        missing = ("specification and implementation ticket" if not specs and not tickets
-                   else "specification" if not specs else "implementation ticket")
-        return ("unmapped", f"Missing {missing} link.",
-                "Check the explicit links in the approved mapping for this requirement.")
+    if gap:
+        return ("unmapped", gap, "Check the explicit links in the approved mapping for this requirement.")
     if specs & tickets or {backlog.parents.get(t) for t in tickets} != specs:
         return ("unverified", "Ticket membership does not match the approved specifications.",
                 "Compare each native parent with the private mapping.")
@@ -62,14 +89,15 @@ def assess(specs, tickets, backlog):
 
 def read_records():
     """An unreadable source cannot establish the absence of any links."""
+    if sys.stdin is None:
+        return {}
     try:
         source = json.load(sys.stdin, object_pairs_hook=unique_keys)
     except (OSError, ValueError, RecursionError):
         return {}
     if not isinstance(source, dict) or source.keys() - COUNTS.keys():
         return {}
-    return {group: rows for group, rows in source.items()
-            if isinstance(rows, dict) and len(rows) <= COUNTS[group]}
+    return source
 
 
 def coverage(records, backlog):
@@ -78,9 +106,14 @@ def coverage(records, backlog):
         incomplete = backlog.failures or backlog.unverified or backlog.disputed_states
         report["github_read"] = "incomplete" if incomplete else "complete"
 
-    shared = records.get("parents", {}).keys() & records.get("children", {}).keys()
+    # Disputes still count even when one group is too large to credit.
+    ids = {g: {key for rows in alternatives(records.get(g)) if isinstance(rows, dict)
+               for key in rows} for g in COUNTS}
+    shared = ids["parents"] & ids["children"]
     for group, count in COUNTS.items():
-        rows = records.get(group, {})
+        rows = records.get(group)
+        if not isinstance(rows, dict) or len(rows) > count:
+            rows = {}
         missing = count - len(rows)
         totals = report[group] = {"mapped": 0, "unmapped": 0, "unverified": missing}
         if missing:
@@ -117,12 +150,13 @@ def run(destination, read_backlog):
                 or any((p / ".git").exists() for p in (folder, *folder.parents))):
             return 2
         records = read_records()
-        backlog = read_backlog(REPOSITORY) if any(records.values()) else None
+        has_rows = any(isinstance(rows, dict) and rows for rows in records.values())
+        backlog = read_backlog(REPOSITORY) if has_rows else None
         result = coverage(records, backlog)
         fd = os.open(folder / path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as output:
             json.dump(result, output, indent=2)
             output.write("\n")
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+    except (OSError, ValueError, RuntimeError):
         return 2
     return 0

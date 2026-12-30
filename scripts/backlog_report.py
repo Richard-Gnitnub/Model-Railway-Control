@@ -17,7 +17,7 @@ class Backlog:
     repository: str
     issues: dict[int, dict] = field(default_factory=dict)
     parents: dict[int, int] = field(default_factory=dict)
-    failures: dict[int, str] = field(default_factory=dict)
+    failures: dict[int | None, str] = field(default_factory=dict)
     unverified: dict[int, str] = field(default_factory=dict)
     disputed_states: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
