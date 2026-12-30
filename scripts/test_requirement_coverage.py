@@ -135,6 +135,20 @@ class PrivateCoverage(unittest.TestCase):
         self.assertEqual(len(gaps["P0"]["links"]), 1)
         self.assertEqual(len(gaps["C3"]["links"]), 2)
 
+    def test_missing_or_unreadable_source_reports_unknown_totals_privately(self):
+        unreadable = StringIO("synthetic private diagnostic")
+        unreadable.close()
+        for source in (StringIO(""), unreadable, StringIO('{"synthetic marker":'),
+                       StringIO("null"), StringIO("{}")):
+            with self.subTest(source=type(source).__name__):
+                self.assertEqual(self.invoke(source), 0)
+                result = json.loads(self.output.read_text(encoding="utf-8"))
+                self.assertEqual(result["github_read"], "not attempted")
+                self.assertEqual(result["parents"], {"mapped": 0, "unmapped": 0, "unverified": 39})
+                self.assertEqual(result["children"], {"mapped": 0, "unmapped": 0, "unverified": 175})
+                self.assertEqual({g["group"] for g in result["findings"]}, {"parents", "children"})
+                self.output.unlink()
+
 
 if __name__ == "__main__":
     unittest.main()
