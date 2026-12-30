@@ -162,7 +162,12 @@ def resolve_parents(data, claims, api):
 
 def blocker_discrepancy(data, number, records):
     inconsistent = []
+    api = f"https://api.github.com/repos/{data.repository}/issues"
     for other, record in records.items():
+        if "parent_issue_url" in record:
+            named = local_parent(api, record["parent_issue_url"])
+            if named is None or named != data.parents.get(other):
+                data.unverified[other] = "Conflicting parent in blocker data. Verify inherited blockers."
         listed = data.issues.get(other)
         if not listed:
             inconsistent.append(data.link(other))
@@ -273,7 +278,9 @@ def readiness(data, tickets, edges, verified, findings):
             active.add(number)
             pending.append((number, None))
             doubts.extend(f"{path}. {finding}" for finding in findings[number])
-            if number in data.unverified or (data.failures and number not in data.parents):
+            if number in data.unverified:
+                doubts.append(f"{path}. {data.unverified[number]}")
+            elif data.failures and number not in data.parents:
                 doubts.append(f"{path}. Check incomplete parent links for inherited blockers.")
             if number in data.parents:
                 parent = data.parents[number]
