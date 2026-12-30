@@ -64,6 +64,17 @@ class BacklogReport(unittest.TestCase):
         self.assertIn("3 confirmed", output.getvalue())
         self.assertIn("https://github.com/example/railway/issues/148", output.getvalue())
 
+    def assert_children_once(self, result):
+        for child in (147, 148, 149):
+            self.assertEqual(result.count(f"[#{child}]"), 1)
+            self.assertIn(ticket(child), result)
+
+    def assert_conflict(self, result, number):
+        self.assertIn(f"- Unverified parent for {ticket(number)}, expected {SPEC}. "
+                      f"GitHub lists conflicting parents {OTHER}, {SPEC}. "
+                      "Reconcile the links and retry.", result.splitlines())
+        self.assertNotIn(f"standalone issue {OTHER}", result)
+
     def assert_missing(self, report, number):
         self.assertIn(f"- Missing ticket {ticket(number)}, expected {SPEC}. "
                       "Check the approved number and restore the missing work.", report.splitlines())
@@ -94,8 +105,7 @@ class BacklogReport(unittest.TestCase):
         self.assertIn(f"Incomplete for {OTHER}. Could not read sub-issues. Check access and retry.", result)
         self.assertNotIn(f"standalone issue {OTHER}", result)
         self.assertNotIn("private diagnostic", result)
-        for child in (147, 148, 149):
-            self.assertEqual(result.count(f"[#{child}]"), 1)
+        self.assert_children_once(result)
 
     def test_inaccessible_possible_parent_does_not_prove_detachment(self):
         self.pages[ISSUES] = [[issue(86, children=1), issue(147), issue(148), issue(42, children=1)]]
@@ -112,8 +122,7 @@ class BacklogReport(unittest.TestCase):
         self.pages[OTHER_CHILDREN] = [[issue(149)]]
         result = self.run_report()
         self.assertIn("2 confirmed", result)
-        self.assertIn("Unverified parent for [#149]", result)
-        self.assertIn(f"conflicting parents {OTHER}, {SPEC}. Reconcile the links and retry.", result)
+        self.assert_conflict(result, 149)
         self.assertNotIn("Wrong parent", result)
         self.pages[ISSUES][0].reverse()
         self.assertEqual(self.run_report(), result)
@@ -131,6 +140,7 @@ class BacklogReport(unittest.TestCase):
         result = self.run_report()
         self.assertIn("Incomplete", result)
         self.assertIn(f"Incomplete for {SPEC}. Conflicting parent on {ticket(149)}.", result)
+        self.assert_conflict(result, 149)
         self.assertNotIn("confirmed", result)
 
     def test_inconsistent_or_inaccessible_membership_is_incomplete(self):
@@ -140,8 +150,35 @@ class BacklogReport(unittest.TestCase):
                 self.assertIn("Incomplete", self.run_report())
         with patch.dict(self.pages[ISSUES][0][0], {"sub_issues_summary": {"total": "three"}}):
             self.assertIn("Invalid child count", self.run_report())
+
+    def test_issue_record_disputes_the_listed_parent(self):
+        self.pages[ISSUES][0].append(issue(42))
         self.pages[ISSUES][0][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
-        self.assertIn("Incomplete", self.run_report())
+        result = self.run_report()
+        self.assertIn("Incomplete", result)
+        self.assertIn("2 confirmed", result)
+        self.assert_conflict(result, 147)
+
+    def test_parent_named_only_in_issue_record_is_unverified(self):
+        self.pages[ISSUES][0][0] = issue(86, children=2)
+        self.pages[ISSUES][0].append(issue(42))
+        self.pages[ISSUES][0][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        self.pages[CHILDREN] = [[issue(148), issue(149)]]
+        result = self.run_report()
+        self.assertIn(f"Unverified parent for {ticket(147)}, expected {SPEC}. "
+                      f"Could not verify the link to {OTHER}. Check access and retry.", result)
+        self.assertNotIn(f"standalone issue {OTHER}", result)
+        self.assertNotIn("Wrong parent", result)
+
+    def test_foreign_or_malformed_parent_urls_are_never_rendered(self):
+        for url in ("https://api.github.com/repos/other/repo/issues/42",
+                    f"https://api.github.com/{API}/42?private"):
+            with self.subTest(url=url):
+                self.pages[ISSUES][0][1]["parent_issue_url"] = url
+                result = self.run_report()
+                self.assertIn(f"Unverified parent for {ticket(147)}", result)
+                self.assertNotIn(url, result)
+                self.assertNotIn(OTHER, result)
 
     def test_unusable_breakdown_cannot_claim_a_result(self):
         for value in ("", "86=", "86=0", "86=86", "86=147,147", "88=147", "86=147;echo"):
@@ -177,8 +214,7 @@ class BacklogReport(unittest.TestCase):
     def test_closed_child_and_all_pages_count_once_on_repeat(self):
         result = self.run_report()
         self.assertIn("3 confirmed", result)
-        for child in (147, 148, 149):
-            self.assertEqual(result.count(f"[#{child}]"), 1)
+        self.assert_children_once(result)
         self.assertIn("closed", result)
         self.assertNotIn("#80", result)
         self.assertEqual(self.run_report(), result)
