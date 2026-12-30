@@ -206,6 +206,27 @@ class BacklogReport(unittest.TestCase):
         self.pages[CHILDREN] = None
         self.assertNotIn("- Ready", self.readiness(verified="90,147"))
 
+    def test_ready_explains_verified_chain_and_all_dependency_pages(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[ISSUES][0].append(issue(77))
+        self.pages[blockers(77)] = [[]]
+        self.pages[blockers(148)].append([issue(77)])
+        expected = BLOCKERS + " 148=77"
+        pending = self.readiness(expected, "90,147")
+        self.assertIn(f"{ticket(148)} → {ticket(77)} is open", pending)
+        self.assertIn(f"- Ready {ticket(149)}", pending)
+        self.close_issue(77)
+        done = self.readiness(expected, "77,90,147")
+        self.assertIn(f"- Ready {ticket(148)}. Verified prerequisites include "
+                      f"{ticket(77)}, {ticket(90)}, {ticket(147)}.", done)
+        self.assertIn(f"- Ready {ticket(149)}. Verified prerequisites include "
+                      f"{ticket(90)}, {ticket(147)}.", done)
+        for number in (86, 147, 148, 149):
+            self.pages[blockers(number)] = [[]]
+        self.assertIn(f"- Ready {ticket(149)}. No prerequisites.", self.readiness("none"))
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
