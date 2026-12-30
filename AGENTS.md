@@ -2,7 +2,7 @@
 - Follow [CONTRIBUTING](CONTRIBUTING.md) for plans and changes.
 - Routine development and CI are authorised within scope. Simulate by default.
 - Keep [control](docs/architecture/ADR-001.md) independent of operating rules, protocols and AI providers.
-- Link material changes to requirements and independent regression evidence.
+- Use independent expectations for railway claims. Link material changes to requirements and independent regression evidence.
 - Limit local work to inspection, editing and Git. [Verify in Actions](docs/verification.md#verify).
 - Keep credentials, host paths and private material out of Git.
 - Never bypass branch, CI or security controls. Publish only verified releases.
