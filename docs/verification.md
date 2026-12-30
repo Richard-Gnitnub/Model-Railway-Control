@@ -26,6 +26,72 @@ Download evidence from the run summary. The Rust report rejects missing or empty
 targets, unexpected deferrals and filtered tests. The browser report rejects
 empty or skipped cases. [Review and evidence map](control-review.md)
 
+### Development checks
+
+Before opening a PR, push a development branch. [Development checks](../.github/workflows/development.yml)
+runs preflight, then the B02 route locking and replay tests on that commit.
+For another integration suite select **Development checks** in Actions,
+choose **Run workflow**, select the branch and enter the tracked Rust test
+target without its directory or extension. Run these commands through Actions
+only. The entry point has three profiles.
+
+| Profile | Command | Evidence |
+| --- | --- | --- |
+| Quick | `./scripts/verify.sh quick` | Committed inputs, licence, whitespace, documentation, guidance, backlog, drawings, reporting and coverage policy tests, Rust formatting |
+| Focused | `./scripts/verify.sh focused b02_cli` | One complete Rust integration target. Unknown, empty, skipped or filtered targets fail |
+| Full offline | `./scripts/verify.sh` or `./scripts/verify.sh full` | Existing offline build and regression. Repository verification also checks the reports, dependencies, coverage and browser package |
+
+Preflight also checks the job graph and challenges the protected gate with
+failed, missing, cancelled and skipped results. In repository verification,
+preflight must pass before regression, dependency audit and instrumented
+coverage start in parallel. The browser job waits for the packaged build.
+The evidence upload must finish before **Bootstrap checks** can pass. A successful
+development run cannot replace verification of the PR merge candidate.
+Newer commits supersede older PR runs. Keep the failed and corrected run
+links in the review. Hardware stays on its separately approved path.
+
+### Read pipeline evidence
+
+Open **Record pipeline evidence** in the Actions summary. Download
+`pipeline-<commit>-<attempt>` for the same JSON evidence for 30 days.
+Use its job links for individual tests, tool versions, reports and exclusions.
+For simulator downloads check the [delivery record](start.md#run-the-headless-simulation)
+separately. A recorded build hash alone cannot establish delivery.
+
+Actions uploads the report before checking its `complete` flag. Missing,
+duplicate, unsuccessful or untimed required results, a wrong run or source,
+a missing attempt or missing package identity in repository verification
+block **Bootstrap checks** and delivery. A cancelled workflow may end before
+upload. Use the original Actions record and leave unavailable measurements
+unknown.
+
+Preflight time runs from the first runner start through preflight. The
+development report also names the focused target and measures its step.
+Elapsed time spans verification jobs executed in the current attempt.
+Runner time adds their durations, including parallel work. Both exclude
+initial queueing, skipped jobs, reporting and subsequent finalisation.
+On partial retries, GitHub can copy a job with its original times under
+a new ID. Rows marked **carried** retain that result without adding time,
+meeting targets or counting another failure. Prior failures remain visible,
+including failed uploads and Bootstrap checks. Each further execution of
+the same job that fails or times out counts as a repeat. Check the linked
+step to distinguish installation, check and evidence failures.
+
+Compare matching profiles and triggers. First feedback measures time from
+the first runner start to the first completed verification job. That was
+the dependency audit on both baselines. Preflight now finishes first.
+
+| Baseline | First result | Elapsed through browser completion | Runner time | Repeat failures |
+| --- | --- | --- | --- | --- |
+| [Routine main push](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52787457621) | [22 s](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52787457621/job/163391738291) | 1,026 s | 1,877 s | 0 |
+| [Extended PR](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52783641430) | [21 s](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52783641430/job/163378919572) | 1,177 s | 1,849 s | 0 |
+
+Compare repeat failures across attempts and durations only for complete
+first attempts. A cancelled preflight or failed setup cannot meet the
+feedback target. Compare the one-minute preflight, three-minute focused
+and ten-minute routine goals with observed results. Keep slower runs
+visible and preserve all mandatory checks.
+
 ### Mandatory coverage
 
 **Bootstrap checks** requires **Instrumented Rust coverage** on every run.

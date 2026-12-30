@@ -8,10 +8,17 @@
 
 ## Run the headless simulation
 
-For Linux x86-64, download the `maryport-<commit>` artefact from a successful
+For Linux x86-64, open **Verified simulator for review** in a successful
 [verification run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/workflows/bootstrap.yml)
-on trusted `main`. Use the matching source checkout for the examples and
-fixtures. Extract the downloaded ZIP, then unpack `maryport.tar` in the
+on trusted `main`. Download the linked `maryport-<commit>` artefact within
+seven days. An upload alone can precede browser checks. Check that the commit,
+run and attempt match the `delivery-<commit>` record. Extract the ZIP and
+compare `sha256sum maryport.tar` with the SHA-256 in that run’s summary.
+Stop on a mismatch or missing evidence. For an expired package or a partial
+retry without matching evidence, verify the complete candidate again.
+
+This package is for simulation review only. Use the matching source checkout
+for the examples and fixtures. Unpack `maryport.tar` in the
 repository root. It contains the executable and offline TV tested together by
 Actions. Keep any customised TV bundle in a separate directory before unpacking.
 

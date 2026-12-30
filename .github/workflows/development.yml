@@ -1,0 +1,55 @@
+name: Development checks
+
+on:
+  push:
+    branches-ignore: [main, coverage-badges]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Rust integration test target (without .rs)
+        type: string
+        default: b02_cli
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: development-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  development:
+    name: Development checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TARGET: ${{ github.event_name == 'push' && 'b02_cli' || inputs.target }}
+    outputs:
+      target: ${{ env.TARGET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust tools
+        run: cargo fmt --version
+      - name: Preflight
+        run: |
+          git log -1 --format='Tested commit %H tree %T'
+          ./scripts/verify.sh quick
+          python3 scripts/test_pipeline.py -v
+      - name: Install locked Rust dependencies
+        run: cargo fetch --locked
+      - name: Focused regression
+        run: ./scripts/verify.sh focused "$TARGET"
+
+  evidence:
+    needs: development
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/evidence.yml
+    with:
+      scope: development
+      target: ${{ needs.development.outputs.target }}

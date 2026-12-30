@@ -20,15 +20,39 @@ defaults:
     shell: bash
 
 jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust tools
+        run: cargo fmt --version
+      - name: Preflight
+        run: |
+          git log -1 --format='Tested commit %H tree %T'
+          ./scripts/verify.sh quick
+          python3 scripts/test_pipeline.py -v
+
   simulation:
+    needs: preflight
     name: Rust and offline regression
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      extended: ${{ steps.scope.outputs.extended }}
+      package: ${{ steps.package.outputs.sha256 }}
+      built-by: ${{ steps.package.outputs.run }}
+      download: ${{ steps.archive.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Install pinned Rust tools
+        run: cargo fmt --version
       - name: Record the tested tree and select qualification scope
         id: scope
         env:
@@ -64,6 +88,8 @@ jobs:
             target/release/deps
             target/release/.fingerprint
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
+      - name: Install locked Rust dependencies
+        run: cargo fetch --locked
       - name: Verify committed source, replay, loopback and firmware logic
         run: |
           python3 scripts/test_regression_report.py
@@ -84,10 +110,14 @@ jobs:
           python3 tools/benchmark-timetable.py target/release/model-railway-control \
             --trains 2 4 8 16 32 64 --output target/evidence/benchmark.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package the exact simulator and TV used for browser tests
+        id: package
         run: |
           sha256sum target/release/model-railway-control target/tv-display/index.html > target/evidence/SHA256SUMS
           tar -cf target/maryport.tar target/release/model-railway-control target/tv-display/index.html target/evidence/SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          echo "sha256=$(sha256sum target/maryport.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "run=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: maryport-${{ github.sha }}
           path: target/maryport.tar
@@ -107,6 +137,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     outputs:
+      package: ${{ steps.integrity.outputs.sha256 }}
       javascript: ${{ steps.ui.outputs.javascript }}
       css: ${{ steps.ui.outputs.css }}
     steps:
@@ -117,7 +148,13 @@ jobs:
         with:
           name: maryport-${{ github.sha }}
       - name: Check package integrity
+        id: integrity
+        env:
+          EXPECTED: ${{ needs.simulation.outputs.package }}
         run: |
+          digest=$(sha256sum maryport.tar | cut -d' ' -f1)
+          [[ "$digest" == "$EXPECTED" ]]
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
           tar -xf maryport.tar
           sha256sum --check target/evidence/SHA256SUMS
       - name: Install pinned browser test dependencies
@@ -125,8 +162,10 @@ jobs:
         run: |
           node --version
           npm ci --ignore-scripts --no-audit --no-fund
-          node --test coverage-*.unit.mjs
           npm exec -- playwright install --with-deps chromium
+      - name: Check browser coverage collectors
+        working-directory: tools/gui-checks
+        run: node --test coverage-*.unit.mjs
       - name: Verify TV and browser cabs
         env:
           MARYPORT_COVERAGE: '1'
@@ -168,6 +207,7 @@ jobs:
           retention-days: 30
 
   audit:
+    needs: preflight
     name: Dependency audit
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -179,10 +219,13 @@ jobs:
         with:
           tool: cargo-audit@0.23.0
           fallback: none
+      - name: Install pinned Rust tools
+        run: cargo fmt --version
       - run: cargo audit
       - run: npm --prefix tools/gui-checks audit --package-lock-only
 
   coverage:
+    needs: preflight
     name: Instrumented Rust coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -200,6 +243,8 @@ jobs:
         with:
           tool: cargo-llvm-cov@0.9.4
           fallback: none
+      - name: Install the pinned coverage toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
       - name: Select the independent baseline
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -216,7 +261,6 @@ jobs:
               fi
               ;;
           esac
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           git rev-parse --verify "$base^{commit}"
           mkdir "$RUNNER_TEMP/base"
           git archive "$base" | tar -x -C "$RUNNER_TEMP/base"
@@ -227,6 +271,10 @@ jobs:
             echo "Toolchain $RUSTUP_TOOLCHAIN"
             cargo llvm-cov --version
           } | tee coverage-revisions.txt
+      - name: Install locked Rust dependencies for both revisions
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path "$RUNNER_TEMP/base/Cargo.toml"
       - name: Check policy and measure the candidate
         run: |
           python3 scripts/test_coverage_policy.py
@@ -261,9 +309,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  evidence:
+    needs: [preflight, simulation, browser-guis, coverage, audit]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/evidence.yml
+    with:
+      scope: ${{ needs.simulation.outputs.extended == 'true' && 'extended' || needs.simulation.outputs.extended == 'false' && 'routine' || 'unselected' }}
+      package: ${{ needs.simulation.outputs.package }}
+
   bootstrap:
     name: Bootstrap checks
-    needs: [simulation, browser-guis, audit, coverage]
+    needs: [preflight, simulation, browser-guis, audit, coverage, evidence]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -274,11 +333,14 @@ jobs:
     steps:
       - name: Require every applicable check
         env:
+          EVIDENCE: ${{ needs.evidence.result }}
+          PREFLIGHT: ${{ needs.preflight.result }}
           SIMULATION: ${{ needs.simulation.result }}
           BROWSER: ${{ needs.browser-guis.result }}
           AUDIT: ${{ needs.audit.result }}
           COVERAGE: ${{ needs.coverage.result }}
         run: |
+          [[ "$PREFLIGHT" == success && "$EVIDENCE" == success ]]
           [[ "$SIMULATION" == success && "$BROWSER" == success && "$AUDIT" == success ]]
           [[ "$COVERAGE" == success ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -304,9 +366,67 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  delivery:
+    name: Verified simulator for review
+    needs: [simulation, browser-guis, bootstrap]
+    if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Richard-Gnitnub/Model-Railway-Control'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      DOWNLOAD: ${{ needs.simulation.outputs.download }}
+      DIGEST: ${{ needs.browser-guis.outputs.package }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maryport-${{ github.sha }}
+      - name: Identify current main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          echo "sha=$current" >> "$GITHUB_OUTPUT"
+      - name: Check the tested package
+        env:
+          MAIN_SHA: ${{ steps.current.outputs.sha }}
+          BUILT_BY: ${{ needs.simulation.outputs.built-by }}
+          BUILT_SHA256: ${{ needs.simulation.outputs.package }}
+          TESTED_SHA256: ${{ needs.browser-guis.outputs.package }}
+        run: |
+          [[ "$MAIN_SHA" == "$GITHUB_SHA" ]]
+          [[ "$BUILT_BY" == "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ]]
+          [[ "$BUILT_SHA256" == "$TESTED_SHA256" ]]
+          digest=$(sha256sum maryport.tar | cut -d' ' -f1)
+          [[ "$digest" == "$TESTED_SHA256" ]]
+      - name: Record simulator delivery
+        run: |
+          test -n "$DOWNLOAD"
+          jq -n '{repository:env.GITHUB_REPOSITORY, commit:env.GITHUB_SHA,
+            run:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT,
+            package:env.DOWNLOAD, tar_sha256:env.DIGEST}' > delivery.json
+      - name: Upload delivery record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delivery-${{ github.sha }}
+          path: delivery.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Offer the reviewed package
+        run: |
+          {
+            echo "## Linux x86-64 simulator for review"
+            echo "[Download the tested simulator and TV]($DOWNLOAD) for $GITHUB_SHA."
+            echo
+            echo "Run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT. Retained for seven days."
+            echo
+            echo "SHA-256 of maryport.tar is \`$DIGEST\`."
+            echo
+            echo "Use only after this main run succeeds. Simulation only. Release requires separate approval."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish-badges:
     name: Publish coverage badges
-    needs: bootstrap
+    needs: [bootstrap, delivery]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Richard-Gnitnub/Model-Railway-Control'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
