@@ -71,8 +71,8 @@ def read_backlog(repository, parent):
         return data
 
     if parent not in data.issues:
+        # Other tickets can still have independently verifiable links.
         data.failures[parent] = "Specification unavailable. Check the approved number and access."
-        return data
 
     # Collect claims before resolving them. A second parent must invalidate the
     # disputed link regardless of which page arrived first.
@@ -120,8 +120,8 @@ def resolve_parents(data, claims, api):
     linked = set()
     for number in data.issues.keys() | claims.keys():
         candidates = claims.get(number, set())
-        url = data.issues.get(number, {}).get("parent_issue_url")
-        named = local_parent(api, url)
+        issue = data.issues.get(number, {})
+        named = local_parent(api, issue.get("parent_issue_url"))
         linked.update(candidates)
         if named is not None:
             linked.add(named)
@@ -134,16 +134,14 @@ def resolve_parents(data, claims, api):
         if len(candidates) > 1:
             links = ", ".join(data.link(n) for n in sorted(candidates))
             data.unverified[number] = f"GitHub lists conflicting parents {links}. Reconcile the links and retry."
+        elif "parent_issue_url" in issue and named is None:
+            data.unverified[number] = "Invalid parent reference. Check the issue and retry."
         elif candidates:
             (actual,) = candidates
             if actual in data.failures:
                 data.unverified[number] = f"Child list for {data.link(actual)} is incomplete. Verify it and retry."
-            elif url and url != f"{api}/{actual}":
-                data.unverified[number] = "Parent records disagree. Reconcile the links and retry."
             else:
                 data.parents[number] = actual
-        elif url:
-            data.unverified[number] = "The listed parent link could not be verified. Check access and retry."
 
     if not data.failures:
         # Only a complete set of child lists can establish that an issue stands alone.
@@ -164,7 +162,7 @@ def report(repository, expectations):
     data = read_backlog(repository, parent)
     issues, parents, link = data.issues, data.parents, data.link
 
-    if parent not in issues:
+    if not issues:
         tickets = ", ".join(link(n) for n in sorted(expected))
         return (f"## Incomplete membership report for {link(parent)}\n\n"
                 f"{data.failures[parent]} Unverified tickets — {tickets}.")
@@ -176,9 +174,13 @@ def report(repository, expectations):
         actual = parents.get(number)
         reason = data.unverified.get(number)
         if not reason and number in issues and actual is None and data.failures:
-            reason = "An unread child list may contain this ticket. Retry the incomplete reads."
+            reason = "A child list is unavailable. Check access and retry."
         if reason:
             lines.append(f"- Unverified parent for {ticket}, expected {link(parent)}. {reason}")
+        elif parent not in issues:
+            # Report observations only. An unavailable specification cannot justify a repair.
+            fact = f"is linked to {link(actual)}" if actual is not None else "is absent from the issue list"
+            lines.append(f"- {ticket} {fact}. Verify {link(parent)} before changing links.")
         elif number not in issues:
             lines.append(f"- Missing ticket {ticket}, expected {link(parent)}. "
                          "Check the approved number and restore the missing work.")
