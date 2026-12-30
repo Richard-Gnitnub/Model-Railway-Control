@@ -225,8 +225,8 @@ def compare_blockers(data, approved, edges, failures):
 def readiness(data, tickets, edges, verified, findings):
     """Parent links pass on holds without requiring the parent to close."""
     def completed(number):
-        issue = data.issues[number]
-        return (number in verified and issue["state"] == "closed"
+        issue = data.issues.get(number, {})
+        return (number in verified and issue.get("state") == "closed"
                 and issue.get("state_reason") == "completed")
 
     lines = []
@@ -251,6 +251,8 @@ def readiness(data, tickets, edges, verified, findings):
             active.add(number)
             pending.append((number, None))
             doubts.extend(f"{path}. {finding}" for finding in findings[number])
+            if number in data.unverified or (data.failures and number not in data.parents):
+                doubts.append(f"{path}. Check incomplete parent links for inherited blockers.")
             if number in data.parents:
                 parent = data.parents[number]
                 pending.append((parent, f"{path} via parent {data.link(parent)}"))
@@ -261,7 +263,7 @@ def readiness(data, tickets, edges, verified, findings):
                 elif not completed(blocker):
                     doubts.append(f"{chain} lacks confirmed completion. Verify the outcome and closure.")
                 pending.append((blocker, chain))
-        if data.issues[ticket]["state"] == "closed" and not completed(ticket):
+        if data.issues.get(ticket, {}).get("state") == "closed" and not completed(ticket):
             doubts.append(f"{data.link(ticket)} is closed. Verify the outcome and closure.")
         if holds or doubts:
             status = "Blocked" if holds else "Unverified"
@@ -291,6 +293,10 @@ def dependency_report(data, parent, tickets, blockers, verified):
     numbers = set(approved).union(*approved.values())
     edges, failures = read_blockers(data, numbers)
     findings = compare_blockers(data, approved, edges, failures)
+    for ticket in tickets:
+        if data.parents.get(ticket) != parent:
+            findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
+                                    "before relying on inherited blockers.")
     return readiness(data, tickets, edges, checked, findings)
 
 
