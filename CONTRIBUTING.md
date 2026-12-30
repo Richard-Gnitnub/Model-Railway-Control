@@ -48,7 +48,24 @@ Open **Actions**, select **Backlog membership report** and choose **Run
 workflow** on `main`. Supply the approved public issue numbers for one
 specification and its tickets. For example, `86=147,148,149` checks the
 [Maryport announcements](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/86)
-breakdown. Enter numbers only. Workflow inputs and summaries are public.
+breakdown. Workflow inputs and summaries are public. Enter only public issue
+numbers and the separators shown here.
+
+For ticket readiness, supply the **blockers** you expect for this specification
+and its tickets. Write each pair as `issue=prerequisite`, separated by spaces.
+Repeat the issue for multiple prerequisites. Use `none` for an approved
+breakdown with no blockers. A blank field checks membership only.
+
+For example, `86=90 147=90 148=147 149=147` means that #90 holds both #86
+and #147. The parent passes its hold to all three tickets. In the report
+an arrow points from work to its prerequisite. A missing direct link from
+#147 to #90 still needs repair even when the parent holds #147.
+
+In **verified**, enter only outcomes you have independently checked against
+the approved work for this run. Leave it blank if none are verified. GitHub
+must also show each prerequisite closed as completed. In the example,
+`90` releases #147 once completed. With both completed, `90,147` lets #148
+and #149 start in parallel. Never paste evidence or credentials here.
 
 Read the run summary. The check compares those expectations with open and
 closed issues and their native sub-issue links. It excludes pull requests.
@@ -58,6 +75,9 @@ verified links and identifies affected reads or disputed parents. Follow the
 correction beside each finding and rerun before assuming a ticket is detached.
 A green workflow means only that the report ran.
 
-The report is advisory. Each run reads GitHub afresh. It does not edit
-issues or store another backlog. Membership alone cannot establish readiness
-or requirement coverage.
+**Blocked** shows an open prerequisite or a cycle. **Unverified** means
+evidence or a link needs checking. Both withhold readiness. **Ready** means
+the reported prerequisites are satisfied. **Completed** identifies a
+verified closed ticket. The report is advisory and grants no approval.
+Each run reads GitHub afresh. It does not edit issues, store another backlog
+or assess requirement coverage.
