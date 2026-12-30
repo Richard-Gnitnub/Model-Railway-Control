@@ -116,6 +116,25 @@ class PrivateCoverage(unittest.TestCase):
             self.assertEqual(gap["status"], "unverified")
             self.assertTrue(gap["reason"] and gap["next_check"] and gap["links"])
 
+    def test_ambiguous_records_leave_other_requirements_verifiable(self):
+        self.records["parents"]["P0"] = {"tickets": [7002]}
+        self.records["parents"]["P1"]["tickets"] = [7002.0]
+        self.records["parents"]["P2"]["tickets"] = [True]
+        self.records["children"]["C0"] = None
+        self.records["children"]["C1"]["tickets"] = "7002"
+        self.records["children"]["C2"]["tickets"] = [7001]
+        self.records["children"]["C3"]["tickets"] = [7002, None]
+        # Never silently accept the last value for a duplicate identifier.
+        source = json.dumps(self.records).replace('"C4":', '"C4": {}, "C4":')
+        self.assertEqual(self.invoke(StringIO(source)), 0)
+        result = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(result["parents"], {"mapped": 36, "unmapped": 0, "unverified": 3})
+        self.assertEqual(result["children"], {"mapped": 170, "unmapped": 0, "unverified": 5})
+        gaps = {item["id"]: item for item in result["findings"]}
+        self.assertEqual(set(gaps), {"P0", "P1", "P2", "C0", "C1", "C2", "C3", "C4"})
+        self.assertEqual(len(gaps["P0"]["links"]), 1)
+        self.assertEqual(len(gaps["C3"]["links"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
