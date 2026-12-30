@@ -20,8 +20,9 @@ Defer changes to manual takeover until the automated session is accepted.
 
 For a future manual drive, retain the current train's authority, occupied
 blocks and route locks. Delay only services that need a conflicting route.
-Allow independent services to run. In the first trial, both
-waiting trains can finish within their agreed limits in booked order.
+Allow independent services to run. Keep booked order among waiting services
+that compete for a resource. In the first trial, both waiting trains must
+finish in booked order within their agreed limits.
 When the resource clears, recheck route availability, point and detector
 proof, dwell and train ownership before granting movement.
 Keep the original times and report the reason and accumulated lateness.
