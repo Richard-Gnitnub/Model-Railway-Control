@@ -17,6 +17,24 @@ observations used to permit movement. A driver can hold a throttle lease
 without owning a route. Taking over or returning that throttle leaves the
 locks in place. British Rail practice is the first operating policy.
 
+### Review a control change
+
+Use [ADR-001](ADR-001.md) even when only the virtual adapter exists.
+Trace a real change through callers, state and tests. Show what the caller
+must supply, the order and retry rules, and what it can observe on refusal.
+Check retained locks independently. A command, its acknowledgement and
+observed proof are separate facts.
+
+For a redesign, compare the current and proposed paths using the same
+success and failure. Identify the rule that becomes easier to change and
+a test that could disprove the benefit. Recommend retaining the existing
+design if a move only shifts complexity. Stop for the owner's decision.
+
+Define agreed terms in the relevant topic guide. Test each meaning against
+a concrete example and counterexample. Refer conflicting definitions to
+the owner. Record accepted architectural trade-offs alongside ADR-001,
+preserve earlier decisions and link any successor.
+
 ### Virtual operation
 
 ```mermaid
