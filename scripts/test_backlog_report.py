@@ -148,6 +148,21 @@ class BacklogReport(unittest.TestCase):
                 self.assertIn("Unverified readiness", result)
                 self.assertNotIn("- Ready", result)
 
+    def test_cycle_is_traced_even_through_verified_closed_work(self):
+        self.maryport()
+        self.pages[blockers(90)] = [[issue(147)]]
+        self.close_issue(90)
+        self.close_issue(147)
+        summary = self.readiness(verified="90,147")
+        for number in (147, 148, 149):
+            with self.subTest(number=number):
+                self.assertIn(f"- Blocked {ticket(number)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"Cycle {ticket(number)} → {ticket(147)} → {ticket(90)} → "
+                          f"{ticket(147)}. Break the cycle", summary)
+        self.assertNotIn("- Ready", summary)
+        self.assertEqual(summary, self.readiness(verified="90,147"))
+
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
