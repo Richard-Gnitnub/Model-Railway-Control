@@ -44,6 +44,7 @@ def read_issues(repository, path):
 
 def read_backlog(repository, parent):
     data = Backlog()
+    api = f"https://api.github.com/repos/{repository}/issues"
     try:
         data.issues = read_issues(repository, "issues?state=all&per_page=100")
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -61,6 +62,10 @@ def read_backlog(repository, parent):
             children = read_issues(repository, f"issues/{number}/sub_issues?per_page=100")
             if total is not None and total != len(children):
                 raise ValueError("GitHub child count disagrees with links")
+            parent_url = f"{api}/{number}"
+            if any(child.get("parent_issue_url", parent_url) != parent_url
+                   for child in children.values()):
+                raise ValueError("Child reports a different parent")
             if not children.keys() <= data.issues.keys() or children.keys() & data.parents.keys():
                 raise ValueError("Unknown child or conflicting parents")
         except (OSError, subprocess.SubprocessError, ValueError):
@@ -71,7 +76,7 @@ def read_backlog(repository, parent):
     # The issue listing can expose a relationship hidden from the child listing.
     for number, item in data.issues.items():
         url = item.get("parent_issue_url")
-        if url and url != f"https://api.github.com/repos/{repository}/issues/{data.parents.get(number)}":
+        if url and url != f"{api}/{data.parents.get(number)}":
             data.failures.append(f"parent of #{number}")
     return data
 
@@ -79,14 +84,14 @@ def read_backlog(repository, parent):
 def report(repository, expectations):
     invalid = ("## Incomplete membership report\n\n"
                "Supply one approved parent and distinct ticket numbers, e.g. `86=147,148,149`.")
-    if not re.fullmatch(r"[1-9][0-9]{0,18}=[1-9][0-9]{0,18}(?:,[1-9][0-9]{0,18})*", expectations):
+    spec, _, tickets = expectations.partition("=")
+    numbers = tickets.split(",")
+    if not all(re.fullmatch(r"[1-9][0-9]{0,18}", value) for value in [spec, *numbers]):
         return invalid
-    parent, tickets = expectations.split("=")
-    parent = int(parent)
-    expected = list(map(int, tickets.split(",")))
-    if parent in expected or len(set(expected)) != len(expected):
+    parent = int(spec)
+    expected = set(map(int, numbers))
+    if parent in expected or len(expected) != len(numbers):
         return invalid
-    expected = set(expected)
     data = read_backlog(repository, parent)
     if data.failures:
         return ("## Incomplete membership report\n\nCould not verify " +
