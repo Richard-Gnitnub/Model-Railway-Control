@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 12697)
+Total output lines: 892
+
 # Verification and rehearsal
 
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
@@ -25,6 +28,30 @@ The workflow retains reports for 30 days and the simulator package for seven.
 Download evidence from the run summary. The Rust report rejects missing or empty
 targets, unexpected deferrals and filtered tests. The browser report rejects
 empty or skipped cases. [Review and evidence map](control-review.md)
+
+### Development checks
+
+Before opening a PR, push a development branch. [Development checks](../.github/workflows/development.yml)
+runs preflight, then the B02 route locking and replay tests on that commit.
+For another integration suite select **Development checks** in Actions,
+choose **Run workflow**, select the branch and enter the tracked Rust test
+target without its directory or extension. Run these commands through Actions
+only. The entry point has three profiles.
+
+| Profile | Command | Evidence |
+| --- | --- | --- |
+| Quick | `./scripts/verify.sh quick` | Committed inputs, licence, whitespace, documentation, guidance, backlog, drawings, reporting and coverage policy tests, Rust formatting |
+| Focused | `./scripts/verify.sh focused b02_cli` | One complete Rust integration target. Unknown, empty, skipped or filtered targets fail |
+| Full offline | `./scripts/verify.sh` or `./scripts/verify.sh full` | Existing offline build and regression. Repository verification also checks the reports, dependencies, coverage and browser package |
+
+Preflight also checks the job graph and challenges the protected gate with
+failed, missing, cancelled and skipped results. In repository verification,
+preflight must pass before regression, dependency audit and instrumented
+coverage start in parallel. The browser job waits for the packaged build.
+Only **Bootstrap checks** can satisfy the protected check. A successful
+development run cannot replace verification of the PR merge candidate.
+Newer commits supersede older PR runs. Keep the failed and corrected run
+links in the review. Hardware stays on its separately approved path.
 
 ### Mandatory coverage
 
@@ -426,59 +453,7 @@ marker arrays use milliseconds from departure in `periods_ms` order.
 Null indicates no crossing, unlock, grant or completion by the cutoff.
 No physical performance or new tolerance is inferred.
 
-### Staged braking with position feedback at T2
-
-The [Phase 6C trials](../src/maryport_live/automatic/tests/stopping_accuracy/staged.rs)
-compare earlier braking at the two lower demands from Phase 6B and at the
-current 360 mm/tick demand. All three staged profiles are experimental.
-The accepted five-minute service is a separate, unchanged reference.
-
-Keep Study D, the platform margins of 135 mm and all six Down route locks.
-The 1,174 mm train must stop exactly 1,770 mm from B2, leaving 28 mm past E
-and 100 mm before C3. Down North stays one protected block. Sectional
-release at T2 and XO3 remains observation only. The experiment changes
-neither the service stop nor the booked berth.
-
-#### How is the final speed chosen?
-
-One tick lasts three railway seconds. Starting at the MS47 grant, maintain
-the selected demand for the stated number of ticks. Then issue the staged
-demands in order. Each number is a speed request in mm/tick. Actual speed
-depends on the available braking. The final column gives the next request
-while the position report travels to the controller.
-
-| Cap | Initial ticks | Staged demands through sample | Sample time | Next demand |
-| ---: | ---: | --- | ---: | ---: |
-| 260 | 6 | 180, 168, 135 | 27 s | 100 |
-| 219 | 7 | 217, 146 | 27 s | 110 |
-| 360 | 5 | 295, 220 | 21 s | 174 |
-
-The [feedback calculation](../src/maryport_live/automatic/tests/stopping_accuracy/staged/feedback.rs)
-receives a range of possible front positions. It uses the furthest
-possible position plus the distance covered by the next demand. For 260
-and 219, request the remaining distance in one step. For 360, use two
-steps. From 174, the first must cover at least 113 mm and leave at most
-61 mm for the second. These limits use the weakest brake in this study.
-Finally hold zero demand to standstill. A separate fixed control uses the
-same initial stages and the weakest-brake plan without position feedback.
-
-Each calibrated virtual section identifies a range of whole millimetres.
-A 1 mm section gives an ideal exact reading. A 5 mm section at 1,610 mm
-reports 1,610 through 1,614 mm. With uncertain 1 mm edges, repeat the
-measurement with the grid displaced by −1, 0 and +1 mm. Expand both ends
-of the reported interval by 1 mm in every case. The planner never sees
-the actual displacement, train position, brake rate or fault location.
-
-The usual report arrives after 250 ms. Delivery after 3,000 ms counts as
-just in time. At 3,001 ms, or if the report is lost, immediately demand
-zero at the decision and keep it latched. Never resume on late arrival.
-The train still needs distance to stop. Only existing interlocking
-checks can release the route.
-
-#### How are the cases compared?
-
-Vary one Down departure at a time. Sweep realised braking from 61 through
-73 mm/tick², starting from 69. Apply the new rate on the first tick
+### Staged braking with po…697 tokens truncated… the new rate on the first tick
 boundary with the front at or beyond 900, 1,300 or 1,600 mm from B2, or
 after the final positive demand is chosen and before its step. These
 four cases use ideal 1 mm feedback. At 900 mm also compare both deadline

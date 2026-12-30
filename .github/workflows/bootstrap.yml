@@ -20,7 +20,21 @@ defaults:
     shell: bash
 
 jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check committed inputs and formatting
+        run: ./scripts/verify.sh quick
+      - name: Check profiles and pipeline behaviour
+        run: python3 scripts/test_pipeline.py -v
+
   simulation:
+    needs: preflight
     name: Rust and offline regression
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -168,6 +182,7 @@ jobs:
           retention-days: 30
 
   audit:
+    needs: preflight
     name: Dependency audit
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -183,6 +198,7 @@ jobs:
       - run: npm --prefix tools/gui-checks audit --package-lock-only
 
   coverage:
+    needs: preflight
     name: Instrumented Rust coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -263,7 +279,7 @@ jobs:
 
   bootstrap:
     name: Bootstrap checks
-    needs: [simulation, browser-guis, audit, coverage]
+    needs: [preflight, simulation, browser-guis, audit, coverage]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -274,11 +290,13 @@ jobs:
     steps:
       - name: Require every applicable check
         env:
+          PREFLIGHT: ${{ needs.preflight.result }}
           SIMULATION: ${{ needs.simulation.result }}
           BROWSER: ${{ needs.browser-guis.result }}
           AUDIT: ${{ needs.audit.result }}
           COVERAGE: ${{ needs.coverage.result }}
         run: |
+          [[ "$PREFLIGHT" == success ]]
           [[ "$SIMULATION" == success && "$BROWSER" == success && "$AUDIT" == success ]]
           [[ "$COVERAGE" == success ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
