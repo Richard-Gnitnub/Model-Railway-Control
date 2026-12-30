@@ -67,13 +67,13 @@ class VerificationWorkflow(unittest.TestCase):
                 self.assertNotIn("if", self.jobs[name])
         self.assertEqual(self.jobs["browser-guis"]["needs"], "simulation")
         self.assertNotIn("if", self.jobs["browser-guis"])
-        self.assertIn("./scripts/verify.sh quick", [s.get("run") for s in self.jobs["preflight"]["steps"]])
+        self.assertIn("./scripts/verify.sh quick", self.jobs["preflight"]["steps"][-1]["run"].splitlines())
 
     def test_protected_check_refuses_every_incomplete_result(self):
         gate = self.jobs["bootstrap"]
         self.assertEqual(gate["name"], "Bootstrap checks")
         self.assertEqual(gate["if"], "always()")
-        required = {"preflight", "simulation", "browser-guis", "audit", "coverage"}
+        required = {"preflight", "simulation", "browser-guis", "audit", "coverage", "evidence"}
         self.assertEqual(set(gate["needs"]), required)
         check = next(s for s in gate["steps"] if s.get("name") == "Require every applicable check")
         bindings = {key: value.split(".")[1] for key, value in check["env"].items()}
@@ -86,10 +86,49 @@ class VerificationWorkflow(unittest.TestCase):
                     result = subprocess.run(["bash", "-eu", "-c", check["run"]], env={**success, key: state})
                     self.assertNotEqual(result.returncode, 0)
 
+    def test_evidence_finishes_before_the_protected_gate_and_badges_publish_last(self):
+        self.assertIn("evidence", self.jobs["bootstrap"]["needs"])
+        self.assertIn("delivery", self.jobs["publish-badges"]["needs"])
+        self.assertNotIn("bootstrap", self.jobs["evidence"]["needs"])
+
+    def test_setup_is_separate_from_browser_assertions(self):
+        for job in ("browser-guis", "coverage"):
+            for step in self.jobs[job]["steps"]:
+                if "node --test" in step.get("run", ""):
+                    self.assertNotIn("install", step["name"].lower())
+                if "rustup toolchain install" in step.get("run", ""):
+                    self.assertTrue(step["name"].startswith("Install "))
+
+    def test_development_evidence_identifies_target_and_excludes_skipped_time(self):
+        from pipeline_report import report, summary
+
+        start = "2026-12-30T12:00:00Z"
+        end = "2026-12-30T12:00:07Z"
+        env = dict(GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
+                   GITHUB_REPOSITORY="example/railway", SCOPE="development",
+                   HEAD_SHA="a" * 40, TREE="f" * 40, TARGET="b02_cli")
+        preflight = dict(name="Preflight", conclusion="skipped", started_at=end, completed_at=end)
+        focused = dict(preflight, name="Focused regression")
+        job = dict(id=17, name="Development checks", run_attempt=1, conclusion="failure",
+                   started_at=start, completed_at=end, steps=[
+                       dict(name="Set up job", conclusion="failure"), preflight, focused])
+        failed = report([{"jobs": [job]}], env)
+        self.assertIsNone(failed["feedback_seconds"])
+        self.assertEqual(failed["tree"], env["TREE"])
+        self.assertEqual(failed["focused"]["result"], "skipped")
+        self.assertIsNone(failed["focused"]["seconds"])
+        focused.update(started_at=start, conclusion="success")
+        job.update(conclusion="success", steps=[focused])
+        data = report([{"jobs": [job]}], env)
+        self.assertEqual(data["focused"], dict(target="b02_cli", seconds=7, result="success"))
+        self.assertIn("b02_cli", summary(data))
+
     def test_only_trusted_main_can_offer_the_browser_tested_package(self):
         delivery = self.jobs.get("delivery")
         self.assertIsNotNone(delivery, "The upload precedes browser checks and needs verified delivery")
         self.assertIn("bootstrap", delivery["needs"])
+        steps = [s.get("name") for s in delivery["steps"]]
+        self.assertLess(steps.index("Upload delivery record"), steps.index("Offer the reviewed package"))
         for condition in ("github.event_name == 'push'", "github.ref == 'refs/heads/main'",
                           "github.repository == 'Richard-Gnitnub/Model-Railway-Control'"):
             self.assertIn(condition, delivery["if"])
@@ -119,6 +158,31 @@ class VerificationWorkflow(unittest.TestCase):
             package.unlink()
             self.assertNotEqual(check().returncode, 0)
 
+    def test_compare_only_complete_first_attempts_with_matching_baseline(self):
+        from pipeline_report import report, summary
+
+        env = dict(GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
+                   GITHUB_REPOSITORY="example/railway", SCOPE="routine", GITHUB_EVENT_NAME="push",
+                   HEAD_SHA="a" * 40, TREE="c" * 40, GITHUB_REF="refs/heads/main")
+        jobs = [
+            dict(name=name, started_at="2026-12-30T12:00:00Z",
+                 completed_at=f"2026-12-30T12:{minutes:02d}:00Z", conclusion="success",
+                 run_attempt=1, id=minutes)
+            for name, minutes in [("Preflight", 2), ("Rust and offline regression", 5),
+                                  ("Dependency audit", 3), ("Instrumented Rust coverage", 9),
+                                  ("Browser GUI checks", 12)]
+        ]
+        result = report([{"jobs": jobs}], env)
+        self.assertEqual(result["baseline"]["run"], 52787457621)
+        self.assertEqual(result["baseline"]["elapsed_delta"], 720 - 1026)
+        self.assertEqual(result["baseline"]["runner_delta"], 1860 - 1877)
+        self.assertIn("Preflight missed", summary(result))
+        self.assertIn("Routine missed", summary(result))
+        jobs[0]["conclusion"] = "failure"
+        self.assertIsNone(report([{"jobs": jobs}], env)["baseline"])
+        jobs[0]["conclusion"] = "success"
+        self.assertIsNone(report([{"jobs": jobs[:-1]}], env)["baseline"])
+
     def test_evidence_counts_parallel_jobs_and_preserves_failed_attempts(self):
         self.assertIn("evidence", self.jobs, "Keep measurements when verification fails")
         self.assertEqual(self.jobs["evidence"]["if"], "always()")
@@ -135,13 +199,13 @@ class VerificationWorkflow(unittest.TestCase):
             job("Dependency audit", 7, 13, "failure", step="Run cargo audit"),
             job("Rust and offline regression", 6, 24, "cancelled"),
             job("Instrumented Rust coverage", 9, 9, "skipped"),
-            job("Browser GUI checks", 24, 24, "skipped"),
+            # Browser results deliberately absent.
         ]
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary.md"
             env = dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,
                        GITHUB_REPOSITORY="example/railway", GITHUB_STEP_SUMMARY=str(summary),
-                       SCOPE="extended", HEAD_SHA="b" * 40)
+                       SCOPE="extended", HEAD_SHA="b" * 40, TREE="c" * 40)
             result = subprocess.run(["python3", "scripts/pipeline_report.py"], text=True, env=env,
                                     input=json.dumps([{"jobs": jobs}]), capture_output=True, check=True)
             report = json.loads(result.stdout)
