@@ -38,6 +38,10 @@ jobs:
     name: Rust and offline regression
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      package: ${{ steps.package.outputs.sha256 }}
+      built-by: ${{ steps.package.outputs.run }}
+      download: ${{ steps.archive.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,10 +102,14 @@ jobs:
           python3 tools/benchmark-timetable.py target/release/model-railway-control \
             --trains 2 4 8 16 32 64 --output target/evidence/benchmark.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package the exact simulator and TV used for browser tests
+        id: package
         run: |
           sha256sum target/release/model-railway-control target/tv-display/index.html > target/evidence/SHA256SUMS
           tar -cf target/maryport.tar target/release/model-railway-control target/tv-display/index.html target/evidence/SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          echo "sha256=$(sha256sum target/maryport.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "run=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: maryport-${{ github.sha }}
           path: target/maryport.tar
@@ -121,6 +129,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     outputs:
+      package: ${{ steps.integrity.outputs.sha256 }}
       javascript: ${{ steps.ui.outputs.javascript }}
       css: ${{ steps.ui.outputs.css }}
     steps:
@@ -131,7 +140,13 @@ jobs:
         with:
           name: maryport-${{ github.sha }}
       - name: Check package integrity
+        id: integrity
+        env:
+          EXPECTED: ${{ needs.simulation.outputs.package }}
         run: |
+          digest=$(sha256sum maryport.tar | cut -d' ' -f1)
+          [[ "$digest" == "$EXPECTED" ]]
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
           tar -xf maryport.tar
           sha256sum --check target/evidence/SHA256SUMS
       - name: Install pinned browser test dependencies
@@ -360,3 +375,58 @@ jobs:
             exit 0
           fi
           git push origin HEAD:refs/heads/coverage-badges
+
+  delivery:
+    name: Verified simulator for review
+    needs: [simulation, browser-guis, bootstrap, publish-badges]
+    if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Richard-Gnitnub/Model-Railway-Control'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maryport-${{ github.sha }}
+      - name: Identify current main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          echo "sha=$current" >> "$GITHUB_OUTPUT"
+      - name: Check the tested package
+        env:
+          MAIN_SHA: ${{ steps.current.outputs.sha }}
+          BUILT_BY: ${{ needs.simulation.outputs.built-by }}
+          BUILT_SHA256: ${{ needs.simulation.outputs.package }}
+          TESTED_SHA256: ${{ needs.browser-guis.outputs.package }}
+        run: |
+          [[ "$MAIN_SHA" == "$GITHUB_SHA" ]]
+          [[ "$BUILT_BY" == "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ]]
+          [[ "$BUILT_SHA256" == "$TESTED_SHA256" ]]
+          digest=$(sha256sum maryport.tar | cut -d' ' -f1)
+          [[ "$digest" == "$TESTED_SHA256" ]]
+      - name: Record simulator delivery
+        env:
+          DOWNLOAD: ${{ needs.simulation.outputs.download }}
+          DIGEST: ${{ needs.browser-guis.outputs.package }}
+        run: |
+          test -n "$DOWNLOAD"
+          jq -n '{repository:env.GITHUB_REPOSITORY, commit:env.GITHUB_SHA,
+            run:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT,
+            package:env.DOWNLOAD, tar_sha256:env.DIGEST}' > delivery.json
+          {
+            echo "## Verified Linux x86-64 simulator for review"
+            echo "[Download the tested simulator and TV]($DOWNLOAD) for $GITHUB_SHA."
+            echo
+            echo "Run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT. Retained for seven days."
+            echo
+            echo "SHA-256 of maryport.tar is \`$DIGEST\`."
+            echo
+            echo "Simulation only. Release and physical operation require separate approval."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delivery-${{ github.sha }}
+          path: delivery.json
+          if-no-files-found: error
+          retention-days: 30
