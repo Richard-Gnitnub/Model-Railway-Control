@@ -84,10 +84,15 @@ class VerificationWorkflow(unittest.TestCase):
                 self.assertNotIn("if", self.jobs[name])
         self.assertEqual(self.jobs["browser-guis"]["needs"], "simulation")
         self.assertNotIn("if", self.jobs["browser-guis"])
-        commands = self.jobs["preflight"]["steps"][-1]["run"]
-        self.assertIn("./scripts/verify.sh quick", commands.splitlines())
-        development = self.workflow("development")["development"]
-        self.assertEqual(commands, next(s["run"] for s in development["steps"] if s.get("name") == "Preflight"))
+
+    def test_both_workflows_share_the_complete_preflight(self):
+        for job in (self.jobs["preflight"], self.workflow("development")["development"]):
+            commands = [s["run"] for s in job["steps"] if s.get("name") == "Preflight"]
+            self.assertEqual(commands, ["sh scripts/preflight.sh"])
+        recipe = Path("scripts/preflight.sh").read_text().splitlines()
+        self.assertIn("set -eu", recipe)
+        self.assertIn("git log -1 --format='Tested commit %H tree %T'", recipe)
+        self.assertLess(recipe.index("./scripts/verify.sh quick"), recipe.index("python3 scripts/test_pipeline.py -v"))
 
     def test_executed_target_is_the_reported_target(self):
         jobs = self.workflow("development")
@@ -205,9 +210,59 @@ class VerificationWorkflow(unittest.TestCase):
             failure = dict(name=install["name"], conclusion="failure")
             self.assertEqual(outcome(dict(conclusion="failure", steps=[failure])), "setup failure")
         audit = self.jobs["audit"]["steps"]
-        before = audit[:next(i for i, step in enumerate(audit) if step.get("run") == "cargo audit")]
+        before = audit[:next(i for i, step in enumerate(audit) if "cargo audit" in step.get("run", ""))]
         self.assertTrue(any(s.get("name", "").startswith("Install ") and "cargo fmt --version" in s.get("run", "")
                             for s in before))
+
+    def test_rustsec_database_failures_and_findings_both_block_the_audit(self):
+        from pipeline_report import outcome
+
+        steps = self.jobs["audit"]["steps"]
+        audit = next(s for s in steps if "cargo audit" in s.get("run", ""))
+        self.assertNotIn("continue-on-error", audit)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory, "output")
+            for status, diagnostic, expected in [
+                (1, "error: couldn't fetch advisory database: network unavailable", "setup failure"),
+                (1, "error: error loading advisory database: unreadable", "setup failure"),
+                (1, "error: 1 vulnerability found!", "check failure"),
+                (2, "error: invalid lockfile", "check failure"),
+                (0, "Scanning Cargo.lock", "success"),
+            ]:
+                with self.subTest(diagnostic=diagnostic):
+                    output.write_text("")
+                    env = dict(os.environ, RUNNER_TEMP=directory, GITHUB_OUTPUT=str(output),
+                               DIAGNOSTIC=diagnostic, STATUS=str(status))
+                    stub = 'cargo() { echo "$*"; echo "$DIAGNOSTIC" >&2; return "$STATUS"; }\n'
+                    result = subprocess.run(["bash", "-eo", "pipefail", "-c", stub + audit["run"]],
+                                            env=env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, status)
+                    self.assertIn(diagnostic, result.stderr)
+                    marked = output.read_text().strip() == "database_error=true"
+                    self.assertEqual(marked, expected == "setup failure")
+                    self.assertEqual(result.stdout.strip(), "audit --color never")
+                    marker = steps[steps.index(audit) + 1]
+                    self.assertEqual(marker["if"], f"failure() && steps.{audit['id']}.outputs.database_error == 'true'")
+                    conclusion = "failure" if status else "success"
+                    observed = [dict(name=audit["name"], conclusion=conclusion),
+                                dict(name=marker["name"], conclusion="success" if marked else "skipped")]
+                    self.assertEqual(outcome(dict(conclusion=conclusion, steps=observed)), expected)
+
+    def test_failed_evidence_read_and_render_survive_a_successful_retry(self):
+        from pipeline_report import report, summary
+
+        job = self.workflow("evidence")["report"]
+        for command in ("gh api", "scripts/pipeline_report.py"):
+            step = next(s for s in job["steps"] if command in s.get("run", ""))
+            with self.subTest(step=step["name"]):
+                failed = dict(self.checks[0], id=71, name="evidence / " + job["name"], conclusion="failure",
+                              steps=[dict(name=step["name"], conclusion="failure")])
+                retry = [dict(j, run_attempt=2, id=j["id"] + 100) for j in self.checks]
+                data = report([{"jobs": self.checks + [failed] + retry}], dict(self.env, GITHUB_RUN_ATTEMPT="2"))
+                self.assertTrue(data["complete"])
+                row = next(r for r in data["jobs"] if r["name"] == failed["name"])
+                self.assertEqual((row["attempt"], row["result"]), (1, "evidence failure"))
+                self.assertIn("evidence failure", summary(data))
 
     def test_only_trusted_main_can_offer_the_browser_tested_package(self):
         delivery = self.jobs.get("delivery")
