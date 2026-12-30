@@ -148,7 +148,48 @@ def resolve_parents(data, claims, api):
         data.standalone = data.issues.keys() - claims.keys() - linked - data.unverified.keys()
 
 
-def report(repository, expectations):
+def read_blockers(data, numbers):
+    """Read each reachable issue once, including parents of prerequisites."""
+    pending = set(numbers)
+    edges = {}
+    while pending:
+        number = pending.pop()
+        if number in edges or number not in data.issues:
+            continue
+        if number in data.parents:
+            pending.add(data.parents[number])
+        records = read_issues(data.repository, f"issues/{number}/dependencies/blocked_by?per_page=100")
+        edges[number] = sorted(records)
+        pending.update(records.keys() - edges.keys())
+    return edges
+
+
+def readiness(data, tickets, edges):
+    """Parent links pass on holds without requiring the parent to close."""
+    lines = []
+    for ticket in sorted(tickets):
+        pending = [(ticket, data.link(ticket))]
+        seen = set()
+        holds = []
+        while pending:
+            number, path = pending.pop()
+            if number in seen:
+                continue
+            seen.add(number)
+            if number in data.parents:
+                parent = data.parents[number]
+                pending.append((parent, f"{path} via parent {data.link(parent)}"))
+            for blocker in edges.get(number, []):
+                chain = f"{path} → {data.link(blocker)}"
+                if data.issues[blocker]["state"] == "open":
+                    holds.append(f"{chain} is open. Complete the prerequisite first.")
+                pending.append((blocker, chain))
+        lines.append(f"- {'Blocked' if holds else 'Unverified'} {data.link(ticket)}")
+        lines.extend(f"  - {hold}" for hold in holds)
+    return lines
+
+
+def report(repository, expectations, blockers=""):
     invalid = ("## Incomplete membership report\n\n"
                "Supply one approved parent and distinct ticket numbers, e.g. `86=147,148,149`.")
     spec, _, tickets = expectations.partition("=")
@@ -211,8 +252,12 @@ def report(repository, expectations):
     heading = f"## {title} for {link(parent)}"
     if confirmed or not incomplete:
         heading += f" — {confirmed} confirmed"
+    if blockers:
+        edges = read_blockers(data, expected | {parent})
+        lines.extend(["", "## Ticket readiness", "", *readiness(data, expected, edges)])
     return "\n".join([heading, "", *lines])
 
 
 if __name__ == "__main__":
-    print(report(os.environ["GITHUB_REPOSITORY"], os.environ["BREAKDOWN"]))
+    print(report(os.environ["GITHUB_REPOSITORY"], os.environ["BREAKDOWN"],
+                 os.environ.get("BLOCKERS", "")))

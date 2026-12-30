@@ -7,6 +7,9 @@ on:
         description: 'Approved public parent and ticket numbers, e.g. 86=147,148,149'
         required: true
         type: string
+      blockers:
+        description: 'Approved issue=prerequisite pairs, e.g. 86=90 147=90 148=147 149=147. Use none for no blockers.'
+        type: string
 
 permissions:
   contents: read
@@ -24,4 +27,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BREAKDOWN: ${{ inputs.breakdown }}
+          BLOCKERS: ${{ inputs.blockers }}
         run: python3 scripts/backlog_report.py >> "$GITHUB_STEP_SUMMARY"
