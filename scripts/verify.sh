@@ -23,6 +23,7 @@ printf 'Bootstrap checks passed for %s\n' "$(git rev-parse HEAD)"
 
 python3 scripts/test_documentation.py
 python3 scripts/test_agent_guidance.py
+python3 scripts/test_backlog_report.py
 python3 scripts/test_automatic_drawing.py
 
 rustc --version
