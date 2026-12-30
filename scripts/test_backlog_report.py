@@ -180,6 +180,33 @@ class BacklogReport(unittest.TestCase):
                 self.assertNotIn(url, result)
                 self.assertNotIn(OTHER, result)
 
+    def test_absent_specification_keeps_an_independently_verified_parent(self):
+        self.pages[ISSUES] = [[issue(147), issue(149), issue(42, children=1)]]
+        self.pages[OTHER_CHILDREN] = [[issue(149)]]
+        result = self.run_report()
+        self.assertIn(f"Incomplete for {SPEC}. Specification unavailable.", result)
+        self.assertIn(f"- {ticket(149)} is linked to {OTHER}. "
+                      f"Verify {SPEC} before changing links.", result.splitlines())
+        self.assertIn(f"Unverified parent for {ticket(147)}, expected {SPEC}", result)
+        self.assertIn(f"{ticket(148)} is absent from the issue list.", result)
+        self.assertNotIn("Move the ticket", result)
+        self.assertNotIn("Attach the ticket", result)
+        self.assertNotIn("confirmed", result)
+
+    def test_falsey_parent_values_never_confirm_or_detach_a_ticket(self):
+        for value in ("", False, 0, None, [], {}):
+            for listed in (True, False):
+                with self.subTest(value=value, listed=listed):
+                    self.pages[ISSUES] = [[issue(86, children=int(listed)),
+                                           dict(issue(147), parent_issue_url=value)]]
+                    self.pages[CHILDREN] = [[issue(147)]] if listed else [[]]
+                    result = self.run_report("86=147")
+                    self.assertIn("Incomplete", result)
+                    self.assertIn(f"Unverified parent for {ticket(147)}, expected {SPEC}. "
+                                  "Invalid parent reference. Check the issue and retry.", result)
+                    self.assertNotIn("confirmed", result)
+                    self.assertNotIn("Missing parent", result)
+
     def test_unusable_breakdown_cannot_claim_a_result(self):
         for value in ("", "86=", "86=0", "86=86", "86=147,147", "88=147", "86=147;echo"):
             with self.subTest(value=value):
