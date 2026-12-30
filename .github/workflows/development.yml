@@ -28,9 +28,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Preflight
-        run: ./scripts/verify.sh quick
-      - name: Exercise verification profiles
-        run: python3 scripts/test_pipeline.py -v
+        run: |
+          git log -1 --format='Tested commit %H tree %T'
+          ./scripts/verify.sh quick
+          python3 scripts/test_pipeline.py -v
       - name: Focused regression
         env:
           TARGET: ${{ github.event_name == 'push' && 'b02_cli' || inputs.target }}
@@ -45,3 +46,4 @@ jobs:
     uses: ./.github/workflows/evidence.yml
     with:
       scope: development
+      target: ${{ github.event_name == 'push' && 'b02_cli' || inputs.target }}

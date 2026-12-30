@@ -8,6 +8,8 @@ on:
         type: string
       package:
         type: string
+      target:
+        type: string
 
 permissions:
   contents: read
@@ -32,7 +34,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           SCOPE: ${{ inputs.scope }}
           PACKAGE_SHA256: ${{ inputs.package }}
-        run: python3 scripts/pipeline_report.py < jobs.json > pipeline.json
+          TARGET: ${{ inputs.target }}
+        run: |
+          TREE=$(git rev-parse HEAD^{tree}) python3 scripts/pipeline_report.py < jobs.json > pipeline.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pipeline-${{ github.sha }}-${{ github.run_attempt }}

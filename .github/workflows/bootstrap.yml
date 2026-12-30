@@ -28,10 +28,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check committed inputs and formatting
-        run: ./scripts/verify.sh quick
-      - name: Check profiles and pipeline behaviour
-        run: python3 scripts/test_pipeline.py -v
+      - name: Preflight
+        run: |
+          git log -1 --format='Tested commit %H tree %T'
+          ./scripts/verify.sh quick
+          python3 scripts/test_pipeline.py -v
 
   simulation:
     needs: preflight
@@ -155,8 +156,10 @@ jobs:
         run: |
           node --version
           npm ci --ignore-scripts --no-audit --no-fund
-          node --test coverage-*.unit.mjs
           npm exec -- playwright install --with-deps chromium
+      - name: Check browser coverage collectors
+        working-directory: tools/gui-checks
+        run: node --test coverage-*.unit.mjs
       - name: Verify TV and browser cabs
         env:
           MARYPORT_COVERAGE: '1'
@@ -232,6 +235,8 @@ jobs:
         with:
           tool: cargo-llvm-cov@0.9.4
           fallback: none
+      - name: Install the pinned coverage toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
       - name: Select the independent baseline
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -248,7 +253,6 @@ jobs:
               fi
               ;;
           esac
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           git rev-parse --verify "$base^{commit}"
           mkdir "$RUNNER_TEMP/base"
           git archive "$base" | tar -x -C "$RUNNER_TEMP/base"
@@ -293,9 +297,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  evidence:
+    needs: [preflight, simulation, browser-guis, coverage, audit]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/evidence.yml
+    with:
+      scope: ${{ needs.simulation.outputs.extended == 'true' && 'extended' || needs.simulation.outputs.extended == 'false' && 'routine' || 'unselected' }}
+      package: ${{ needs.simulation.outputs.package }}
+
   bootstrap:
     name: Bootstrap checks
-    needs: [preflight, simulation, browser-guis, audit, coverage]
+    needs: [preflight, simulation, browser-guis, audit, coverage, evidence]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -306,13 +321,14 @@ jobs:
     steps:
       - name: Require every applicable check
         env:
+          EVIDENCE: ${{ needs.evidence.result }}
           PREFLIGHT: ${{ needs.preflight.result }}
           SIMULATION: ${{ needs.simulation.result }}
           BROWSER: ${{ needs.browser-guis.result }}
           AUDIT: ${{ needs.audit.result }}
           COVERAGE: ${{ needs.coverage.result }}
         run: |
-          [[ "$PREFLIGHT" == success ]]
+          [[ "$PREFLIGHT" == success && "$EVIDENCE" == success ]]
           [[ "$SIMULATION" == success && "$BROWSER" == success && "$AUDIT" == success ]]
           [[ "$COVERAGE" == success ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -338,9 +354,67 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  delivery:
+    name: Verified simulator for review
+    needs: [simulation, browser-guis, bootstrap]
+    if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Richard-Gnitnub/Model-Railway-Control'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      DOWNLOAD: ${{ needs.simulation.outputs.download }}
+      DIGEST: ${{ needs.browser-guis.outputs.package }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maryport-${{ github.sha }}
+      - name: Identify current main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          echo "sha=$current" >> "$GITHUB_OUTPUT"
+      - name: Check the tested package
+        env:
+          MAIN_SHA: ${{ steps.current.outputs.sha }}
+          BUILT_BY: ${{ needs.simulation.outputs.built-by }}
+          BUILT_SHA256: ${{ needs.simulation.outputs.package }}
+          TESTED_SHA256: ${{ needs.browser-guis.outputs.package }}
+        run: |
+          [[ "$MAIN_SHA" == "$GITHUB_SHA" ]]
+          [[ "$BUILT_BY" == "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ]]
+          [[ "$BUILT_SHA256" == "$TESTED_SHA256" ]]
+          digest=$(sha256sum maryport.tar | cut -d' ' -f1)
+          [[ "$digest" == "$TESTED_SHA256" ]]
+      - name: Record simulator delivery
+        run: |
+          test -n "$DOWNLOAD"
+          jq -n '{repository:env.GITHUB_REPOSITORY, commit:env.GITHUB_SHA,
+            run:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT,
+            package:env.DOWNLOAD, tar_sha256:env.DIGEST}' > delivery.json
+      - name: Upload delivery record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delivery-${{ github.sha }}
+          path: delivery.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Offer the reviewed package
+        run: |
+          {
+            echo "## Linux x86-64 simulator for review"
+            echo "[Download the tested simulator and TV]($DOWNLOAD) for $GITHUB_SHA."
+            echo
+            echo "Run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT. Retained for seven days."
+            echo
+            echo "SHA-256 of maryport.tar is \`$DIGEST\`."
+            echo
+            echo "Use only after this main run succeeds. Simulation only. Release requires separate approval."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish-badges:
     name: Publish coverage badges
-    needs: bootstrap
+    needs: [bootstrap, delivery]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Richard-Gnitnub/Model-Railway-Control'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -376,69 +450,3 @@ jobs:
             exit 0
           fi
           git push origin HEAD:refs/heads/coverage-badges
-
-  delivery:
-    name: Verified simulator for review
-    needs: [simulation, browser-guis, bootstrap, publish-badges]
-    if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Richard-Gnitnub/Model-Railway-Control'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: maryport-${{ github.sha }}
-      - name: Identify current main
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          echo "sha=$current" >> "$GITHUB_OUTPUT"
-      - name: Check the tested package
-        env:
-          MAIN_SHA: ${{ steps.current.outputs.sha }}
-          BUILT_BY: ${{ needs.simulation.outputs.built-by }}
-          BUILT_SHA256: ${{ needs.simulation.outputs.package }}
-          TESTED_SHA256: ${{ needs.browser-guis.outputs.package }}
-        run: |
-          [[ "$MAIN_SHA" == "$GITHUB_SHA" ]]
-          [[ "$BUILT_BY" == "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ]]
-          [[ "$BUILT_SHA256" == "$TESTED_SHA256" ]]
-          digest=$(sha256sum maryport.tar | cut -d' ' -f1)
-          [[ "$digest" == "$TESTED_SHA256" ]]
-      - name: Record simulator delivery
-        env:
-          DOWNLOAD: ${{ needs.simulation.outputs.download }}
-          DIGEST: ${{ needs.browser-guis.outputs.package }}
-        run: |
-          test -n "$DOWNLOAD"
-          jq -n '{repository:env.GITHUB_REPOSITORY, commit:env.GITHUB_SHA,
-            run:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT,
-            package:env.DOWNLOAD, tar_sha256:env.DIGEST}' > delivery.json
-          {
-            echo "## Verified Linux x86-64 simulator for review"
-            echo "[Download the tested simulator and TV]($DOWNLOAD) for $GITHUB_SHA."
-            echo
-            echo "Run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT. Retained for seven days."
-            echo
-            echo "SHA-256 of maryport.tar is \`$DIGEST\`."
-            echo
-            echo "Simulation only. Release and physical operation require separate approval."
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: delivery-${{ github.sha }}
-          path: delivery.json
-          if-no-files-found: error
-          retention-days: 30
-
-  evidence:
-    needs: [preflight, simulation, browser-guis, coverage, audit, bootstrap, publish-badges, delivery]
-    if: always()
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/evidence.yml
-    with:
-      scope: ${{ needs.simulation.outputs.extended == 'true' && 'extended' || needs.simulation.outputs.extended == 'false' && 'routine' || 'unselected' }}
-      package: ${{ needs.simulation.outputs.package }}

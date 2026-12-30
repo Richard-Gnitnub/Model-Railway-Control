@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import datetime
 import json
 import os
+import re
 import sys
 
 
@@ -23,19 +24,36 @@ def outcome(job):
     return "check failure" if step else "unclassified failure"
 
 
+def duration(record):
+    start, end = time(record.get("started_at")), time(record.get("completed_at"))
+    if record.get("conclusion") != "skipped" and start and end and end >= start:
+        return int((end - start).total_seconds())
+
+
+# Compare the same verification jobs through browser completion, excluding finalisation.
+BASELINES = {
+    ("routine", "push"): (52787457621, 1026, 1877),
+    ("extended", "pull_request"): (52783641430, 1177, 1849),
+}
+
+
 def report(pages, env):
     scope = env["SCOPE"]
     attempt = int(env["GITHUB_RUN_ATTEMPT"])
     url = f"https://github.com/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
     required = ["Preflight", "Rust and offline regression", "Dependency audit",
-                "Instrumented Rust coverage", "Browser GUI checks", "Bootstrap checks"]
+                "Instrumented Rust coverage", "Browser GUI checks"]
     if scope == "development":
         required = ["Development checks"]
-    elif env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/main":
-        required += ["Publish coverage badges", "Verified simulator for review"]
+
 
     rows, starts, ends, feedback = [], [], [], []
     failures = Counter()
+    focused = None
+    if scope == "development":
+        target = env.get("TARGET", "")
+        focused = dict(target=target if re.fullmatch(r"[a-zA-Z0-9_]+", target) else "invalid",
+                       result="missing", seconds=None)
     for page in pages:
         for job in page["jobs"]:
             name = job["name"]
@@ -43,44 +61,74 @@ def report(pages, env):
                 continue
             result = outcome(job)
             start, end = time(job.get("started_at")), time(job.get("completed_at"))
-            duration = int((end - start).total_seconds()) if start and end else None
+            seconds = duration(job)
             rows.append(dict(name=name, result=result, attempt=job["run_attempt"],
-                             seconds=duration, url=f"{url}/job/{job['id']}"))
+                             seconds=seconds, url=f"{url}/job/{job['id']}"))
             if job.get("conclusion") in ("failure", "timed_out"):
                 failures[name] += 1
-            if job["run_attempt"] != attempt or duration is None or result == "skipped":
+            if job["run_attempt"] != attempt or seconds is None:
                 continue
             starts.append(start)
             ends.append(end)
-            if name == "Preflight":
+            if name == "Preflight" and result != "setup failure":
                 feedback.append(end)
             if name == "Development checks":
-                for step in job["steps"]:
-                    if step["name"] == "Preflight" and step.get("completed_at"):
+                for step in job.get("steps", []):
+                    if step["name"] == "Preflight" and duration(step) is not None:
                         feedback.append(time(step["completed_at"]))
+                    if step["name"] == "Focused regression":
+                        focused.update(result=step.get("conclusion") or "missing", seconds=duration(step))
 
     for name in required:
-        if not any(row["name"] == name for row in rows):
+        if not any(row["name"] == name and row["attempt"] == attempt for row in rows):
             rows.append(dict(name=name, result="missing", attempt=attempt, seconds=None, url=url))
     rows.sort(key=lambda row: (row["attempt"], row["name"]))
-    runner = sum(row["seconds"] for row in rows if row["attempt"] == attempt
-                 and row["seconds"] is not None and row["result"] != "skipped")
+    current = [row for row in rows if row["attempt"] == attempt]
+    runner = sum(row["seconds"] or 0 for row in current) if starts else None
+    elapsed = int((max(ends) - min(starts)).total_seconds()) if starts else None
+    first = int((min(feedback) - min(starts)).total_seconds()) if feedback else None
+    repeats = sum(count - 1 for count in failures.values())
+    complete = len(current) == len(required) and all(
+        row["result"] == "success" and row["seconds"] is not None for row in current)
+    comparison = None
+    reference = BASELINES.get((scope, env.get("GITHUB_EVENT_NAME")))
+    if reference and complete and attempt == 1:
+        run, wall, total = reference
+        comparison = dict(run=run, elapsed_delta=elapsed - wall, runner_delta=runner - total,
+                          repeated_failure_delta=repeats)
+    goals = {}
+    if first is not None:
+        goals["Preflight"] = dict(actual=first, limit=60)
+    if complete and scope == "routine":
+        goals["Routine"] = dict(actual=elapsed, limit=600)
+    if focused and focused["result"] == "success" and focused["seconds"] is not None:
+        goals["Focused"] = dict(actual=focused["seconds"], limit=180)
     return dict(scope=scope, url=url, attempt=attempt, head=env["HEAD_SHA"], commit=env["GITHUB_SHA"],
-                package_sha256=env.get("PACKAGE_SHA256") or None, jobs=rows,
-                feedback_seconds=int((min(feedback) - min(starts)).total_seconds()) if feedback else None,
-                elapsed_seconds=int((max(ends) - min(starts)).total_seconds()) if starts else None,
-                runner_seconds=runner if starts else None,
-                repeated_failures=sum(count - 1 for count in failures.values()))
+                tree=env["TREE"], package_sha256=env.get("PACKAGE_SHA256") or None, jobs=rows,
+                feedback_seconds=first, elapsed_seconds=elapsed, runner_seconds=runner,
+                repeated_failures=repeats, focused=focused, baseline=comparison, goals=goals)
 
 
 def summary(data):
     lines = [f"## [Pipeline evidence]({data['url']}) · {data['scope']} · attempt {data['attempt']}",
-             f"Source `{data['head']}` · tested `{data['commit']}`", ""]
+             f"Source `{data['head']}` · tested `{data['commit']}` · tree `{data['tree']}`", ""]
     for key, label in (("feedback_seconds", "Preflight"), ("elapsed_seconds", "Elapsed"),
                        ("runner_seconds", "Runner time")):
         value = data[key]
         lines.append(f"- {label} in seconds — {value if value is not None else 'unavailable'}")
     lines.append(f"- Repeated job failures across attempts — {data['repeated_failures']}")
+    if focus := data["focused"]:
+        seconds = focus["seconds"] if focus["seconds"] is not None else "unavailable"
+        lines.append(f"- Focused `{focus['target']}` — {focus['result']} · seconds {seconds}")
+    for name, values in data["goals"].items():
+        status = "met" if values["actual"] < values["limit"] else "missed"
+        lines.append(f"- {name} {status} the target of under {values['limit']} seconds")
+    if base := data["baseline"]:
+        link = data["url"].rsplit("/", 1)[0] + "/" + str(base["run"])
+        lines.append(f"- Against [baseline]({link}) — elapsed {base['elapsed_delta']:+d} s, "
+                     f"runner {base['runner_delta']:+d} s, repeat failures {base['repeated_failure_delta']:+d}")
+    else:
+        lines.append("- No comparable complete first run for this profile")
     if data["package_sha256"]:
         lines.append(f"- Built maryport.tar SHA-256 — `{data['package_sha256']}`")
     lines += ["", "| Check | Attempt | Result | Seconds |", "| --- | --- | --- | --- |"]

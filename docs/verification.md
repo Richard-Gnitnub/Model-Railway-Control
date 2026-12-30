@@ -45,7 +45,7 @@ Preflight also checks the job graph and challenges the protected gate with
 failed, missing, cancelled and skipped results. In repository verification,
 preflight must pass before regression, dependency audit and instrumented
 coverage start in parallel. The browser job waits for the packaged build.
-Only **Bootstrap checks** can satisfy the protected check. A successful
+The evidence upload must finish before **Bootstrap checks** can pass. A successful
 development run cannot replace verification of the PR merge candidate.
 Newer commits supersede older PR runs. Keep the failed and corrected run
 links in the review. Hardware stays on its separately approved path.
@@ -61,17 +61,20 @@ separately. A recorded build hash alone cannot establish delivery.
 Preflight time runs from the first runner start to the end of preflight.
 Elapsed time spans the recorded jobs. Runner time adds their individual
 durations, including parallel work. All three exclude queueing before the
-first job, skipped jobs and the reporting job. Timings describe the current
-attempt. Earlier attempts stay visible. Each further failure of the same job
-in this run counts as a repeat. A setup or download failure can precede any
+first job, skipped jobs, reporting and subsequent finalisation. On development
+branches the focused step names its integration target and records the time
+separately. Timings describe the current attempt. Earlier attempts stay visible. Each further failure of the same job
+in this run counts as a repeat. An installation or download failure can precede any
 test. Check the failing step before attributing a failure to the controller.
 A cancelled workflow may end before evidence upload. Use its original
 Actions record and leave unavailable measurements unknown.
 
 Compare like profiles. Before preflight, the [routine main run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52787457621)
-took 1,045 elapsed and 1,891 runner seconds. The [extended PR run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52783641430)
-took 1,185 elapsed and 1,855 runner seconds. Both had zero repeat failures.
-Neither measured preflight separately. Compare the one-minute preflight,
+used 1,026 elapsed and 1,877 runner seconds through browser completion.
+The [extended PR run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52783641430)
+used 1,177 elapsed and 1,849 runner seconds for the same job boundaries.
+Both had zero repeat failures. Neither measured preflight separately.
+Only complete first attempts with matching profiles and triggers get deltas. Compare the one-minute preflight,
 three-minute focused and ten-minute routine goals with observed results.
 Keep slower runs visible and preserve all mandatory checks.
 
