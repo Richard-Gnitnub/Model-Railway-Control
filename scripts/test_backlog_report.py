@@ -170,7 +170,7 @@ class BacklogReport(unittest.TestCase):
         self.close_issue(90)
         self.close_issue(147)
         self.pages[ISSUES][0][3]["issue_dependencies_summary"] = {"total_blocked_by": 1, "blocked_by": 0}
-        for pages in ([[]], [[issue(147)]], [[issue(147, "closed")], None], None,
+        for pages in ([[]], [[issue(147, "closed")], None], None,
                       [[dict(issue(80), pull_request={})]], [[issue(400)]], []):
             with self.subTest(pages=pages), patch.dict(self.pages, {blockers(148): pages}):
                 result = self.readiness(verified="90,147")
@@ -184,6 +184,22 @@ class BacklogReport(unittest.TestCase):
         result = self.readiness(verified="90,147")
         self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)}", result)
         self.assertNotIn("- Ready", result)
+
+    def test_conflicting_blocker_state_affects_every_dependant(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[ISSUES][0][3]["issue_dependencies_summary"] = {"total_blocked_by": 1, "blocked_by": 0}
+        self.pages[blockers(148)] = [[issue(147)]]
+        summary = self.readiness(verified="90,147")
+        for number in (147, 148, 149):
+            self.assertIn(f"- Unverified {ticket(number)}", summary)
+        self.assertIn(f"{ticket(149)} → {ticket(147)}. Conflicting issue state", summary)
+        self.assertIn("Check blocker access and retry", summary)
+        self.assertNotIn("Missing blocker", summary)
+        self.assertNotIn("private diagnostic", summary)
+        self.assertNotIn("- Ready", summary)
+        self.assertNotIn("- Completed", summary)
 
     def test_missing_and_disputed_membership_cannot_clear_inherited_holds(self):
         self.maryport()
