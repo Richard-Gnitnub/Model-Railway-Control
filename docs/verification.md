@@ -77,6 +77,13 @@ including failed uploads and Bootstrap checks. Each further execution of
 the same job that fails or times out counts as a repeat. Check the linked
 step to distinguish installation, check and evidence failures.
 
+A RustSec database fetch or load error is a setup failure. An advisory
+finding is a check failure. Both block verification. When upgrading
+`cargo-audit`, check its database diagnostics against the
+[pipeline tests](../scripts/test_pipeline.py). On retry, failures reading
+Actions jobs, generating the report, uploading it or checking completeness
+appear as evidence failures.
+
 Compare matching profiles and triggers. First feedback measures time from
 the first runner start to the first completed verification job. That was
 the dependency audit on both baselines. Preflight now finishes first.

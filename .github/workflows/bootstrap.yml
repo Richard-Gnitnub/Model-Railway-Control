@@ -31,10 +31,7 @@ jobs:
       - name: Install pinned Rust tools
         run: cargo fmt --version
       - name: Preflight
-        run: |
-          git log -1 --format='Tested commit %H tree %T'
-          ./scripts/verify.sh quick
-          python3 scripts/test_pipeline.py -v
+        run: sh scripts/preflight.sh
 
   simulation:
     needs: preflight
@@ -221,7 +218,21 @@ jobs:
           fallback: none
       - name: Install pinned Rust tools
         run: cargo fmt --version
-      - run: cargo audit
+      - name: Run cargo audit
+        id: rustsec
+        run: |
+          log="$RUNNER_TEMP/rustsec.log"
+          status=0
+          cargo audit --color never 2>"$log" || status=$?
+          cat "$log" >&2
+          # cargo-audit 0.23.0 exits 1 for both database errors and advisory findings.
+          if [[ "$status" == 1 ]] && grep -Eq "^error: (couldn't fetch|error loading) advisory database:" "$log"; then
+            echo "database_error=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+      - name: Report RustSec database failure
+        if: failure() && steps.rustsec.outputs.database_error == 'true'
+        run: echo "::error::RustSec advisory database unavailable. The audit could not run."
       - run: npm --prefix tools/gui-checks audit --package-lock-only
 
   coverage:
