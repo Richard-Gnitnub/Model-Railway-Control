@@ -115,6 +115,8 @@ class VerificationWorkflow(unittest.TestCase):
         failed = report([{"jobs": [job]}], env)
         self.assertIsNone(failed["feedback_seconds"])
         self.assertEqual(failed["tree"], env["TREE"])
+        preflight.update(conclusion="cancelled", started_at=start)
+        self.assertIsNone(report([{"jobs": [job]}], env)["feedback_seconds"])
         self.assertEqual(failed["focused"]["result"], "skipped")
         self.assertIsNone(failed["focused"]["seconds"])
         focused.update(started_at=start, conclusion="success")
@@ -178,6 +180,8 @@ class VerificationWorkflow(unittest.TestCase):
         self.assertEqual(result["baseline"]["runner_delta"], 1860 - 1877)
         self.assertIn("Preflight missed", summary(result))
         self.assertIn("Routine missed", summary(result))
+        jobs[0]["conclusion"] = "cancelled"
+        self.assertNotIn("Preflight", report([{"jobs": jobs}], env)["goals"])
         jobs[0]["conclusion"] = "failure"
         self.assertIsNone(report([{"jobs": jobs}], env)["baseline"])
         jobs[0]["conclusion"] = "success"
@@ -205,7 +209,7 @@ class VerificationWorkflow(unittest.TestCase):
             summary = Path(directory) / "summary.md"
             env = dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40,
                        GITHUB_REPOSITORY="example/railway", GITHUB_STEP_SUMMARY=str(summary),
-                       SCOPE="extended", HEAD_SHA="b" * 40, TREE="c" * 40)
+                       SCOPE="extended", GITHUB_EVENT_NAME="pull_request", HEAD_SHA="b" * 40, TREE="c" * 40)
             result = subprocess.run(["python3", "scripts/pipeline_report.py"], text=True, env=env,
                                     input=json.dumps([{"jobs": jobs}]), capture_output=True, check=True)
             report = json.loads(result.stdout)
@@ -213,6 +217,8 @@ class VerificationWorkflow(unittest.TestCase):
             self.assertEqual(report["runner_seconds"], 28)
             self.assertEqual(report["feedback_seconds"], 4)
             self.assertEqual(report["repeated_failures"], 1)
+            self.assertIn("repeat failures +1", summary.read_text())
+            self.assertIsNone(report["baseline"])
             self.assertEqual(report["commit"], "a" * 40)
             self.assertEqual(report["head"], "b" * 40)
             self.assertEqual([row["result"] for row in report["jobs"] if row["name"] == "Dependency audit"],
