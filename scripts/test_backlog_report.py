@@ -42,6 +42,18 @@ class BacklogReport(unittest.TestCase):
         with patch("subprocess.run", self.github):
             return report(REPO, expected)
 
+    def test_identify_the_broken_link_against_the_approved_parent(self):
+        # Delete #147, leave #148 detached and move #149 to another specification.
+        self.pages[ISSUES] = [[issue(86), issue(148), issue(149), issue(42, children=1)]]
+        self.pages[CHILDREN] = [[]]
+        self.pages[f"{API}/42/sub_issues?per_page=100"] = [[issue(149)]]
+        result = self.run_report()
+        self.assertIn("Missing ticket [#147]", result)
+        self.assertIn("Missing parent for [#148]", result)
+        self.assertIn("Wrong parent for [#149]", result)
+        self.assertIn("found [#42]", result)
+        self.assertIn("expected [#86]", result)
+
     def test_closed_child_and_all_pages_count_once_on_repeat(self):
         result = self.run_report()
         self.assertIn("3 confirmed", result)
