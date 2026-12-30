@@ -1,5 +1,6 @@
 """Check the verification entry point without compiling a second copy of the railway."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -84,6 +85,39 @@ class VerificationWorkflow(unittest.TestCase):
                 with self.subTest(job=key, result=state):
                     result = subprocess.run(["bash", "-eu", "-c", check["run"]], env={**success, key: state})
                     self.assertNotEqual(result.returncode, 0)
+
+    def test_only_trusted_main_can_offer_the_browser_tested_package(self):
+        delivery = self.jobs.get("delivery")
+        self.assertIsNotNone(delivery, "The upload precedes browser checks and needs verified delivery")
+        self.assertIn("bootstrap", delivery["needs"])
+        for condition in ("github.event_name == 'push'", "github.ref == 'refs/heads/main'",
+                          "github.repository == 'Richard-Gnitnub/Model-Railway-Control'"):
+            self.assertIn(condition, delivery["if"])
+        self.assertNotIn("always()", delivery["if"])
+
+        step = next(s for s in delivery["steps"] if s.get("name") == "Check the tested package")
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "maryport.tar"
+            package.write_bytes(b"independent simulator and TV fixture")
+            digest = hashlib.sha256(package.read_bytes()).hexdigest()
+            sha = "b" * 40
+            env = dict(PATH=os.environ["PATH"], GITHUB_SHA=sha, MAIN_SHA=sha,
+                       GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", BUILT_BY="123/2",
+                       BUILT_SHA256=digest, TESTED_SHA256=digest)
+
+            def check(**changes):
+                return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]],
+                                      cwd=directory, env={**env, **changes}, capture_output=True)
+
+            self.assertEqual(check().returncode, 0)
+            for change in (dict(MAIN_SHA="c" * 40), dict(BUILT_BY="123/1"), dict(BUILT_BY="124/2"),
+                           dict(TESTED_SHA256=""), dict(BUILT_SHA256="f" * 64)):
+                with self.subTest(change=change):
+                    self.assertNotEqual(check(**change).returncode, 0)
+            package.write_bytes(b"another build")
+            self.assertNotEqual(check().returncode, 0)
+            package.unlink()
+            self.assertNotEqual(check().returncode, 0)
 
 
 if __name__ == "__main__":
