@@ -79,6 +79,27 @@ class PrivateCoverage(unittest.TestCase):
         self.assertEqual(result["children"], {"mapped": 175, "unmapped": 0, "unverified": 0})
         self.assertEqual(result["findings"], [])
 
+    def test_each_group_needs_its_own_links_and_each_missing_role_has_a_next_check(self):
+        self.records["parents"]["P0"]["tickets"] = []
+        self.records["children"]["C1"]["specifications"] = []
+        self.records["children"]["C2"] = {"specifications": [], "tickets": []}
+        self.pages[ALL][0][0]["title"] = "C2"
+        result = self.report()
+        self.assertEqual(result["parents"], {"mapped": 38, "unmapped": 1, "unverified": 0})
+        self.assertEqual(result["children"], {"mapped": 173, "unmapped": 2, "unverified": 0})
+        gaps = {(item["group"], item["id"]): item for item in result["findings"]}
+        self.assertEqual(len(result["findings"]), 3)
+        parent = gaps["parents", "P0"]
+        child = gaps["children", "C1"]
+        self.assertEqual(parent["links"], ["https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/7001"])
+        self.assertEqual(child["links"], ["https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/7002"])
+        self.assertIn("implementation ticket", parent["reason"])
+        self.assertIn("specification", child["reason"])
+        self.assertEqual(gaps["children", "C2"]["links"], [])
+        for gap in result["findings"]:
+            self.assertEqual(gap["status"], "unmapped")
+            self.assertTrue(gap["next_check"])
+
 
 if __name__ == "__main__":
     unittest.main()
