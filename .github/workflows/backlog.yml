@@ -1,0 +1,27 @@
+name: Backlog membership report
+
+on:
+  workflow_dispatch:
+    inputs:
+      breakdown:
+        description: 'Approved public parent and ticket numbers, e.g. 86=147,148,149'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare native links with the approved breakdown
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BREAKDOWN: ${{ inputs.breakdown }}
+        run: python3 scripts/backlog_report.py >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,267 @@
+"""Exercise the advisory report against fixed GitHub CLI responses."""
+
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import runpy
+from subprocess import CalledProcessError, CompletedProcess
+import unittest
+from unittest.mock import patch
+
+from backlog_report import report
+
+
+REPO = "example/railway"
+API = f"repos/{REPO}/issues"
+ISSUES = f"{API}?state=all&per_page=100"
+CHILDREN = f"{API}/86/sub_issues?per_page=100"
+OTHER_CHILDREN = f"{API}/42/sub_issues?per_page=100"
+SPEC = "[#86](https://github.com/example/railway/issues/86)"
+OTHER = "[#42](https://github.com/example/railway/issues/42)"
+
+
+def ticket(number):
+    return f"[#{number}](https://github.com/example/railway/issues/{number})"
+
+
+def issue(number, state="open", children=0):
+    return {
+        "number": number,
+        "state": state,
+        "repository_url": f"https://api.github.com/repos/{REPO}",
+        "sub_issues_summary": {"total": children},
+    }
+
+
+class BacklogReport(unittest.TestCase):
+    def setUp(self):
+        self.pages = {
+            ISSUES: [
+                [issue(86, children=3), issue(147), {"number": 80, "pull_request": {}}],
+                [issue(148, "closed"), issue(149)],
+            ],
+            CHILDREN: [[issue(147)], [issue(148, "closed"), issue(149)]],
+        }
+
+    def github(self, args, **kwargs):
+        # No writes, credentials, network or dependence on today's backlog.
+        self.assertEqual(args[:-1], ["gh", "api", "--method", "GET", "--paginate", "--slurp"])
+        if self.pages[args[-1]] is None:
+            raise CalledProcessError(1, args, stderr="private diagnostic")
+        return CompletedProcess(args, 0, json.dumps(self.pages[args[-1]]))
+
+    def run_report(self, expected="86=147,148,149"):
+        with patch("subprocess.run", self.github):
+            return report(REPO, expected)
+
+    def test_workflow_entry_point_emits_the_summary(self):
+        output = StringIO()
+        env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
+        with patch.dict(os.environ, env), patch("subprocess.run", self.github), redirect_stdout(output):
+            runpy.run_path(str(Path(__file__).with_name("backlog_report.py")), run_name="__main__")
+        self.assertIn("3 confirmed", output.getvalue())
+        self.assertIn("https://github.com/example/railway/issues/148", output.getvalue())
+
+    def assert_children_once(self, result):
+        for child in (147, 148, 149):
+            self.assertEqual(result.count(f"[#{child}]"), 1)
+            self.assertIn(ticket(child), result)
+
+    def assert_conflict(self, result, number):
+        self.assertIn(f"- Unverified parent for {ticket(number)}, expected {SPEC}. "
+                      f"GitHub lists conflicting parents {OTHER}, {SPEC}. "
+                      "Reconcile the links and retry.", result.splitlines())
+        self.assertNotIn(f"standalone issue {OTHER}", result)
+
+    def assert_missing(self, report, number):
+        self.assertIn(f"- Missing ticket {ticket(number)}, expected {SPEC}. "
+                      "Check the approved number and restore the missing work.", report.splitlines())
+
+    def assert_detached(self, report, number):
+        self.assertIn(f"- Missing parent for {ticket(number)}, expected {SPEC}. "
+                      "Attach the ticket to the specification.", report.splitlines())
+
+    def assert_misplaced(self, report, number):
+        self.assertIn(f"- Wrong parent for {ticket(number)}, expected {SPEC}, found {OTHER}. "
+                      "Move the ticket to the approved parent.", report.splitlines())
+
+    def test_each_omission_can_be_reproduced_independently(self):
+        self.pages[ISSUES][0][0] = issue(86, children=2)
+        self.pages[CHILDREN] = [[issue(147), issue(148)]]
+        self.assert_detached(self.run_report(), 149)
+        with patch.dict(self.pages, {ISSUES: [self.pages[ISSUES][0], [issue(148)]]}):
+            self.assert_missing(self.run_report(), 149)
+        self.pages[ISSUES][1].append(issue(42, children=1))
+        self.pages[OTHER_CHILDREN] = [[issue(149)]]
+        self.assert_misplaced(self.run_report(), 149)
+
+    def test_unrelated_read_failure_keeps_verified_membership(self):
+        self.pages[ISSUES][0].append(issue(42, children=1))
+        self.pages[OTHER_CHILDREN] = None
+        result = self.run_report()
+        self.assertIn(f"{SPEC} — 3 confirmed", result)
+        self.assertIn(f"Incomplete for {OTHER}. Could not read sub-issues. Check access and retry.", result)
+        self.assertNotIn(f"standalone issue {OTHER}", result)
+        self.assertNotIn("private diagnostic", result)
+        self.assert_children_once(result)
+
+    def test_inaccessible_possible_parent_does_not_prove_detachment(self):
+        self.pages[ISSUES] = [[issue(86, children=1), issue(147), issue(148), issue(42, children=1)]]
+        self.pages[CHILDREN] = [[issue(147)]]
+        self.pages[OTHER_CHILDREN] = None
+        result = self.run_report()
+        self.assertIn("1 confirmed", result)
+        self.assertIn("Unverified parent for [#148]", result)
+        self.assertNotIn("Missing parent", result)
+        self.assert_missing(result, 149)
+
+    def test_disputed_ticket_cannot_change_with_page_order(self):
+        self.pages[ISSUES][0].append(issue(42, children=1))
+        self.pages[OTHER_CHILDREN] = [[issue(149)]]
+        result = self.run_report()
+        self.assertIn("2 confirmed", result)
+        self.assert_conflict(result, 149)
+        self.assertNotIn("Wrong parent", result)
+        self.pages[ISSUES][0].reverse()
+        self.assertEqual(self.run_report(), result)
+
+    def test_unlisted_child_needs_review_until_its_parent_is_disputed(self):
+        result = self.run_report("86=147,148")
+        self.assertIn("2 confirmed", result)
+        review = f"- Review unlisted child {ticket(149)}. Check the approved breakdown."
+        self.assertEqual(result.splitlines().count(review), 1)
+        self.assertNotIn("Attach the ticket", result)
+
+        self.pages[ISSUES][0].append(issue(42))
+        self.pages[ISSUES][1][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        disputed = self.run_report("86=147,148")
+        self.assertIn("Incomplete", disputed)
+        self.assertNotIn("Review unlisted child", disputed)
+        self.assertIn(f"- Unverified parent for {ticket(149)}. "
+                      f"GitHub lists conflicting parents {OTHER}, {SPEC}. "
+                      "Reconcile the links and retry.", disputed.splitlines())
+
+    def test_count_mismatch_has_its_own_reason_and_correction(self):
+        self.pages[CHILDREN] = [[issue(147)]]
+        result = self.run_report()
+        self.assertIn(f"- Incomplete for {SPEC}. GitHub reports 3 children but returned 1. "
+                      "Check the child list and retry.", result.splitlines())
+        self.assertNotIn("Check access", result)
+        self.assertNotIn("Missing", result)
+
+    def test_child_listing_cannot_contradict_its_own_parent(self):
+        self.pages[CHILDREN][1][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        result = self.run_report()
+        self.assertIn("Incomplete", result)
+        self.assertIn(f"Incomplete for {SPEC}. Conflicting parent on {ticket(149)}.", result)
+        self.assert_conflict(result, 149)
+        self.assertNotIn("confirmed", result)
+
+    def test_inconsistent_or_inaccessible_membership_is_incomplete(self):
+        other = dict(issue(149), repository_url="https://api.github.com/repos/other/repo")
+        for pages in ([[issue(147)]], [[issue(147), issue(148), other]], [], [None]):
+            with self.subTest(pages=pages), patch.dict(self.pages, {CHILDREN: pages}):
+                self.assertIn("Incomplete", self.run_report())
+        with patch.dict(self.pages[ISSUES][0][0], {"sub_issues_summary": {"total": "three"}}):
+            self.assertIn("Invalid child count", self.run_report())
+
+    def test_issue_record_disputes_the_listed_parent(self):
+        self.pages[ISSUES][0].append(issue(42))
+        self.pages[ISSUES][0][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        result = self.run_report()
+        self.assertIn("Incomplete", result)
+        self.assertIn("2 confirmed", result)
+        self.assert_conflict(result, 147)
+
+    def test_parent_named_only_in_issue_record_is_unverified(self):
+        self.pages[ISSUES][0][0] = issue(86, children=2)
+        self.pages[ISSUES][0].append(issue(42))
+        self.pages[ISSUES][0][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        self.pages[CHILDREN] = [[issue(148), issue(149)]]
+        result = self.run_report()
+        self.assertIn(f"Unverified parent for {ticket(147)}, expected {SPEC}. "
+                      f"Could not verify the link to {OTHER}. Check access and retry.", result)
+        self.assertNotIn(f"standalone issue {OTHER}", result)
+        self.assertNotIn("Wrong parent", result)
+
+    def test_foreign_or_malformed_parent_urls_are_never_rendered(self):
+        for url in ("https://api.github.com/repos/other/repo/issues/42",
+                    f"https://api.github.com/{API}/42?private"):
+            with self.subTest(url=url):
+                self.pages[ISSUES][0][1]["parent_issue_url"] = url
+                result = self.run_report()
+                self.assertIn(f"Unverified parent for {ticket(147)}", result)
+                self.assertNotIn(url, result)
+                self.assertNotIn(OTHER, result)
+
+    def test_absent_specification_keeps_an_independently_verified_parent(self):
+        self.pages[ISSUES] = [[issue(147), issue(149), issue(42, children=1)]]
+        self.pages[OTHER_CHILDREN] = [[issue(149)]]
+        result = self.run_report()
+        self.assertIn(f"Incomplete for {SPEC}. Specification unavailable.", result)
+        self.assertIn(f"- {ticket(149)} is linked to {OTHER}. "
+                      f"Verify {SPEC} before changing links.", result.splitlines())
+        self.assertIn(f"Unverified parent for {ticket(147)}, expected {SPEC}", result)
+        self.assertIn(f"{ticket(148)} is absent from the issue list.", result)
+        self.assertNotIn("Move the ticket", result)
+        self.assertNotIn("Attach the ticket", result)
+        self.assertNotIn("confirmed", result)
+
+    def test_falsey_parent_values_never_confirm_or_detach_a_ticket(self):
+        for value in ("", False, 0, None, [], {}):
+            for listed in (True, False):
+                with self.subTest(value=value, listed=listed):
+                    self.pages[ISSUES] = [[issue(86, children=int(listed)),
+                                           dict(issue(147), parent_issue_url=value)]]
+                    self.pages[CHILDREN] = [[issue(147)]] if listed else [[]]
+                    result = self.run_report("86=147")
+                    self.assertIn("Incomplete", result)
+                    self.assertIn(f"Unverified parent for {ticket(147)}, expected {SPEC}. "
+                                  "Invalid parent reference. Check the issue and retry.", result)
+                    self.assertNotIn("confirmed", result)
+                    self.assertNotIn("Missing parent", result)
+
+    def test_unusable_breakdown_cannot_claim_a_result(self):
+        for value in ("", "86=", "86=0", "86=86", "86=147,147", "88=147", "86=147;echo"):
+            with self.subTest(value=value):
+                self.assertIn("Incomplete", self.run_report(value))
+
+    def test_partial_reads_never_assert_broken_links_or_success(self):
+        for endpoint in (ISSUES, CHILDREN):
+            with self.subTest(endpoint=endpoint):
+                with patch.dict(self.pages, {endpoint: None}):
+                    result = self.run_report()
+                self.assertIn("Incomplete", result)
+                self.assertNotIn("confirmed", result)
+                self.assertNotIn("Missing", result)
+                self.assertNotIn("private diagnostic", result)
+
+    def test_standalone_needs_review_regardless_of_title(self):
+        self.pages[ISSUES][0].append(dict(issue(17), title="Implement ticket for #86"))
+        result = self.run_report()
+        self.assertIn("Review standalone issue [#17]", result)
+        self.assertNotIn("Missing parent", result)
+
+    def test_identify_the_broken_link_against_the_approved_parent(self):
+        # Delete #147, leave #148 detached and move #149 to another specification.
+        self.pages[ISSUES] = [[issue(86), issue(148), issue(149), issue(42, children=1)]]
+        self.pages[CHILDREN] = [[]]
+        self.pages[OTHER_CHILDREN] = [[issue(149)]]
+        result = self.run_report()
+        self.assert_missing(result, 147)
+        self.assert_detached(result, 148)
+        self.assert_misplaced(result, 149)
+
+    def test_closed_child_and_all_pages_count_once_on_repeat(self):
+        result = self.run_report()
+        self.assertIn("3 confirmed", result)
+        self.assert_children_once(result)
+        self.assertIn("closed", result)
+        self.assertNotIn("#80", result)
+        self.assertEqual(self.run_report(), result)
+
+
+if __name__ == "__main__":
+    unittest.main()
