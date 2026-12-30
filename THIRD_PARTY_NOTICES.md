@@ -17,20 +17,10 @@ The optional BD4N monitor build links against the [Raspberry Pi Pico SDK 2.2.0](
 
 ## Agent skills
 
-These repository skills adapt [Matt Pocock’s skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills)
-to this project. They stay outside the simulator package.
-
-- **Core guidance** · `writing-for-agents`, `tdd`, `diagnosing-bugs`, `code-review`.
-- **Research and handoff** · `research`, `handoff`.
-- **Requirements** · `domain-modeling`, `grilling`.
-- **Design** · `codebase-design`, `prototype`, `improve-codebase-architecture`.
-- **Planning** · `wayfinder`, `to-spec`, `to-tickets`.
-- **Delivery** · `implement`, `pr`.
-- **Documentation and review** · `retro`, `perfect-docs`.
-
-The `grilling` adaptation includes `grill-me` and `grill-with-docs`.
-The upstream `pr` skill credits [show-me](https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md)
-by Dex Horthy of HumanLayer.
+The `perfect-docs` skill and parts of the contribution, architecture and
+verification guides adapt [Matt Pocock’s skills](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills).
+The upstream `pr` guidance credits [show-me](https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md)
+by Dex Horthy of HumanLayer. The skill stays outside the simulator package.
 
 ```text
 MIT License

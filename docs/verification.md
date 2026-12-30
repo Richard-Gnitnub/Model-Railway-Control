@@ -143,6 +143,27 @@ that failed. Compare its missed outcomes in `coverage-detail.json` with the
 requirement and exercise the missing condition. Keep any failure evidence.
 Neither a rounded figure nor a PR description can waive the gate.
 
+### Reproduce a failure
+
+Pin the revision and symptom. Reproduce in Actions using synthetic inputs
+for private traces. Reduce one input at a time until you can show the first
+divergence. For intermittent faults, report the conditions and failure rate.
+For performance changes, compare the same workload and runner class.
+If the evidence cannot distinguish causes, name the missing observation.
+
+For each behaviour change, derive the expected public result independently
+from the requirement or a worked example. Check the state a refusal must
+preserve, such as existing route locks. Where observations interact, vary
+them independently and together. A disputed prerequisite affects every
+dependent ticket even if other tickets remain verifiable.
+
+1. Show the intended assertion failing in Actions before the fix. A build
+   error, missing fixture or skipped test leaves the case unproven.
+2. Make the smallest correction. Show the same assertion passing unchanged.
+   Keep both run links and tested revisions.
+3. Keep the reproducer as a regression. Remove temporary probes, repeat the
+   original and reduced cases, and record any remaining gaps with the replay.
+
 ### Regression records
 
 Changes under `src/` or `tools/tv-display/` require a new entry in the

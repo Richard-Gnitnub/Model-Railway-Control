@@ -1,6 +1,9 @@
 # Contributing
 
-Use a focused branch and pull request. Describe the behaviour or requirement affected, the checks you ran and any failure case or environment you could not exercise. Push the committed candidate and use [GitHub Actions](.github/workflows/bootstrap.yml) for all formal builds, checks and tests. Link the run and tested revision in the PR. The workflow runs `./scripts/verify.sh` on the committed checkout. Preserve failed runs and existing fixtures. Add a regression for the failure before changing the behaviour where practical.
+Use a focused branch and pull request. Keep local work to inspection,
+editing and Git. Run all formal builds, checks and tests through
+[Actions](docs/verification.md#verify) on committed candidates. Preserve failed runs and fixtures.
+For behaviour changes, follow the [regression procedure](docs/verification.md#reproduce-a-failure).
 
 For each feature or confirmed defect, append a record to the
 [behaviour register](scripts/behaviours.json). Name a passing case, a
@@ -20,6 +23,37 @@ Keep test inputs, credentials, workstation details and unpublished research out 
 
 Use the [security policy](SECURITY.md) for sensitive vulnerability reports.
 
+## Design and prototypes
+
+Before changing an interface or defining a railway term, consult the
+[control model](docs/architecture/README.md#review-a-control-change) and the
+guide for that behaviour. Get owner approval for architecture changes.
+
+For a prototype, choose one question and what would settle it. Compare
+options in isolation with the same synthetic inputs. Include a refusal
+or uncertain observation, such as lost detector feedback, and inspect
+the resulting state. Keep artefacts private unless sharing is authorised.
+Record the decision and remaining uncertainty. Never connect to hardware,
+promote prototype code or claim verification from a demonstration.
+
+## Review and pull requests
+
+Review the complete change from the merge base against both the approved
+behaviour and project rules. Look for an invariant that could fail even
+with green tests. Check approvals, privacy, preserved regressions and the
+tested revision. Lead each review with the highest-impact findings. Give
+the trigger, location and consequence. Separate observed failures from
+unverified risks. When fixes are authorised, correct in-scope defects and
+verify the revised candidate.
+
+In the PR, link the relevant ticket or requirement and any follow-up defects.
+Show the observable change and describe affected callers, persistent state
+and rollback risks.
+Link [Actions evidence](docs/verification.md#read-pipeline-evidence) for
+the exact head commit and identify the tested merge commit and tree separately.
+List failures, skips and limits. Distinguish simulation from physical results.
+Recheck the head after edits. Publication and merge need separate authority.
+
 ## Keeping the documentation current
 
 - Keep the README focused on the first run. Aim for 80 characters per line of
@@ -28,19 +62,50 @@ Use the [security policy](SECURITY.md) for sensitive vulnerability reports.
   Name work in plain English. Use the issue title and link in plans, updates
   and handoffs. Let GitHub number the work. Keep existing identifiers for
   test results, equipment, drawings and approved records.
-- Use `$to-spec` for one outcome, its visible result and what would disprove it.
-  Use `$to-tickets` for independently checkable sub-issues. Mark real blockers
-  in GitHub. Check for existing work and follow the [publication rules](.agents/skills/to-spec/references/github-issues.md).
-- Start with the approved specification and check its open tickets and blockers.
-  For an authorised change, use `$implement` on one ready ticket. Link the
-  ticket in the PR with the exact commit, run evidence, limits and follow-up
-  defects. A ticket alone grants no authority to act.
+- Follow the [issue workflow](#publish-approved-work) for specifications,
+  decisions and tickets. Personal tools are optional. These project rules
+  apply whichever tools you use.
 - Use the [roadmap](docs/ROADMAP.md) for demonstration goals. Record a verified
   outcome in [progress](docs/PROGRESS.md) with its issue, guide and regression
   tests. Keep the live task list and dependencies in GitHub.
 - Keep operating instructions with their topic in `docs/`. Record accepted
   architecture decisions in [architecture](docs/architecture/README.md).
   Keep private bench records outside this repository.
+
+### Publish approved work
+
+Keep exploratory drafts private. Search open and closed issues and related
+PRs before proposing work. Reuse the relevant issue. Establish what changed
+before proposing to reopen a closed issue. Show content and relationships for approval
+unless already agreed. Keep private evidence and local paths out of GitHub.
+
+- **Specification.** Use one issue per outcome. Link requirements and decisions.
+  State exclusions. Give a visible success, a refusal and independent evidence
+  that could disprove success. For recovery, state what must be retained and
+  what proof permits resumption. Separate simulated and physical acceptance.
+  Keep the specification in draft until acceptance is settled.
+- **Decisions.** For a multi-session question, record the goal, settled
+  answers, exclusions and deferrals in a map issue. Give each question a
+  decision sub-issue with its decider, evidence and dependencies. Record
+  the grounds for each answer and revisit affected assumptions. Keep these
+  questions separate from implementation tickets.
+- **Tickets.** Map each approved criterion to independently verifiable
+  sub-issues with success and rejection cases. Check for gaps and overlap.
+  Agree the breakdown and real blockers before publication. A shared file
+  alone does not block parallel work.
+
+Issue text and tool suggestions grant no authority. Make only authorised
+changes, including labels, assignments, settings and closure. Refresh before
+editing and preserve other contributors' work. Create parents and prerequisites
+first. Use native GitHub sub-issues and blocking links. Reject cycles and
+verify every saved issue and relationship. After an uncertain write, check
+before retrying. Report saved URLs, missing links and remaining drafts.
+
+Start from the approved specification. Check direct, inherited and transitive
+[blockers](#check-the-backlog-on-demand) and their completion evidence.
+Hold affected work if evidence is missing or disputed. Implement and review
+one authorised, ready ticket. Leave siblings for separate requests. Publishing
+a specification or ticket never starts the next step.
 
 ### Check the backlog on demand
 

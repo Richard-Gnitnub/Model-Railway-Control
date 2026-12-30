@@ -1,5 +1,5 @@
 - Start with [README](README.md), [progress](docs/PROGRESS.md) and relevant requirements.
-- Follow [CONTRIBUTING](CONTRIBUTING.md) for plans and changes.
+- Follow [CONTRIBUTING](CONTRIBUTING.md) for planning, design, changes and review.
 - Routine development and CI are authorised within scope. Simulate by default.
 - Keep [control](docs/architecture/ADR-001.md) independent of operating rules, protocols and AI providers.
 - Use independent expectations for railway claims. Link material changes to requirements and independent regression evidence.
