@@ -18,12 +18,17 @@ API = f"repos/{REPO}/issues"
 ISSUES = f"{API}?state=all&per_page=100"
 CHILDREN = f"{API}/86/sub_issues?per_page=100"
 OTHER_CHILDREN = f"{API}/42/sub_issues?per_page=100"
+BLOCKERS = "86=90 147=90 148=147 149=147"
 SPEC = "[#86](https://github.com/example/railway/issues/86)"
 OTHER = "[#42](https://github.com/example/railway/issues/42)"
 
 
 def ticket(number):
     return f"[#{number}](https://github.com/example/railway/issues/{number})"
+
+
+def blockers(number):
+    return f"{API}/{number}/dependencies/blocked_by?per_page=100"
 
 
 def issue(number, state="open", children=0):
@@ -55,6 +60,38 @@ class BacklogReport(unittest.TestCase):
     def run_report(self, expected="86=147,148,149"):
         with patch("subprocess.run", self.github):
             return report(REPO, expected)
+
+    def maryport(self):
+        self.pages = {
+            ISSUES: [[issue(86, children=3), issue(90), issue(147), issue(148), issue(149)]],
+            CHILDREN: [[issue(147), issue(148), issue(149)]],
+            blockers(86): [[issue(90)]],
+            blockers(90): [[]],
+            blockers(147): [[issue(90)]],
+            blockers(148): [[issue(147)]],
+            blockers(149): [[issue(147)]],
+        }
+
+    def readiness(self, expected=BLOCKERS, verified=""):
+        output = StringIO()
+        env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149",
+               "BLOCKERS": expected, "VERIFIED": verified}
+        with patch.dict(os.environ, env), patch("subprocess.run", self.github), redirect_stdout(output):
+            runpy.run_path(str(Path(__file__).with_name("backlog_report.py")), run_name="__main__")
+        return output.getvalue()
+
+    def test_open_prerequisite_holds_all_three_despite_valid_membership(self):
+        self.maryport()
+        summary = self.readiness()
+        self.assertIn("3 confirmed", summary)
+        for number in (147, 148, 149):
+            self.assertIn(f"- Blocked {ticket(number)}", summary)
+        self.assertIn(f"{ticket(147)} via parent {SPEC} → {ticket(90)}", summary)
+        self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)}", summary)
+        self.assertIn(f"{ticket(149)} → {ticket(147)} → {ticket(90)}", summary)
+        self.assertIn("open", summary)
+        self.assertNotIn("- Ready", summary)
+        self.assertEqual(summary, self.readiness())
 
     def test_workflow_entry_point_emits_the_summary(self):
         output = StringIO()
