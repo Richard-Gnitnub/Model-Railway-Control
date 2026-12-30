@@ -122,3 +122,7 @@ def report(repository, expectations):
         lines.append(f"- Review standalone issue {link(number)}. Confirm its role before linking it.")
 
     return "\n".join([f"## Membership for {link(parent)} — {confirmed} confirmed", "", *lines])
+
+
+if __name__ == "__main__":
+    print(report(os.environ["GITHUB_REPOSITORY"], os.environ["BREAKDOWN"]))

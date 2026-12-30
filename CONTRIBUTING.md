@@ -41,3 +41,21 @@ Use the [security policy](SECURITY.md) for sensitive vulnerability reports.
 - Keep operating instructions with their topic in `docs/`. Record accepted
   architecture decisions in [architecture](docs/architecture/README.md).
   Keep private bench records outside this repository.
+
+### Check the backlog on demand
+
+Open **Actions**, select **Backlog membership report** and choose **Run
+workflow** on `main`. Supply the approved public issue numbers for one
+specification and its tickets. For example, `86=147,148,149` checks the
+[Maryport announcements](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/86)
+breakdown. Enter numbers only. Workflow inputs and summaries are public.
+
+Read the run summary. The check compares those expectations with open and
+closed issues and their native sub-issue links. It excludes pull requests.
+Check suggested corrections against the approved work before changing any
+link. Review standalone issues individually. For an incomplete read, check
+access and retry. A green workflow means only that the report ran.
+
+The report is advisory. Each run reads GitHub afresh. It does not edit
+issues or store another backlog. Membership alone cannot establish readiness
+or requirement coverage.
