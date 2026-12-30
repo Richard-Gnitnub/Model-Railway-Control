@@ -60,18 +60,36 @@ def assess(specs, tickets, backlog):
     return "mapped", "", ""
 
 
+def read_records():
+    """An unreadable source cannot establish the absence of any links."""
+    try:
+        source = json.load(sys.stdin, object_pairs_hook=unique_keys)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(source, dict) or source.keys() - COUNTS.keys():
+        return {}
+    return {group: rows for group, rows in source.items()
+            if isinstance(rows, dict) and len(rows) <= COUNTS[group]}
+
+
 def coverage(records, backlog):
-    incomplete = bool(backlog.failures or backlog.unverified or backlog.disputed_states)
-    report = {"scope": "Traceability only", "findings": [],
-              "github_read": "incomplete" if incomplete else "complete"}
+    report = {"scope": "Traceability only", "findings": [], "github_read": "not attempted"}
+    if backlog is not None:
+        incomplete = backlog.failures or backlog.unverified or backlog.disputed_states
+        report["github_read"] = "incomplete" if incomplete else "complete"
+
     for group, count in COUNTS.items():
-        totals = report[group] = {"mapped": 0, "unmapped": 0, "unverified": count}
-        rows = records.get(group)
-        if not isinstance(rows, dict) or len(rows) != count:
-            continue
+        rows = records.get(group, {})
+        missing = count - len(rows)
+        totals = report[group] = {"mapped": 0, "unmapped": 0, "unverified": missing}
+        if missing:
+            report["findings"].append({
+                "group": group, "id": None, "status": "unverified", "links": [],
+                "reason": f"Cannot identify {missing} approved records.",
+                "next_check": f"Check the private input and supply {count} distinct {group}.",
+            })
         for identifier, links in rows.items():
             numbers, (status, reason, check) = mapping(identifier, links, backlog)
-            totals["unverified"] -= 1
             totals[status] += 1
             if status != "mapped":
                 report["findings"].append({
@@ -93,8 +111,9 @@ def run(destination, read_backlog):
         if (folder.is_relative_to(Path(__file__).resolve().parents[1])
                 or any((p / ".git").exists() for p in (folder, *folder.parents))):
             return 2
-        records = json.load(sys.stdin, object_pairs_hook=unique_keys)
-        result = coverage(records, read_backlog(REPOSITORY))
+        records = read_records()
+        backlog = read_backlog(REPOSITORY) if any(records.values()) else None
+        result = coverage(records, backlog)
         fd = os.open(folder / path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as output:
             json.dump(result, output, indent=2)
