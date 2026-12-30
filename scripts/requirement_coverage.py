@@ -10,6 +10,19 @@ REPOSITORY = "Richard-Gnitnub/Model-Railway-Control"
 COUNTS = {"parents": 39, "children": 175}
 
 
+def assess(specs, tickets, backlog):
+    if not specs or not tickets:
+        missing = ("specification and implementation ticket" if not specs and not tickets
+                   else "specification" if not specs else "implementation ticket")
+        return ("unmapped", f"Missing {missing} link.",
+                "Check the explicit links in the approved mapping for this requirement.")
+    if (specs | tickets <= backlog.issues.keys()
+            and {backlog.parents.get(t) for t in tickets} == specs):
+        return "mapped", "", ""
+    return ("unverified", "Cannot verify the linked issues.",
+            "Check access and native ticket membership, then retry.")
+
+
 def coverage(records, backlog):
     report = {"scope": "Traceability only", "findings": []}
     for group, count in COUNTS.items():
@@ -17,13 +30,19 @@ def coverage(records, backlog):
         rows = records.get(group)
         if not isinstance(rows, dict) or len(rows) != count:
             continue
-        for links in rows.values():
+        for identifier, links in rows.items():
             specs = set(links["specifications"])
             tickets = set(links["tickets"])
-            if (specs and tickets and specs | tickets <= backlog.issues.keys()
-                    and {backlog.parents.get(t) for t in tickets} == specs):
-                totals["unverified"] -= 1
-                totals["mapped"] += 1
+            status, reason, check = assess(specs, tickets, backlog)
+            totals["unverified"] -= 1
+            totals[status] += 1
+            if status != "mapped":
+                report["findings"].append({
+                    "group": group, "id": identifier, "status": status,
+                    "links": [f"https://github.com/{REPOSITORY}/issues/{n}"
+                              for n in sorted(specs | tickets)],
+                    "reason": reason, "next_check": check,
+                })
     return report
 
 
