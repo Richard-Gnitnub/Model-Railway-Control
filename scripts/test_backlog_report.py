@@ -127,11 +127,27 @@ class BacklogReport(unittest.TestCase):
         self.pages[ISSUES][0].reverse()
         self.assertEqual(self.run_report(), result)
 
+    def test_unlisted_child_needs_review_until_its_parent_is_disputed(self):
+        result = self.run_report("86=147,148")
+        self.assertIn("2 confirmed", result)
+        review = f"- Review unlisted child {ticket(149)}. Check the approved breakdown."
+        self.assertEqual(result.splitlines().count(review), 1)
+        self.assertNotIn("Attach the ticket", result)
+
+        self.pages[ISSUES][0].append(issue(42))
+        self.pages[ISSUES][1][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        disputed = self.run_report("86=147,148")
+        self.assertIn("Incomplete", disputed)
+        self.assertNotIn("Review unlisted child", disputed)
+        self.assertIn(f"- Unverified parent for {ticket(149)}. "
+                      f"GitHub lists conflicting parents {OTHER}, {SPEC}. "
+                      "Reconcile the links and retry.", disputed.splitlines())
+
     def test_count_mismatch_has_its_own_reason_and_correction(self):
         self.pages[CHILDREN] = [[issue(147)]]
         result = self.run_report()
-        self.assertIn(f"Incomplete for {SPEC}. GitHub reports 3 children but returned 1.", result)
-        self.assertIn("Check the child list and retry.", result)
+        self.assertIn(f"- Incomplete for {SPEC}. GitHub reports 3 children but returned 1. "
+                      "Check the child list and retry.", result.splitlines())
         self.assertNotIn("Check access", result)
         self.assertNotIn("Missing", result)
 
