@@ -217,8 +217,10 @@ def compare_blockers(data, approved, edges, failures):
         actual = set(edges[number])
         for blocker in sorted(expected - actual):
             pair = f"{data.link(number)} → {data.link(blocker)}"
-            if blocker in failures:
+            if blocker not in data.issues:
                 findings[number].append(f"Unverified blocker {pair}. Check blocker access and retry.")
+            elif blocker in failures:
+                findings[number].append(f"Missing blocker {pair}. Check the reverse link before restoring it.")
             elif number in edges[blocker]:
                 reverse = f"{data.link(blocker)} → {data.link(number)}"
                 findings[number].append(f"Reversed blocker {reverse}. Change it to {pair}.")
