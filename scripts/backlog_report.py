@@ -8,6 +8,9 @@ import re
 import subprocess
 
 
+ISSUE_NUMBER = r"[1-9][0-9]{0,18}"
+
+
 @dataclass
 class Backlog:
     repository: str
@@ -55,7 +58,7 @@ def read_issues(repository, path):
 def local_parent(api, url):
     """Only link canonical issue URLs from this repository. Never echo API text."""
     if isinstance(url, str):
-        match = re.fullmatch(re.escape(api) + r"/([1-9][0-9]{0,18})", url)
+        match = re.fullmatch(re.escape(api) + rf"/({ISSUE_NUMBER})", url)
         if match:
             return int(match[1])
     return None
@@ -270,8 +273,8 @@ def readiness(data, tickets, edges, verified, findings):
                 pending.append((parent, f"{path} via parent {data.link(parent)}"))
             for blocker in edges.get(number, []):
                 chain = f"{path} → {data.link(blocker)}"
+                pending.append((blocker, chain))
                 if blocker in data.disputed_states:
-                    pending.append((blocker, chain))
                     continue
                 if data.issues[blocker]["state"] == "open":
                     holds.append(f"{chain} is open. Complete the prerequisite first.")
@@ -279,7 +282,6 @@ def readiness(data, tickets, edges, verified, findings):
                     doubts.append(f"{chain} lacks confirmed completion. Verify the outcome and closure.")
                 else:
                     satisfied.add(blocker)
-                pending.append((blocker, chain))
         if data.issues.get(ticket, {}).get("state") == "closed" and not completed(ticket):
             doubts.append(f"{data.link(ticket)} is closed. Verify the outcome and closure.")
         if holds or doubts:
@@ -301,13 +303,13 @@ def dependency_report(data, parent, tickets, blockers, verified):
         if not pairs:
             return ["Unverified readiness. Supply the approved blockers or `none`."]
         for pair in pairs:
-            if not re.fullmatch(r"[1-9][0-9]{0,18}=[1-9][0-9]{0,18}", pair):
+            if not re.fullmatch(rf"{ISSUE_NUMBER}={ISSUE_NUMBER}", pair):
                 return ["Unverified readiness. Supply issue=prerequisite pairs separated by spaces."]
             number, blocker = map(int, pair.split("="))
             if number not in approved or blocker in approved[number]:
                 return ["Unverified readiness. Check the scope and duplicates in the blocker list."]
             approved[number].add(blocker)
-    if verified and not re.fullmatch(r"[1-9][0-9]{0,18}(,[1-9][0-9]{0,18})*", verified):
+    if verified and not re.fullmatch(rf"{ISSUE_NUMBER}(,{ISSUE_NUMBER})*", verified):
         return ["Unverified readiness. Check completion numbers."]
     checked = set(map(int, verified.split(","))) if verified else set()
     numbers = set(approved).union(*approved.values())
@@ -329,7 +331,7 @@ def report(repository, expectations, blockers="", verified=""):
                "Supply one approved parent and distinct ticket numbers, e.g. `86=147,148,149`.")
     spec, _, tickets = expectations.partition("=")
     numbers = tickets.split(",")
-    if not all(re.fullmatch(r"[1-9][0-9]{0,18}", value) for value in [spec, *numbers]):
+    if not all(re.fullmatch(ISSUE_NUMBER, value) for value in [spec, *numbers]):
         return invalid
     parent = int(spec)
     expected = set(map(int, numbers))

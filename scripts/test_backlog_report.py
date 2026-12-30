@@ -73,9 +73,11 @@ class BacklogReport(unittest.TestCase):
         }
 
     def readiness(self, expected=BLOCKERS, verified=""):
+        return self.workflow(BLOCKERS=expected, VERIFIED=verified)
+
+    def workflow(self, **inputs):
         output = StringIO()
-        env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149",
-               "BLOCKERS": expected, "VERIFIED": verified}
+        env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149", **inputs}
         with patch.dict(os.environ, env), patch("subprocess.run", self.github), redirect_stdout(output):
             runpy.run_path(str(Path(__file__).with_name("backlog_report.py")), run_name="__main__")
         return output.getvalue()
@@ -271,12 +273,9 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", summary)
 
     def test_workflow_entry_point_emits_the_summary(self):
-        output = StringIO()
-        env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149"}
-        with patch.dict(os.environ, env), patch("subprocess.run", self.github), redirect_stdout(output):
-            runpy.run_path(str(Path(__file__).with_name("backlog_report.py")), run_name="__main__")
-        self.assertIn("3 confirmed", output.getvalue())
-        self.assertIn("https://github.com/example/railway/issues/148", output.getvalue())
+        output = self.workflow()
+        self.assertIn("3 confirmed", output)
+        self.assertIn("https://github.com/example/railway/issues/148", output)
 
     def assert_children_once(self, result):
         for child in (147, 148, 149):
