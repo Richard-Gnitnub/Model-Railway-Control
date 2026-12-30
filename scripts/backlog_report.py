@@ -1,7 +1,15 @@
 """Build an advisory report from an approved breakdown and read-only GitHub data."""
 
+from dataclasses import dataclass, field
 import json
 import subprocess
+
+
+@dataclass
+class Backlog:
+    issues: dict[int, dict] = field(default_factory=dict)
+    parents: dict[int, int] = field(default_factory=dict)
+    failures: list[str] = field(default_factory=list)
 
 
 def pages(endpoint):
@@ -14,21 +22,36 @@ def pages(endpoint):
 
 def read_backlog(repository, parent):
     api = f"repos/{repository}/issues"
-    issues = {item["number"]: item for item in pages(f"{api}?state=all&per_page=100")
-              if "pull_request" not in item}
-    parents = {}
-    for number, item in issues.items():
-        if number == parent or item["sub_issues_summary"]["total"]:
-            for child in pages(f"{api}/{number}/sub_issues?per_page=100"):
-                parents[child["number"]] = number
-    return issues, parents
+    data = Backlog()
+    try:
+        issues = pages(f"{api}?state=all&per_page=100")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        data.failures.append("repository issue pages")
+        return data
+
+    data.issues = {item["number"]: item for item in issues if "pull_request" not in item}
+    for number, item in data.issues.items():
+        if number != parent and not item["sub_issues_summary"]["total"]:
+            continue
+        try:
+            children = pages(f"{api}/{number}/sub_issues?per_page=100")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            data.failures.append(f"sub-issue links for #{number}")
+            continue
+        for child in children:
+            data.parents[child["number"]] = number
+    return data
 
 
 def report(repository, expectations):
     parent, tickets = expectations.split("=")
     parent = int(parent)
     expected = set(map(int, tickets.split(",")))
-    issues, parents = read_backlog(repository, parent)
+    data = read_backlog(repository, parent)
+    if data.failures:
+        return ("## Incomplete membership report\n\nCould not verify " +
+                ", ".join(data.failures) + ". Check access and retry.")
+    issues, parents = data.issues, data.parents
 
     def link(number):
         return f"[#{number}](https://github.com/{repository}/issues/{number})"

@@ -44,6 +44,19 @@ class BacklogReport(unittest.TestCase):
         with patch("subprocess.run", self.github):
             return report(REPO, expected)
 
+    def test_inconsistent_or_inaccessible_membership_is_incomplete(self):
+        other = dict(issue(149), repository_url="https://api.github.com/repos/other/repo")
+        for pages in ([[issue(147)]], [[issue(147), issue(148), other]], [], [None]):
+            with self.subTest(pages=pages), patch.dict(self.pages, {CHILDREN: pages}):
+                self.assertIn("Incomplete", self.run_report())
+        self.pages[ISSUES][0][1]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        self.assertIn("Incomplete", self.run_report())
+
+    def test_unusable_breakdown_cannot_claim_a_result(self):
+        for value in ("", "86=", "86=0", "86=86", "86=147,147", "88=147", "86=147;echo"):
+            with self.subTest(value=value):
+                self.assertIn("Incomplete", self.run_report(value))
+
     def test_partial_reads_never_assert_broken_links_or_success(self):
         for endpoint in (ISSUES, CHILDREN):
             with self.subTest(endpoint=endpoint):
