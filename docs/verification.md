@@ -74,7 +74,9 @@ used 1,026 elapsed and 1,877 runner seconds through browser completion.
 The [extended PR run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52783641430)
 used 1,177 elapsed and 1,849 runner seconds for the same job boundaries.
 Both had zero repeat failures. Neither measured preflight separately.
-Only complete first attempts with matching profiles and triggers get deltas. Compare the one-minute preflight,
+Compare repeat failures across attempts for matching profiles and triggers.
+Compare durations only for complete first attempts. A cancelled preflight
+cannot meet a feedback target. Compare the one-minute preflight,
 three-minute focused and ten-minute routine goals with observed results.
 Keep slower runs visible and preserve all mandatory checks.
 

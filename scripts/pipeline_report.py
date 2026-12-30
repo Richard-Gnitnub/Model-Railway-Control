@@ -32,8 +32,8 @@ def duration(record):
 
 # Compare the same verification jobs through browser completion, excluding finalisation.
 BASELINES = {
-    ("routine", "push"): (52787457621, 1026, 1877),
-    ("extended", "pull_request"): (52783641430, 1177, 1849),
+    ("routine", "push"): (52787457621, 1026, 1877, 0),
+    ("extended", "pull_request"): (52783641430, 1177, 1849, 0),
 }
 
 
@@ -45,7 +45,6 @@ def report(pages, env):
                 "Instrumented Rust coverage", "Browser GUI checks"]
     if scope == "development":
         required = ["Development checks"]
-
 
     rows, starts, ends, feedback = [], [], [], []
     failures = Counter()
@@ -70,11 +69,12 @@ def report(pages, env):
                 continue
             starts.append(start)
             ends.append(end)
-            if name == "Preflight" and result != "setup failure":
+            if name == "Preflight" and result in ("success", "check failure"):
                 feedback.append(end)
             if name == "Development checks":
                 for step in job.get("steps", []):
-                    if step["name"] == "Preflight" and duration(step) is not None:
+                    if (step["name"] == "Preflight" and step.get("conclusion") in ("success", "failure")
+                            and duration(step) is not None):
                         feedback.append(time(step["completed_at"]))
                     if step["name"] == "Focused regression":
                         focused.update(result=step.get("conclusion") or "missing", seconds=duration(step))
@@ -92,10 +92,12 @@ def report(pages, env):
         row["result"] == "success" and row["seconds"] is not None for row in current)
     comparison = None
     reference = BASELINES.get((scope, env.get("GITHUB_EVENT_NAME")))
-    if reference and complete and attempt == 1:
-        run, wall, total = reference
-        comparison = dict(run=run, elapsed_delta=elapsed - wall, runner_delta=runner - total,
-                          repeated_failure_delta=repeats)
+    retry_comparison = None
+    if reference:
+        run, wall, total, prior_repeats = reference
+        retry_comparison = dict(run=run, delta=repeats - prior_repeats)
+        if complete and attempt == 1:
+            comparison = dict(run=run, elapsed_delta=elapsed - wall, runner_delta=runner - total)
     goals = {}
     if first is not None:
         goals["Preflight"] = dict(actual=first, limit=60)
@@ -106,7 +108,8 @@ def report(pages, env):
     return dict(scope=scope, url=url, attempt=attempt, head=env["HEAD_SHA"], commit=env["GITHUB_SHA"],
                 tree=env["TREE"], package_sha256=env.get("PACKAGE_SHA256") or None, jobs=rows,
                 feedback_seconds=first, elapsed_seconds=elapsed, runner_seconds=runner,
-                repeated_failures=repeats, focused=focused, baseline=comparison, goals=goals)
+                repeated_failures=repeats, retry_comparison=retry_comparison, focused=focused,
+                baseline=comparison, goals=goals)
 
 
 def summary(data):
@@ -123,12 +126,13 @@ def summary(data):
     for name, values in data["goals"].items():
         status = "met" if values["actual"] < values["limit"] else "missed"
         lines.append(f"- {name} {status} the target of under {values['limit']} seconds")
+    if retries := data["retry_comparison"]:
+        link = data["url"].rsplit("/", 1)[0] + "/" + str(retries["run"])
+        lines.append(f"- Against [baseline]({link}) — repeat failures {retries['delta']:+d}")
     if base := data["baseline"]:
-        link = data["url"].rsplit("/", 1)[0] + "/" + str(base["run"])
-        lines.append(f"- Against [baseline]({link}) — elapsed {base['elapsed_delta']:+d} s, "
-                     f"runner {base['runner_delta']:+d} s, repeat failures {base['repeated_failure_delta']:+d}")
+        lines.append(f"- Elapsed {base['elapsed_delta']:+d} s, runner {base['runner_delta']:+d} s vs baseline")
     else:
-        lines.append("- No comparable complete first run for this profile")
+        lines.append("- No comparable complete first attempt for timing")
     if data["package_sha256"]:
         lines.append(f"- Built maryport.tar SHA-256 — `{data['package_sha256']}`")
     lines += ["", "| Check | Attempt | Result | Seconds |", "| --- | --- | --- | --- |"]

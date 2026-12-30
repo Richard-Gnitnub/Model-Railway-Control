@@ -52,13 +52,17 @@ esac
 
 
 class VerificationWorkflow(unittest.TestCase):
+    @staticmethod
+    def workflow(filename):
+        # Read the actual job graph using the hosted runner's standard Ruby YAML library.
+        return json.loads(subprocess.check_output([
+            "ruby", "-ryaml", "-rjson", "-e", 'puts YAML.safe_load_file(ARGV[0]).fetch("jobs").to_json',
+            f".github/workflows/{filename}.yml",
+        ], text=True))
+
     @classmethod
     def setUpClass(cls):
-        # Read the actual job graph using the hosted runner's standard Ruby YAML library.
-        cls.jobs = json.loads(subprocess.check_output([
-            "ruby", "-ryaml", "-rjson", "-e", 'puts YAML.safe_load_file(ARGV[0]).fetch("jobs").to_json',
-            ".github/workflows/bootstrap.yml",
-        ], text=True))
+        cls.jobs = cls.workflow("bootstrap")
 
     def test_preflight_precedes_expensive_work(self):
         for name in ("simulation", "audit", "coverage"):
@@ -67,7 +71,10 @@ class VerificationWorkflow(unittest.TestCase):
                 self.assertNotIn("if", self.jobs[name])
         self.assertEqual(self.jobs["browser-guis"]["needs"], "simulation")
         self.assertNotIn("if", self.jobs["browser-guis"])
-        self.assertIn("./scripts/verify.sh quick", self.jobs["preflight"]["steps"][-1]["run"].splitlines())
+        commands = self.jobs["preflight"]["steps"][-1]["run"]
+        self.assertIn("./scripts/verify.sh quick", commands.splitlines())
+        development = self.workflow("development")["development"]
+        self.assertEqual(commands, next(s["run"] for s in development["steps"] if s.get("name") == "Preflight"))
 
     def test_protected_check_refuses_every_incomplete_result(self):
         gate = self.jobs["bootstrap"]
