@@ -426,7 +426,9 @@ impl Client {
                 return true;
             }
         };
-        self.activity = Instant::now();
+        if !matches!(message, Message::Throttle { command: Err(_), .. }) {
+            self.activity = Instant::now();
+        }
         match message {
             Message::Quit => return false,
             Message::Identify => self.line(&format!("*{}", HEARTBEAT.as_secs())),
@@ -439,6 +441,26 @@ impl Client {
                 command,
             } => {
                 let selected = self.slots.get(&slot).copied();
+                let target = |action: &str| {
+                    let current = selected.filter(|_| action != "acquire");
+                    address
+                        .or_else(|| current.map(|s| s.address))
+                        .and_then(|key| roster.iter().find(|entry| entry.address == key))
+                        .map_or("unknown", |entry| entry.locomotive.as_str())
+                };
+                let command = match command {
+                    Ok(command) => command,
+                    Err((action, reason)) => {
+                        self.alert(reason);
+                        if let Some(audit) = audit {
+                            let revision = session.throttle_revision();
+                            let target = target(action);
+                            let entry = Decision::new("withrottle", action, target, revision);
+                            audit.record(entry.result(false, reason));
+                        }
+                        return true;
+                    }
+                };
                 let before = match command {
                     ThrottleCommand::Acquire(_) | ThrottleCommand::Release => {
                         audit.map(|_| Ownership::capture(&session.throttle_state()))
@@ -460,10 +482,7 @@ impl Client {
                     ThrottleCommand::EmergencyStop => ("emergency_stop", "applied"),
                     _ => return true,
                 };
-                let target = address
-                    .or_else(|| selected.map(|s| s.address))
-                    .and_then(|key| roster.iter().find(|entry| entry.address == key))
-                    .map_or("unknown", |entry| entry.locomotive.as_str());
+                let target = target(action);
                 let revision = session.throttle_revision();
                 let mut entry = Decision::new("withrottle", action, target, revision)
                     .result(result.is_ok(), result.err().unwrap_or(success));

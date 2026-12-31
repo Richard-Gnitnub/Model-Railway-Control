@@ -311,9 +311,8 @@ fn unavailable_storage_warns_and_still_allows_an_emergency_stop() {
     let held = stop.snapshot.state;
     assert_eq!(held.emergency_stop, Some(EmergencyStopState::Stopping));
     assert!(!held.railway.locks.is_empty());
-    let stopped = server.wait_for(|s| {
-        s.state.emergency_stop == Some(EmergencyStopState::StandstillVerified)
-    });
+    let stopped =
+        server.wait_for(|s| s.state.emergency_stop == Some(EmergencyStopState::StandstillVerified));
     assert_eq!(stopped.state.railway.locks, held.railway.locks);
     for id in [SHUNTER, PASSENGER] {
         assert_eq!(train(&stopped.state, id).speed_mm_per_tick, 0);

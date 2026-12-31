@@ -109,9 +109,14 @@ impl PhoneStation {
                     let worker = thread::Builder::new()
                         .name("maryport-phone-http".into())
                         .spawn(move || {
-                            let Some(request) =
-                                read_request(&mut stream, &host, &origin, &audit, "phone", revision)
-                            else {
+                            let Some(request) = read_request(
+                                &mut stream,
+                                &host,
+                                &origin,
+                                &audit,
+                                "phone",
+                                revision,
+                            ) else {
                                 return;
                             };
                             let (reply, response) = mpsc::sync_channel(1);

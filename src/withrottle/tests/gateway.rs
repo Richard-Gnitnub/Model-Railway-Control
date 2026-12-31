@@ -179,8 +179,6 @@ fn reselection_does_not_steal_a_slot_and_quit_drains_the_stop_reply() {
 
 #[test]
 fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
-    use std::{fs, path::PathBuf};
-
     let id = getrandom::u64().unwrap();
     run(prelude(), |gateway, session| {
         gateway.set_audit(Audit::start(id));
@@ -190,9 +188,27 @@ fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
         gateway.exchange(
             session,
             &mut cab,
-            b"M0A*<;>Vprivate-value\nM0A*<;>X\nQ\n",
-            "HMInvalid speed step\nM0AS3<;>V0\n",
+            b"M0A*<;>Vprivate-value\nM0AS3<;>V127\nMZA*<;>V1\nM0+*<;>S3\n",
+            "HMInvalid speed step\nHMSpeed step outside 0 to 126\n\
+             HMInvalid throttle slot\nHMSelect a locomotive address first\n",
         );
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0-S3<;>private-value\nM0AS3<;>R2\n",
+            "HMUnsupported throttle command\nHMUnsupported throttle action\n",
+        );
+        assert_eq!(session.state(), acquired);
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0A*<;>R0\nM0A*<;>V126\n",
+            "M0AS3<;>R0\nM0AS3<;>V126\n",
+        );
+        gateway.exchange(session, &mut cab, b"MT+S3<;>S3\n", MOVING);
+        gateway.exchange(session, &mut cab, b"M0-*<;>r\n", "M0-S3<;>\n");
+        gateway.exchange(session, &mut cab, b"M0+S3<;>S3\n", MOVING);
+        gateway.exchange(session, &mut cab, b"M0A*<;>X\nQ\n", "M0AS3<;>V0\n");
         gateway.exchange(session, &mut cab, b"", "");
         let lost = session.state();
         assert_eq!(lost.leases["shunter"].owner, Owner::Suspended);
@@ -200,39 +216,42 @@ fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
         assert_eq!(lost.railway.locks, acquired.railway.locks);
     });
 
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/state"));
-    let path = state
-        .join("model-railway-control/audit")
-        .join(format!("{id}.jsonl"));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let records = loop {
-        let data = fs::read_to_string(&path).unwrap_or_default();
-        if data.matches('\n').count() >= 4 {
-            break data;
-        }
-        assert!(Instant::now() < deadline, "missing stop or quit decision");
-        thread::sleep(Duration::from_millis(10));
-    };
+    let expected = [
+        ("acquire", "shunter", "accepted"),
+        ("speed", "shunter", "refused"),
+        ("speed", "shunter", "refused"),
+        ("unknown", "unknown", "refused"),
+        ("acquire", "unknown", "refused"),
+        ("release", "shunter", "refused"),
+        ("direction", "shunter", "refused"),
+        ("direction", "shunter", "accepted"),
+        ("speed", "shunter", "accepted"),
+        ("acquire", "shunter", "duplicate"),
+        ("release", "shunter", "accepted"),
+        ("acquire", "shunter", "accepted"),
+        ("emergency_stop", "shunter", "accepted"),
+        ("disconnect", "railway", "accepted"),
+    ];
+    let records = crate::audit_test::read(None, id, expected.len());
     assert!(!records.contains("private-value"));
     let rows: Vec<serde_json::Value> = records
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(rows.len(), 4);
-    assert_eq!(rows[0]["action"], "acquire");
-    assert_eq!(rows[1]["decision"], "refused");
+    for (row, (action, target, decision)) in rows.iter().zip(expected) {
+        assert_eq!(row["action"], action);
+        assert_eq!(row["target"], target);
+        assert_eq!(row["decision"], decision);
+        if decision == "refused" {
+            assert_eq!(row["revision"], rows[0]["revision"]);
+        }
+    }
     assert_eq!(rows[1]["reason"], "Invalid speed step");
-    assert_eq!(rows[1]["revision"], rows[0]["revision"]);
-    assert_eq!(rows[2]["action"], "emergency_stop");
-    assert_eq!(rows[2]["decision"], "accepted");
-    assert_eq!(rows[2]["target"], "shunter");
-    assert_eq!(rows[3]["action"], "disconnect");
-    assert_eq!(rows[3]["reason"], "quit");
-    assert_eq!(rows[3]["transfers"][0]["previous"], "manual");
-    assert_eq!(rows[3]["transfers"][0]["new"], "suspended");
+    assert_eq!(rows[9]["duplicate_of"], 1);
+    assert!(rows[11]["duplicate_of"].is_null());
+    assert_eq!(rows[13]["reason"], "quit");
+    assert_eq!(rows[13]["transfers"][0]["previous"], "manual");
+    assert_eq!(rows[13]["transfers"][0]["new"], "suspended");
 }
 
 #[test]
