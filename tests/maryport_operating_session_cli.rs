@@ -669,6 +669,44 @@ fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
 }
 
 #[test]
+fn cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let server = Server::recovery(&path);
+    let start = recovery_command(&server, &server.state(), "start", json!({}));
+    assert_eq!(start.outcome, Outcome::Applied);
+    let earlier = std::fs::read(&path).unwrap();
+    let parked = server.wait_for(|s| {
+        s.state.railway.occupancy[SIDING].as_deref() == Some("wagon")
+            && train(&s.state, PASSENGER).speed_mm_per_tick > 0
+    });
+    let fault = recovery_command(
+        &server,
+        &parked,
+        "inject_session_fault",
+        json!({"fault": "detector"}),
+    );
+    assert_eq!(fault.outcome, Outcome::Applied);
+    let stopped = wait_for_recovery_standstill(&server, &fault.snapshot);
+    let ledger = stopped.state.railway;
+    assert_eq!(ledger.occupancy[SIDING].as_deref(), Some("wagon"));
+    drop(server);
+
+    let latest = std::fs::read(&path).unwrap();
+    assert_ne!(earlier, latest);
+    std::fs::write(&path, earlier).unwrap();
+    assert_recovery_refused(&path, "does not match the latest committed state");
+
+    std::fs::write(&path, latest).unwrap();
+    let restored = Server::recovery(&path).state();
+    assert_eq!(restored.session_recovery["hold"]["reason"], "restart");
+    assert_recovery_proof(&restored, false);
+    assert_eq!(restored.state.railway.locks, ledger.locks);
+    assert_eq!(restored.state.railway.occupancy, ledger.occupancy);
+    assert_eq!(restored.state.railway.wagon, ledger.wagon);
+}
+
+#[test]
 fn signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
