@@ -58,9 +58,11 @@ pub(super) fn cab(
         CabRequest::ManualGoods { operation, .. } => {
             format!("manual_goods.{}", json!(operation).as_str().unwrap())
         }
-        _ => serde_json::from_slice::<Tag>(&request.body)
-            .expect("decoded cab action")
-            .action,
+        _ => {
+            serde_json::from_slice::<Tag>(&request.body)
+                .expect("decoded cab action")
+                .action
+        }
     };
     entry.target = match request.locomotive.as_deref() {
         Some("passenger") => "passenger",
