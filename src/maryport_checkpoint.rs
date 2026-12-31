@@ -167,6 +167,7 @@ impl CheckpointStore {
     // ordered history. Never derive the expected revision from the journal.
     fn verify_latest(&self, bytes: &[u8]) -> Result<(), String> {
         let read = || {
+            self.check_record_directory()?;
             let info = self.latest.symlink_metadata()?;
             if !info.is_file() {
                 return Err(io::Error::other("expected a regular state record"));
@@ -181,6 +182,14 @@ impl CheckpointStore {
         let latest = read().map_err(|error| format!("{context}: {error}"))?;
         if bytes != latest {
             return Err("Maryport checkpoint does not match the latest committed state".into());
+        }
+        Ok(())
+    }
+
+    fn check_record_directory(&self) -> io::Result<()> {
+        let parent = self.latest.parent().expect("private state directory");
+        if parent.canonicalize()? != parent {
+            return Err(io::Error::other("redirected private state directory"));
         }
         Ok(())
     }
@@ -218,6 +227,7 @@ impl CheckpointStore {
             )
         };
         if checkpoint != self.published {
+            self.check_record_directory().map_err(commit_error)?;
             if let Some((run_id, _)) = checkpoint {
                 let saved = SavedCheckpoint::capture(live, run_id, operating.is_some())?;
                 let bytes = serde_json::to_vec(&saved).map_err(|error| error.to_string())?;
@@ -277,12 +287,11 @@ fn latest_record(path: &Path) -> io::Result<PathBuf> {
         .filter(|dir| dir.is_absolute())
         .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))
         .ok_or_else(|| io::Error::other("cannot locate private Maryport state"))?;
-    let root = state.join("model-railway-control/maryport");
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     builder.mode(0o700);
-    builder.recursive(true).create(&root)?;
-    let root = root.canonicalize()?;
+    builder.recursive(true).create(&state)?;
+    let root = state.canonicalize()?.join("model-railway-control/maryport");
     if path.starts_with(&root) {
         return Err(io::Error::other(
             "checkpoint inside private state directory",

@@ -277,6 +277,23 @@ fn assert_recovery_refused(path: &Path, expected: &str) {
 }
 
 #[test]
+fn first_publication_preserves_evidence_restored_while_the_cab_was_ready() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let mut command = Server::program(RECOVERY_OPTIONS, None, "60000");
+    command.arg("--new-checkpoint").arg(&path);
+    let mut server = Server::launch(command.stderr(Stdio::piped()));
+    let ready = server.state();
+    let original = b"operator restored this file while the cab was idle";
+    std::fs::write(&path, original).unwrap();
+    let start = json!({"action": "start", "client": CAB, "run_id": ready.run_id});
+    let reply = server.exchange("/api/cab", Some(start));
+    assert!(reply.is_empty(), "conflicting save acknowledged");
+    expect_failure(&mut server.process, "cannot commit Maryport checkpoint");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+#[test]
 fn failed_checkpoint_commit_withholds_the_reply_and_preserves_the_last_grant() {
     let checkpoint = TestCheckpoint::new();
     let directory = checkpoint.0.join("active");
