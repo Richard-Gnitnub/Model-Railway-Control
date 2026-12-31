@@ -263,7 +263,9 @@ fn latest_record(path: &Path) -> io::Result<PathBuf> {
     builder.recursive(true).create(&root)?;
     let root = root.canonicalize()?;
     if path.starts_with(&root) {
-        return Err(io::Error::other("checkpoint inside private state directory"));
+        return Err(io::Error::other(
+            "checkpoint inside private state directory",
+        ));
     }
     let mut components = path.components();
     components.next();
