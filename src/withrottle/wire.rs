@@ -149,10 +149,8 @@ fn parse_command(
                 return Err((tag, "Unsupported throttle action"));
             }
         },
-        _ => {
-            let tag = if action == b'-' { "release" } else { "unknown" };
-            return Err((tag, "Unsupported throttle command"));
-        }
+        b'-' => return Err(("release", "Unsupported throttle command")),
+        _ => return Err(("unknown", "Unsupported throttle command")),
     };
     Ok(command)
 }

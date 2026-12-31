@@ -426,7 +426,13 @@ impl Client {
                 return true;
             }
         };
-        if !matches!(message, Message::Throttle { command: Err(_), .. }) {
+        if !matches!(
+            message,
+            Message::Throttle {
+                command: Err(_),
+                ..
+            }
+        ) {
             self.activity = Instant::now();
         }
         match message {
@@ -442,7 +448,7 @@ impl Client {
             } => {
                 let selected = self.slots.get(&slot).copied();
                 let target = |action: &str| {
-                    let current = selected.filter(|_| action != "acquire");
+                    let current = selected.filter(|_| !matches!(action, "acquire" | "unknown"));
                     address
                         .or_else(|| current.map(|s| s.address))
                         .and_then(|key| roster.iter().find(|entry| entry.address == key))

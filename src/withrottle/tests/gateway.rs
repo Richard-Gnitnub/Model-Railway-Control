@@ -208,7 +208,12 @@ fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
         gateway.exchange(session, &mut cab, b"MT+S3<;>S3\n", MOVING);
         gateway.exchange(session, &mut cab, b"M0-*<;>r\n", "M0-S3<;>\n");
         gateway.exchange(session, &mut cab, b"M0+S3<;>S3\n", MOVING);
-        gateway.exchange(session, &mut cab, b"M0A*<;>X\nQ\n", "M0AS3<;>V0\n");
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0A*<;>Vprivate-value\nM0A*<;>X\nQ\n",
+            "HMInvalid speed step\nM0AS3<;>V0\n",
+        );
         gateway.exchange(session, &mut cab, b"", "");
         let lost = session.state();
         assert_eq!(lost.leases["shunter"].owner, Owner::Suspended);
@@ -229,6 +234,7 @@ fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
         ("acquire", "shunter", "duplicate"),
         ("release", "shunter", "accepted"),
         ("acquire", "shunter", "accepted"),
+        ("speed", "shunter", "refused"),
         ("emergency_stop", "shunter", "accepted"),
         ("disconnect", "railway", "accepted"),
     ];
@@ -242,16 +248,17 @@ fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
         assert_eq!(row["action"], action);
         assert_eq!(row["target"], target);
         assert_eq!(row["decision"], decision);
-        if decision == "refused" {
-            assert_eq!(row["revision"], rows[0]["revision"]);
-        }
     }
+    for row in &rows[1..7] {
+        assert_eq!(row["revision"], rows[0]["revision"]);
+    }
+    assert_eq!(rows[12]["revision"], rows[11]["revision"]);
     assert_eq!(rows[1]["reason"], "Invalid speed step");
     assert_eq!(rows[9]["duplicate_of"], 1);
     assert!(rows[11]["duplicate_of"].is_null());
-    assert_eq!(rows[13]["reason"], "quit");
-    assert_eq!(rows[13]["transfers"][0]["previous"], "manual");
-    assert_eq!(rows[13]["transfers"][0]["new"], "suspended");
+    assert_eq!(rows[14]["reason"], "quit");
+    assert_eq!(rows[14]["transfers"][0]["previous"], "manual");
+    assert_eq!(rows[14]["transfers"][0]["new"], "suspended");
 }
 
 #[test]
