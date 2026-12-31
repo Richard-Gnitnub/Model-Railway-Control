@@ -302,6 +302,27 @@ class BacklogReport(unittest.TestCase):
                 self.assertNotIn("- Ready", result)
                 self.assertNotIn("- Completed", result)
 
+    def test_shared_parent_conflict_explains_both_sources_once(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[blockers(148)][0][0]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+
+        summary = self.readiness(verified="90,147")
+        self.assertIn(f"{SPEC} — 2 confirmed", summary)
+        child = f"Child list for {SPEC} includes {ticket(147)}."
+        claim = f"Blocker list for {ticket(148)} names {OTHER} as the parent of {ticket(147)}."
+        self.assertEqual(summary.count(child), 1, summary)
+        self.assertEqual(summary.count(claim), 1)
+        self.assertEqual(summary.count("Verify inherited blockers"), 1)
+        for number in (147, 148, 149):
+            self.assertIn(f"- Unverified {ticket(number)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)}. Conflicting parent", summary)
+        self.assertNotIn(f"{ticket(147)} via parent", summary)
+        self.assertNotIn("- Ready", summary)
+        self.assertNotIn("- Completed", summary)
+
     def test_parent_dispute_in_blocker_read_precedes_membership_advice(self):
         self.maryport()
         record = self.pages[blockers(148)][0][0]
