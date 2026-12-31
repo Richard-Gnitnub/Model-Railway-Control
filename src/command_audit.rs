@@ -1,7 +1,7 @@
 //! Private operational decisions. The controller never waits for the disk.
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Seek, Write},
     path::PathBuf,
     sync::{
         Arc,
@@ -110,38 +110,60 @@ pub struct Audit {
 
 impl Audit {
     pub fn start(session: u64) -> Self {
-        let (sender, receiver) = mpsc::sync_channel(256);
+        let (sender, receiver) = mpsc::sync_channel::<Record>(256);
+        let sequence = Arc::new(AtomicU64::new(0));
+        let attempted = Arc::clone(&sequence);
         let lost = Arc::new(AtomicBool::new(false));
         let failed = Arc::clone(&lost);
         let writer = thread::Builder::new().name("command-audit".into());
         let task = writer.spawn(move || {
             let write = || -> io::Result<()> {
-                let mut journal = open(session)?;
+                let (mut journal, mut count) = open(session)?;
+                let mut length = 0;
                 for record in receiver {
-                    serde_json::to_writer(&mut journal, &record)?;
-                    journal.write_all(b"\n")?;
+                    // Publish the highest assigned number first, including dropped sends.
+                    count.rewind()?;
+                    writeln!(count, "{}", attempted.load(Ordering::Acquire))?;
+                    count.sync_data()?;
+                    if failed.swap(false, Ordering::AcqRel) {
+                        eprintln!("Command audit queue overflow. Decision history is incomplete.");
+                    }
+                    let info = journal.metadata()?;
+                    if info.len() != length {
+                        return Err(io::Error::other("audit length changed"));
+                    }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt;
+                        if info.nlink() != 1 || info.mode() & 0o077 != 0 {
+                            return Err(io::Error::other("linked or shared command audit"));
+                        }
+                    }
+                    let mut row = serde_json::to_vec(&record)?;
+                    row.push(b'\n');
+                    journal.write_all(&row)?;
                     journal.sync_data()?;
+                    length += row.len() as u64;
                 }
                 Ok(())
             };
             if write().is_err() {
-                failed.store(true, Ordering::Release);
                 eprintln!("Command audit unavailable. Decision history is incomplete.");
             }
         });
         if task.is_err() {
-            lost.store(true, Ordering::Release);
+            eprintln!("Command audit unavailable. Cannot start writer.");
         }
         Self {
             session,
             sender,
-            sequence: Arc::new(AtomicU64::new(0)),
+            sequence,
             lost,
         }
     }
 
     pub fn record(&self, decision: Decision) -> u64 {
-        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+        let sequence = self.sequence.fetch_add(1, Ordering::AcqRel) + 1;
         let record = Record {
             session: self.session,
             sequence,
@@ -158,7 +180,7 @@ impl Audit {
     }
 }
 
-fn open(session: u64) -> io::Result<File> {
+fn open(session: u64) -> io::Result<(File, File)> {
     #[cfg(unix)]
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
@@ -186,7 +208,10 @@ fn open(session: u64) -> io::Result<File> {
     let mut file = OpenOptions::new();
     #[cfg(unix)]
     file.mode(0o600);
-    file.create_new(true)
-        .write(true)
-        .open(dir.join(format!("{session}.jsonl")))
+    file.create_new(true).write(true);
+    let journal = file.open(dir.join(format!("{session}.jsonl")))?;
+    let count = file.open(dir.join(format!("{session}.count")))?;
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
+    Ok((journal, count))
 }

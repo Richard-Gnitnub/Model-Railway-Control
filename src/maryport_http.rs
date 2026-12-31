@@ -129,6 +129,7 @@ pub fn serve(
     }
     let mut server = Server {
         audit: Audit::start(run_id),
+        last_stop: None,
         listener,
         phone: addresses.operator.map(PhoneStation::start).transpose()?,
         display: display.into(),
@@ -195,6 +196,7 @@ pub fn serve(
             .filter(|next| *next < RUN_ID_LIMIT)
             .ok_or("Maryport run ID exhausted")?;
         server.audit = Audit::start(run_id);
+        server.last_stop = None;
     }
 }
 
@@ -214,6 +216,7 @@ enum SessionChange {
 
 struct Server {
     audit: Audit,
+    last_stop: Option<(usize, u64)>,
     listener: TcpListener,
     phone: Option<PhoneStation>,
     display: Arc<[u8]>,
@@ -450,6 +453,7 @@ impl Server {
                     }
                 };
                 let reset = matches!(command, CabRequest::Reset { .. });
+                let stop = matches!(command, CabRequest::EmergencyStop { .. });
                 let restart = matches!(command, CabRequest::RestartXo3 { .. });
                 let client = command.client().to_owned();
                 if local && reserved(&client) {
@@ -513,7 +517,26 @@ impl Server {
                         }
                     }
                 }
-                self.audit.record(audit::outcome(decision, &outcome));
+                let mut decision = audit::outcome(decision, &outcome);
+                // Link only an observed latch. Always dispatch every stop first.
+                let latch = if stop && outcome == Ok(Outcome::Applied) {
+                    let (_, steps) = live.handover_history();
+                    steps.last().and_then(|step| step.state.emergency_stop_id)
+                } else {
+                    None
+                };
+                let previous = self.last_stop.filter(|(id, _)| Some(*id) == latch);
+                if let Some((_, first)) = previous {
+                    decision.decision = "duplicate";
+                    decision.reason = "already_latched".into();
+                    decision.duplicate_of = Some(first);
+                }
+                let sequence = self.audit.record(decision);
+                if let Some(id) = latch
+                    && previous.is_none()
+                {
+                    self.last_stop = Some((id, sequence));
+                }
                 self.persist(live)?;
                 match outcome {
                     Ok(Outcome::Applied) if reset => {
@@ -854,6 +877,7 @@ mod tests {
         let host = listener.local_addr().unwrap().to_string();
         Server {
             audit: Audit::start(getrandom::u64().unwrap()),
+            last_stop: None,
             listener,
             display: Arc::from([]),
             phone: Some(phone),

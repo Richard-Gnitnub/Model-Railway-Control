@@ -53,12 +53,20 @@ pub(super) fn cab(
     let Some(command) = command else {
         return entry;
     };
-    let action = serde_json::from_slice::<Tag>(&request.body).expect("decoded cab action");
-    entry.action = action.action;
+    entry.action = match command {
+        CabRequest::EmergencyStop { .. } => "emergency_stop".into(),
+        CabRequest::ManualGoods { operation, .. } => {
+            format!("manual_goods.{}", json!(operation).as_str().unwrap())
+        }
+        _ => serde_json::from_slice::<Tag>(&request.body)
+            .expect("decoded cab action")
+            .action,
+    };
     entry.target = match request.locomotive.as_deref() {
         Some("passenger") => "passenger",
         Some("shunter") => "shunter",
         Some(_) => "unknown",
+        None if matches!(command, CabRequest::ManualGoods { .. }) => "shunter",
         None if super::locomotive_command(command) && local => live.cab_locomotive(),
         None if super::locomotive_command(command) => "unselected",
         None => "railway",

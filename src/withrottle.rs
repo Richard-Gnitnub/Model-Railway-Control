@@ -67,8 +67,10 @@ pub fn serve_withrottle(
         stderr.flush().map_err(|error| error.to_string())?;
         drop(stderr);
 
-        let run = getrandom::u64().map_err(|error| error.to_string())?;
-        gateway.set_audit(Audit::start(run));
+        match getrandom::u64() {
+            Ok(run) => gateway.set_audit(Audit::start(run)),
+            Err(_) => eprintln!("Command audit unavailable. Cannot allocate session."),
+        }
         let mut last_tick = Instant::now();
         loop {
             gateway.poll(session)?;
