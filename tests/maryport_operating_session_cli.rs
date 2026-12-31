@@ -701,6 +701,45 @@ fn cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked() {
 }
 
 #[test]
+#[cfg(unix)]
+fn recovery_requires_an_independent_private_record() {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let server = Server::create(RECOVERY_OPTIONS, &path, "60000");
+    let start = recovery_command(&server, &server.state(), "start", json!({}));
+    assert_eq!(start.outcome, Outcome::Applied);
+    drop(server);
+    let journal = fs::read(&path).unwrap();
+
+    // Simulate a misconfigured state store without changing the real record.
+    let state = checkpoint.0.join("state");
+    let root = state.join("model-railway-control/maryport");
+    let absolute = path.canonicalize().unwrap();
+    let record = root.join(absolute.strip_prefix("/").unwrap());
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let refuse = || {
+        let mut command = Server::program(RECOVERY_OPTIONS, Some(&path), "120");
+        command.env("XDG_STATE_HOME", &state).stderr(Stdio::piped());
+        let mut child = Process(command.spawn().unwrap());
+        expect_failure(&mut child, "cannot verify the latest committed");
+        assert_eq!(fs::read(&path).unwrap(), journal);
+    };
+
+    symlink(&path, &record).unwrap();
+    refuse();
+    fs::remove_file(&record).unwrap();
+    fs::hard_link(&path, &record).unwrap();
+    refuse();
+    fs::remove_file(&record).unwrap();
+    fs::write(&record, &journal).unwrap();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o644)).unwrap();
+    refuse();
+}
+
+#[test]
 fn signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
