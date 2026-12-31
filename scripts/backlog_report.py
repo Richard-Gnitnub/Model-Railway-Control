@@ -404,7 +404,8 @@ def readiness(evidence):
                     doubts.append(f"{chain} lacks confirmed completion. Verify the outcome and closure.")
                 else:
                     satisfied.add(blocker)
-        if data.issues.get(ticket, {}).get("state") == "closed" and not completed(ticket):
+        if (ticket not in data.disputed_states and data.issues.get(ticket, {}).get("state") == "closed"
+                and not completed(ticket)):
             doubts.append(f"{data.link(ticket)} is closed. Verify the outcome and closure.")
         if holds or doubts:
             status = "Blocked" if holds else "Unverified"

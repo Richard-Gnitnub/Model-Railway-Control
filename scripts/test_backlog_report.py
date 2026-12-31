@@ -395,12 +395,12 @@ class BacklogReport(unittest.TestCase):
 
     def maryport_parent_conflict(self):
         self.maryport()
-        self.close_issue(90)
         self.close_issue(147)
         self.pages[blockers(148)][0][0]["parent_issue_url"] = f"https://api.github.com/{API}/42"
 
     def test_shared_parent_conflict_explains_both_sources_once(self):
         self.maryport_parent_conflict()
+        self.close_issue(90)
 
         summary = self.readiness(verified="90,147")
         self.assertIn(f"{SPEC} — 2 confirmed", summary)
@@ -413,6 +413,19 @@ class BacklogReport(unittest.TestCase):
             self.assertIn(f"- Unverified {ticket(number)}", summary)
         for number in (148, 149):
             self.assertIn(f"{ticket(number)} → {ticket(147)}. Conflicting parent", summary)
+        self.assertNotIn(f"{ticket(147)} via parent", summary)
+        self.assertNotIn("- Ready", summary)
+        self.assertNotIn("- Completed", summary)
+
+    def test_blocker_parent_claim_keeps_the_confirmed_direct_hold(self):
+        self.maryport_parent_conflict()
+        summary = self.readiness(verified="147")
+        for number in (147, 148, 149):
+            self.assertIn(f"- Blocked {ticket(number)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)} → {ticket(90)} is open", summary)
+            self.assertIn(f"{ticket(number)} → {ticket(147)}. Conflicting parent", summary)
+        self.assertEqual(summary.count(f"Blocker list for {ticket(148)} names {OTHER}"), 1)
         self.assertNotIn(f"{ticket(147)} via parent", summary)
         self.assertNotIn("- Ready", summary)
         self.assertNotIn("- Completed", summary)
@@ -481,6 +494,7 @@ class BacklogReport(unittest.TestCase):
 
     def test_sections_agree_in_either_order_without_further_reads(self):
         self.maryport_parent_conflict()
+        self.close_issue(90)
         summary = self.readiness(verified="90,147")
         self.assertIn(f"{SPEC} — 2 confirmed", summary)
         self.assertIn(f"- Unverified {ticket(149)}", summary)
