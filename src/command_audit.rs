@@ -14,6 +14,32 @@ use std::{
 
 use serde::Serialize;
 
+use crate::handover::{HandoverState, Owner};
+
+// Lease clients may contain unverified names. Retain only roles and epochs.
+pub struct Ownership(Vec<(String, Owner, u64)>);
+
+impl Ownership {
+    pub fn capture(state: &HandoverState) -> Self {
+        Self(
+            state
+                .leases
+                .iter()
+                .map(|(train, lease)| (train.clone(), lease.owner, lease.epoch))
+                .collect(),
+        )
+    }
+}
+
+#[derive(Serialize)]
+pub struct Transfer {
+    target: String,
+    previous: Owner,
+    new: Owner,
+    previous_epoch: u64,
+    new_epoch: u64,
+}
+
 #[derive(Serialize)]
 pub struct Decision {
     pub source: &'static str,
@@ -23,6 +49,8 @@ pub struct Decision {
     pub revision: usize,
     pub decision: &'static str,
     pub reason: String,
+    pub transfers: Vec<Transfer>,
+    pub duplicate_of: Option<u64>,
 }
 
 impl Decision {
@@ -35,7 +63,25 @@ impl Decision {
             revision,
             decision: "refused",
             reason: "invalid_command".into(),
+            transfers: Vec::new(),
+            duplicate_of: None,
         }
+    }
+
+    pub fn transfers(mut self, before: Ownership, after: &HandoverState) -> Self {
+        for (target, previous, previous_epoch) in before.0 {
+            let lease = &after.leases[&target];
+            if (previous, previous_epoch) != (lease.owner, lease.epoch) {
+                self.transfers.push(Transfer {
+                    target,
+                    previous,
+                    new: lease.owner,
+                    previous_epoch,
+                    new_epoch: lease.epoch,
+                });
+            }
+        }
+        self
     }
 
     pub fn result(mut self, accepted: bool, reason: &str) -> Self {

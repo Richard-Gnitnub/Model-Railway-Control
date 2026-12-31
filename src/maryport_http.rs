@@ -156,6 +156,9 @@ pub fn serve(
                     saved
                         .restore(live)
                         .map_err(|error| format!("cannot restore Maryport checkpoint: {error}"))?;
+                    // Only the new recovery hold belongs to this session.
+                    let restored = live.handover_history().1.len().saturating_sub(1);
+                    audit::transfers(&server.audit, live, restored, "restart");
                 }
                 server.persist(live)?;
                 if let Some(responder) = pending_reply.take() {
@@ -243,7 +246,9 @@ impl Server {
         // Interrupt one tick after proof loss, while the shunter is still
         // braking. Reopen the journal before serving any more requests.
         let braking = live.xo3_braking_restart_pending();
+        let before = live.handover_history().1.len();
         live.tick(now);
+        audit::transfers(&self.audit, live, before, "tick");
         self.persist(live)?;
         if braking && live.xo3_braking_restart_pending() {
             return Ok(Some(self.xo3_checkpoint(live)?));
@@ -256,7 +261,9 @@ impl Server {
         live: &mut MaryportLive<'_, '_>,
         now: Instant,
     ) -> Result<(), String> {
+        let before = live.handover_history().1.len();
         if live.poll_cab_timeouts(now) {
+            audit::transfers(&self.audit, live, before, "cab_timeout");
             self.persist(live)?;
         }
         Ok(())
@@ -267,6 +274,9 @@ impl Server {
         live: &mut MaryportLive<'_, '_>,
         mut gateway: Option<&mut Gateway>,
     ) -> Result<SessionChange, String> {
+        if let Some(gateway) = &mut gateway {
+            gateway.set_audit(self.audit.clone());
+        }
         let mut next_tick = Instant::now() + self.interval;
         loop {
             // Loss of contact takes precedence over a due movement tick, even
@@ -463,6 +473,7 @@ impl Server {
                     responder.reject(rejection);
                     return Ok(None);
                 }
+                let before = live.handover_history().1.len();
                 if let CabRequest::LanguageCommand {
                     run_id,
                     client,
@@ -473,7 +484,7 @@ impl Server {
                 {
                     let reply =
                         live.language_command(run_id, &client, observed_revision, source, &text);
-                    decision.revision = live.revision();
+                    decision = audit::observed(decision, live, before);
                     self.audit.record(audit::language(decision, &reply));
                     self.persist(live)?;
                     responder.send_json(
@@ -486,7 +497,7 @@ impl Server {
                     Some(locomotive) => live.operator_command(locomotive, command, now),
                     None => live.command(command, now),
                 };
-                decision.revision = live.revision();
+                decision = audit::observed(decision, live, before);
                 if restart && outcome == Ok(Outcome::Applied) {
                     // The held tick was persisted before dispatch. Never write
                     // over missing or damaged evidence to make a restart work.
@@ -821,6 +832,8 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
+    #[path = "audit.rs"]
+    mod audit_decisions;
     mod requests;
 
     pub(super) fn test_request(path: &str, body: Option<Value>) -> Request {

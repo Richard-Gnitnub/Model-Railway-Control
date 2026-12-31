@@ -178,6 +178,64 @@ fn reselection_does_not_steal_a_slot_and_quit_drains_the_stop_reply() {
 }
 
 #[test]
+fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
+    use std::{fs, path::PathBuf};
+
+    let id = getrandom::u64().unwrap();
+    run(prelude(), |gateway, session| {
+        gateway.set_audit(Audit::start(id));
+        let mut cab = gateway.connect_cab(session);
+        gateway.exchange(session, &mut cab, b"M0+S3<;>Eshunter\n", MOVING);
+        let acquired = session.state();
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0A*<;>Vprivate-value\nM0A*<;>X\nQ\n",
+            "HMInvalid speed step\nM0AS3<;>V0\n",
+        );
+        gateway.exchange(session, &mut cab, b"", "");
+        let lost = session.state();
+        assert_eq!(lost.leases["shunter"].owner, Owner::Suspended);
+        assert_eq!(lost.leases["shunter"].requested_speed_mm_per_tick, 0);
+        assert_eq!(lost.railway.locks, acquired.railway.locks);
+    });
+
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/state"));
+    let path = state
+        .join("model-railway-control/audit")
+        .join(format!("{id}.jsonl"));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let records = loop {
+        let data = fs::read_to_string(&path).unwrap_or_default();
+        if data.matches('\n').count() >= 4 {
+            break data;
+        }
+        assert!(Instant::now() < deadline, "missing stop or quit decision");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(!records.contains("private-value"));
+    let rows: Vec<serde_json::Value> = records
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["action"], "acquire");
+    assert_eq!(rows[1]["decision"], "refused");
+    assert_eq!(rows[1]["reason"], "Invalid speed step");
+    assert_eq!(rows[1]["revision"], rows[0]["revision"]);
+    assert_eq!(rows[2]["action"], "emergency_stop");
+    assert_eq!(rows[2]["decision"], "accepted");
+    assert_eq!(rows[2]["target"], "shunter");
+    assert_eq!(rows[3]["action"], "disconnect");
+    assert_eq!(rows[3]["reason"], "quit");
+    assert_eq!(rows[3]["transfers"][0]["previous"], "manual");
+    assert_eq!(rows[3]["transfers"][0]["new"], "suspended");
+}
+
+#[test]
 fn lost_proof_stops_the_cab_and_requires_both_acknowledgements() {
     let mut plan = prelude();
     plan.events.truncate(1);

@@ -9,6 +9,7 @@ use std::{
 };
 
 use crate::{
+    command_audit::{Audit, Decision, Ownership},
     handover::{
         HandoverEvent, HandoverScenario, HandoverState, HandoverStep, Outcome, Owner, RosterEntry,
         Session, with_session,
@@ -66,6 +67,8 @@ pub fn serve_withrottle(
         stderr.flush().map_err(|error| error.to_string())?;
         drop(stderr);
 
+        let run = getrandom::u64().map_err(|error| error.to_string())?;
+        gateway.set_audit(Audit::start(run));
         let mut last_tick = Instant::now();
         loop {
             gateway.poll(session)?;
@@ -81,11 +84,16 @@ pub fn serve_withrottle(
 
 /// The simulator owns movement authority and records operations for replay.
 pub trait ThrottleSession {
+    fn throttle_revision(&self) -> usize;
     fn throttle_state(&self) -> HandoverState;
     fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep;
 }
 
 impl ThrottleSession for Session<'_> {
+    fn throttle_revision(&self) -> usize {
+        self.sequence()
+    }
+
     fn throttle_state(&self) -> HandoverState {
         self.state()
     }
@@ -157,6 +165,7 @@ pub struct Gateway {
     clients: Vec<Client>,
     next_client: u64,
     display_name: &'static str,
+    audit: Option<Audit>,
 }
 
 impl Gateway {
@@ -188,7 +197,12 @@ impl Gateway {
             clients: Vec::new(),
             next_client: 1,
             display_name,
+            audit: None,
         })
+    }
+
+    pub fn set_audit(&mut self, audit: Audit) {
+        self.audit = Some(audit);
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -221,12 +235,13 @@ impl Gateway {
             }
         }
 
+        let audit = self.audit.as_ref();
         self.clients.retain_mut(|client| {
-            if client.poll(session, &self.roster) {
+            if client.poll(session, &self.roster, audit) {
                 true
             } else {
                 if !client.quitting {
-                    client.disconnect(session);
+                    client.disconnect(session, audit, "connection_lost");
                 }
                 false
             }
@@ -250,6 +265,7 @@ impl Gateway {
 struct Selection {
     address: Address,
     epoch: u64,
+    acquisition: Option<u64>,
     advertised_step: u8,
     advertised_direction: Direction,
 }
@@ -291,7 +307,12 @@ impl Client {
         Ok(client)
     }
 
-    fn poll(&mut self, session: &mut impl ThrottleSession, roster: &[RosterItem]) -> bool {
+    fn poll(
+        &mut self,
+        session: &mut impl ThrottleSession,
+        roster: &[RosterItem],
+        audit: Option<&Audit>,
+    ) -> bool {
         if self.quitting {
             return self.activity.elapsed() < QUIT_DRAIN_TIMEOUT
                 && self.flush()
@@ -312,9 +333,10 @@ impl Client {
                         }
                         let mut frame = std::mem::take(&mut self.frame);
                         let connected = match std::str::from_utf8(&frame) {
-                            Ok(line) => self.receive(line, session, roster),
+                            Ok(line) => self.receive(line, session, roster, audit),
                             Err(_) => {
-                                self.alert("Expected UTF-8 WiThrottle command");
+                                let reason = "Expected UTF-8 WiThrottle command";
+                                self.reject_frame(session, audit, reason);
                                 true
                             }
                         };
@@ -323,7 +345,7 @@ impl Client {
                         if !connected {
                             // Q revokes the lease immediately. Drain any replies
                             // queued by preceding commands before closing TCP.
-                            self.disconnect(session);
+                            self.disconnect(session, audit, "quit");
                             self.quitting = true;
                             self.slots.clear();
                             break;
@@ -333,6 +355,7 @@ impl Client {
                         }
                     } else {
                         if self.frame.len() == MAX_FRAME_BYTES {
+                            self.reject_frame(session, audit, "WiThrottle frame too long");
                             return false;
                         }
                         self.frame.push(byte);
@@ -347,10 +370,30 @@ impl Client {
         self.flush() && (!self.quitting || !self.outgoing.is_empty())
     }
 
-    fn disconnect(&self, session: &mut impl ThrottleSession) {
-        session.throttle_apply(HandoverEvent::Disconnect {
+    fn reject_frame(
+        &mut self,
+        session: &impl ThrottleSession,
+        audit: Option<&Audit>,
+        reason: &'static str,
+    ) {
+        self.alert(reason);
+        if let Some(audit) = audit {
+            let revision = session.throttle_revision();
+            let entry = Decision::new("withrottle", "unknown", "unknown", revision);
+            audit.record(entry.result(false, reason));
+        }
+    }
+
+    fn disconnect(&self, session: &mut impl ThrottleSession, audit: Option<&Audit>, reason: &str) {
+        let before = audit.map(|_| Ownership::capture(&session.throttle_state()));
+        let step = session.throttle_apply(HandoverEvent::Disconnect {
             client: self.id.clone(),
         });
+        if let (Some(audit), Some(before)) = (audit, before) {
+            let revision = session.throttle_revision();
+            let entry = Decision::new("withrottle", "disconnect", "railway", revision);
+            audit.record(entry.result(true, reason).transfers(before, &step.state));
+        }
     }
 
     fn flush(&mut self) -> bool {
@@ -372,11 +415,12 @@ impl Client {
         line: &str,
         session: &mut impl ThrottleSession,
         roster: &[RosterItem],
+        audit: Option<&Audit>,
     ) -> bool {
         let message = match wire::parse(line) {
             Ok(message) => message,
             Err(error) => {
-                self.alert(error);
+                self.reject_frame(session, audit, error);
                 return true;
             }
         };
@@ -392,8 +436,52 @@ impl Client {
                 address,
                 command,
             } => {
-                if let Err(error) = self.throttle(slot, address, &command, session, roster) {
+                let selected = self.slots.get(&slot).copied();
+                let before = match command {
+                    ThrottleCommand::Acquire(_) | ThrottleCommand::Release => {
+                        audit.map(|_| Ownership::capture(&session.throttle_state()))
+                    }
+                    _ => None,
+                };
+                let result = self.throttle(slot, address, &command, session, roster);
+                if let Err(error) = result {
                     self.alert(error);
+                }
+                let Some(audit) = audit else {
+                    return true;
+                };
+                let (action, success) = match command {
+                    ThrottleCommand::Acquire(_) => ("acquire", "acquired"),
+                    ThrottleCommand::Release => ("release", "released"),
+                    ThrottleCommand::Speed(_) => ("speed", "applied"),
+                    ThrottleCommand::Direction(_) => ("direction", "applied"),
+                    ThrottleCommand::EmergencyStop => ("emergency_stop", "applied"),
+                    _ => return true,
+                };
+                let target = address
+                    .or_else(|| selected.map(|s| s.address))
+                    .and_then(|key| roster.iter().find(|entry| entry.address == key))
+                    .map_or("unknown", |entry| entry.locomotive.as_str());
+                let revision = session.throttle_revision();
+                let mut entry = Decision::new("withrottle", action, target, revision)
+                    .result(result.is_ok(), result.err().unwrap_or(success));
+                if let Some(before) = before {
+                    entry = entry.transfers(before, &session.throttle_state());
+                }
+                // Successful reselection has verified the original slot, owner and lease epoch.
+                if result.is_ok() && matches!(command, ThrottleCommand::Acquire(_)) {
+                    let original = selected.and_then(|s| s.acquisition);
+                    if original.is_some() {
+                        entry.decision = "duplicate";
+                        entry.duplicate_of = original;
+                        entry.reason = "already_selected".into();
+                    }
+                    let sequence = audit.record(entry);
+                    if let Some(slot) = self.slots.get_mut(&slot) {
+                        slot.acquisition = Some(original.unwrap_or(sequence));
+                    }
+                } else {
+                    audit.record(entry);
                 }
             }
         }
@@ -576,6 +664,7 @@ impl Client {
             Selection {
                 address,
                 epoch,
+                acquisition: None,
                 advertised_step: speed,
                 advertised_direction: direction,
             },

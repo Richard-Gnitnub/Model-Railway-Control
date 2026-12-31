@@ -1,5 +1,6 @@
 //! Only a successfully decoded cab command can supply an action tag.
 use model_railway_control::{
+    command_audit::{Audit, Ownership},
     maryport_live::{LanguageReply, LanguageSource},
     natural_language::Intent,
 };
@@ -10,6 +11,37 @@ use super::{CabRequest, Decision, MaryportLive, Outcome, Request, json};
 #[derive(Deserialize)]
 struct Tag {
     action: String,
+}
+
+pub(super) fn observed(
+    mut entry: Decision,
+    live: &MaryportLive<'_, '_>,
+    from: usize,
+) -> Decision {
+    let (initial, steps) = live.handover_history();
+    for index in from..steps.len() {
+        let prior = if index == 0 {
+            initial
+        } else {
+            &steps[index - 1].state
+        };
+        entry = entry.transfers(Ownership::capture(prior), &steps[index].state);
+    }
+    entry.revision = live.revision();
+    entry
+}
+
+pub(super) fn transfers(
+    audit: &Audit,
+    live: &MaryportLive<'_, '_>,
+    from: usize,
+    action: &'static str,
+) {
+    let entry = Decision::new("controller", action, "railway", live.revision());
+    let entry = observed(entry, live, from);
+    if !entry.transfers.is_empty() {
+        audit.record(entry.result(true, "ownership_changed"));
+    }
 }
 
 pub(super) fn cab(
