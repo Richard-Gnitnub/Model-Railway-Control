@@ -140,6 +140,18 @@ verified links and identifies affected reads or disputed parents. Follow the
 correction beside each finding and rerun before assuming a ticket is detached.
 A green workflow means only that the report ran.
 
+The report checks all requested evidence before counting memberships or
+assessing readiness. If a child list and a blocker record disagree about
+a parent, the membership section names both sources and explains what to
+verify. The disputed link cannot pass on a hold. Follow each affected
+ticket’s path to the shared explanation. A separately confirmed blocker
+still applies.
+
+For example, if only the blocker list for #148 fails to load, the three
+confirmed memberships still count. If #90 and #147 are independently
+verified and closed as completed, #149 can be ready while #148 remains
+unverified. The report does not retry failed reads automatically.
+
 **Blocked** shows an open prerequisite or a cycle. **Unverified** means
 evidence or a link needs checking. Both withhold readiness. **Ready** means
 the reported prerequisites are satisfied. **Completed** identifies a

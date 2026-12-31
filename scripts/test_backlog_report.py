@@ -10,7 +10,7 @@ from subprocess import CalledProcessError, CompletedProcess
 import unittest
 from unittest.mock import patch
 
-from backlog_report import report
+from backlog_report import membership, readiness, reconcile, report
 
 
 REPO = "example/railway"
@@ -42,6 +42,7 @@ def issue(number, state="open", children=0):
 
 class BacklogReport(unittest.TestCase):
     def setUp(self):
+        self.reads = []
         self.pages = {
             ISSUES: [
                 [issue(86, children=3), issue(147), {"number": 80, "pull_request": {}}],
@@ -53,6 +54,7 @@ class BacklogReport(unittest.TestCase):
     def github(self, args, **kwargs):
         # No writes, credentials, network or dependence on today's backlog.
         self.assertEqual(args[:-1], ["gh", "api", "--method", "GET", "--paginate", "--slurp"])
+        self.reads.append(args[-1])
         if self.pages[args[-1]] is None:
             raise CalledProcessError(1, args, stderr="private diagnostic")
         return CompletedProcess(args, 0, json.dumps(self.pages[args[-1]]))
@@ -76,6 +78,7 @@ class BacklogReport(unittest.TestCase):
         return self.workflow(BLOCKERS=expected, VERIFIED=verified)
 
     def workflow(self, **inputs):
+        self.reads.clear()
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149", **inputs}
         with patch.dict(os.environ, env), patch("subprocess.run", self.github), redirect_stdout(output):
@@ -165,6 +168,55 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", summary)
         self.assertEqual(summary, self.readiness(verified="90,147"))
 
+    def test_unknown_prerequisite_cannot_hide_a_separate_count_conflict(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[blockers(148)] = [[issue(400)]]
+        self.pages[ISSUES][0][3]["issue_dependencies_summary"] = {"total_blocked_by": 2, "blocked_by": 0}
+        summary = self.readiness(verified="90,147")
+        self.assertEqual(summary.count(f"Unknown prerequisite {ticket(400)}"), 1)
+        self.assertEqual(summary.count("Inconsistent blocker counts"), 1)
+        self.assertIn(f"Issue list reports 2 prerequisites for {ticket(148)} (0 open)", summary)
+        self.assertIn("blocker list returned 1 (1 open)", summary)
+        self.assertIn(f"- Unverified {ticket(148)}", summary)
+        self.assertIn(f"- Ready {ticket(149)}", summary)
+        self.assertNotIn("Missing blocker", summary)
+
+    def test_unlisted_prerequisite_keeps_conflicting_sources_and_paths(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[blockers(148)][0].append(dict(issue(400), state_reason="private diagnostic"))
+        self.pages[blockers(149)][0].append(dict(issue(400, "closed"), state_reason="completed"))
+
+        summary = self.readiness(verified="90,147")
+        self.assertEqual(summary.count(f"Unknown prerequisite {ticket(400)}"), 1)
+        self.assertEqual(summary.count(f"State evidence for {ticket(400)}"), 1)
+        self.assertIn(f"Blocker list for {ticket(148)} reports {ticket(400)} as open (unknown reason).", summary)
+        self.assertIn(f"Blocker list for {ticket(149)} reports {ticket(400)} as closed (completed).", summary)
+        for number in (148, 149):
+            self.assertIn(f"- Unverified {ticket(number)}", summary)
+            self.assertIn(f"{ticket(number)} → {ticket(400)}. Conflicting issue state", summary)
+        self.assertNotIn("private diagnostic", summary)
+        self.assertNotIn("Missing blocker", summary)
+        self.assertNotIn(blockers(400), self.reads)
+
+    def test_shared_count_conflict_is_explained_once_across_transitive_paths(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[ISSUES][0][2]["issue_dependencies_summary"] = {"total_blocked_by": 2, "blocked_by": 0}
+        summary = self.readiness(verified="90,147")
+        self.assertEqual(summary.count("Inconsistent blocker counts"), 1)
+        self.assertIn(f"Issue list reports 2 prerequisites for {ticket(147)}", summary)
+        self.assertIn("blocker list returned 1", summary)
+        for number in (147, 148, 149):
+            self.assertIn(f"- Unverified {ticket(number)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)}. See dependency evidence", summary)
+        self.assertNotIn("Missing blocker", summary)
+
     def test_incomplete_dependency_reads_do_not_invent_defects_or_readiness(self):
         self.maryport()
         self.close_issue(90)
@@ -185,6 +237,40 @@ class BacklogReport(unittest.TestCase):
         self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)}", result)
         self.assertNotIn("- Ready", result)
 
+    def test_open_hold_survives_a_disputed_state_reason(self):
+        self.maryport()
+        self.close_issue(147)
+        self.pages[blockers(147)][0][0]["state_reason"] = "reopened"
+        summary = self.readiness(verified="147")
+        for number in (147, 148, 149):
+            self.assertIn(f"- Blocked {ticket(number)}", summary)
+        self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)} is open", summary)
+        self.assertIn(f"{ticket(147)} → {ticket(90)}. Conflicting issue state", summary)
+        self.assertEqual(summary.count(f"reports {ticket(90)} as open (reopened)."), 1)
+        self.assertNotIn("- Ready", summary)
+
+    def test_shared_state_conflict_preserves_a_separate_open_blocker(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[ISSUES][0].append(issue(77))
+        self.pages[blockers(77)] = [[]]
+        self.pages[blockers(148)] = [[issue(147)], [issue(77)]]
+        expected = BLOCKERS + " 148=77"
+
+        summary = self.readiness(expected, "90,147")
+        self.assertIn(f"- Blocked {ticket(148)}", summary)
+        self.assertIn(f"{ticket(148)} → {ticket(77)} is open", summary)
+        self.assertIn(f"- Unverified {ticket(149)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)}. Conflicting issue state", summary)
+        self.assertEqual(summary.count(f"Issue list reports {ticket(147)} as closed (completed)."), 1)
+        self.assertEqual(summary.count(f"Blocker list for {ticket(148)} reports {ticket(147)} as open."), 1)
+        self.assertNotIn("Missing blocker", summary)
+        self.assertNotIn("- Ready", summary)
+        self.pages[blockers(148)].reverse()
+        self.assertEqual(self.readiness(expected, "90,147"), summary)
+
     def test_conflicting_blocker_state_affects_every_dependant(self):
         self.maryport()
         self.close_issue(90)
@@ -200,6 +286,11 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("private diagnostic", summary)
         self.assertNotIn("- Ready", summary)
         self.assertNotIn("- Completed", summary)
+
+        unverified = self.readiness(verified="90")
+        self.assertIn(f"{ticket(147)} (state disputed)", unverified)
+        self.assertIn(f"- Unverified {ticket(147)}", unverified)
+        self.assertNotIn(f"{ticket(147)} is closed", unverified)
 
     def test_missing_and_disputed_membership_cannot_clear_inherited_holds(self):
         self.maryport()
@@ -302,6 +393,87 @@ class BacklogReport(unittest.TestCase):
                 self.assertNotIn("- Ready", result)
                 self.assertNotIn("- Completed", result)
 
+    def maryport_parent_conflict(self):
+        self.maryport()
+        self.close_issue(147)
+        self.pages[blockers(148)][0][0]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+
+    def test_shared_parent_conflict_explains_both_sources_once(self):
+        self.maryport_parent_conflict()
+        self.close_issue(90)
+
+        summary = self.readiness(verified="90,147")
+        self.assertIn(f"{SPEC} — 2 confirmed", summary)
+        child = f"Child list for {SPEC} includes {ticket(147)}."
+        claim = f"Blocker list for {ticket(148)} names {OTHER} as the parent of {ticket(147)}."
+        self.assertEqual(summary.count(child), 1, summary)
+        self.assertEqual(summary.count(claim), 1)
+        self.assertEqual(summary.count("Verify inherited blockers"), 1)
+        for number in (147, 148, 149):
+            self.assertIn(f"- Unverified {ticket(number)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)}. Conflicting parent", summary)
+        self.assertNotIn(f"{ticket(147)} via parent", summary)
+        self.assertNotIn("- Ready", summary)
+        self.assertNotIn("- Completed", summary)
+
+    def test_blocker_parent_claim_keeps_the_confirmed_direct_hold(self):
+        self.maryport_parent_conflict()
+        summary = self.readiness(verified="147")
+        for number in (147, 148, 149):
+            self.assertIn(f"- Blocked {ticket(number)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)} → {ticket(90)} is open", summary)
+            self.assertIn(f"{ticket(number)} → {ticket(147)}. Conflicting parent", summary)
+        self.assertEqual(summary.count(f"Blocker list for {ticket(148)} names {OTHER}"), 1)
+        self.assertNotIn(f"{ticket(147)} via parent", summary)
+        self.assertNotIn("- Ready", summary)
+        self.assertNotIn("- Completed", summary)
+
+    def test_unavailable_child_list_does_not_make_agreeing_sources_conflict(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[CHILDREN] = None
+        self.pages[blockers(148)][0][0]["parent_issue_url"] = f"https://api.github.com/{API}/86"
+        for issue_parent in (None, 86, 42):
+            with self.subTest(issue_parent=issue_parent):
+                if issue_parent:
+                    self.pages[ISSUES][0][2]["parent_issue_url"] = f"https://api.github.com/{API}/{issue_parent}"
+                summary = self.readiness(verified="90,147")
+                self.assertIn(f"Incomplete for {SPEC}. Could not read sub-issues", summary)
+                self.assertIn(f"- Unverified {ticket(148)}", summary)
+                self.assertNotIn("Missing parent", summary)
+                self.assertNotIn("- Ready", summary)
+                if issue_parent == 42:
+                    self.assertIn(f"{ticket(148)} → {ticket(147)}. Conflicting parent", summary)
+                else:
+                    self.assertIn(f"{ticket(148)} → {ticket(147)}. Unverified parent", summary)
+                    self.assertNotIn("Conflicting parent", summary)
+
+    def test_multiple_parent_claims_keep_the_direct_hold_and_all_sources(self):
+        self.maryport()
+        self.close_issue(147)
+        self.pages[ISSUES][0][2]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        self.pages[blockers(148)][0][0]["parent_issue_url"] = f"https://api.github.com/{API}/73"
+        self.pages[blockers(149)][0][0]["parent_issue_url"] = "foreign diagnostic"
+
+        summary = self.readiness(verified="147")
+        self.assertIn("2 confirmed", summary)
+        for number in (147, 148, 149):
+            self.assertIn(f"- Blocked {ticket(number)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)} → {ticket(90)} is open", summary)
+        self.assertNotIn(f"{ticket(147)} via parent", summary)
+        self.assertEqual(summary.count(f"Child list for {SPEC} includes {ticket(147)}."), 1)
+        self.assertEqual(summary.count(f"Issue record names {OTHER} as the parent of {ticket(147)}."), 1)
+        self.assertEqual(summary.count(f"Blocker list for {ticket(148)} names {ticket(73)}"), 1)
+        self.assertIn(f"Blocker list for {ticket(149)} gives an invalid reference", summary)
+        self.assertNotIn("foreign diagnostic", summary)
+        self.pages[ISSUES][0].reverse()
+        self.pages[CHILDREN][0].reverse()
+        self.assertEqual(self.readiness("149=147 148=147 147=90 86=90", "147"), summary)
+
     def test_parent_dispute_in_blocker_read_precedes_membership_advice(self):
         self.maryport()
         record = self.pages[blockers(148)][0][0]
@@ -319,6 +491,42 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("Attach the ticket", uncertain)
         self.assertNotIn("Missing parent", uncertain)
         self.assertNotIn("- Ready", uncertain)
+
+    def test_sections_agree_in_either_order_without_further_reads(self):
+        self.maryport_parent_conflict()
+        self.close_issue(90)
+        summary = self.readiness(verified="90,147")
+        self.assertIn(f"{SPEC} — 2 confirmed", summary)
+        self.assertIn(f"- Unverified {ticket(149)}", summary)
+
+        for order in ((membership, readiness), (readiness, membership)):
+            with self.subTest(first=order[0].__name__), patch("subprocess.run", self.github):
+                self.reads.clear()
+                evidence = reconcile(REPO, 86, {147, 148, 149}, BLOCKERS, "90,147")
+                self.assertCountEqual(self.reads, self.pages.keys())
+                sections = {render: render(evidence) for render in order}
+                self.assertEqual(f"{sections[membership]}\n\n## Ticket readiness\n\n{sections[readiness]}\n",
+                                 summary)
+                for render in reversed(order):
+                    self.assertEqual(render(evidence), sections[render])
+                self.assertCountEqual(self.reads, self.pages.keys())
+
+    def test_failed_blocker_read_is_local_and_never_retried(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[blockers(148)] = None
+        membership_only = self.workflow(BLOCKERS="")
+        self.assertIn(f"{SPEC} — 3 confirmed", membership_only)
+        self.assertCountEqual(self.reads, [ISSUES, CHILDREN])
+        summary = self.readiness(verified="90,147")
+        self.assertCountEqual(self.reads, self.pages.keys())
+        self.assertIn(f"{SPEC} — 3 confirmed", summary)
+        self.assertIn(f"- Unverified {ticket(148)}", summary)
+        self.assertIn(f"- Ready {ticket(149)}", summary)
+        self.assertIn("Incomplete blocker list", summary)
+        self.assertNotIn("Missing blocker", summary)
+        self.assertNotIn("private diagnostic", summary)
 
     def test_workflow_entry_point_emits_the_summary(self):
         output = self.workflow()

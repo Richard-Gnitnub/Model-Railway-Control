@@ -20,7 +20,33 @@ class Backlog:
     failures: dict[int | None, str] = field(default_factory=dict)
     unverified: dict[int, str] = field(default_factory=dict)
     disputed_states: set[int] = field(default_factory=set)
+    state_sources: dict[int, dict[str, dict]] = field(default_factory=lambda: defaultdict(dict))
+    parent_sources: dict[int, dict[str, int | None]] = field(default_factory=lambda: defaultdict(dict))
+    parent_disputes: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
+
+    def observe_parent(self, child, source, api, url):
+        named = local_parent(api, url)
+        claim = f"names {self.link(named)}" if named is not None else "gives an invalid reference"
+        fact = f"{source} {claim} as the parent of {self.link(child)}."
+        self.parent_sources[child][fact] = named
+        return named
+
+    def parent_evidence(self, child):
+        return [f"  - {fact}" for fact in sorted(self.parent_sources.get(child, ()))]
+
+    def observe_state(self, number, record, source):
+        sources = self.state_sources[number]
+        reference = self.issues.get(number) or next(iter(sources.values()), record)
+        sources[source] = record
+        if any(reference.get(key) != record.get(key) for key in ("state", "state_reason")):
+            self.disputed_states.add(number)
+
+    def confirmed_open(self, number):
+        # A different reopening reason cannot overturn agreement on an open hold.
+        return self.issues[number]["state"] == "open" and all(
+            item["state"] == "open" for item in self.state_sources.get(number, {}).values()
+        )
 
     def link(self, number):
         return f"[#{number}](https://github.com/{self.repository}/issues/{number})"
@@ -65,8 +91,15 @@ def local_parent(api, url):
     return None
 
 
-def same_state(left, right):
-    return all(left.get(key) == right.get(key) for key in ("state", "state_reason"))
+def describe_state(record):
+    """Never copy arbitrary state reasons into a public summary."""
+    state = record["state"]
+    reason = record.get("state_reason")
+    if reason is None:
+        return state
+    if reason not in ("completed", "not_planned", "duplicate", "reopened"):
+        reason = "unknown reason"
+    return f"{state} ({reason})"
 
 
 def read_backlog(repository, parent=None):
@@ -104,11 +137,14 @@ def read_backlog(repository, parent=None):
 
         for child, record in children.items():
             claims[child].add(number)
-            if child in data.issues and not same_state(data.issues[child], record):
-                data.disputed_states.add(child)
-            named = local_parent(api, record.get("parent_issue_url"))
-            if named is not None:
-                claims[child].add(named)
+            source = f"Child list for {data.link(number)}"
+            data.parent_sources[child][f"{source} includes {data.link(child)}."] = number
+            data.observe_state(child, record, source)
+            if "parent_issue_url" in record:
+                named = data.observe_parent(child, f"Child record under {data.link(number)}",
+                                            api, record["parent_issue_url"])
+                if named is not None:
+                    claims[child].add(named)
         parent_url = f"{api}/{number}"
         if total is not None and (type(total) is not int or total < 0):
             data.failures[number] = "Invalid child count. Check the child list and retry."
@@ -134,8 +170,10 @@ def resolve_parents(data, claims, api):
     for number in data.issues.keys() | claims.keys():
         candidates = claims.get(number, set())
         issue = data.issues.get(number, {})
-        named = local_parent(api, issue.get("parent_issue_url"))
         linked.update(candidates)
+        named = None
+        if "parent_issue_url" in issue:
+            named = data.observe_parent(number, "Issue record", api, issue["parent_issue_url"])
         if named is not None:
             linked.add(named)
             if not candidates:
@@ -145,6 +183,7 @@ def resolve_parents(data, claims, api):
                 continue
             candidates = candidates | {named}
         if len(candidates) > 1:
+            data.parent_disputes.add(number)
             links = ", ".join(data.link(n) for n in sorted(candidates))
             data.unverified[number] = f"GitHub lists conflicting parents {links}. Reconcile the links and retry."
         elif "parent_issue_url" in issue and named is None:
@@ -162,37 +201,25 @@ def resolve_parents(data, claims, api):
 
 
 def blocker_discrepancy(data, number, records):
-    inconsistent = []
-    api = f"https://api.github.com/repos/{data.repository}/issues"
-    for other, record in records.items():
-        if "parent_issue_url" in record:
-            named = local_parent(api, record["parent_issue_url"])
-            if named is None or named != data.parents.get(other):
-                data.unverified[other] = "Conflicting parent in blocker data. Verify inherited blockers."
-                data.standalone.discard(other)
-                data.standalone.discard(named)
-        listed = data.issues.get(other)
-        if not listed:
-            inconsistent.append(data.link(other))
-        elif not same_state(listed, record):
-            # This evidence also affects dependants reached through other reads.
-            data.disputed_states.add(other)
-            inconsistent.append(data.link(other))
-    if inconsistent:
-        return f"Unknown or inconsistent prerequisite {', '.join(inconsistent)}."
-    if "issue_dependencies_summary" in data.issues[number]:
-        summary = data.issues[number]["issue_dependencies_summary"]
-        counts = {"total_blocked_by": len(records),
-                  "blocked_by": sum(item["state"] == "open" for item in records.values())}
-        if not isinstance(summary, dict) or any(
-                type(summary.get(key)) is not int or summary[key] != count for key, count in counts.items()):
-            return "Inconsistent blocker counts."
+    if "issue_dependencies_summary" not in data.issues[number]:
+        return None
+    summary = data.issues[number]["issue_dependencies_summary"]
+    counts = {"total_blocked_by": len(records),
+              "blocked_by": sum(item["state"] == "open" for item in records.values())}
+    if not isinstance(summary, dict) or any(type(summary.get(key)) is not int for key in counts):
+        return "Invalid issue list counts. Compare the prerequisite list with the issue summary."
+    if any(summary[key] != count for key, count in counts.items()):
+        return (f"Inconsistent blocker counts. Issue list reports {summary['total_blocked_by']} "
+                f"prerequisites for {data.link(number)} ({summary['blocked_by']} open), "
+                f"blocker list returned {len(records)} ({counts['blocked_by']} open).")
     return None
 
 
 def read_blockers(data, numbers):
     """Read each reachable issue once, including parents of prerequisites."""
     pending = set(numbers)
+    api = f"https://api.github.com/repos/{data.repository}/issues"
+    disputed = set()
     edges = {}
     failures = {}
     while pending:
@@ -210,30 +237,47 @@ def read_blockers(data, numbers):
         except (OSError, subprocess.SubprocessError, ValueError):
             failures[number] = "Incomplete blocker list."
             continue
+        for other, record in records.items():
+            if other not in data.issues:
+                failures[other] = f"Unknown prerequisite {data.link(other)}."
+            source = f"Blocker list for {data.link(number)}"
+            data.observe_state(other, record, source)
+            if "parent_issue_url" in record:
+                named = data.observe_parent(other, source, api, record["parent_issue_url"])
+                if named is None or named != data.parents.get(other):
+                    disputed.add(other)
+                    data.standalone.discard(named)
         problem = blocker_discrepancy(data, number, records)
         if problem:
             failures[number] = problem
-            continue
+        # Incomplete evidence cannot prove absence. Known links still carry holds.
         edges[number] = sorted(records)
-        pending.update(records.keys() - edges.keys())
-    # Resolve disputes after the final page so lookup order cannot affect traversal.
-    for disputed in data.unverified:
-        data.parents.pop(disputed, None)
+        pending.update(edges[number])
+    # Keep traversal independent of the order in which competing claims arrive.
+    for child in disputed:
+        data.parents.pop(child, None)
+        data.standalone.discard(child)
+        candidates = set(data.parent_sources[child].values())
+        if len(candidates) == 1 and candidates <= data.failures.keys():
+            # All sources point to the same parent, but its child list is unavailable.
+            data.unverified.setdefault(child, "Parent list incomplete. Check access and retry.")
+        else:
+            data.parent_disputes.add(child)
+            data.unverified.setdefault(child, "Conflicting parent in blocker data. Verify inherited blockers "
+                                               "and reconcile the parent links.")
     return edges, failures
 
 
 def compare_blockers(data, approved, edges, failures):
     """An inherited hold does not replace an approved direct link."""
     findings = defaultdict(list)
-    for number in data.disputed_states:
-        findings[number].append("Conflicting issue state across reads. Verify the outcome and retry.")
     for number, reason in failures.items():
         expected = ", ".join(data.link(n) for n in sorted(approved.get(number, set())))
         if expected:
             reason += f" Expected prerequisites include {expected}."
         findings[number].append(f"{reason} Check blocker access and retry.")
     for number, expected in approved.items():
-        if number in failures:
+        if number in failures or any(other not in data.issues for other in edges[number]):
             continue
         actual = set(edges[number])
         for blocker in sorted(expected - actual):
@@ -254,15 +298,69 @@ def compare_blockers(data, approved, edges, failures):
     return findings
 
 
-def readiness(data, tickets, edges, verified, findings):
+@dataclass(frozen=True)
+class ReportEvidence:
+    data: Backlog
+    parent: int
+    tickets: set[int]
+    edges: dict[int, list[int]] = field(default_factory=dict)
+    verified: set[int] = field(default_factory=set)
+    findings: dict[int, list[str]] = field(default_factory=dict)
+    unavailable: str = ""
+
+
+def reconcile(repository, parent, tickets, blockers="", verified=""):
+    """Finish every requested read before handing either section its evidence."""
+    data = read_backlog(repository, parent)
+
+    def unavailable(reason):
+        return ReportEvidence(data, parent, tickets, unavailable=reason)
+
+    if not data.issues:
+        return unavailable("Issue list unavailable.")
+
+    approved = {n: set() for n in tickets | {parent}}
+    if blockers.strip() != "none":
+        pairs = blockers.split()
+        if not pairs:
+            return unavailable("Unverified readiness. Supply the approved blockers or `none`.")
+        for pair in pairs:
+            if not re.fullmatch(rf"{ISSUE_NUMBER}={ISSUE_NUMBER}", pair):
+                return unavailable("Unverified readiness. Supply issue=prerequisite pairs separated by spaces.")
+            number, blocker = map(int, pair.split("="))
+            if number not in approved or blocker in approved[number]:
+                return unavailable("Unverified readiness. Check the scope and duplicates in the blocker list.")
+            approved[number].add(blocker)
+    if verified and not re.fullmatch(rf"{ISSUE_NUMBER}(,{ISSUE_NUMBER})*", verified):
+        return unavailable("Unverified readiness. Check completion numbers.")
+    checked = set(map(int, verified.split(","))) if verified else set()
+    numbers = set(approved).union(*approved.values())
+    edges, failures = read_blockers(data, numbers)
+    findings = compare_blockers(data, approved, edges, failures)
+    for ticket in tickets:
+        if ticket not in data.unverified and data.parents.get(ticket) != parent:
+            findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
+                                    "before relying on inherited blockers.")
+    return ReportEvidence(data, parent, tickets, edges, checked, dict(findings))
+
+
+def readiness(evidence):
     """Parent links pass on holds without requiring the parent to close."""
+    if evidence.unavailable:
+        return evidence.unavailable
+    data = evidence.data
+    findings = evidence.findings
+
     def completed(number):
         issue = data.issues.get(number, {})
-        return (number in verified and issue.get("state") == "closed"
+        return (number in evidence.verified and issue.get("state") == "closed"
                 and issue.get("state_reason") == "completed")
 
     lines = []
-    for ticket in sorted(tickets):
+    for number, reasons in sorted(findings.items()):
+        lines.append(f"- Dependency evidence for {data.link(number)}")
+        lines.extend(f"  - {reason}" for reason in reasons)
+    for ticket in sorted(evidence.tickets):
         pending = [(ticket, data.link(ticket))]
         seen = set()
         active = set()
@@ -283,26 +381,33 @@ def readiness(data, tickets, edges, verified, findings):
             # Leave the active path only after exploring all its outgoing links.
             active.add(number)
             pending.append((number, None))
-            doubts.extend(f"{path}. {finding}" for finding in findings[number])
+            if number in findings:
+                doubts.append(f"{path}. See dependency evidence for {data.link(number)}.")
+            if number in data.disputed_states:
+                doubts.append(f"{path}. Conflicting issue state. See state evidence for {data.link(number)}.")
             if number in data.unverified:
-                doubts.append(f"{path}. {data.unverified[number]}")
+                reason = "Conflicting parent" if number in data.parent_disputes else "Unverified parent"
+                doubts.append(f"{path}. {reason}. See membership for {data.link(number)}.")
             elif data.failures and number not in data.parents:
                 doubts.append(f"{path}. Check incomplete parent links for inherited blockers.")
             if number in data.parents:
                 parent = data.parents[number]
                 pending.append((parent, f"{path} via parent {data.link(parent)}"))
-            for blocker in edges.get(number, []):
+            for blocker in evidence.edges.get(number, []):
                 chain = f"{path} → {data.link(blocker)}"
                 pending.append((blocker, chain))
-                if blocker in data.disputed_states:
+                if blocker not in data.issues:
                     continue
-                if data.issues[blocker]["state"] == "open":
+                if data.confirmed_open(blocker):
                     holds.append(f"{chain} is open. Complete the prerequisite first.")
+                elif blocker in data.disputed_states:
+                    continue
                 elif not completed(blocker):
                     doubts.append(f"{chain} lacks confirmed completion. Verify the outcome and closure.")
                 else:
                     satisfied.add(blocker)
-        if data.issues.get(ticket, {}).get("state") == "closed" and not completed(ticket):
+        if (ticket not in data.disputed_states and data.issues.get(ticket, {}).get("state") == "closed"
+                and not completed(ticket)):
             doubts.append(f"{data.link(ticket)} is closed. Verify the outcome and closure.")
         if holds or doubts:
             status = "Blocked" if holds else "Unverified"
@@ -313,37 +418,7 @@ def readiness(data, tickets, edges, verified, findings):
             links = ", ".join(data.link(n) for n in sorted(satisfied))
             reason = f"Verified prerequisites include {links}." if links else "No prerequisites."
             lines.append(f"- {status} {data.link(ticket)}. {reason}")
-    return lines
-
-
-def dependency_report(data, parent, tickets, blockers, verified):
-    approved = {n: set() for n in tickets | {parent}}
-    if blockers.strip() != "none":
-        pairs = blockers.split()
-        if not pairs:
-            return ["Unverified readiness. Supply the approved blockers or `none`."]
-        for pair in pairs:
-            if not re.fullmatch(rf"{ISSUE_NUMBER}={ISSUE_NUMBER}", pair):
-                return ["Unverified readiness. Supply issue=prerequisite pairs separated by spaces."]
-            number, blocker = map(int, pair.split("="))
-            if number not in approved or blocker in approved[number]:
-                return ["Unverified readiness. Check the scope and duplicates in the blocker list."]
-            approved[number].add(blocker)
-    if verified and not re.fullmatch(rf"{ISSUE_NUMBER}(,{ISSUE_NUMBER})*", verified):
-        return ["Unverified readiness. Check completion numbers."]
-    checked = set(map(int, verified.split(","))) if verified else set()
-    numbers = set(approved).union(*approved.values())
-    edges, failures = read_blockers(data, numbers)
-    findings = compare_blockers(data, approved, edges, failures)
-    for ticket in tickets:
-        if data.parents.get(ticket) != parent:
-            findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
-                                    "before relying on inherited blockers.")
-    lines = readiness(data, tickets, edges, checked, findings)
-    if not any(data.parents.get(ticket) == parent for ticket in tickets):
-        # No verified ticket path can carry the specification's findings.
-        lines.extend(f"- {data.link(parent)}. {reason}" for reason in findings[parent])
-    return lines
+    return "\n".join(lines)
 
 
 def report(repository, expectations, blockers="", verified=""):
@@ -357,16 +432,18 @@ def report(repository, expectations, blockers="", verified=""):
     expected = set(map(int, numbers))
     if parent in expected or len(expected) != len(numbers):
         return invalid
-    data = read_backlog(repository, parent)
-    issues, parents, link = data.issues, data.parents, data.link
-
-    if not issues:
+    evidence = reconcile(repository, parent, expected, blockers, verified)
+    if not evidence.data.issues:
+        link = evidence.data.link
         tickets = ", ".join(link(n) for n in sorted(expected))
         return (f"## Incomplete membership report for {link(parent)}\n\n"
-                f"{data.failures[parent]} Unverified tickets — {tickets}.")
+                f"{evidence.data.failures[parent]} Unverified tickets — {tickets}.")
+    return f"{membership(evidence)}\n\n## Ticket readiness\n\n{readiness(evidence)}"
 
-    # Dependency records can contradict a parent observed in the child lists.
-    readiness_lines = dependency_report(data, parent, expected, blockers, verified)
+
+def membership(evidence):
+    data, parent, expected = evidence.data, evidence.parent, evidence.tickets
+    issues, parents, link = data.issues, data.parents, data.link
     confirmed = 0
     lines = []
     for number in sorted(expected):
@@ -377,6 +454,7 @@ def report(repository, expectations, blockers="", verified=""):
             reason = "An incomplete child list may contain this ticket. Resolve the reported issue and retry."
         if reason:
             lines.append(f"- Unverified parent for {ticket}, expected {link(parent)}. {reason}")
+            lines.extend(data.parent_evidence(number))
         elif parent not in issues:
             # Report observations only. An unavailable specification cannot justify a repair.
             fact = f"is linked to {link(actual)}" if actual is not None else "is absent from the issue list"
@@ -392,7 +470,8 @@ def report(repository, expectations, blockers="", verified=""):
                          f"found {link(actual)}. Move the ticket to the approved parent.")
         else:
             confirmed += 1
-            lines.append(f"- {ticket} ({issues[number]['state']})")
+            state = "state disputed" if number in data.disputed_states else issues[number]["state"]
+            lines.append(f"- {ticket} ({state})")
 
     for number, actual in sorted(parents.items()):
         if actual == parent and number not in expected:
@@ -402,16 +481,27 @@ def report(repository, expectations, blockers="", verified=""):
         lines.append(f"- Incomplete for {link(number)}. {data.failures[number]}")
     for number in sorted(data.unverified.keys() - expected):
         lines.append(f"- Unverified parent for {link(number)}. {data.unverified[number]}")
+        lines.extend(data.parent_evidence(number))
 
     for number in sorted(data.standalone - expected - {parent}):
         lines.append(f"- Review standalone issue {link(number)}. Confirm its role before linking it.")
+
+    for number in sorted(data.disputed_states):
+        issue = link(number)
+        lines.append(f"- State evidence for {issue}. Completion unverified. Verify the outcome. "
+                     "Check blocker access and retry.")
+        if number in issues:
+            lines.append(f"  - Issue list reports {issue} as {describe_state(issues[number])}.")
+        else:
+            lines.append(f"  - The issue list omits {issue}.")
+        for source, record in sorted(data.state_sources[number].items()):
+            lines.append(f"  - {source} reports {issue} as {describe_state(record)}.")
 
     incomplete = bool(data.failures or data.unverified)
     title = "Incomplete membership" if incomplete else "Membership"
     heading = f"## {title} for {link(parent)}"
     if confirmed or not incomplete:
         heading += f" — {confirmed} confirmed"
-    lines.extend(["", "## Ticket readiness", "", *readiness_lines])
     return "\n".join([heading, "", *lines])
 
 
