@@ -300,9 +300,15 @@ impl Server {
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
                     handled_request = true;
-                    if let Some(request) = read_request(&mut stream, &self.host, &self.origin)
-                        && let Some(change) =
-                            self.serve_request(request, Responder::Local(stream), live)?
+                    if let Some(request) = read_request(
+                        &mut stream,
+                        &self.host,
+                        &self.origin,
+                        &self.audit,
+                        "cab",
+                        live.revision(),
+                    ) && let Some(change) =
+                        self.serve_request(request, Responder::Local(stream), live)?
                     {
                         return Ok(change);
                     }
@@ -316,7 +322,7 @@ impl Server {
             }
             if let Some(phone) = &mut self.phone
                 && let Some(pending) = phone
-                    .poll()
+                    .poll(&self.audit, live.revision())
                     .map_err(|error| format!("Maryport phone listener failed: {error}"))?
             {
                 handled_request = true;
@@ -435,8 +441,13 @@ impl Server {
             }
             (true, "/api/cab") => {
                 let command = serde_json::from_slice::<CabRequest>(&request.body);
-                let mut decision =
-                    audit::cab(live, local, paired_client, &request, command.as_ref().ok());
+                let mut decision = audit::cab(
+                    live.revision(),
+                    local.then(|| live.cab_locomotive()),
+                    paired_client,
+                    &request,
+                    command.as_ref().ok(),
+                );
                 if !local && paired_client.is_none() {
                     self.audit
                         .record(decision.result(false, "pairing_required"));
@@ -622,14 +633,18 @@ struct Request {
 }
 
 impl Request {
-    fn read(stream: &mut TcpStream, host: &str, origin: &str) -> Result<Self, Rejection> {
+    fn read(
+        stream: &mut TcpStream,
+        host: &str,
+        origin: &str,
+        bytes: &mut Vec<u8>,
+    ) -> Result<Self, Rejection> {
         let deadline = Instant::now() + REQUEST_TIMEOUT;
-        let mut bytes = Vec::new();
         let end = loop {
             if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                 break end;
             }
-            read_more(stream, &mut bytes, HEADER_LIMIT, deadline, Instant::now)?;
+            read_more(stream, bytes, HEADER_LIMIT, deadline, Instant::now)?;
         };
         let headers = std::str::from_utf8(&bytes[..end])
             .map_err(|_| ("400 Bad Request", "Invalid HTTP headers."))?;
@@ -706,7 +721,7 @@ impl Request {
         }
         let body_end = body_start + length;
         while bytes.len() < body_end {
-            read_more(stream, &mut bytes, body_end, deadline, Instant::now)?;
+            read_more(stream, bytes, body_end, deadline, Instant::now)?;
         }
         Ok(Self {
             post,
@@ -773,14 +788,26 @@ fn header<'a>(headers: &[(&str, &'a str)], name: &str) -> Result<Option<&'a str>
     Ok(value)
 }
 
-fn read_request(stream: &mut TcpStream, host: &str, origin: &str) -> Option<Request> {
+fn read_request(
+    stream: &mut TcpStream,
+    host: &str,
+    origin: &str,
+    audit: &Audit,
+    source: &'static str,
+    revision: usize,
+) -> Option<Request> {
     stream
         .set_nonblocking(false)
         .and_then(|()| stream.set_write_timeout(Some(REQUEST_TIMEOUT)))
         .ok()?;
-    match Request::read(stream, host, origin) {
+    let mut bytes = Vec::new();
+    match Request::read(stream, host, origin, &mut bytes) {
         Ok(request) => Some(request),
         Err((status, message)) => {
+            if bytes.starts_with(b"POST /api/cab ") {
+                let refusal = Decision::new(source, "unknown", "unknown", revision);
+                audit.record(refusal.result(false, message));
+            }
             Response::json(status, json!({"error": message})).write(stream);
             None
         }
@@ -871,12 +898,16 @@ mod tests {
     }
 
     pub(super) fn test_server() -> Server {
+        test_server_for(getrandom::u64().unwrap())
+    }
+
+    fn test_server_for(run: u64) -> Server {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let phone =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
         let host = listener.local_addr().unwrap().to_string();
         Server {
-            audit: Audit::start(getrandom::u64().unwrap()),
+            audit: Audit::start(run),
             last_stop: None,
             listener,
             display: Arc::from([]),
@@ -1182,7 +1213,7 @@ mod tests {
         }
         client.write_all(b"\r\n").unwrap();
         client.write_all(&payload).unwrap();
-        match Request::read(&mut connection, host, expected_origin) {
+        match Request::read(&mut connection, host, expected_origin, &mut Vec::new()) {
             Ok(request) => {
                 let (reply, response) = mpsc::sync_channel(1);
                 assert!(

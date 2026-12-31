@@ -41,14 +41,18 @@ pub(super) fn transfers(
 }
 
 pub(super) fn cab(
-    live: &MaryportLive<'_, '_>,
-    local: bool,
+    revision: usize,
+    local_locomotive: Option<&str>,
     paired: Option<&str>,
     request: &Request,
     command: Option<&CabRequest>,
 ) -> Decision {
-    let source = if local { "cab" } else { "phone" };
-    let mut entry = Decision::new(source, "unknown", "railway", live.revision());
+    let source = if local_locomotive.is_some() {
+        "cab"
+    } else {
+        "phone"
+    };
+    let mut entry = Decision::new(source, "unknown", "railway", revision);
     entry.operator = paired.unwrap_or("unknown").into();
     let Some(command) = command else {
         return entry;
@@ -69,8 +73,7 @@ pub(super) fn cab(
         Some("shunter") => "shunter",
         Some(_) => "unknown",
         None if matches!(command, CabRequest::ManualGoods { .. }) => "shunter",
-        None if super::locomotive_command(command) && local => live.cab_locomotive(),
-        None if super::locomotive_command(command) => "unselected",
+        None if super::locomotive_command(command) => local_locomotive.unwrap_or("unselected"),
         None => "railway",
     }
     .into();

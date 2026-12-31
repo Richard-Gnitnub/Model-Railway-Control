@@ -22,6 +22,9 @@ use model_railway_control::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[path = "support/audit.rs"]
+mod audit_test;
+
 const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
 const TIMEOUT: Duration = Duration::from_secs(3);
 const PASSENGER: &str = "passenger";
@@ -1332,18 +1335,8 @@ fn maryport_reconciles_private_throttle_decisions_with_moving_handover() {
     assert_eq!(replayed.stdout, recording);
     let report: HandoverReport = serde_json::from_slice(&recording).unwrap();
 
-    let path = scratch
-        .0
-        .join("model-railway-control/audit")
-        .join(format!("{}.jsonl", ready.run_id));
-    let deadline = Instant::now() + TIMEOUT;
-    let read = || fs::read_to_string(&path).unwrap_or_default();
-    while read().matches('\n').count() < 5 {
-        assert!(Instant::now() < deadline, "missing throttle decisions");
-        thread::sleep(Duration::from_millis(10));
-    }
+    let retained = audit_test::read(Some(&scratch.0), ready.run_id, 5);
     drop(server);
-    let retained = fs::read_to_string(path).unwrap();
     for marker in ["private-", "drill-desk", "<;>"] {
         assert!(!retained.contains(marker));
     }

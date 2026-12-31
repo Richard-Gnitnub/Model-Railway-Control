@@ -27,7 +27,14 @@ pub(super) fn exchange(
         client.shutdown(Shutdown::Write).unwrap();
     }
     let (mut socket, _) = server.listener.accept().unwrap();
-    if let Some(request) = read_request(&mut socket, &server.host, &server.origin) {
+    if let Some(request) = read_request(
+        &mut socket,
+        &server.host,
+        &server.origin,
+        &server.audit,
+        "cab",
+        live.revision(),
+    ) {
         let reset = server
             .serve_request(request, Responder::Local(socket), live)
             .unwrap();

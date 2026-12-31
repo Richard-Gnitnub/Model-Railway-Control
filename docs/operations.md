@@ -9,6 +9,7 @@ Use the [Actions package](start.md#run-the-headless-simulation). Run commands
 from the repository root.
 
 - [Operate live Maryport](#operate-live-maryport)
+- [Review private command decisions](#review-private-command-decisions)
 - [Run the live Maryport timetable](#run-the-live-maryport-timetable)
 - [Run the signalled Maryport timetable](#run-the-signalled-maryport-timetable)
 - [Rehearse moving takeover with Engine Driver](#rehearse-moving-takeover-with-engine-driver)
@@ -43,6 +44,35 @@ Download the recording from the completed session and verify it with
 `target/release/model-railway-control replay maryport-live-report.json`. The
 recording contains the applied events, observations and ownership transitions.
 The loopback simulator uses the virtual command station.
+
+## Review private command decisions
+
+For [#171](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/171),
+use a private Linux account and a state directory outside the checkout and
+delivery tree. Live servers write under `$XDG_STATE_HOME/model-railway-control/audit`
+or `$HOME/.local/state/model-railway-control/audit`. Keep both files private.
+Never attach them to an issue, a CI report or a distribution.
+
+Find the cab's run ID in `/api/state`. Standalone WiThrottle allocates a
+separate session. Reopen `<session>.jsonl` and compare the decisions with the
+attempts you recorded independently. Each line gives the time in microseconds
+since the Unix epoch, sequence, source, verified phone identity or `unknown`,
+action, target, decision, reason and controller revision. Check old and new
+owners and lease epochs against the handover. A grant records a controller
+decision. Check movement and locks separately in the railway replay.
+
+An existing stop latch or verified throttle lease can link a repeat to the
+first decision via `duplicate_of`. Matching text or timing cannot prove that
+two requests came from one press. Every stop still goes to the controller.
+
+Before ending a run, allow the writer to finish. Check that `<session>.count`
+matches the expected number of rows and that each sequence from 1 through
+that number occurs exactly once. Include automatic ownership changes. Treat
+any missing file, partial row, gap, mismatch or audit warning on standard
+error as incomplete evidence. The writer runs off the command path with a
+bounded queue. A stalled disk or abrupt exit can lose pending records.
+The count cannot detect simultaneous loss of both files. Keep the independent
+attempt list and verify the original replay separately.
 
 ## Run the live Maryport timetable
 

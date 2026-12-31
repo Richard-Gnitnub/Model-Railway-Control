@@ -2,7 +2,7 @@ use std::{
     fmt::Write as _,
     io,
     net::{IpAddr, SocketAddr, TcpListener},
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -11,7 +11,7 @@ use qrcode::{Color, QrCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{CabRequest, Rejection, Request, Response, listen, read_request};
+use super::{Audit, CabRequest, Rejection, Request, Response, audit, listen, read_request};
 
 pub(super) const CLIENT_PREFIX: &str = "phone-";
 const PHONE_LIMIT: usize = 16;
@@ -35,6 +35,17 @@ pub(super) struct PendingRequest {
     pub(super) request: Request,
     pub(super) reply: SyncSender<Response>,
     deadline: Instant,
+}
+
+fn audit_queue_failure(error: TrySendError<PendingRequest>, audit: &Audit, revision: usize) {
+    let request = match error {
+        TrySendError::Full(pending) | TrySendError::Disconnected(pending) => pending.request,
+    };
+    if request.post && request.path == "/api/cab" {
+        let command = serde_json::from_slice(&request.body).ok();
+        let entry = audit::cab(revision, None, None, &request, command.as_ref());
+        audit.record(entry.result(false, "queue_unavailable"));
+    }
 }
 
 struct Phone {
@@ -82,7 +93,11 @@ impl PhoneStation {
         &self.origin
     }
 
-    pub(super) fn poll(&mut self) -> io::Result<Option<PendingRequest>> {
+    pub(super) fn poll(
+        &mut self,
+        audit: &Audit,
+        revision: usize,
+    ) -> io::Result<Option<PendingRequest>> {
         self.workers.retain(|worker| !worker.is_finished());
         if self.workers.len() < CONNECTION_LIMIT {
             match self.listener.accept() {
@@ -90,10 +105,13 @@ impl PhoneStation {
                     let host = self.host.clone();
                     let origin = self.origin.clone();
                     let request_queue = self.request_queue.clone();
+                    let audit = audit.clone();
                     let worker = thread::Builder::new()
                         .name("maryport-phone-http".into())
                         .spawn(move || {
-                            let Some(request) = read_request(&mut stream, &host, &origin) else {
+                            let Some(request) =
+                                read_request(&mut stream, &host, &origin, &audit, "phone", revision)
+                            else {
                                 return;
                             };
                             let (reply, response) = mpsc::sync_channel(1);
@@ -103,7 +121,8 @@ impl PhoneStation {
                                 reply,
                                 deadline,
                             };
-                            if request_queue.try_send(pending).is_err() {
+                            if let Err(error) = request_queue.try_send(pending) {
+                                audit_queue_failure(error, &audit, revision);
                                 return;
                             }
                             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -122,10 +141,10 @@ impl PhoneStation {
                 Err(error) => return Err(error),
             }
         }
-        Ok(self.next_request(Instant::now()))
+        Ok(self.next_request(Instant::now(), audit, revision))
     }
 
-    fn next_request(&self, now: Instant) -> Option<PendingRequest> {
+    fn next_request(&self, now: Instant, audit: &Audit, revision: usize) -> Option<PendingRequest> {
         self.responses.try_iter().find(|pending| {
             if now < pending.deadline {
                 return true;
@@ -133,12 +152,20 @@ impl PhoneStation {
             // A worker timeout must not leave a cab command waiting to run.
             // Late emergency stops still go through normal pairing and run checks.
             let request = &pending.request;
-            request.post
-                && request.path == "/api/cab"
-                && matches!(
-                    serde_json::from_slice(&request.body),
-                    Ok(CabRequest::EmergencyStop { .. })
-                )
+            if !request.post || request.path != "/api/cab" {
+                return false;
+            }
+            let command = serde_json::from_slice(&request.body).ok();
+            if matches!(command, Some(CabRequest::EmergencyStop { .. })) {
+                return true;
+            }
+            let paired = request
+                .credential
+                .as_deref()
+                .and_then(|token| self.paired_client(token));
+            let entry = audit::cab(revision, None, paired, request, command.as_ref());
+            audit.record(entry.result(false, "queue_expired"));
+            false
         })
     }
 
@@ -274,8 +301,13 @@ mod tests {
 
     #[test]
     fn queued_requests_expire_at_deadline_except_for_emergency_stop() {
-        let station =
+        let mut station =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
+        let invitation = json!({"code": station.invitation}).to_string();
+        let joined = station.join(invitation.as_bytes()).unwrap();
+        let token = joined["credential"].as_str().unwrap();
+        let run = getrandom::u64().unwrap();
+        let audit = Audit::start(run);
         let now = Instant::now();
         for (action, deadline) in [
             ("start", now),
@@ -286,9 +318,9 @@ mod tests {
                 post: true,
                 path: "/api/cab".into(),
                 client: None,
-                credential: None,
+                credential: Some(token.into()),
                 locomotive: None,
-                body: json!({"action":action, "run_id":1, "client":"phone-1"})
+                body: json!({"action":action, "run_id":run, "client":"phone-1"})
                     .to_string()
                     .into_bytes(),
             };
@@ -301,12 +333,21 @@ mod tests {
             station.request_queue.try_send(pending).unwrap();
         }
         let next = || {
-            let pending = station.next_request(now).unwrap();
+            let pending = station.next_request(now, &audit, 7).unwrap();
             serde_json::from_slice::<CabRequest>(&pending.request.body).unwrap()
         };
         assert!(matches!(next(), CabRequest::EmergencyStop { .. }));
         assert!(matches!(next(), CabRequest::Start { .. }));
-        assert!(station.next_request(now).is_none());
+        assert!(station.next_request(now, &audit, 7).is_none());
+
+        let data = crate::audit_test::read(None, run, 1);
+        assert!(!data.contains(token));
+        let row: Value = serde_json::from_str(&data).unwrap();
+        assert!(row["source"] == "phone" && row["operator"] == "phone-1");
+        assert_eq!(row["action"], "start");
+        assert_eq!(row["decision"], "refused");
+        assert_eq!(row["reason"], "queue_expired");
+        assert_eq!(row["revision"], 7);
     }
 
     #[test]
@@ -348,7 +389,9 @@ mod tests {
         };
         let mut deliver = |at, live: &mut MaryportLive<'_, '_>| {
             let station = server.phone.as_ref().unwrap();
-            let pending = station.next_request(at).unwrap();
+            let pending = station
+                .next_request(at, &server.audit, live.revision())
+                .unwrap();
             let responder = Responder::Phone(pending.reply);
             let result = server.serve_request(pending.request, responder, live);
             assert!(result.unwrap().is_none());

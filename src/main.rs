@@ -39,6 +39,9 @@ use serde::{
     de::{DeserializeOwned, IgnoredAny},
 };
 
+#[cfg(test)]
+#[path = "../tests/support/audit.rs"]
+mod audit_test;
 mod live_cli;
 mod maryport_checkpoint;
 mod maryport_http;

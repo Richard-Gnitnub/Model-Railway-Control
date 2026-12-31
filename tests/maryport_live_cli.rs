@@ -15,6 +15,9 @@ use model_railway_control::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[path = "support/audit.rs"]
+mod audit_test;
+
 const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
 const CAB: &str = "b16aad75-4b66-41c9-8d51-b5a5a3251aea";
 const OTHER_CAB: &str = "b16aad75-4b66-41c9-8d51-b5a5a3251aeb";
@@ -253,16 +256,8 @@ fn rejected_train_selection_retains_a_private_decision_without_dispatch() {
     assert_eq!(after.revision, before.revision);
     assert_eq!(after.state, before.state);
     assert_eq!(server.command(start).outcome, "applied");
-    let dir = server.state_home.join("model-railway-control/audit");
-    let journal = dir.join(format!("{}.jsonl", before.run_id));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let read = || std::fs::read_to_string(&journal).unwrap_or_default();
-    while read().matches('\n').count() < 2 {
-        assert!(Instant::now() < deadline, "missing cab audit decisions");
-        thread::sleep(Duration::from_millis(10));
-    }
+    let bytes = audit_test::read(Some(&server.state_home), before.run_id, 2);
     drop(server);
-    let bytes = std::fs::read_to_string(&journal).unwrap();
     assert!(!bytes.contains(CAB));
     assert!(!bytes.contains("synthetic-secret"));
     let rows: Vec<Value> = bytes
@@ -279,9 +274,7 @@ fn rejected_train_selection_retains_a_private_decision_without_dispatch() {
     assert_eq!(rows[1]["session"], before.run_id);
 }
 
-#[test]
-fn repeated_stop_preserves_locks_and_a_missing_tail_is_detectable() {
-    let mut server = Server::spawn();
+fn audit_warning(server: &mut Server) -> mpsc::Receiver<()> {
     let stderr = server._process.0.stderr.take().unwrap();
     let (sender, warning) = mpsc::sync_channel(1);
     thread::spawn(move || {
@@ -292,6 +285,47 @@ fn repeated_stop_preserves_locks_and_a_missing_tail_is_detectable() {
             }
         }
     });
+    warning
+}
+
+#[test]
+fn unavailable_storage_warns_and_still_allows_an_emergency_stop() {
+    use model_railway_control::handover::EmergencyStopState;
+
+    let home = std::env::temp_dir().join(format!("offline-audit-{}", getrandom::u64().unwrap()));
+    let mut file = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+    file.write(true).create_new(true).open(&home).unwrap();
+    let mut server = Server::spawn_in(home.clone(), &[]);
+    audit_warning(&mut server)
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+
+    let run = server.state(None).run_id;
+    let command = |action| server.command(json!({"action":action, "client":CAB, "run_id":run}));
+    assert_eq!(command("start").outcome, "applied");
+    server.wait_for(|s| train(&s.state, SHUNTER).speed_mm_per_tick > 0);
+    let stop = command("emergency_stop");
+    assert_eq!(stop.outcome, "applied");
+    let held = stop.snapshot.state;
+    assert_eq!(held.emergency_stop, Some(EmergencyStopState::Stopping));
+    assert!(!held.railway.locks.is_empty());
+    let stopped = server.wait_for(|s| {
+        s.state.emergency_stop == Some(EmergencyStopState::StandstillVerified)
+    });
+    assert_eq!(stopped.state.railway.locks, held.railway.locks);
+    for id in [SHUNTER, PASSENGER] {
+        assert_eq!(train(&stopped.state, id).speed_mm_per_tick, 0);
+    }
+    drop(server);
+    std::fs::remove_file(home).unwrap();
+}
+
+#[test]
+fn repeated_stop_preserves_locks_and_a_missing_tail_is_detectable() {
+    let mut server = Server::spawn();
+    let warning = audit_warning(&mut server);
     let run = server.state(None).run_id;
     let command = |action| server.command(json!({"action":action, "client":CAB, "run_id":run}));
     assert_eq!(command("start").outcome, "applied");
@@ -309,16 +343,7 @@ fn repeated_stop_preserves_locks_and_a_missing_tail_is_detectable() {
 
     let dir = server.state_home.join("model-railway-control/audit");
     let journal = dir.join(format!("{run}.jsonl"));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let data = std::fs::read_to_string(&journal).unwrap_or_default();
-        if data.matches('\n').count() >= 3 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "missing stop decisions");
-        thread::sleep(Duration::from_millis(10));
-    }
-    let data = std::fs::read_to_string(&journal).unwrap();
+    let data = audit_test::read(Some(&server.state_home), run, 3);
     let rows: Vec<Value> = data
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -376,20 +401,8 @@ fn accessory_decisions_include_origin_rejection_and_refused_route() {
     assert!(replayed.status.success());
     assert_eq!(replayed.stdout, report);
 
-    let dir = server.state_home.join("model-railway-control/audit");
-    let journal = dir.join(format!("{run}.jsonl"));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while std::fs::read_to_string(&journal)
-        .unwrap_or_default()
-        .matches('\n')
-        .count()
-        < 5
-    {
-        assert!(Instant::now() < deadline, "missing accessory decisions");
-        thread::sleep(Duration::from_millis(10));
-    }
+    let data = audit_test::read(Some(&server.state_home), run, 5);
     drop(server);
-    let data = std::fs::read_to_string(journal).unwrap();
     assert!(!data.contains("private-"));
     let expected = [
         ("unknown", "refused"),

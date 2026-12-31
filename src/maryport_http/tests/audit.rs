@@ -1,12 +1,10 @@
 use super::*;
 use model_railway_control::maryport_live::replay_operating_session;
-use std::path::PathBuf;
 
 #[test]
 fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(), String> {
     let run = 1 + getrandom::u64().unwrap() % (RUN_ID_LIMIT - 1);
-    let mut server = test_server();
-    server.audit = Audit::start(run);
+    let mut server = test_server_for(run);
     let phone = server.phone.as_mut().unwrap();
     let invite = phone.metadata(true, false, &[]);
     let (_, code) = invite["join_url"]
@@ -18,7 +16,7 @@ fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(
     let joined = phone.join(join.as_bytes()).unwrap();
     let token = joined["credential"].as_str().unwrap();
     let client = joined["client"].as_str().unwrap();
-    assert_eq!(client, "phone-1");
+    assert!(client == "phone-1");
     let features = LiveFeatures {
         live_language: true,
         ..LiveFeatures::default()
@@ -70,7 +68,7 @@ fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(
         let before = live.snapshot();
         assert!(!before.state.railway.locks.is_empty());
         let lease = &before.state.leases["shunter"];
-        assert_eq!(lease.client.as_deref(), Some(client));
+        assert!(lease.client.as_deref() == Some(client));
         let report = live.operating_session_report().unwrap();
         let history = serde_json::to_vec_pretty(&report).unwrap();
 
@@ -113,24 +111,7 @@ fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(
         ("acquire", "unknown", "refused", "no_authority"),
         ("acquire", "passenger", "refused", "no_authority"),
     ];
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/state"));
-    let journal = state
-        .join("model-railway-control/audit")
-        .join(format!("{run}.jsonl"));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while fs::read_to_string(&journal)
-        .unwrap_or_default()
-        .matches('\n')
-        .count()
-        < expected.len()
-    {
-        assert!(Instant::now() < deadline, "missing phone decisions");
-        thread::sleep(Duration::from_millis(10));
-    }
-    let data = fs::read_to_string(journal).unwrap();
+    let data = crate::audit_test::read(None, run, expected.len());
     for secret in [
         code,
         token,
@@ -151,6 +132,14 @@ fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(
         assert!(row["operator"] == client && row["source"] == "phone");
         assert!(row["action"] == action && row["target"] == target);
         assert!(row["decision"] == decision && row["reason"] == reason);
+        if i == 3 {
+            let transfer = &row["transfers"][0];
+            assert_eq!(transfer["previous"], "automation");
+            assert_eq!(transfer["new"], "manual");
+            assert_eq!(transfer["target"], "shunter");
+        } else {
+            assert!(row["transfers"].as_array().unwrap().is_empty());
+        }
         if i >= 3 {
             assert_eq!(row["revision"], revision);
         }

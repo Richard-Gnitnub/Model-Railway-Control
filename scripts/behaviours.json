@@ -430,5 +430,29 @@
     "accept": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart",
     "reject": "tests/maryport_operating_session_cli.rs | a_failed_private_record_rename_preserves_the_last_committed_journal",
     "replay": "tests/maryport_operating_session_cli.rs | cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked"
+  },
+  {
+    "requirement": "For #171, retain paired and local decisions including the wrong phone identity and disallowed train selection. Preserve state, route locks and the original replay.",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay",
+    "reject": "tests/maryport_live_cli.rs | rejected_train_selection_retains_a_private_decision_without_dispatch",
+    "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
+  },
+  {
+    "requirement": "For #171, link verified reselection to the original lease and reconcile each moving ownership transfer with replay. Keep raw throttle input out of decisions.",
+    "accept": "tests/drill_withrottle_cli.rs | maryport_reconciles_private_throttle_decisions_with_moving_handover",
+    "reject": "src/lib.rs | withrottle::tests::gateway::malformed_speed_stop_and_quit_retain_separate_private_decisions",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_reconciles_private_throttle_decisions_with_moving_handover"
+  },
+  {
+    "requirement": "For #171, retain repeated stops against the same latch and expose lost or unavailable audit storage without preventing emergency stopping under lock.",
+    "accept": "tests/maryport_live_cli.rs | repeated_stop_preserves_locks_and_a_missing_tail_is_detectable",
+    "reject": "tests/maryport_live_cli.rs | unavailable_storage_warns_and_still_allows_an_emergency_stop",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset"
+  },
+  {
+    "requirement": "For #171, record accessory route decisions including origin, stale input and lock refusals independently of replay.",
+    "accept": "tests/maryport_live_cli.rs | accessory_decisions_include_origin_rejection_and_refused_route",
+    "reject": "src/main.rs | maryport_http::accessory::tests::recording::replay_preserves_the_route_after_a_jam_and_a_refused_move",
+    "replay": "tests/maryport_live_cli.rs | accessory_decisions_include_origin_rejection_and_refused_route"
   }
 ]
