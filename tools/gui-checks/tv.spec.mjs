@@ -699,8 +699,8 @@ test('R13 restarts under lock between a brake retest pass and cab acknowledgemen
     const ack = cab.locator('#live-acknowledge-separation-recovery');
     const restore = cab.locator('#live-restore-siding-feedback');
     const retry = cab.locator('#brake-retry');
-    async function openDrill() {
-      live = await launchMaryport(options);
+    async function openDrill(settings) {
+      live = await launchMaryport(settings);
       await Promise.all([visit(cab, live.origin + '/cab'), visit(tv, live.origin + '/tv')]);
       await tv.bringToFront();
       const sound = tv.getByRole('button', { name: 'Layout sound' });
@@ -708,7 +708,7 @@ test('R13 restarts under lock between a brake retest pass and cab acknowledgemen
       await expect(sound).toHaveAttribute('aria-pressed', 'true');
     }
 
-    await openDrill();
+    await openDrill(options);
     await cab.getByRole('button', { name: 'Start brake-retest drill' }).click();
     await expect(restore).toBeEnabled({ timeout: 14000 });
     // At 50 ms per tick a moving passenger can advance the simulation
@@ -729,9 +729,9 @@ test('R13 restarts under lock between a brake retest pass and cab acknowledgemen
     expect(before.state.brake_test).toMatchObject({ stage: 'passed', retest: true, withdrawn: false });
     expect((await stat(options.checkpoint)).size).toBeGreaterThan(0);
 
-    // Terminate the actual controller. Only the checkpoint carries over to the new process.
+    // Reopen the committed checkpoint in a fresh controller process.
     await live.close();
-    await openDrill();
+    await openDrill({ ...options, recover: true });
     await expect(restore).toBeEnabled();
     await expect(retry).toBeDisabled();
     const restarted = await live.state();

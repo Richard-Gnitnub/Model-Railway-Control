@@ -193,6 +193,15 @@ server must close without acknowledging the next command. Restoring the
 directory and reopening the saved session must preserve the locks and
 occupancy under a new recovery hold.
 
+For [checkpoint freshness](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/170),
+retain a valid journal before the wagon parks. Record the later occupancy,
+wagon position and locks from the cab independently of the saved file.
+Substitute only the earlier journal. Startup must fail without altering the
+evidence or announcing a service. Restore the current journal at the same
+path and compare it with the cab observations under a fresh recovery hold.
+Challenge missing or mismatched evidence, including an interrupted write.
+Process interruption cannot establish behaviour after physical power loss.
+
 The [WiThrottle tests](../src/withrottle/tests/gateway.rs) use loopback
 sockets and advance the railway clock explicitly. They check the replies
 on the wire and the resulting ownership, speed requests and route locks.
@@ -913,14 +922,25 @@ python3 tools/benchmark-timetable.py target/release/model-railway-control \
   --trains 2 4 8 16 32 64 --output target/evidence/benchmark.json
 ```
 
-For the compatibility check, stage the two executable and HTML packages in
-separate directories. Start an isolated signalled session using
-`--session-recovery --checkpoint <file>`. Stop while the wagon is parked and a
-moving train holds a route. Start the next package with the same simulator
-options and checkpoint. Compare wagon occupancy, train positions, timetable
-progress and locks. Verify standstill, read fresh feedback and acknowledge from
-the cab before moving. Repeat in reverse using a checkpoint written by the newer
-package. Finish the timetable and compare both packages’ replay output with the
+Establish the [supported release history](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/90)
+independently for each system. Unknown history blocks the affected checks.
+For a proven first supported release, verify clean installation, preservation,
+backup, restoration and recovery from interrupted installation and corruption.
+
+For an upgrade, stage both executable and HTML
+packages separately. Start an isolated signalled session on the immediately
+preceding supported release using its documented creation command. For a
+package with explicit creation, use `--session-recovery --new-checkpoint <file>`.
+Stop while the wagon is parked and a moving train holds a route. Start the
+next package with `--session-recovery --checkpoint <file>`, the same account,
+canonical path, trusted state directory and simulator settings. Preserve any
+refusal. Never create missing evidence from the journal to force a pass.
+
+Compare wagon occupancy, train positions, timetable progress and locks.
+Verify standstill, read fresh feedback, reconcile and acknowledge from the
+cab. Require fresh authority before moving. Repeat in reverse using a fresh
+checkpoint written by the newer package and the predecessor’s recovery
+command. Finish the timetable and compare both packages’ replay output with the
 downloaded report. [Qualification harness](../tests/maryport_qualification.rs) ·
 [Session recovery](protection.md#recover-a-live-maryport-session)
 

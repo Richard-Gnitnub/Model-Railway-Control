@@ -26,12 +26,14 @@ function operatorAddress() {
   return host;
 }
 
-export async function launchMaryport({args = [], tickMs = 450, operator = false, checkpoint, withrottle = false} = {}) {
+export async function launchMaryport({
+  args = [], tickMs = 450, operator = false, checkpoint, recover = false, withrottle = false,
+} = {}) {
   await Promise.all([access(binaryPath), access(displayPath)]);
   const options = ['serve-maryport', displayPath, '127.0.0.1:0', String(tickMs)];
   if (withrottle) options.push('127.0.0.1:0');
   if (operator) options.push('--operator-station', `${operatorAddress()}:0`);
-  if (checkpoint) options.push('--checkpoint', checkpoint);
+  if (checkpoint) options.push(recover ? '--checkpoint' : '--new-checkpoint', checkpoint);
   const child = spawn(binaryPath, [...options, ...args], {stdio: ['ignore', 'pipe', 'pipe']});
   const lines = createInterface({input: child.stdout});
   const log = [];

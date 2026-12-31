@@ -48,10 +48,15 @@ pub struct ListenAddresses {
     pub operator: Option<SocketAddr>,
 }
 
+pub enum CheckpointStart<'a> {
+    New(&'a Path),
+    Recover(&'a Path),
+}
+
 pub struct SessionOptions<'a> {
     pub accessory_node: bool,
     pub maryport_r13: bool,
-    pub checkpoint: Option<&'a Path>,
+    pub checkpoint: Option<CheckpointStart<'a>>,
     pub braking_profile: Option<BrakingRates>,
     pub pilot: Option<MaryportPilot>,
     pub features: LiveFeatures,
@@ -67,12 +72,15 @@ pub fn serve(
     if !addresses.local.ip().is_loopback() {
         return Err("the Maryport simulator requires a loopback address".to_owned());
     }
-    let checkpoint = options.checkpoint.map(CheckpointStore::open).transpose()?;
-    let mut saved = checkpoint
-        .as_ref()
-        .map(CheckpointStore::load_committed)
-        .transpose()?
-        .flatten();
+    let (checkpoint, mut saved) = match options.checkpoint {
+        None => (None, None),
+        Some(CheckpointStart::New(path)) => (Some(CheckpointStore::create(path)?), None),
+        Some(CheckpointStart::Recover(path)) => {
+            let store = CheckpointStore::open(path)?;
+            let saved = store.load_committed()?;
+            (Some(store), Some(saved))
+        }
+    };
     let display = if options.accessory_node {
         include_bytes!("../tools/tv-display/accessory.html").to_vec()
     } else {

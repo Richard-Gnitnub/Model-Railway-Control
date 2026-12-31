@@ -225,7 +225,7 @@ fn idle_poll_persists_one_disconnect_before_the_next_movement_tick() -> Result<(
         assert_eq!(live.operating_session_report().unwrap(), report);
 
         let store = server.checkpoint.as_ref().unwrap();
-        let saved = store.load_committed()?.unwrap();
+        let saved = store.load_committed()?;
         with_maryport_live_features(RUN + 1, None, None, FEATURES, |restarted| {
             saved.restore(restarted)?;
             let after = restarted.snapshot();

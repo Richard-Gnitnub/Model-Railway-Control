@@ -93,6 +93,11 @@ impl Server {
         Self::spawn(RECOVERY_OPTIONS, Some(checkpoint))
     }
 
+    fn create(options: &[&str], path: &Path, tick_ms: &str) -> Self {
+        let mut command = Self::program(options, None, tick_ms);
+        Self::launch(command.arg("--new-checkpoint").arg(path))
+    }
+
     fn program(options: &[&str], checkpoint: Option<&Path>, tick_ms: &str) -> Command {
         let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
         let mut command = Command::new(BINARY);
@@ -279,7 +284,8 @@ fn failed_checkpoint_commit_withholds_the_reply_and_preserves_the_last_grant() {
     std::fs::create_dir(&directory).unwrap();
     let path = directory.join("session.json");
     // Keep the clock between ticks so the command itself must commit the next revision.
-    let mut command = Server::program(RECOVERY_OPTIONS, Some(&path), "60000");
+    let mut command = Server::program(RECOVERY_OPTIONS, None, "60000");
+    command.arg("--new-checkpoint").arg(&path);
     let mut server = Server::launch(command.stderr(Stdio::piped()));
     let ready = server.state();
     let start = recovery_command(&server, &ready, "start", json!({}));
@@ -398,7 +404,7 @@ fn clear_session_hold(server: &Server, held: &Snapshot) -> Snapshot {
 }
 
 fn start_xo3_outage(path: &Path, tick_ms: &str) -> (Server, Snapshot) {
-    let server = Server::spawn_at(XO3_OPTIONS, Some(path), tick_ms);
+    let server = Server::create(XO3_OPTIONS, path, tick_ms);
     let ready = server.state();
     let started = recovery_command(&server, &ready, "start_xo3_drill", json!({}));
     assert_eq!(started.outcome, Outcome::Applied);
@@ -660,7 +666,7 @@ fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
 fn cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
-    let server = Server::recovery(&path);
+    let server = Server::create(RECOVERY_OPTIONS, &path, "120");
     let start = recovery_command(&server, &server.state(), "start", json!({}));
     assert_eq!(start.outcome, Outcome::Applied);
     let earlier = std::fs::read(&path).unwrap();
@@ -698,7 +704,7 @@ fn cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked() {
 fn signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
-    let server = Server::recovery(&path);
+    let server = Server::create(RECOVERY_OPTIONS, &path, "120");
     let ready = server.state();
     assert_eq!(
         recovery_command(&server, &ready, "start", json!({})).outcome,

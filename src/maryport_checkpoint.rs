@@ -84,6 +84,18 @@ pub struct CheckpointStore {
 }
 
 impl CheckpointStore {
+    pub fn create(path: &Path) -> Result<Self, String> {
+        let store = Self::open(path)?;
+        for file in [&store.path, &store.latest] {
+            match file.symlink_metadata() {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("cannot check checkpoint destination: {error}")),
+                Ok(_) => return Err("refusing to overwrite Maryport checkpoint evidence".into()),
+            }
+        }
+        Ok(store)
+    }
+
     pub fn open(path: &Path) -> Result<Self, String> {
         let open = || -> io::Result<Self> {
             let name = path
@@ -121,7 +133,7 @@ impl CheckpointStore {
 
     fn read(&self) -> Result<Option<(SavedCheckpoint, Vec<u8>)>, String> {
         let read = || -> io::Result<Option<(SavedCheckpoint, Vec<u8>)>> {
-            // An existing link with a missing target must not start a new session.
+            // Preserve an existing link, including one with a missing target.
             match self.path.symlink_metadata() {
                 Ok(info) if info.is_file() => {}
                 Ok(_) => return Err(io::Error::other("expected a regular checkpoint file")),
@@ -162,12 +174,10 @@ impl CheckpointStore {
         Ok(())
     }
 
-    pub fn load_committed(&self) -> Result<Option<SavedCheckpoint>, String> {
-        let Some((saved, bytes)) = self.read()? else {
-            return Ok(None);
-        };
+    pub fn load_committed(&self) -> Result<SavedCheckpoint, String> {
+        let (saved, bytes) = self.read()?.ok_or("missing Maryport checkpoint")?;
         self.verify_latest(&bytes)?;
-        Ok(Some(saved))
+        Ok(saved)
     }
 
     /// A cab restart must use the exact session already committed by this
