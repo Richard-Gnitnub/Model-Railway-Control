@@ -450,6 +450,12 @@
     "replay": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset"
   },
   {
+    "requirement": "For #171, keep the known train or railway target when cab values cannot be decoded. Never retain an unrecognised action tag.",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay",
+    "reject": "tests/maryport_live_cli.rs | malformed_cab_input_keeps_only_known_actions_and_default_targets",
+    "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
+  },
+  {
     "requirement": "For #171, link verified reselection to the original lease and reconcile each moving ownership transfer with replay. Keep raw throttle input out of decisions.",
     "accept": "tests/drill_withrottle_cli.rs | maryport_reconciles_private_throttle_decisions_with_moving_handover",
     "reject": "src/lib.rs | withrottle::tests::gateway::malformed_speed_stop_and_quit_retain_separate_private_decisions",

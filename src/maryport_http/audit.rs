@@ -14,6 +14,64 @@ struct Tag {
     action: String,
 }
 
+// Invalid bodies cannot supply arbitrary labels. Only these wire tags identify a target.
+fn malformed_target<'a>(action: &str, local: Option<&'a str>) -> Option<&'a str> {
+    match action {
+        "acquire"
+        | "release"
+        | "speed"
+        | "sand"
+        | "cab_drive"
+        | "cab_reverser"
+        | "cab_horn"
+        | "cab_aws_acknowledge"
+        | "heartbeat" => Some(local.unwrap_or("unselected")),
+        "manual_goods" => Some("shunter"),
+        "start"
+        | "start_drill"
+        | "start_xo3_drill"
+        | "restart_xo3"
+        | "test_stale_xo3_feedback"
+        | "restore_xo3_feedback"
+        | "reconnect_xo3_jammed"
+        | "reconnect_xo3_conflict"
+        | "correct_xo3_contacts"
+        | "clear_xo3_jam"
+        | "acknowledge_xo3_with_loss"
+        | "acknowledge_xo3_with_restart"
+        | "acknowledge_xo3"
+        | "set_weather"
+        | "set_season"
+        | "set_operating_date"
+        | "set_layout_time"
+        | "set_clock_held"
+        | "language_command"
+        | "sample_brake_test"
+        | "retry_brake_test"
+        | "inject_session_fault"
+        | "sample_session_recovery"
+        | "acknowledge_session_recovery"
+        | "restore_signal_proof"
+        | "acknowledge_signal_proof"
+        | "restore_feedback"
+        | "restore_siding_feedback"
+        | "test_stale_siding_feedback"
+        | "acknowledge_siding_recovery"
+        | "confirm_separation_contact"
+        | "recouple_separated_wagon"
+        | "acknowledge_separation_recovery"
+        | "acknowledge_brake_retest"
+        | "acknowledge_detector"
+        | "restore_point_feedback"
+        | "acknowledge_point_proof"
+        | "emergency_stop"
+        | "reset_emergency_stop"
+        | "reset"
+        | "start_aws_drill" => Some("railway"),
+        _ => None,
+    }
+}
+
 pub(super) fn observed(mut entry: Decision, live: &MaryportLive<'_, '_>, from: usize) -> Decision {
     let (initial, steps) = live.handover_history();
     for index in from..steps.len() {
@@ -61,23 +119,13 @@ pub(super) fn cab(
     let mut entry = Decision::new(source, "unknown", target, revision);
     entry.operator = paired.unwrap_or("unknown").into();
     let Some(command) = command else {
-        // A malformed value can still identify a known cab operation.
         if let Ok(tag) = serde_json::from_slice::<Tag>(&request.body)
-            && matches!(
-                tag.action.as_str(),
-                "acquire"
-                    | "release"
-                    | "speed"
-                    | "sand"
-                    | "cab_drive"
-                    | "cab_reverser"
-                    | "cab_horn"
-                    | "cab_aws_acknowledge"
-                    | "heartbeat"
-                    | "emergency_stop"
-            )
+            && let Some(default) = malformed_target(&tag.action, local_locomotive)
         {
             entry.action = tag.action;
+            if request.locomotive.is_none() {
+                entry.target = default.into();
+            }
         }
         return entry;
     };

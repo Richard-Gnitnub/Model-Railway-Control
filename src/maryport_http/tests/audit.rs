@@ -231,6 +231,7 @@ fn clock_refusals_retain_the_cause_without_the_input() -> Result<(), String> {
         };
         for (body, expected) in [
             (date("private-value"), 409),
+            (time(65536), 400),
             (time(1440), 409),
             (date("2026-03-29"), 200),
             (time(90), 409),
@@ -238,15 +239,21 @@ fn clock_refusals_retain_the_cause_without_the_input() -> Result<(), String> {
             let before = live.revision();
             let request = post(&server, &body);
             assert_eq!(exchange(&mut server, live, &request, true).0, expected);
-            if expected == 409 {
+            if expected != 200 {
                 assert_eq!(live.revision(), before);
             }
         }
         Ok(())
     })?;
-    let data = crate::audit_test::read(None, run, 4);
+    let data = crate::audit_test::read(None, run, 5);
     assert!(!data.contains("private-value"));
-    let expected = ["invalid_date", "invalid_time", "applied", "missing_hour"];
+    let expected = [
+        "invalid_date",
+        "invalid_command",
+        "invalid_time",
+        "applied",
+        "missing_hour",
+    ];
     for (line, reason) in data.lines().zip(expected) {
         let row: Value = serde_json::from_str(line).unwrap();
         assert_eq!(row["reason"], reason);
