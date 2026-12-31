@@ -1320,7 +1320,7 @@ fn with_plan<T>(
 }
 
 impl MaryportLive<'_, '_> {
-    fn revision(&self) -> usize {
+    pub fn revision(&self) -> usize {
         self.steps.len()
             + self.goods_mode.orders_without_steps()
             + self.layout_effects.as_ref().map_or(0, |env| env.revision)
@@ -2290,7 +2290,7 @@ impl MaryportLive<'_, '_> {
         Outcome::Applied
     }
 
-    fn cab_locomotive(&self) -> &'static str {
+    pub fn cab_locomotive(&self) -> &'static str {
         if self.driving_physics.is_some() || self.locomotive_cab.is_some() {
             PASSENGER
         } else {

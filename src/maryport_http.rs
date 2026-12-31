@@ -13,6 +13,7 @@ use std::{
 #[cfg(test)]
 use model_railway_control::maryport_live::with_maryport_live_features;
 use model_railway_control::{
+    command_audit::{Audit, Decision},
     handover::Outcome,
     maryport_live::{
         BrakingRates, CabRequest, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
@@ -25,6 +26,7 @@ use serde_json::{Value, json};
 use crate::maryport_checkpoint::{CheckpointStore, RUN_ID_LIMIT, SavedCheckpoint};
 
 mod accessory;
+mod audit;
 mod phone;
 #[cfg(test)]
 mod timeouts;
@@ -126,6 +128,7 @@ pub fn serve(
         run_id = run_id.max(next);
     }
     let mut server = Server {
+        audit: Audit::start(run_id),
         listener,
         phone: addresses.operator.map(PhoneStation::start).transpose()?,
         display: display.into(),
@@ -188,6 +191,7 @@ pub fn serve(
             .checked_add(1)
             .filter(|next| *next < RUN_ID_LIMIT)
             .ok_or("Maryport run ID exhausted")?;
+        server.audit = Audit::start(run_id);
     }
 }
 
@@ -206,6 +210,7 @@ enum SessionChange {
 }
 
 struct Server {
+    audit: Audit,
     listener: TcpListener,
     phone: Option<PhoneStation>,
     display: Arc<[u8]>,
@@ -415,13 +420,19 @@ impl Server {
                     responder.send(Response::new("200 OK", JSON, disposition, bytes.into()));
                 }
             }
-            (true, "/api/cab") if !local && paired_client.is_none() => {
-                responder.reject(PHONE_AUTH_REQUIRED);
-            }
             (true, "/api/cab") => {
-                let command: CabRequest = match serde_json::from_slice(&request.body) {
+                let command = serde_json::from_slice::<CabRequest>(&request.body);
+                let mut decision =
+                    audit::cab(live, local, paired_client, &request, command.as_ref().ok());
+                if !local && paired_client.is_none() {
+                    self.audit.record(decision.result(false, "pairing_required"));
+                    responder.reject(PHONE_AUTH_REQUIRED);
+                    return Ok(None);
+                }
+                let command = match command {
                     Ok(command) => command,
                     Err(_) => {
+                        self.audit.record(decision);
                         responder
                             .send_json("400 Bad Request", json!({"error": "Invalid cab command."}));
                         return Ok(None);
@@ -431,10 +442,13 @@ impl Server {
                 let restart = matches!(command, CabRequest::RestartXo3 { .. });
                 let client = command.client().to_owned();
                 if local && reserved(&client) {
+                    self.audit
+                        .record(decision.result(false, "reserved_identity"));
                     responder.reject(PHONE_AUTH_REQUIRED);
                     return Ok(None);
                 }
                 if !local && paired_client != Some(client.as_str()) {
+                    self.audit.record(decision.result(false, "wrong_phone"));
                     responder.reject((
                         "403 Forbidden",
                         "The command does not belong to this phone.",
@@ -444,6 +458,7 @@ impl Server {
                 if let Err(rejection) =
                     check_target(self.phone.is_some(), local, &request, &command)
                 {
+                    self.audit.record(decision.result(false, rejection.1));
                     responder.reject(rejection);
                     return Ok(None);
                 }
@@ -457,6 +472,8 @@ impl Server {
                 {
                     let reply =
                         live.language_command(run_id, &client, observed_revision, source, &text);
+                    decision.revision = live.revision();
+                    self.audit.record(audit::language(decision, &reply));
                     self.persist(live)?;
                     responder.send_json(
                         "200 OK",
@@ -468,19 +485,23 @@ impl Server {
                     Some(locomotive) => live.operator_command(locomotive, command, now),
                     None => live.command(command, now),
                 };
+                decision.revision = live.revision();
                 if restart && outcome == Ok(Outcome::Applied) {
                     // The held tick was persisted before dispatch. Never write
                     // over missing or damaged evidence to make a restart work.
                     match self.xo3_checkpoint(live) {
                         Ok(saved) => {
+                            self.audit.record(decision.result(true, "restart_verified"));
                             return Ok(Some(SessionChange::RestartXo3(Some(responder), saved)));
                         }
                         Err(error) => {
+                            self.audit.record(decision.result(false, error));
                             responder.reject(("409 Conflict", error));
                             return Ok(None);
                         }
                     }
                 }
+                self.audit.record(audit::outcome(decision, &outcome));
                 self.persist(live)?;
                 match outcome {
                     Ok(Outcome::Applied) if reset => {
@@ -519,7 +540,20 @@ fn check_target(
     {
         return Err(("403 Forbidden", "Restart XO3 from the local cab."));
     }
-    let locomotive_command = matches!(
+    let locomotive_command = locomotive_command(command);
+    match request.locomotive.as_deref() {
+        Some(_) if !enabled || !locomotive_command => {
+            Err(("400 Bad Request", "Unexpected locomotive selection."))
+        }
+        None if !local && locomotive_command => {
+            Err(("400 Bad Request", "Select a locomotive for this command."))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn locomotive_command(command: &CabRequest) -> bool {
+    matches!(
         command,
         CabRequest::Acquire { .. }
             | CabRequest::Speed { .. }
@@ -530,16 +564,7 @@ fn check_target(
             | CabRequest::CabReverser { .. }
             | CabRequest::CabHorn { .. }
             | CabRequest::CabAwsAcknowledge { .. }
-    );
-    match request.locomotive.as_deref() {
-        Some(_) if !enabled || !locomotive_command => {
-            Err(("400 Bad Request", "Unexpected locomotive selection."))
-        }
-        None if !local && locomotive_command => {
-            Err(("400 Bad Request", "Select a locomotive for this command."))
-        }
-        _ => Ok(()),
-    }
+    )
 }
 
 fn view(live: &MaryportLive<'_, '_>, client: Option<&str>) -> LiveSnapshot {
@@ -814,6 +839,7 @@ mod tests {
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
         let host = listener.local_addr().unwrap().to_string();
         Server {
+            audit: Audit::start(getrandom::u64().unwrap()),
             listener,
             display: Arc::from([]),
             phone: Some(phone),
