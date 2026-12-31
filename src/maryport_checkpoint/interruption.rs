@@ -46,17 +46,18 @@ fn interrupted_writer_preserves_the_committed_session_and_locks() -> Result<(), 
         let committed = fs::read(&store.path).unwrap();
         let locks = live.snapshot().state.railway.locks;
         assert!(!locks.is_empty());
-        let result = CheckpointStore::replace(&store.path, false, |writer| {
+        let result = super::StagedFile::write(&store.path, |writer| {
             writer.write_all(&committed[..committed.len() / 2])?;
             writer.flush()?;
             Err(io::ErrorKind::Interrupted.into())
         });
-        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        let error = result.err().expect("interrupted temporary write");
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert_eq!(fs::read(&store.path).unwrap(), committed);
         let files = fs::read_dir(store.path.parent().unwrap()).unwrap();
         assert_eq!(files.count(), 2, "temporary file left behind");
         with_maryport_live_features(11, None, None, FEATURES, |fresh| {
-            store.load()?.unwrap().restore(fresh)?;
+            store.load_committed()?.restore(fresh)?;
             let state = fresh.snapshot().state;
             assert_eq!(state.railway.locks, locks);
             assert!(!state.session_recovery.unwrap().ready());

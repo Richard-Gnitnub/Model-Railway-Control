@@ -424,5 +424,11 @@
     "accept": "tests/maryport_operating_session_cli.rs | commands::help_lists_local_controls_and_incomplete_commands_never_start_them",
     "reject": "tests/maryport_operating_session_cli.rs | commands::a_checkpoint_flag_is_not_a_filename",
     "replay": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart"
+  },
+  {
+    "requirement": "For #170, withhold the cab reply and retain the last committed journal when its private record cannot be published.",
+    "accept": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart",
+    "reject": "tests/maryport_operating_session_cli.rs | a_failed_private_record_rename_preserves_the_last_committed_journal",
+    "replay": "tests/maryport_operating_session_cli.rs | cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked"
   }
 ]

@@ -131,8 +131,34 @@ fn new_session_cannot_overwrite_either_half_of_a_committed_checkpoint() {
     fs::write(&other, &committed).unwrap();
     super::assert_recovery_refused(&other, "cannot verify the latest committed");
     fs::write(&path, committed).unwrap();
+    // Keep a matching journal and state record, but select another layout.
+    reject_options(
+        &[
+            "--maryport-r13",
+            "--signalled-timetable",
+            "--session-recovery",
+            "--checkpoint",
+            file,
+        ],
+        "does not match the configured Maryport operating session",
+    );
     let held = Server::recovery(&path).state();
     assert_eq!(held.state.railway.locks, start.snapshot.state.railway.locks);
+}
+
+#[test]
+fn recovery_requires_a_private_state_location() {
+    let checkpoint = super::TestCheckpoint::new();
+    let mut command = super::Server::program(super::RECOVERY_OPTIONS, None, "120");
+    command
+        .env_remove("HOME")
+        .env_remove("XDG_STATE_HOME")
+        .arg("--new-checkpoint")
+        .arg(checkpoint.path())
+        .stderr(Stdio::piped());
+    let mut child = Process(command.spawn().unwrap());
+    expect_failure(&mut child, "cannot locate private Maryport state");
+    assert!(!checkpoint.path().exists());
 }
 
 #[test]

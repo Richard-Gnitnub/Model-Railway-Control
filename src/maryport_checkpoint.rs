@@ -88,10 +88,9 @@ impl CheckpointStore {
     pub fn create(path: &Path) -> Result<Self, String> {
         let mut store = Self::open(path)?;
         for file in [&store.path, &store.latest] {
-            match file.symlink_metadata() {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(format!("cannot check checkpoint destination: {error}")),
-                Ok(_) => return Err("refusing to overwrite Maryport checkpoint evidence".into()),
+            let entry = metadata(file).map_err(|e| format!("cannot check checkpoint: {e}"))?;
+            if entry.is_some() {
+                return Err("refusing to overwrite Maryport checkpoint evidence".into());
             }
         }
         store.create_only = true;
@@ -137,11 +136,10 @@ impl CheckpointStore {
     fn read(&self) -> Result<Option<(SavedCheckpoint, Vec<u8>)>, String> {
         let read = || -> io::Result<Option<(SavedCheckpoint, Vec<u8>)>> {
             // Preserve an existing link, including one with a missing target.
-            match self.path.symlink_metadata() {
-                Ok(info) if info.is_file() => {}
-                Ok(_) => return Err(io::Error::other("expected a regular checkpoint file")),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error),
+            match metadata(&self.path)? {
+                Some(info) if info.is_file() => {}
+                Some(_) => return Err(io::Error::other("expected a regular checkpoint file")),
+                None => return Ok(None),
             }
             let bytes = fs::read(&self.path)?;
             let saved: SavedCheckpoint = serde_json::from_slice(&bytes)?;
@@ -234,10 +232,7 @@ impl CheckpointStore {
             if let Some((run_id, _)) = checkpoint {
                 let saved = SavedCheckpoint::capture(live, run_id, operating.is_some())?;
                 let bytes = serde_json::to_vec(&saved).map_err(|error| error.to_string())?;
-                for path in [&self.path, &self.latest] {
-                    Self::replace(path, self.create_only, |w| w.write_all(&bytes))
-                        .map_err(commit_error)?;
-                }
+                self.publish(&bytes).map_err(commit_error)?;
             } else {
                 fs::remove_file(&self.path).map_err(commit_error)?;
                 fs::remove_file(&self.latest).map_err(commit_error)?;
@@ -257,11 +252,39 @@ impl CheckpointStore {
         Ok(())
     }
 
-    fn replace(
-        path: &Path,
-        create_only: bool,
+    fn publish(&self, bytes: &[u8]) -> io::Result<()> {
+        let journal = StagedFile::write(&self.path, |w| w.write_all(bytes))?;
+        let record = StagedFile::write(&self.latest, |w| w.write_all(bytes))?;
+        // Stage both before changing either destination. An interruption
+        // between publications leaves a mismatch, never a usable fallback.
+        if self.create_only {
+            journal.create()?;
+            record.create()
+        } else {
+            record.replace()?;
+            journal.replace()
+        }
+    }
+}
+
+fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match path.symlink_metadata() {
+        Ok(info) => Ok(Some(info)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+struct StagedFile<'a> {
+    path: &'a Path,
+    temporary: PathBuf,
+}
+
+impl<'a> StagedFile<'a> {
+    fn write(
+        path: &'a Path,
         write: impl FnOnce(&mut BufWriter<&File>) -> io::Result<()>,
-    ) -> io::Result<()> {
+    ) -> io::Result<Self> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?;
@@ -270,25 +293,27 @@ impl CheckpointStore {
             &format!(".tmp-{}-{}", std::process::id(), now.as_nanos()),
         );
         let file = private_file().create_new(true).open(&temporary)?;
-        let commit = || -> io::Result<()> {
-            let mut writer = BufWriter::new(&file);
-            write(&mut writer)?;
-            writer.flush()?;
-            file.sync_all()?;
-            if create_only {
-                // The destination may have appeared since the cab opened.
-                // Link only this file's synced temporary, never the other copy.
-                fs::hard_link(&temporary, path)?;
-                fs::remove_file(&temporary)
-            } else {
-                fs::rename(&temporary, path)
-            }
-        };
-        let result = commit();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result
+        let staged = Self { path, temporary };
+        let mut writer = BufWriter::new(&file);
+        write(&mut writer)?;
+        writer.flush()?;
+        file.sync_all()?;
+        Ok(staged)
+    }
+
+    fn create(self) -> io::Result<()> {
+        // A destination restored since the cab opened must win the race.
+        fs::hard_link(&self.temporary, self.path)
+    }
+
+    fn replace(self) -> io::Result<()> {
+        fs::rename(&self.temporary, self.path)
+    }
+}
+
+impl Drop for StagedFile<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temporary);
     }
 }
 
@@ -298,7 +323,12 @@ fn latest_record(path: &Path) -> io::Result<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
-        .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join(".local/state"))
+        })
         .ok_or_else(|| io::Error::other("cannot locate private Maryport state"))?;
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]

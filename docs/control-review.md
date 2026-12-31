@@ -52,8 +52,16 @@ The first test assumed the passenger would stop within two ticks. The [Up signal
 | [Restore integrity](../tests/maryport_recovery_integrity.rs) | Verify the detector journal and restart hold before applying any event. A rejected restore leaves the session unchanged. A timetable with existing pre-start inputs cannot receive another journal. |
 | [Interrupted writes](../src/maryport_checkpoint/interruption.rs) | A partial write or failed rename leaves the destination intact. Once rename or removal succeeds, retry a failed directory sync without repeating the file operation. Linux tests force the sync error using a file descriptor that rejects it. |
 | [Two process restarts](../tests/maryport_operating_session_cli.rs) | Exclude a second writer. Ignore abandoned temporary files. Preserve the parked wagon, occupancy and locks. Reject old cab requests without rewriting the checkpoint. Require new proof and acknowledgement, finish the timetable and reopen its exact replay. |
+| [Cold recovery](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/170) | Check the named journal against an independent private record before replay. Refuse a missing or stale journal, redirected evidence or a conflicting first save. Compare the retained wagon and locks with the pre-interruption cab observation. |
 
-The server reports a storage error and stops. A directory sync failure leaves durability uncertain even when the new file is visible. These tests cover process interruption and injected I/O failures. They cannot establish power-loss durability or authenticate a replacement journal that replays consistently.
+The controller stages and syncs both files before publication. On updates it
+replaces the private record first so that a failed private write leaves the
+named journal intact. A failure between replacements leaves inconsistent
+evidence and blocks recovery. Preserve both files for investigation.
+The server stops on a storage error and withholds the reply. Directory sync
+failure leaves durability uncertain even when a new file is visible. These
+checks cover process interruption and injected I/O failures. They cannot
+establish power-loss durability or detect rollback of both stores together.
 
 ## Architecture and retained behaviour
 
