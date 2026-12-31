@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -33,6 +33,7 @@ impl Drop for Process {
 struct Server {
     _process: Process,
     address: SocketAddr,
+    state_home: PathBuf,
 }
 
 struct Response {
@@ -63,9 +64,12 @@ struct CommandReply {
 
 impl Server {
     fn spawn() -> Self {
+        let id = getrandom::u64().unwrap();
+        let state_home = std::env::temp_dir().join(format!("maryport-audit-{id}"));
         let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
         let mut process = Process(
             Command::new(BINARY)
+                .env("XDG_STATE_HOME", &state_home)
                 .arg("serve-maryport")
                 .arg(display)
                 .args(["127.0.0.1:0", "60"])
@@ -95,6 +99,7 @@ impl Server {
         Self {
             _process: process,
             address,
+            state_home,
         }
     }
 
@@ -220,6 +225,52 @@ fn replay(report: &[u8]) -> Output {
         .write_all(report)
         .expect("write replay input");
     child.wait_with_output().expect("collect replay output")
+}
+
+#[test]
+fn rejected_train_selection_retains_a_private_decision_without_dispatch() {
+    let server = Server::spawn();
+    let before = server.state(None);
+    let start = json!({"action":"start", "client":CAB, "run_id":before.run_id});
+    let refused = server.request(
+        "POST",
+        "/api/cab",
+        &[
+            ("Origin", &format!("http://{}", server.address)),
+            ("X-Maryport-Locomotive", SHUNTER),
+            ("X-Maryport-Phone", "synthetic-secret"),
+        ],
+        &serde_json::to_vec(&start).unwrap(),
+    );
+    assert_eq!(refused.status, 400);
+    let after = server.state(None);
+    assert_eq!(after.revision, before.revision);
+    assert_eq!(after.state, before.state);
+    assert_eq!(server.command(start).outcome, "applied");
+    let dir = server.state_home.join("model-railway-control/audit");
+    let journal = dir.join(format!("{}.jsonl", before.run_id));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let read = || std::fs::read_to_string(&journal).unwrap_or_default();
+    while read().lines().count() < 2 {
+        assert!(Instant::now() < deadline, "missing cab audit decisions");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(server);
+    let bytes = std::fs::read_to_string(&journal).unwrap();
+    assert!(!bytes.contains(CAB));
+    assert!(!bytes.contains("synthetic-secret"));
+    let rows: Vec<Value> = bytes
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["action"], "start");
+    assert_eq!(rows[0]["target"], SHUNTER);
+    assert_eq!(rows[0]["operator"], "unknown");
+    assert_eq!(rows[0]["decision"], "refused");
+    assert_eq!(rows[0]["revision"], before.revision);
+    assert_eq!(rows[1]["decision"], "accepted");
+    assert_eq!(rows[1]["session"], before.run_id);
 }
 
 #[test]
