@@ -34,11 +34,10 @@ class Backlog:
         return [f"  - {fact}" for fact in sorted(self.parent_sources.get(child, ()))]
 
     def observe_state(self, number, record, source):
-        listed = self.issues.get(number)
-        if listed is None:
-            return
-        self.state_sources[number][source] = record
-        if any(listed.get(key) != record.get(key) for key in ("state", "state_reason")):
+        sources = self.state_sources[number]
+        reference = self.issues.get(number) or next(iter(sources.values()), record)
+        sources[source] = record
+        if any(reference.get(key) != record.get(key) for key in ("state", "state_reason")):
             self.disputed_states.add(number)
 
     def confirmed_open(self, number):
@@ -200,23 +199,18 @@ def resolve_parents(data, claims, api):
 
 
 def blocker_discrepancy(data, number, records):
-    problems = []
-    unknown = sorted(records.keys() - data.issues.keys())
-    if unknown:
-        problems.append(f"Unknown prerequisite {', '.join(data.link(n) for n in unknown)}.")
-    if "issue_dependencies_summary" in data.issues[number]:
-        summary = data.issues[number]["issue_dependencies_summary"]
-        counts = {"total_blocked_by": len(records),
-                  "blocked_by": sum(item["state"] == "open" for item in records.values())}
-        if not isinstance(summary, dict) or any(type(summary.get(key)) is not int for key in counts):
-            problems.append("Invalid issue list counts. Compare the prerequisite list with the issue summary.")
-        elif any(summary[key] != count for key, count in counts.items()):
-            problems.append(
-                f"Inconsistent blocker counts. Issue list reports {summary['total_blocked_by']} "
+    if "issue_dependencies_summary" not in data.issues[number]:
+        return None
+    summary = data.issues[number]["issue_dependencies_summary"]
+    counts = {"total_blocked_by": len(records),
+              "blocked_by": sum(item["state"] == "open" for item in records.values())}
+    if not isinstance(summary, dict) or any(type(summary.get(key)) is not int for key in counts):
+        return "Invalid issue list counts. Compare the prerequisite list with the issue summary."
+    if any(summary[key] != count for key, count in counts.items()):
+        return (f"Inconsistent blocker counts. Issue list reports {summary['total_blocked_by']} "
                 f"prerequisites for {data.link(number)} ({summary['blocked_by']} open), "
-                f"blocker list returned {len(records)} ({counts['blocked_by']} open)."
-            )
-    return " ".join(problems)
+                f"blocker list returned {len(records)} ({counts['blocked_by']} open).")
+    return None
 
 
 def read_blockers(data, numbers):
@@ -242,6 +236,8 @@ def read_blockers(data, numbers):
             failures[number] = "Incomplete blocker list."
             continue
         for other, record in records.items():
+            if other not in data.issues:
+                failures[other] = f"Unknown prerequisite {data.link(other)}."
             data.observe_state(other, record, f"Blocker list for {data.link(number)}")
             if "parent_issue_url" in record:
                 named = local_parent(api, record["parent_issue_url"])
@@ -253,7 +249,7 @@ def read_blockers(data, numbers):
         if problem:
             failures[number] = problem
         # Incomplete evidence cannot prove absence. Known links still carry holds.
-        edges[number] = sorted(records.keys() & data.issues.keys())
+        edges[number] = sorted(records)
         pending.update(edges[number])
     # Keep traversal independent of the order in which competing claims arrive.
     for child in disputed:
@@ -279,7 +275,7 @@ def compare_blockers(data, approved, edges, failures):
             reason += f" Expected prerequisites include {expected}."
         findings[number].append(f"{reason} Check blocker access and retry.")
     for number, expected in approved.items():
-        if number in failures:
+        if number in failures or any(other not in data.issues for other in edges[number]):
             continue
         actual = set(edges[number])
         for blocker in sorted(expected - actual):
@@ -398,6 +394,8 @@ def readiness(evidence):
             for blocker in evidence.edges.get(number, []):
                 chain = f"{path} → {data.link(blocker)}"
                 pending.append((blocker, chain))
+                if blocker not in data.issues:
+                    continue
                 if data.confirmed_open(blocker):
                     holds.append(f"{chain} is open. Complete the prerequisite first.")
                 elif blocker in data.disputed_states:
@@ -489,7 +487,10 @@ def membership(evidence):
         issue = link(number)
         lines.append(f"- State evidence for {issue}. Completion unverified. Verify the outcome. "
                      "Check blocker access and retry.")
-        lines.append(f"  - Issue list reports {issue} as {describe_state(issues[number])}.")
+        if number in issues:
+            lines.append(f"  - Issue list reports {issue} as {describe_state(issues[number])}.")
+        else:
+            lines.append(f"  - The issue list omits {issue}.")
         for source, record in sorted(data.state_sources[number].items()):
             lines.append(f"  - {source} reports {issue} as {describe_state(record)}.")
 
