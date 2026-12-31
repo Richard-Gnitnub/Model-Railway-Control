@@ -256,8 +256,10 @@ fn rejected_train_selection_retains_a_private_decision_without_dispatch() {
     assert_eq!(after.revision, before.revision);
     assert_eq!(after.state, before.state);
     assert_eq!(server.command(start).outcome, "applied");
-    let bytes = audit_test::read(Some(&server.state_home), before.run_id, 2);
+    let home = server.state_home.clone();
+    audit_test::read(Some(&home), before.run_id, 2);
     drop(server);
+    let bytes = audit_test::read(Some(&home), before.run_id, 2);
     assert!(!bytes.contains(CAB));
     assert!(!bytes.contains("synthetic-secret"));
     let rows: Vec<Value> = bytes
@@ -400,8 +402,10 @@ fn accessory_decisions_include_origin_rejection_and_refused_route() {
     assert!(replayed.status.success());
     assert_eq!(replayed.stdout, report);
 
-    let data = audit_test::read(Some(&server.state_home), run, 5);
+    let home = server.state_home.clone();
+    audit_test::read(Some(&home), run, 5);
     drop(server);
+    let data = audit_test::read(Some(&home), run, 5);
     assert!(!data.contains("private-"));
     let expected = [
         ("unknown", "refused"),

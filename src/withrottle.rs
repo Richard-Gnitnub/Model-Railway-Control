@@ -68,7 +68,10 @@ pub fn serve_withrottle(
         drop(stderr);
 
         match getrandom::u64() {
-            Ok(run) => gateway.set_audit(Audit::start(run)),
+            Ok(run) => {
+                gateway.set_audit(Audit::start(run));
+                eprintln!("Audit session {run}");
+            }
             Err(_) => eprintln!("Command audit unavailable. Cannot allocate session."),
         }
         let mut last_tick = Instant::now();
@@ -492,8 +495,10 @@ impl Client {
                 let revision = session.throttle_revision();
                 let mut entry = Decision::new("withrottle", action, target, revision)
                     .result(result.is_ok(), result.err().unwrap_or(success));
+                let after = session.throttle_state();
+                entry.observe_motion(&after);
                 if let Some(before) = before {
-                    entry = entry.transfers(before, &session.throttle_state());
+                    entry = entry.transfers(before, &after);
                 }
                 // Successful reselection has verified the original slot, owner and lease epoch.
                 if result.is_ok() && matches!(command, ThrottleCommand::Acquire(_)) {

@@ -53,8 +53,10 @@ delivery tree. Live servers write under `$XDG_STATE_HOME/model-railway-control/a
 or `$HOME/.local/state/model-railway-control/audit`. Keep both files private.
 Never attach them to an issue, a CI report or a distribution.
 
-Find the cab's run ID in `/api/state`. Standalone WiThrottle allocates a
-separate session. Reopen `<session>.jsonl` and compare the decisions with the
+Find the cab's run ID in `/api/state`. Standalone WiThrottle prints
+`Audit session <session>` after the listener address. Compare the requested
+and observed speeds in `motion` for the selected locomotive.
+Reopen `<session>.jsonl` and compare the decisions with the
 attempts you recorded independently. Each line gives the time in microseconds
 since the Unix epoch, sequence, source, verified phone identity or `unknown`,
 action, target, decision, reason and controller revision. Check old and new

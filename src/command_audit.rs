@@ -41,6 +41,12 @@ pub struct Transfer {
 }
 
 #[derive(Serialize)]
+struct Motion {
+    requested_mm_per_tick: u32,
+    observed_mm_per_tick: u32,
+}
+
+#[derive(Serialize)]
 pub struct Decision {
     pub source: &'static str,
     pub operator: String,
@@ -51,6 +57,8 @@ pub struct Decision {
     pub reason: String,
     pub transfers: Vec<Transfer>,
     pub duplicate_of: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    motion: Option<Motion>,
 }
 
 impl Decision {
@@ -65,6 +73,19 @@ impl Decision {
             reason: "invalid_command".into(),
             transfers: Vec::new(),
             duplicate_of: None,
+            motion: None,
+        }
+    }
+
+    pub(crate) fn observe_motion(&mut self, state: &HandoverState) {
+        let trains = &state.railway.locomotives;
+        if let Some(train) = trains.iter().find(|train| train.id == self.target)
+            && let Some(lease) = state.leases.get(&self.target)
+        {
+            self.motion = Some(Motion {
+                requested_mm_per_tick: lease.requested_speed_mm_per_tick,
+                observed_mm_per_tick: train.speed_mm_per_tick,
+            });
         }
     }
 
@@ -110,13 +131,21 @@ pub struct Audit {
 
 impl Audit {
     pub fn start(session: u64) -> Self {
-        let (sender, receiver) = mpsc::sync_channel::<Record>(256);
+        let (audit, write) = Self::prepare(session, 256);
+        let writer = thread::Builder::new().name("command-audit".into());
+        if writer.spawn(write).is_err() {
+            eprintln!("Command audit unavailable. Cannot start writer.");
+        }
+        audit
+    }
+
+    pub(crate) fn prepare(session: u64, capacity: usize) -> (Self, impl FnOnce()) {
+        let (sender, receiver) = mpsc::sync_channel::<Record>(capacity);
         let sequence = Arc::new(AtomicU64::new(0));
         let attempted = Arc::clone(&sequence);
         let lost = Arc::new(AtomicBool::new(false));
         let failed = Arc::clone(&lost);
-        let writer = thread::Builder::new().name("command-audit".into());
-        let task = writer.spawn(move || {
+        let writer = move || {
             let write = || -> io::Result<()> {
                 let (mut journal, mut count) = open(session)?;
                 let mut length = 0;
@@ -150,16 +179,14 @@ impl Audit {
             if write().is_err() {
                 eprintln!("Command audit unavailable. Decision history is incomplete.");
             }
-        });
-        if task.is_err() {
-            eprintln!("Command audit unavailable. Cannot start writer.");
-        }
-        Self {
+        };
+        let audit = Self {
             session,
             sender,
             sequence,
             lost,
-        }
+        };
+        (audit, writer)
     }
 
     pub fn record(&self, decision: Decision) -> u64 {

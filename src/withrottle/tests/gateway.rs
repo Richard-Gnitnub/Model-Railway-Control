@@ -178,6 +178,33 @@ fn reselection_does_not_steal_a_slot_and_quit_drains_the_stop_reply() {
 }
 
 #[test]
+fn full_audit_queue_cannot_hold_back_a_throttle_stop() {
+    let id = getrandom::u64().unwrap();
+    let (audit, write) = Audit::prepare(id, 1);
+    run(prelude(), |gateway, session| {
+        gateway.set_audit(audit);
+        let mut cab = gateway.connect_cab(session);
+        gateway.exchange(session, &mut cab, b"M0+S3<;>Eshunter\n", MOVING);
+        let moving = session.state();
+        assert!(moving.leases["shunter"].requested_speed_mm_per_tick > 0);
+        assert!(!moving.railway.locks.is_empty());
+        gateway.exchange(session, &mut cab, b"M0A*<;>X\n", "M0AS3<;>V0\n");
+        let stopping = session.state();
+        assert_eq!(stopping.leases["shunter"].requested_speed_mm_per_tick, 0);
+        assert_eq!(stopping.railway.locks, moving.railway.locks);
+    });
+    // The writer could not drain a single decision until the stop was observed.
+    write();
+    let path = crate::audit_test::journal(None, id);
+    let count = std::fs::read_to_string(path.with_extension("count")).unwrap();
+    assert_eq!(count.trim(), "2");
+    let retained = std::fs::read_to_string(path).unwrap();
+    assert_eq!(retained.lines().count(), 1);
+    let only: serde_json::Value = serde_json::from_str(&retained).unwrap();
+    assert_eq!(only["action"], "acquire");
+}
+
+#[test]
 fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
     let id = getrandom::u64().unwrap();
     run(prelude(), |gateway, session| {

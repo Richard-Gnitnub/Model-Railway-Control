@@ -1335,8 +1335,9 @@ fn maryport_reconciles_private_throttle_decisions_with_moving_handover() {
     assert_eq!(replayed.stdout, recording);
     let report: HandoverReport = serde_json::from_slice(&recording).unwrap();
 
-    let retained = audit_test::read(Some(&scratch.0), ready.run_id, 5);
+    audit_test::read(Some(&scratch.0), ready.run_id, 5);
     drop(server);
+    let retained = audit_test::read(Some(&scratch.0), ready.run_id, 5);
     for marker in ["private-", "drill-desk", "<;>"] {
         assert!(!retained.contains(marker));
     }

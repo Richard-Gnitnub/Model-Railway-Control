@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn read(home: Option<&Path>, session: u64, expected: usize) -> String {
+pub fn journal(home: Option<&Path>, session: u64) -> PathBuf {
     let root = home.map(PathBuf::from).unwrap_or_else(|| {
         std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
@@ -16,9 +16,12 @@ pub fn read(home: Option<&Path>, session: u64, expected: usize) -> String {
                 PathBuf::from(home).join(".local/state")
             })
     });
-    let journal = root
-        .join("model-railway-control/audit")
-        .join(format!("{session}.jsonl"));
+    root.join("model-railway-control/audit")
+        .join(format!("{session}.jsonl"))
+}
+
+pub fn read(home: Option<&Path>, session: u64, expected: usize) -> String {
+    let journal = journal(home, session);
     let count = journal.with_extension("count");
     let deadline = Instant::now() + Duration::from_secs(3);
     let data = loop {
