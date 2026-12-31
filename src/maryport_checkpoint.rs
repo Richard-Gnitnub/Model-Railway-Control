@@ -20,7 +20,7 @@ use model_railway_control::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
 const DETECTOR_VERSION: u32 = 1;
 const SESSION_VERSION: u32 = 2;
@@ -166,8 +166,19 @@ impl CheckpointStore {
     // Compare the exact bytes decoded above, including the run, scenario and
     // ordered history. Never derive the expected revision from the journal.
     fn verify_latest(&self, bytes: &[u8]) -> Result<(), String> {
-        let latest = fs::read(&self.latest)
-            .map_err(|e| format!("cannot verify the latest committed Maryport state: {e}"))?;
+        let read = || {
+            let info = self.latest.symlink_metadata()?;
+            if !info.is_file() {
+                return Err(io::Error::other("expected a regular state record"));
+            }
+            #[cfg(unix)]
+            if info.nlink() != 1 || info.mode() & 0o077 != 0 {
+                return Err(io::Error::other("shared or linked state record"));
+            }
+            fs::read(&self.latest)
+        };
+        let context = "cannot verify the latest committed Maryport state";
+        let latest = read().map_err(|error| format!("{context}: {error}"))?;
         if bytes != latest {
             return Err("Maryport checkpoint does not match the latest committed state".into());
         }

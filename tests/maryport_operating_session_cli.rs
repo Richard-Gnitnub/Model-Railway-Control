@@ -737,6 +737,15 @@ fn recovery_requires_an_independent_private_record() {
     fs::write(&record, &journal).unwrap();
     fs::set_permissions(&record, fs::Permissions::from_mode(0o644)).unwrap();
     refuse();
+
+    let mut nested = Server::program(RECOVERY_OPTIONS, None, "120");
+    nested
+        .env("XDG_STATE_HOME", &state)
+        .arg("--new-checkpoint")
+        .arg(root.join("journal.json"))
+        .stderr(Stdio::piped());
+    let mut child = Process(nested.spawn().unwrap());
+    expect_failure(&mut child, "checkpoint inside private state directory");
 }
 
 #[test]

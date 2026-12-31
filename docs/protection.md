@@ -245,8 +245,9 @@ strict replay. Preserve the original recording for investigation.
 Only one simulator can hold the checkpoint lock. It keeps an exact copy of
 the latest committed journal under `$XDG_STATE_HOME/model-railway-control/maryport`
 (default `~/.local/state/model-railway-control/maryport`). Keep that directory
-private and separate from checkpoint backups. The controller cannot detect
-a simultaneous rollback of both copies.
+private and separate from checkpoint backups. On Linux the record must be
+a regular file with owner-only permissions and no other links. The controller
+cannot detect a simultaneous rollback of both copies.
 
 `--checkpoint` requires both copies to match and the journal to pass replay
 and configuration checks. Missing, partial, stale or unsupported data stops
