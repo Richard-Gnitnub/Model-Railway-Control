@@ -200,20 +200,23 @@ def resolve_parents(data, claims, api):
 
 
 def blocker_discrepancy(data, number, records):
+    problems = []
     unknown = sorted(records.keys() - data.issues.keys())
     if unknown:
-        return f"Unknown prerequisite {', '.join(data.link(n) for n in unknown)}."
+        problems.append(f"Unknown prerequisite {', '.join(data.link(n) for n in unknown)}.")
     if "issue_dependencies_summary" in data.issues[number]:
         summary = data.issues[number]["issue_dependencies_summary"]
         counts = {"total_blocked_by": len(records),
                   "blocked_by": sum(item["state"] == "open" for item in records.values())}
         if not isinstance(summary, dict) or any(type(summary.get(key)) is not int for key in counts):
-            return "Invalid issue list counts. Compare the prerequisite list with the issue summary."
-        if any(summary[key] != count for key, count in counts.items()):
-            return (f"Inconsistent blocker counts. Issue list reports {summary['total_blocked_by']} "
-                    f"prerequisites for {data.link(number)} ({summary['blocked_by']} open), "
-                    f"blocker list returned {len(records)} ({counts['blocked_by']} open).")
-    return None
+            problems.append("Invalid issue list counts. Compare the prerequisite list with the issue summary.")
+        elif any(summary[key] != count for key, count in counts.items()):
+            problems.append(
+                f"Inconsistent blocker counts. Issue list reports {summary['total_blocked_by']} "
+                f"prerequisites for {data.link(number)} ({summary['blocked_by']} open), "
+                f"blocker list returned {len(records)} ({counts['blocked_by']} open)."
+            )
+    return " ".join(problems)
 
 
 def read_blockers(data, numbers):
