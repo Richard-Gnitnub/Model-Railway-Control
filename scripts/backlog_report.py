@@ -197,9 +197,12 @@ def blocker_discrepancy(data, number, records):
         summary = data.issues[number]["issue_dependencies_summary"]
         counts = {"total_blocked_by": len(records),
                   "blocked_by": sum(item["state"] == "open" for item in records.values())}
-        if not isinstance(summary, dict) or any(
-                type(summary.get(key)) is not int or summary[key] != count for key, count in counts.items()):
-            return "Inconsistent blocker counts."
+        if not isinstance(summary, dict) or any(type(summary.get(key)) is not int for key in counts):
+            return "Invalid issue list counts. Compare the prerequisite list with the issue summary."
+        if any(summary[key] != count for key, count in counts.items()):
+            return (f"Inconsistent blocker counts. Issue list reports {summary['total_blocked_by']} "
+                    f"prerequisites for {data.link(number)} ({summary['blocked_by']} open), "
+                    f"blocker list returned {len(records)} ({counts['blocked_by']} open).")
     return None
 
 
@@ -252,8 +255,6 @@ def read_blockers(data, numbers):
 def compare_blockers(data, approved, edges, failures):
     """An inherited hold does not replace an approved direct link."""
     findings = defaultdict(list)
-    for number in data.disputed_states:
-        findings[number].append(f"Conflicting issue state. See state evidence for {data.link(number)}.")
     for number, reason in failures.items():
         expected = ", ".join(data.link(n) for n in sorted(approved.get(number, set())))
         if expected:
@@ -289,6 +290,9 @@ def readiness(data, tickets, edges, verified, findings):
                 and issue.get("state_reason") == "completed")
 
     lines = []
+    for number, reasons in sorted(findings.items()):
+        lines.append(f"- Dependency evidence for {data.link(number)}")
+        lines.extend(f"  - {reason}" for reason in reasons)
     for ticket in sorted(tickets):
         pending = [(ticket, data.link(ticket))]
         seen = set()
@@ -310,7 +314,10 @@ def readiness(data, tickets, edges, verified, findings):
             # Leave the active path only after exploring all its outgoing links.
             active.add(number)
             pending.append((number, None))
-            doubts.extend(f"{path}. {finding}" for finding in findings[number])
+            if number in findings:
+                doubts.append(f"{path}. See dependency evidence for {data.link(number)}.")
+            if number in data.disputed_states:
+                doubts.append(f"{path}. Conflicting issue state. See state evidence for {data.link(number)}.")
             if number in data.unverified:
                 reason = "Conflicting parent" if number in data.parent_disputes else "Unverified parent"
                 doubts.append(f"{path}. {reason}. See membership for {data.link(number)}.")
@@ -367,11 +374,7 @@ def dependency_report(data, parent, tickets, blockers, verified):
         if ticket not in data.unverified and data.parents.get(ticket) != parent:
             findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
                                     "before relying on inherited blockers.")
-    lines = readiness(data, tickets, edges, checked, findings)
-    if not any(data.parents.get(ticket) == parent for ticket in tickets):
-        # No verified ticket path can carry the specification's findings.
-        lines.extend(f"- {data.link(parent)}. {reason}" for reason in findings[parent])
-    return lines
+    return readiness(data, tickets, edges, checked, findings)
 
 
 def report(repository, expectations, blockers="", verified=""):
