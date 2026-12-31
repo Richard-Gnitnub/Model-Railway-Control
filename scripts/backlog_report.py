@@ -20,6 +20,7 @@ class Backlog:
     failures: dict[int | None, str] = field(default_factory=dict)
     unverified: dict[int, str] = field(default_factory=dict)
     disputed_states: set[int] = field(default_factory=set)
+    parent_disputes: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
 
     def link(self, number):
@@ -163,14 +164,7 @@ def resolve_parents(data, claims, api):
 
 def blocker_discrepancy(data, number, records):
     inconsistent = []
-    api = f"https://api.github.com/repos/{data.repository}/issues"
     for other, record in records.items():
-        if "parent_issue_url" in record:
-            named = local_parent(api, record["parent_issue_url"])
-            if named is None or named != data.parents.get(other):
-                data.unverified[other] = "Conflicting parent in blocker data. Verify inherited blockers."
-                data.standalone.discard(other)
-                data.standalone.discard(named)
         listed = data.issues.get(other)
         if not listed:
             inconsistent.append(data.link(other))
@@ -190,9 +184,35 @@ def blocker_discrepancy(data, number, records):
     return None
 
 
+def reconcile_blocker_parents(data, claims):
+    """Resolve only after traversal so no page can erase another source."""
+    for child, sources in claims.items():
+        actual = data.parents.get(child)
+        if actual is not None and all(named == actual for named in sources.values()):
+            continue
+        evidence = []
+        if actual is not None:
+            evidence.append(f"Child list for {data.link(actual)} includes {data.link(child)}.")
+        elif child in data.unverified:
+            evidence.append(data.unverified[child])
+        else:
+            evidence.append(f"No child list confirmed a parent for {data.link(child)}.")
+        for source, named in sorted(sources.items()):
+            claim = f"names {data.link(named)}" if named else "gives an invalid reference"
+            evidence.append(f"Blocker list for {data.link(source)} {claim} as the parent of {data.link(child)}.")
+            data.standalone.discard(named)
+        evidence.append("Membership is unverified. Verify inherited blockers and reconcile the parent links.")
+        data.unverified[child] = " ".join(evidence)
+        data.parent_disputes.add(child)
+        data.standalone.discard(child)
+        data.parents.pop(child, None)
+
+
 def read_blockers(data, numbers):
     """Read each reachable issue once, including parents of prerequisites."""
     pending = set(numbers)
+    api = f"https://api.github.com/repos/{data.repository}/issues"
+    claims = defaultdict(dict)
     edges = {}
     failures = {}
     while pending:
@@ -210,15 +230,16 @@ def read_blockers(data, numbers):
         except (OSError, subprocess.SubprocessError, ValueError):
             failures[number] = "Incomplete blocker list."
             continue
+        for other, record in records.items():
+            if "parent_issue_url" in record:
+                claims[other][number] = local_parent(api, record["parent_issue_url"])
         problem = blocker_discrepancy(data, number, records)
         if problem:
             failures[number] = problem
             continue
         edges[number] = sorted(records)
         pending.update(records.keys() - edges.keys())
-    # Resolve disputes after the final page so lookup order cannot affect traversal.
-    for disputed in data.unverified:
-        data.parents.pop(disputed, None)
+    reconcile_blocker_parents(data, claims)
     return edges, failures
 
 
@@ -285,7 +306,8 @@ def readiness(data, tickets, edges, verified, findings):
             pending.append((number, None))
             doubts.extend(f"{path}. {finding}" for finding in findings[number])
             if number in data.unverified:
-                doubts.append(f"{path}. {data.unverified[number]}")
+                reason = "Conflicting parent" if number in data.parent_disputes else "Unverified parent"
+                doubts.append(f"{path}. {reason}. See membership for {data.link(number)}.")
             elif data.failures and number not in data.parents:
                 doubts.append(f"{path}. Check incomplete parent links for inherited blockers.")
             if number in data.parents:
@@ -336,7 +358,7 @@ def dependency_report(data, parent, tickets, blockers, verified):
     edges, failures = read_blockers(data, numbers)
     findings = compare_blockers(data, approved, edges, failures)
     for ticket in tickets:
-        if data.parents.get(ticket) != parent:
+        if ticket not in data.unverified and data.parents.get(ticket) != parent:
             findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
                                     "before relying on inherited blockers.")
     lines = readiness(data, tickets, edges, checked, findings)
