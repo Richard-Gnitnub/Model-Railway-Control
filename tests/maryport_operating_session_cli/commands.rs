@@ -142,7 +142,10 @@ fn recovery_and_operator_options_require_a_compatible_timetable() {
     let reason = "requires a signalled virtual timetable";
     reject_options(&[recovery], "requires --checkpoint");
     reject_options(&[recovery, "--checkpoint"], "expected a checkpoint file");
-    reject_options(&[recovery, "--new-checkpoint"], "expected a checkpoint file");
+    reject_options(
+        &[recovery, "--new-checkpoint"],
+        "expected a checkpoint file",
+    );
     reject_options(
         &["--checkpoint", "old", "--new-checkpoint", "new"],
         "invalid Maryport options",
