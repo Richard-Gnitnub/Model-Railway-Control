@@ -20,7 +20,7 @@ class Backlog:
     failures: dict[int | None, str] = field(default_factory=dict)
     unverified: dict[int, str] = field(default_factory=dict)
     disputed_states: set[int] = field(default_factory=set)
-    state_sources: dict[int, dict[str, str]] = field(default_factory=lambda: defaultdict(dict))
+    state_sources: dict[int, dict[str, dict]] = field(default_factory=lambda: defaultdict(dict))
     parent_sources: dict[int, set[str]] = field(default_factory=lambda: defaultdict(set))
     parent_disputes: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
@@ -33,9 +33,15 @@ class Backlog:
         listed = self.issues.get(number)
         if listed is None:
             return
-        self.state_sources[number][source] = describe_state(record)
+        self.state_sources[number][source] = record
         if any(listed.get(key) != record.get(key) for key in ("state", "state_reason")):
             self.disputed_states.add(number)
+
+    def confirmed_open(self, number):
+        # A different reopening reason cannot overturn agreement on an open hold.
+        return self.issues[number]["state"] == "open" and all(
+            item["state"] == "open" for item in self.state_sources.get(number, {}).values()
+        )
 
     def link(self, number):
         return f"[#{number}](https://github.com/{self.repository}/issues/{number})"
@@ -380,10 +386,10 @@ def readiness(evidence):
             for blocker in evidence.edges.get(number, []):
                 chain = f"{path} → {data.link(blocker)}"
                 pending.append((blocker, chain))
-                if blocker in data.disputed_states:
-                    continue
-                if data.issues[blocker]["state"] == "open":
+                if data.confirmed_open(blocker):
                     holds.append(f"{chain} is open. Complete the prerequisite first.")
+                elif blocker in data.disputed_states:
+                    continue
                 elif not completed(blocker):
                     doubts.append(f"{chain} lacks confirmed completion. Verify the outcome and closure.")
                 else:
@@ -472,8 +478,8 @@ def membership(evidence):
         lines.append(f"- State evidence for {issue}. Completion unverified. Verify the outcome. "
                      "Check blocker access and retry.")
         lines.append(f"  - Issue list reports {issue} as {describe_state(issues[number])}.")
-        for source, state in sorted(data.state_sources[number].items()):
-            lines.append(f"  - {source} reports {issue} as {state}.")
+        for source, record in sorted(data.state_sources[number].items()):
+            lines.append(f"  - {source} reports {issue} as {describe_state(record)}.")
 
     incomplete = bool(data.failures or data.unverified)
     title = "Incomplete membership" if incomplete else "Membership"
