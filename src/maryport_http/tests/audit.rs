@@ -164,9 +164,7 @@ fn clock_refusals_retain_the_cause_without_the_input() -> Result<(), String> {
     };
     let pilot = Some(MaryportPilot::SignalledTimetable);
     with_maryport_live_features(run, None, pilot, features, |live| {
-        let date = |value| {
-            json!({"action":"set_operating_date", "run_id":run, "client":"desk", "date":value})
-        };
+        let date = |value| json!({"action":"set_operating_date", "run_id":run, "client":"desk", "date":value});
         let time = |minute| {
             json!({
                 "action":"set_layout_time", "run_id":run, "client":"desk", "minute_of_day":minute
