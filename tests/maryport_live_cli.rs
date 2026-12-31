@@ -66,6 +66,10 @@ impl Server {
     fn spawn() -> Self {
         let id = getrandom::u64().unwrap();
         let state_home = std::env::temp_dir().join(format!("maryport-audit-{id}"));
+        Self::spawn_in(state_home, &[])
+    }
+
+    fn spawn_in(state_home: PathBuf, options: &[&str]) -> Self {
         let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
         let mut process = Process(
             Command::new(BINARY)
@@ -73,6 +77,8 @@ impl Server {
                 .arg("serve-maryport")
                 .arg(display)
                 .args(["127.0.0.1:0", "60"])
+                .args(options)
+                .stderr(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("start live Maryport"),
@@ -251,7 +257,7 @@ fn rejected_train_selection_retains_a_private_decision_without_dispatch() {
     let journal = dir.join(format!("{}.jsonl", before.run_id));
     let deadline = Instant::now() + Duration::from_secs(3);
     let read = || std::fs::read_to_string(&journal).unwrap_or_default();
-    while read().lines().count() < 2 {
+    while read().matches('\n').count() < 2 {
         assert!(Instant::now() < deadline, "missing cab audit decisions");
         thread::sleep(Duration::from_millis(10));
     }
@@ -271,6 +277,68 @@ fn rejected_train_selection_retains_a_private_decision_without_dispatch() {
     assert_eq!(rows[0]["revision"], before.revision);
     assert_eq!(rows[1]["decision"], "accepted");
     assert_eq!(rows[1]["session"], before.run_id);
+}
+
+#[test]
+fn repeated_stop_preserves_locks_and_a_missing_tail_is_detectable() {
+    let mut server = Server::spawn();
+    let stderr = server._process.0.stderr.take().unwrap();
+    let (sender, warning) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if line.contains("Command audit unavailable") {
+                let _ = sender.send(());
+                break;
+            }
+        }
+    });
+    let run = server.state(None).run_id;
+    let command = |action| server.command(json!({"action":action, "client":CAB, "run_id":run}));
+    assert_eq!(command("start").outcome, "applied");
+    server.wait_for(|s| train(&s.state, SHUNTER).speed_mm_per_tick > 0);
+    let stop = command("emergency_stop");
+    assert_eq!(stop.outcome, "applied");
+    let first = stop.snapshot.state;
+    assert!(first.emergency_stop_id.is_some());
+    assert!(!first.railway.locks.is_empty());
+    let again = command("emergency_stop");
+    assert_eq!(again.outcome, "applied");
+    let second = again.snapshot.state;
+    assert_eq!(second.emergency_stop_id, first.emergency_stop_id);
+    assert_eq!(second.railway.locks, first.railway.locks);
+
+    let dir = server.state_home.join("model-railway-control/audit");
+    let journal = dir.join(format!("{run}.jsonl"));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let data = std::fs::read_to_string(&journal).unwrap_or_default();
+        if data.matches('\n').count() >= 3 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "missing stop decisions");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let data = std::fs::read_to_string(&journal).unwrap();
+    let rows: Vec<Value> = data
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1]["decision"], "accepted");
+    assert_eq!(rows[2]["action"], "emergency_stop");
+    assert_eq!(rows[2]["decision"], "duplicate");
+    assert_eq!(rows[2]["duplicate_of"], 2);
+    let count = std::fs::read_to_string(journal.with_extension("count")).unwrap();
+    assert_eq!(count.trim(), "3");
+    let retained = data.lines().take(2).collect::<Vec<_>>().join("\n");
+    std::fs::write(&journal, format!("{retained}\n")).unwrap();
+    let reopened = std::fs::read_to_string(&journal).unwrap();
+    let expected: usize = count.trim().parse().unwrap();
+    assert_ne!(reopened.lines().count(), expected);
+    let final_stop = command("emergency_stop");
+    assert_eq!(final_stop.outcome, "applied");
+    assert_eq!(final_stop.snapshot.state.railway.locks, first.railway.locks);
+    warning.recv_timeout(Duration::from_secs(3)).unwrap();
 }
 
 #[test]
