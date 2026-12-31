@@ -345,6 +345,29 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", summary)
         self.assertNotIn("- Completed", summary)
 
+    def test_multiple_parent_claims_keep_the_direct_hold_and_all_sources(self):
+        self.maryport()
+        self.close_issue(147)
+        self.pages[ISSUES][0][2]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        self.pages[blockers(148)][0][0]["parent_issue_url"] = f"https://api.github.com/{API}/73"
+        self.pages[blockers(149)][0][0]["parent_issue_url"] = "foreign diagnostic"
+
+        summary = self.readiness(verified="147")
+        self.assertIn("2 confirmed", summary)
+        for number in (147, 148, 149):
+            self.assertIn(f"- Blocked {ticket(number)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)} → {ticket(90)} is open", summary)
+        self.assertNotIn(f"{ticket(147)} via parent", summary)
+        self.assertEqual(summary.count(f"Child list for {SPEC} includes {ticket(147)}."), 1)
+        self.assertEqual(summary.count(f"Issue record names {OTHER} as the parent of {ticket(147)}."), 1)
+        self.assertEqual(summary.count(f"Blocker list for {ticket(148)} names {ticket(73)}"), 1)
+        self.assertIn(f"Blocker list for {ticket(149)} gives an invalid reference", summary)
+        self.assertNotIn("foreign diagnostic", summary)
+        self.pages[ISSUES][0].reverse()
+        self.pages[CHILDREN][0].reverse()
+        self.assertEqual(self.readiness("149=147 148=147 147=90 86=90", "147"), summary)
+
     def test_parent_dispute_in_blocker_read_precedes_membership_advice(self):
         self.maryport()
         record = self.pages[blockers(148)][0][0]
