@@ -438,6 +438,18 @@
     "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
   },
   {
+    "requirement": "For #171, distinguish empty sessions from missing evidence. Stop writing if the journal becomes shared, linked or truncated.",
+    "accept": "src/lib.rs | command_audit::tests::empty_session_is_distinguishable_from_missing_evidence_and_never_reused",
+    "reject": "src/lib.rs | command_audit::tests::audit_stops_appending_to_truncated_shared_or_linked_records",
+    "replay": "tests/maryport_live_cli.rs | maryport_live_browser_handover_preserves_route_and_replays_exactly"
+  },
+  {
+    "requirement": "For #171, distinguish observer traffic from operational decisions even with a saturated phone queue. Retain stop attempts under a single observed latch.",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::observer_requests_leave_only_the_cab_decisions_and_one_stop_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::phone_worker_records_only_cab_refusals_when_the_queue_is_full",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset"
+  },
+  {
     "requirement": "For #171, link verified reselection to the original lease and reconcile each moving ownership transfer with replay. Keep raw throttle input out of decisions.",
     "accept": "tests/drill_withrottle_cli.rs | maryport_reconciles_private_throttle_decisions_with_moving_handover",
     "reject": "src/lib.rs | withrottle::tests::gateway::malformed_speed_stop_and_quit_retain_separate_private_decisions",

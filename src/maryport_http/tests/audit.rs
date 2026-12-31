@@ -2,6 +2,65 @@ use super::*;
 use model_railway_control::maryport_live::replay_operating_session;
 
 #[test]
+fn observer_requests_leave_only_the_cab_decisions_and_one_stop_latch() -> Result<(), String> {
+    use crate::maryport_http::timeouts::{exchange, post};
+
+    let run = 1 + getrandom::u64().unwrap() % (RUN_ID_LIMIT - 1);
+    let mut server = test_server_for(run);
+    with_maryport_live_features(run, None, None, LiveFeatures::default(), |live| {
+        let address = server.listener.local_addr().unwrap();
+        for (path, status) in [
+            ("/", "303 See Other"),
+            ("/tv", "200 OK"),
+            ("/cab", "200 OK"),
+            ("/favicon.ico", "204 No Content"),
+            ("/api/operator", "200 OK"),
+            ("/api/state", "200 OK"),
+            ("/api/replay", "409 Conflict"),
+        ] {
+            let mut client = TcpStream::connect(address).unwrap();
+            let (socket, _) = server.listener.accept().unwrap();
+            let request = test_request(path, None);
+            let change = server.serve_request(request, Responder::Local(socket), live)?;
+            assert!(change.is_none());
+            let mut response = String::new();
+            client.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with(&format!("HTTP/1.1 {status}")));
+            assert!(!response.contains("duplicate_of"));
+        }
+        let command = |action| json!({"action":action, "run_id":run, "client":"desk"});
+        let start = post(&server, &command("start"));
+        let stop = post(&server, &command("emergency_stop"));
+        assert_eq!(exchange(&mut server, live, &stop, true).0, 409);
+        assert_eq!(exchange(&mut server, live, &start, true).0, 200);
+        assert_eq!(exchange(&mut server, live, &start, true).0, 409);
+        live.tick(Instant::now());
+        let locked = live.snapshot().state.railway.locks;
+        assert!(!locked.is_empty());
+        for _ in 0..2 {
+            let (status, reply) = exchange(&mut server, live, &stop, true);
+            assert_eq!(status, 200);
+            assert_eq!(reply["outcome"], "applied");
+            assert_eq!(live.snapshot().state.railway.locks, locked);
+        }
+        Ok(())
+    })?;
+    drop(server);
+    let data = crate::audit_test::read(None, run, 5);
+    let rows: Vec<Value> = data
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows[0]["reason"], "not_running");
+    assert_eq!(rows[1]["decision"], "accepted");
+    assert_eq!(rows[2]["reason"], "already_started");
+    assert_eq!(rows[3]["decision"], "accepted");
+    assert_eq!(rows[4]["decision"], "duplicate");
+    assert_eq!(rows[4]["duplicate_of"], 4);
+    Ok(())
+}
+
+#[test]
 fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(), String> {
     let run = 1 + getrandom::u64().unwrap() % (RUN_ID_LIMIT - 1);
     let mut server = test_server_for(run);

@@ -237,8 +237,64 @@ fn open(session: u64) -> io::Result<(File, File)> {
     file.mode(0o600);
     file.create_new(true).write(true);
     let journal = file.open(dir.join(format!("{session}.jsonl")))?;
-    let count = file.open(dir.join(format!("{session}.count")))?;
+    let mut count = file.open(dir.join(format!("{session}.count")))?;
+    count.write_all(b"0\n")?;
+    count.sync_data()?;
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     Ok((journal, count))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn empty_session_is_distinguishable_from_missing_evidence_and_never_reused() {
+        let run = getrandom::u64().unwrap();
+        let (audit, write) = Audit::prepare(run, 1);
+        drop(audit);
+        write();
+        assert!(crate::audit_test::read(None, run, 0).is_empty());
+        let (other, write) = Audit::prepare(run, 1);
+        other.record(Decision::new("cab", "reset", "railway", 0));
+        drop(other);
+        write();
+        assert!(crate::audit_test::read(None, run, 0).is_empty());
+    }
+
+    #[test]
+    fn audit_stops_appending_to_truncated_shared_or_linked_records() {
+        for failure in ["truncated", "shared", "linked"] {
+            let run = getrandom::u64().unwrap();
+            let path = crate::audit_test::journal(None, run);
+            let (audit, write) = Audit::prepare(run, 2);
+            let worker = thread::spawn(write);
+            let entry = || Decision::new("cab", "start", "railway", 0);
+            audit.record(entry());
+            let original = crate::audit_test::read(None, run, 1);
+            match failure {
+                "truncated" => fs::write(&path, b"").unwrap(),
+                "shared" => fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap(),
+                _ => fs::hard_link(&path, path.with_extension("other")).unwrap(),
+            }
+            audit.record(entry());
+            drop(audit);
+            worker.join().unwrap();
+            let count = fs::read_to_string(path.with_extension("count")).unwrap();
+            assert_eq!(count.trim(), "2");
+            let retained = fs::read_to_string(&path).unwrap();
+            if failure == "truncated" {
+                assert!(retained.is_empty());
+            } else {
+                assert!(retained == original);
+            }
+            if failure == "linked" {
+                fs::remove_file(path.with_extension("other")).unwrap();
+            }
+            fs::remove_file(path.with_extension("count")).unwrap();
+            fs::remove_file(path).unwrap();
+        }
+    }
 }
