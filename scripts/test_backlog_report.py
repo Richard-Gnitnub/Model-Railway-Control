@@ -168,6 +168,21 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", summary)
         self.assertEqual(summary, self.readiness(verified="90,147"))
 
+    def test_unknown_prerequisite_cannot_hide_a_separate_count_conflict(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[blockers(148)] = [[issue(400)]]
+        self.pages[ISSUES][0][3]["issue_dependencies_summary"] = {"total_blocked_by": 2, "blocked_by": 0}
+        summary = self.readiness(verified="90,147")
+        self.assertEqual(summary.count(f"Unknown prerequisite {ticket(400)}"), 1)
+        self.assertEqual(summary.count("Inconsistent blocker counts"), 1)
+        self.assertIn(f"Issue list reports 2 prerequisites for {ticket(148)} (0 open)", summary)
+        self.assertIn("blocker list returned 1 (1 open)", summary)
+        self.assertIn(f"- Unverified {ticket(148)}", summary)
+        self.assertIn(f"- Ready {ticket(149)}", summary)
+        self.assertNotIn("Missing blocker", summary)
+
     def test_shared_count_conflict_is_explained_once_across_transitive_paths(self):
         self.maryport()
         self.close_issue(90)
