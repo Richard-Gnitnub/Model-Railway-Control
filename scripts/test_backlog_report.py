@@ -287,6 +287,11 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", summary)
         self.assertNotIn("- Completed", summary)
 
+        unverified = self.readiness(verified="90")
+        self.assertIn(f"{ticket(147)} (state disputed)", unverified)
+        self.assertIn(f"- Unverified {ticket(147)}", unverified)
+        self.assertNotIn(f"{ticket(147)} is closed", unverified)
+
     def test_missing_and_disputed_membership_cannot_clear_inherited_holds(self):
         self.maryport()
         self.close_issue(90)
