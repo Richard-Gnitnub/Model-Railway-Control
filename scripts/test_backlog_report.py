@@ -375,6 +375,27 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("- Ready", summary)
         self.assertNotIn("- Completed", summary)
 
+    def test_unavailable_child_list_does_not_make_agreeing_sources_conflict(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[CHILDREN] = None
+        self.pages[blockers(148)][0][0]["parent_issue_url"] = f"https://api.github.com/{API}/86"
+        for issue_parent in (None, 86, 42):
+            with self.subTest(issue_parent=issue_parent):
+                if issue_parent:
+                    self.pages[ISSUES][0][2]["parent_issue_url"] = f"https://api.github.com/{API}/{issue_parent}"
+                summary = self.readiness(verified="90,147")
+                self.assertIn(f"Incomplete for {SPEC}. Could not read sub-issues", summary)
+                self.assertIn(f"- Unverified {ticket(148)}", summary)
+                self.assertNotIn("Missing parent", summary)
+                self.assertNotIn("- Ready", summary)
+                if issue_parent == 42:
+                    self.assertIn(f"{ticket(148)} → {ticket(147)}. Conflicting parent", summary)
+                else:
+                    self.assertIn(f"{ticket(148)} → {ticket(147)}. Unverified parent", summary)
+                    self.assertNotIn("Conflicting parent", summary)
+
     def test_multiple_parent_claims_keep_the_direct_hold_and_all_sources(self):
         self.maryport()
         self.close_issue(147)
