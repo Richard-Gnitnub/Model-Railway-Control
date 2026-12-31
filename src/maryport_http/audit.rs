@@ -13,11 +13,7 @@ struct Tag {
     action: String,
 }
 
-pub(super) fn observed(
-    mut entry: Decision,
-    live: &MaryportLive<'_, '_>,
-    from: usize,
-) -> Decision {
+pub(super) fn observed(mut entry: Decision, live: &MaryportLive<'_, '_>, from: usize) -> Decision {
     let (initial, steps) = live.handover_history();
     for index in from..steps.len() {
         let prior = if index == 0 {

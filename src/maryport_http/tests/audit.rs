@@ -25,17 +25,18 @@ fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(
     };
     let pilot = Some(MaryportPilot::SignalledTimetable);
     let revision = with_maryport_live_features(run, None, pilot, features, |live| {
-        let mut send = |live: &mut MaryportLive<'_, '_>, body, target: Option<&str>, status: &str| {
-            let mut request = test_request("/api/cab", Some(body));
-            request.credential = Some(token.into());
-            request.locomotive = target.map(str::to_owned);
-            let (reply, response) = mpsc::sync_channel(1);
-            let change = server.serve_request(request, Responder::Phone(reply), live)?;
-            assert!(change.is_none());
-            let response = response.try_recv().unwrap();
-            assert_eq!(response.status, status);
-            Ok::<Value, String>(serde_json::from_slice(&response.body).unwrap())
-        };
+        let mut send =
+            |live: &mut MaryportLive<'_, '_>, body, target: Option<&str>, status: &str| {
+                let mut request = test_request("/api/cab", Some(body));
+                request.credential = Some(token.into());
+                request.locomotive = target.map(str::to_owned);
+                let (reply, response) = mpsc::sync_channel(1);
+                let change = server.serve_request(request, Responder::Phone(reply), live)?;
+                assert!(change.is_none());
+                let response = response.try_recv().unwrap();
+                assert_eq!(response.status, status);
+                Ok::<Value, String>(serde_json::from_slice(&response.body).unwrap())
+            };
         let start = json!({"action":"start", "client":client, "run_id":run});
         let started = send(live, start.clone(), None, "200 OK")?;
         assert_eq!(started["outcome"], "applied");
