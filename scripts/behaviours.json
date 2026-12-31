@@ -454,5 +454,17 @@
     "accept": "tests/maryport_live_cli.rs | accessory_decisions_include_origin_rejection_and_refused_route",
     "reject": "src/main.rs | maryport_http::accessory::tests::recording::replay_preserves_the_route_after_a_jam_and_a_refused_move",
     "replay": "tests/maryport_live_cli.rs | accessory_decisions_include_origin_rejection_and_refused_route"
+  },
+  {
+    "requirement": "For #171, resolve standalone WiThrottle observations after exit. A full writer queue must expose loss without delaying a stop under lock.",
+    "accept": "tests/b04_cli.rs | standalone_throttle_keeps_requested_and_observed_speeds_after_exit",
+    "reject": "src/lib.rs | withrottle::tests::gateway::full_audit_queue_cannot_hold_back_a_throttle_stop",
+    "replay": "tests/b04_cli.rs | b04_replay_is_byte_identical_across_fresh_processes"
+  },
+  {
+    "requirement": "For #171, identify the exact accessory replay step and retain the cause of clock refusals without storing raw values.",
+    "accept": "src/main.rs | maryport_http::accessory::tests::refusal_tracks_each_intermediate_tick_of_the_replay",
+    "reject": "src/main.rs | maryport_http::tests::audit_decisions::clock_refusals_retain_the_cause_without_the_input",
+    "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
   }
 ]

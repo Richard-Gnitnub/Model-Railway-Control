@@ -59,9 +59,11 @@ and observed speeds in `motion` for the selected locomotive.
 Reopen `<session>.jsonl` and compare the decisions with the
 attempts you recorded independently. Each line gives the time in microseconds
 since the Unix epoch, sequence, source, verified phone identity or `unknown`,
-action, target, decision, reason and controller revision. Check old and new
-owners and lease epochs against the handover. A grant records a controller
-decision. Check movement and locks separately in the railway replay.
+action, target, decision, reason and controller revision. In the accessory
+drill the revision counts replay steps, including ticks between commands.
+Check old and new owners and lease epochs against the handover. A grant
+records a controller decision. Check movement and locks separately in the
+railway replay.
 
 An existing stop latch or verified throttle lease can link a repeat to the
 first decision via `duplicate_of`. Matching text or timing cannot prove that

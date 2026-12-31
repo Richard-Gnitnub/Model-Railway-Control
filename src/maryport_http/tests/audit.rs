@@ -75,11 +75,15 @@ fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(
         let foreign = json!({
             "action":"release", "client":"forged-claim", "run_id":run, "epoch":lease.epoch
         });
+        let malformed = json!({
+            "action":"speed", "client":client, "run_id":run, "epoch":lease.epoch, "speed_step":256
+        });
         for (body, train, status) in [
             (foreign, "shunter", "403 Forbidden"),
             (start, "shunter", "400 Bad Request"),
             (acquire.clone(), "private-train", "200 OK"),
             (acquire, "passenger", "200 OK"),
+            (malformed, "shunter", "400 Bad Request"),
         ] {
             let reply = send(live, body, Some(train), status)?;
             if status == "200 OK" {
@@ -110,6 +114,7 @@ fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(
         ),
         ("acquire", "unknown", "refused", "no_authority"),
         ("acquire", "passenger", "refused", "no_authority"),
+        ("speed", "shunter", "refused", "invalid_command"),
     ];
     let data = crate::audit_test::read(None, run, expected.len());
     for secret in [
@@ -143,6 +148,52 @@ fn paired_phone_attempts_survive_reopening_without_changing_replay() -> Result<(
         if i >= 3 {
             assert_eq!(row["revision"], revision);
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn clock_refusals_retain_the_cause_without_the_input() -> Result<(), String> {
+    use crate::maryport_http::timeouts::{exchange, post};
+
+    let run = 1 + getrandom::u64().unwrap() % (RUN_ID_LIMIT - 1);
+    let mut server = test_server_for(run);
+    let features = LiveFeatures {
+        layout_effects: true,
+        ..LiveFeatures::default()
+    };
+    let pilot = Some(MaryportPilot::SignalledTimetable);
+    with_maryport_live_features(run, None, pilot, features, |live| {
+        let date = |value| {
+            json!({"action":"set_operating_date", "run_id":run, "client":"desk", "date":value})
+        };
+        let time = |minute| {
+            json!({
+                "action":"set_layout_time", "run_id":run, "client":"desk", "minute_of_day":minute
+            })
+        };
+        for (body, expected) in [
+            (date("private-value"), 409),
+            (time(1440), 409),
+            (date("2026-03-29"), 200),
+            (time(90), 409),
+        ] {
+            let before = live.revision();
+            let request = post(&server, &body);
+            assert_eq!(exchange(&mut server, live, &request, true).0, expected);
+            if expected == 409 {
+                assert_eq!(live.revision(), before);
+            }
+        }
+        Ok(())
+    })?;
+    let data = crate::audit_test::read(None, run, 4);
+    assert!(!data.contains("private-value"));
+    let expected = ["invalid_date", "invalid_time", "applied", "missing_hour"];
+    for (line, reason) in data.lines().zip(expected) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["reason"], reason);
+        assert_eq!(row["decision"] == "accepted", reason == "applied");
     }
     Ok(())
 }

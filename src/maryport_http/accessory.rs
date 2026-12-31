@@ -57,7 +57,8 @@ impl Drill {
     }
 
     fn command(&mut self, body: &[u8]) -> Response {
-        let mut entry = Decision::new("accessory", "unknown", "P01/S01", self.revision as usize);
+        let step = self.node.report().steps.len();
+        let mut entry = Decision::new("accessory", "unknown", "P01/S01", step);
         let invalid = || Response::json("400 Bad Request", json!({"error": "Invalid drill input"}));
         let Ok(cmd) = serde_json::from_slice::<Command>(body) else {
             self.audit.record(entry);
@@ -116,7 +117,7 @@ impl Drill {
             (Action::Acknowledge, _) => "Recovery acknowledged.",
             _ => "Fault applied. Route held.",
         };
-        entry.revision = self.revision as usize;
+        entry.revision = self.node.report().steps.len();
         let sequence = self.audit.record(entry.result(applied, self.message));
         self.decisions.insert(cmd.revision, (action, sequence));
         self.snapshot()
@@ -168,7 +169,7 @@ impl Server {
                         &self.origin,
                         &drill.audit,
                         "accessory",
-                        drill.revision as usize,
+                        drill.node.report().steps.len(),
                     ) {
                         drill.respond(request, &self.display).write(&mut stream);
                     }
@@ -202,6 +203,24 @@ mod tests {
     }
 
     mod recording;
+
+    #[test]
+    fn refusal_tracks_each_intermediate_tick_of_the_replay() {
+        let mut drill = test_drill();
+        assert_eq!(send(&mut drill, 0, "reserve"), "200 OK");
+        for _ in 0..2 {
+            drill.tick();
+            assert_eq!(drill.revision, 1);
+            assert_eq!(send(&mut drill, 0, "move"), "409 Conflict");
+        }
+        let data = crate::audit_test::read(None, drill.run_id, 3);
+        for (line, step) in data.lines().zip([1, 2, 3]) {
+            let row: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(row["revision"], step);
+            assert_eq!(row["decision"] == "refused", step > 1);
+        }
+        assert_eq!(drill.node.report().steps.len(), 3);
+    }
 
     #[test]
     fn delayed_commands_must_be_based_on_the_current_proof() {

@@ -1,8 +1,9 @@
-//! Only a successfully decoded cab command can supply an action tag.
+//! Keep only recognised action tags, targets and controller outcomes.
 use model_railway_control::{
     command_audit::{Audit, Ownership},
-    maryport_live::{LanguageReply, LanguageSource},
-    natural_language::Intent,
+    maryport_live::{LanguageReply, LanguageSource, LiveLanguageOutcome},
+    natural_language::{Intent, Outcome as Interpretation},
+    shunting::ShuntingResult,
 };
 use serde::Deserialize;
 
@@ -52,9 +53,32 @@ pub(super) fn cab(
     } else {
         "phone"
     };
-    let mut entry = Decision::new(source, "unknown", "railway", revision);
+    let target = match request.locomotive.as_deref() {
+        Some("passenger") => "passenger",
+        Some("shunter") => "shunter",
+        _ => "unknown",
+    };
+    let mut entry = Decision::new(source, "unknown", target, revision);
     entry.operator = paired.unwrap_or("unknown").into();
     let Some(command) = command else {
+        // A malformed value can still identify a known cab operation.
+        if let Ok(tag) = serde_json::from_slice::<Tag>(&request.body)
+            && matches!(
+                tag.action.as_str(),
+                "acquire"
+                    | "release"
+                    | "speed"
+                    | "sand"
+                    | "cab_drive"
+                    | "cab_reverser"
+                    | "cab_horn"
+                    | "cab_aws_acknowledge"
+                    | "heartbeat"
+                    | "emergency_stop"
+            )
+        {
+            entry.action = tag.action;
+        }
         return entry;
     };
     entry.action = match command {
@@ -68,15 +92,14 @@ pub(super) fn cab(
                 .action
         }
     };
-    entry.target = match request.locomotive.as_deref() {
-        Some("passenger") => "passenger",
-        Some("shunter") => "shunter",
-        Some(_) => "unknown",
-        None if matches!(command, CabRequest::ManualGoods { .. }) => "shunter",
-        None if super::locomotive_command(command) => local_locomotive.unwrap_or("unselected"),
-        None => "railway",
+    if request.locomotive.is_none() {
+        entry.target = match command {
+            CabRequest::ManualGoods { .. } => "shunter",
+            _ if super::locomotive_command(command) => local_locomotive.unwrap_or("unselected"),
+            _ => "railway",
+        }
+        .into();
     }
-    .into();
     if let CabRequest::LanguageCommand { source, .. } = command {
         entry.action = match source {
             LanguageSource::Text => "text_command",
@@ -99,7 +122,13 @@ pub(super) fn language(mut entry: Decision, reply: &LanguageReply) -> Decision {
         .as_str()
         .or_else(|| result["type"].as_str())
         .expect("typed language outcome");
-    entry.result(reason == "granted", reason)
+    let granted = matches!(
+        reply.outcome,
+        LiveLanguageOutcome::Validation(Interpretation::Control {
+            result: ShuntingResult::Granted
+        })
+    );
+    entry.result(granted, reason)
 }
 
 pub(super) fn outcome(entry: Decision, outcome: &Result<Outcome, String>) -> Decision {
@@ -115,10 +144,20 @@ pub(super) fn outcome(entry: Decision, outcome: &Result<Outcome, String>) -> Dec
             )
         }
         Err(message) => {
+            // Only fixed controller messages may cross the redaction boundary.
             let reason = match message.as_str() {
                 "This session has changed. Reload the cab state." => "stale_session",
                 "Invalid cab identifier." => "invalid_identity",
-                _ => "session_conflict",
+                "Select a valid operating date from 2000 to 2099." => "invalid_date",
+                "Select a layout time from 00:00 to 23:59." => "invalid_time",
+                "The selected layout time falls in the missing spring hour on this date." => {
+                    "missing_hour"
+                }
+                "The Maryport session has already started." => "already_started",
+                "The Maryport session is not running." => "not_running",
+                "Complete the current session first." => "incomplete_session",
+                "The Maryport opening routes were not reconciled." => "opening_routes",
+                _ => "command_rejected",
             };
             entry.result(false, reason)
         }
