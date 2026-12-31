@@ -174,8 +174,15 @@ impl CheckpointStore {
                 return Err(io::Error::other("expected a regular state record"));
             }
             #[cfg(unix)]
-            if info.nlink() != 1 || info.mode() & 0o077 != 0 {
-                return Err(io::Error::other("shared or linked state record"));
+            {
+                // A bind mount can alias the journal without adding a link.
+                let journal = self.path.metadata()?;
+                if (info.dev(), info.ino()) == (journal.dev(), journal.ino())
+                    || info.nlink() != 1
+                    || info.mode() & 0o077 != 0
+                {
+                    return Err(io::Error::other("shared or linked state record"));
+                }
             }
             fs::read(&self.latest)
         };
@@ -301,19 +308,27 @@ impl<'a> StagedFile<'a> {
         Ok(staged)
     }
 
-    fn create(self) -> io::Result<()> {
+    fn create(mut self) -> io::Result<()> {
         // A destination restored since the cab opened must win the race.
-        fs::hard_link(&self.temporary, self.path)
+        fs::hard_link(&self.temporary, self.path)?;
+        // The record must have one link before the cab receives a reply.
+        fs::remove_file(&self.temporary)?;
+        self.temporary.clear();
+        Ok(())
     }
 
-    fn replace(self) -> io::Result<()> {
-        fs::rename(&self.temporary, self.path)
+    fn replace(mut self) -> io::Result<()> {
+        fs::rename(&self.temporary, self.path)?;
+        self.temporary.clear();
+        Ok(())
     }
 }
 
 impl Drop for StagedFile<'_> {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.temporary);
+        if !self.temporary.as_os_str().is_empty() {
+            let _ = fs::remove_file(&self.temporary);
+        }
     }
 }
 

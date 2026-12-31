@@ -248,6 +248,12 @@ impl Drop for TestCheckpoint {
     }
 }
 
+fn private_record(state: &Path, path: &Path) -> PathBuf {
+    let journal = path.canonicalize().unwrap();
+    let root = state.join("model-railway-control/maryport");
+    root.join(journal.strip_prefix("/").unwrap())
+}
+
 fn expect_failure(child: &mut Process, expected: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
@@ -309,9 +315,7 @@ fn a_failed_private_record_rename_preserves_the_last_committed_journal() {
     let start = recovery_command(&server, &ready, "start", json!({}));
     assert_eq!(start.outcome, Outcome::Applied);
     let committed = fs::read(&path).unwrap();
-    let root = state.join("model-railway-control/maryport");
-    let journal = path.canonicalize().unwrap();
-    let record = root.join(journal.strip_prefix("/").unwrap());
+    let record = private_record(&state, &path);
     let original = state.join("original");
     fs::rename(&record, &original).unwrap();
     fs::create_dir(&record).unwrap();
@@ -461,8 +465,13 @@ fn clear_session_hold(server: &Server, held: &Snapshot) -> Snapshot {
 
 fn start_xo3_outage(path: &Path, tick_ms: &str) -> (Server, Snapshot) {
     let server = Server::create(XO3_OPTIONS, path, tick_ms);
+    let held = hold_xo3(&server);
+    (server, held)
+}
+
+fn hold_xo3(server: &Server) -> Snapshot {
     let ready = server.state();
-    let started = recovery_command(&server, &ready, "start_xo3_drill", json!({}));
+    let started = recovery_command(server, &ready, "start_xo3_drill", json!({}));
     assert_eq!(started.outcome, Outcome::Applied);
     let held = server.wait_for(|snapshot| {
         let nodes = snapshot.state.xo3.as_ref().unwrap();
@@ -478,7 +487,7 @@ fn start_xo3_outage(path: &Path, tick_ms: &str) -> (Server, Snapshot) {
             "point:xo3-yard",
         ])
     );
-    (server, held)
+    held
 }
 
 #[test]
@@ -674,7 +683,11 @@ fn xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves() {
 fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
-    let (server, held) = start_xo3_outage(&path, "120");
+    let state = checkpoint.0.join("state");
+    let mut command = Server::program(XO3_OPTIONS, None, "120");
+    command.env("XDG_STATE_HOME", &state);
+    let server = Server::launch(command.arg("--new-checkpoint").arg(&path));
+    let held = hold_xo3(&server);
     let earlier = std::fs::read(&path).unwrap();
     // Preserve a valid earlier journal with the same run ID and locks.
     let stale = recovery_command(&server, &held, "test_stale_xo3_feedback", json!({}));
@@ -689,6 +702,19 @@ fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
         assert_eq!(after.revision, stale.snapshot.revision);
         assert_eq!(after.state, stale.snapshot.state);
     };
+    // Keep the journal identical to the live writer. Only the independent
+    // record is missing or stale, so replay alone cannot detect the fault.
+    let record = private_record(&state, &path);
+    let backup = state.join("original");
+    std::fs::rename(&record, &backup).unwrap();
+    reject();
+    assert!(!record.exists());
+    std::fs::rename(backup, &record).unwrap();
+    std::fs::write(&record, &earlier).unwrap();
+    reject();
+    assert_eq!(std::fs::read(&path).unwrap(), current);
+    assert_eq!(std::fs::read(&record).unwrap(), earlier);
+    std::fs::write(&record, &current).unwrap();
     std::fs::remove_file(&path).unwrap();
     reject();
     assert!(!path.exists());
@@ -791,8 +817,7 @@ fn recovery_requires_an_independent_private_record() {
     // Simulate a misconfigured state store without changing the real record.
     let state = checkpoint.0.join("state");
     let root = state.join("model-railway-control/maryport");
-    let absolute = path.canonicalize().unwrap();
-    let record = root.join(absolute.strip_prefix("/").unwrap());
+    let record = private_record(&state, &path);
     fs::create_dir_all(record.parent().unwrap()).unwrap();
     let refuse = || {
         let mut command = Server::program(RECOVERY_OPTIONS, Some(&path), "120");
@@ -810,6 +835,9 @@ fn recovery_requires_an_independent_private_record() {
     fs::remove_file(&record).unwrap();
     fs::write(&record, &journal).unwrap();
     fs::set_permissions(&record, fs::Permissions::from_mode(0o644)).unwrap();
+    refuse();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&record, state.join("alias")).unwrap();
     refuse();
 
     fs::remove_file(&record).unwrap();
