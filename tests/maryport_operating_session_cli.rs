@@ -294,6 +294,45 @@ fn first_publication_preserves_evidence_restored_while_the_cab_was_ready() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_failed_private_record_rename_preserves_the_last_committed_journal() {
+    use std::fs;
+
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let state = checkpoint.0.join("state");
+    let mut command = Server::program(RECOVERY_OPTIONS, None, "60000");
+    command.env("XDG_STATE_HOME", &state);
+    command.arg("--new-checkpoint").arg(&path);
+    let mut server = Server::launch(command.stderr(Stdio::piped()));
+    let ready = server.state();
+    let start = recovery_command(&server, &ready, "start", json!({}));
+    assert_eq!(start.outcome, Outcome::Applied);
+    let committed = fs::read(&path).unwrap();
+    let root = state.join("model-railway-control/maryport");
+    let journal = path.canonicalize().unwrap();
+    let record = root.join(journal.strip_prefix("/").unwrap());
+    let original = state.join("original");
+    fs::rename(&record, &original).unwrap();
+    fs::create_dir(&record).unwrap();
+    let fault = json!({
+        "action": "inject_session_fault", "fault": "detector",
+        "run_id": ready.run_id, "client": CAB
+    });
+    let reply = server.exchange("/api/cab", Some(fault));
+    assert!(reply.is_empty());
+    expect_failure(&mut server.process, "cannot commit Maryport checkpoint");
+    assert!(fs::read(&path).unwrap() == committed, "journal advanced");
+    assert_eq!(fs::read(&original).unwrap(), committed);
+    fs::remove_dir(&record).unwrap();
+    fs::rename(original, record).unwrap();
+    let mut recover = Server::program(RECOVERY_OPTIONS, Some(&path), "120");
+    let held = Server::launch(recover.env("XDG_STATE_HOME", state)).state();
+    assert_eq!(held.state.railway.locks, start.snapshot.state.railway.locks);
+    assert_recovery_proof(&held, false);
+}
+
+#[test]
 fn failed_checkpoint_commit_withholds_the_reply_and_preserves_the_last_grant() {
     let checkpoint = TestCheckpoint::new();
     let directory = checkpoint.0.join("active");
@@ -709,12 +748,30 @@ fn cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked() {
     assert_recovery_refused(&path, "does not match the latest committed state");
 
     std::fs::write(&path, latest).unwrap();
-    let restored = Server::recovery(&path).state();
+    let restarted = Server::recovery(&path);
+    let restored = restarted.state();
     assert_eq!(restored.session_recovery["hold"]["reason"], "restart");
     assert_recovery_proof(&restored, false);
     assert_eq!(restored.state.railway.locks, ledger.locks);
     assert_eq!(restored.state.railway.occupancy, ledger.occupancy);
     assert_eq!(restored.state.railway.wagon, ledger.wagon);
+
+    clear_session_hold(&restarted, &restored);
+    restarted.wait_for(|s| s.status == "complete");
+    let bytes = restarted.request("/api/replay", None);
+    let replayed = replay(&bytes);
+    assert!(replayed.status.success());
+    assert_eq!(replayed.stdout, bytes);
+    let report: OperatingSessionReport = serde_json::from_slice(&replayed.stdout).unwrap();
+    let restart = event_index(&report.handover, |event| {
+        matches!(
+            event,
+            HandoverEvent::HoldSession {
+                reason: model_railway_control::handover::SessionRecoveryReason::Restart
+            }
+        )
+    });
+    assert_eq!(report.handover.steps[restart - 1].state.railway, ledger);
 }
 
 #[test]

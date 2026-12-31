@@ -418,5 +418,11 @@
     "accept": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart",
     "reject": "tests/maryport_operating_session_cli.rs | first_publication_preserves_evidence_restored_while_the_cab_was_ready",
     "replay": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart"
+  },
+  {
+    "requirement": "Reject ambiguous checkpoint flags before startup for #170. Never consume a second option as a destination.",
+    "accept": "tests/maryport_operating_session_cli.rs | commands::help_lists_local_controls_and_incomplete_commands_never_start_them",
+    "reject": "tests/maryport_operating_session_cli.rs | commands::a_checkpoint_flag_is_not_a_filename",
+    "replay": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart"
   }
 ]

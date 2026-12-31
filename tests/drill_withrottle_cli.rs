@@ -2181,6 +2181,23 @@ fn maryport_restart_requires_new_feedback_and_a_new_cab_lease() {
     assert!(!refused.status.success());
     assert!(refused.stdout.is_empty());
 
+    // Even two identical files must pass semantic replay before serving a cab.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let state = scratch.0.join("state");
+        let root = state.join("model-railway-control/maryport");
+        let journal = forged_checkpoint.canonicalize().unwrap();
+        let record = root.join(journal.strip_prefix("/").unwrap());
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::copy(&journal, &record).unwrap();
+        fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+        let mut command = server_command(Some(&journal));
+        command.env("XDG_STATE_HOME", state);
+        assert_startup_failed(command, "recording diverges");
+    }
+
     // Kill the process while the original throttle connection still holds its lease.
     drop(server);
     drop(cab);

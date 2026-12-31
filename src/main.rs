@@ -341,13 +341,19 @@ fn run() -> Result<(), String> {
                     flag if flag == "--session-recovery" && !session_recovery => {
                         session_recovery = true;
                     }
-                    flag if flag == "--checkpoint" && checkpoint.is_none() => {
-                        let file = flags.next().ok_or("expected a checkpoint file")?;
-                        checkpoint = Some(CheckpointStart::Recover(Path::new(file)));
-                    }
-                    flag if flag == "--new-checkpoint" && checkpoint.is_none() => {
-                        let file = flags.next().ok_or("expected a checkpoint file")?;
-                        checkpoint = Some(CheckpointStart::New(Path::new(file)));
+                    flag if flag == "--checkpoint" || flag == "--new-checkpoint" => {
+                        if checkpoint.is_some() {
+                            return Err(format!("invalid Maryport options\n{USAGE}"));
+                        }
+                        let file = flags
+                            .next()
+                            .filter(|arg| !arg.as_encoded_bytes().starts_with(b"--"))
+                            .ok_or("expected a checkpoint file")?;
+                        checkpoint = Some(if flag == "--new-checkpoint" {
+                            CheckpointStart::New(Path::new(file))
+                        } else {
+                            CheckpointStart::Recover(Path::new(file))
+                        });
                     }
                     flag if flag == "--braking-profile" && braking_profile.is_none() => {
                         let file = flags.next().ok_or("expected a braking profile file")?;
