@@ -390,6 +390,12 @@
     "replay": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::compare_calibration_on_both_departures"
   },
   {
+    "requirement": "For #170, refuse an older valid checkpoint that would lose a parked wagon. Restore only the independently committed journal under a fresh hold.",
+    "accept": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart",
+    "reject": "tests/maryport_operating_session_cli.rs | cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked",
+    "replay": "tests/maryport_operating_session_cli.rs | xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves"
+  },
+  {
     "requirement": "Compare two sample times with independently varied losses on each observed step. Require the original berth, braking limit, bookings and protected hold on any miss. Reject late, missing and altered evidence.",
     "accept": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::controls::separate_early_and_late_transfer_loss",
     "reject": "src/lib.rs | maryport_live::automatic::tests::stopping_accuracy::staged::confirmation::calibration::controls::reject_missing_late_or_altered_measurements",

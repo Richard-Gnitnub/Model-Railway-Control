@@ -70,7 +70,7 @@ pub fn serve(
     let checkpoint = options.checkpoint.map(CheckpointStore::open).transpose()?;
     let mut saved = checkpoint
         .as_ref()
-        .map(CheckpointStore::load)
+        .map(CheckpointStore::load_committed)
         .transpose()?
         .flatten();
     let display = if options.accessory_node {

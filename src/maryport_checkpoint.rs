@@ -9,7 +9,7 @@ mod interruption;
 
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, BufWriter, Write},
+    io::{self, BufWriter, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -20,7 +20,7 @@ use model_railway_control::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 const DETECTOR_VERSION: u32 = 1;
 const SESSION_VERSION: u32 = 2;
@@ -76,6 +76,7 @@ impl SavedCheckpoint {
 
 pub struct CheckpointStore {
     path: PathBuf,
+    latest: PathBuf,
     directory: File,
     _lock: File,
     published: Option<(u64, usize)>,
@@ -85,21 +86,25 @@ pub struct CheckpointStore {
 impl CheckpointStore {
     pub fn open(path: &Path) -> Result<Self, String> {
         let open = || -> io::Result<Self> {
-            if path.file_name().is_none() {
-                return Err(io::Error::other("expected a checkpoint file path"));
-            }
+            let name = path
+                .file_name()
+                .ok_or_else(|| io::Error::other("expected a checkpoint file path"))?;
             let parent = path
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty());
-            let directory = File::open(parent.unwrap_or(Path::new(".")))?;
+            let parent = parent.unwrap_or(Path::new(".")).canonicalize()?;
+            let directory = File::open(&parent)?;
+            let path = parent.join(name);
+            let latest = latest_record(&path)?;
             let lock = private_file()
                 .read(true)
                 .create(true)
                 .truncate(false)
-                .open(with_suffix(path, ".lock"))?;
+                .open(with_suffix(&path, ".lock"))?;
             lock.try_lock().map_err(io::Error::other)?;
             Ok(Self {
-                path: path.to_owned(),
+                path,
+                latest,
                 directory,
                 _lock: lock,
                 published: None,
@@ -114,23 +119,24 @@ impl CheckpointStore {
         })
     }
 
-    pub fn load(&self) -> Result<Option<SavedCheckpoint>, String> {
-        let read = || -> io::Result<Option<SavedCheckpoint>> {
+    fn read(&self) -> Result<Option<(SavedCheckpoint, Vec<u8>)>, String> {
+        let read = || -> io::Result<Option<(SavedCheckpoint, Vec<u8>)>> {
             // An existing link with a missing target must not start a new session.
             match self.path.symlink_metadata() {
-                Ok(_) => {}
+                Ok(info) if info.is_file() => {}
+                Ok(_) => return Err(io::Error::other("expected a regular checkpoint file")),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(error) => return Err(error),
             }
-            let file = File::open(&self.path)?;
-            let saved: SavedCheckpoint = serde_json::from_reader(BufReader::new(file))?;
+            let bytes = fs::read(&self.path)?;
+            let saved: SavedCheckpoint = serde_json::from_slice(&bytes)?;
             if !matches!(saved.version, DETECTOR_VERSION | SESSION_VERSION) {
                 return Err(io::Error::other("unsupported checkpoint version"));
             }
             if !(1..RUN_ID_LIMIT).contains(&saved.run_id) {
                 return Err(io::Error::other("invalid checkpoint run ID"));
             }
-            Ok(Some(saved))
+            Ok(Some((saved, bytes)))
         };
         read().map_err(|error| {
             format!(
@@ -140,10 +146,34 @@ impl CheckpointStore {
         })
     }
 
+    #[cfg(test)]
+    fn load(&self) -> Result<Option<SavedCheckpoint>, String> {
+        Ok(self.read()?.map(|(saved, _)| saved))
+    }
+
+    // Compare the exact bytes decoded above, including the run, scenario and
+    // ordered history. Never derive the expected revision from the journal.
+    fn verify_latest(&self, bytes: &[u8]) -> Result<(), String> {
+        let latest = fs::read(&self.latest)
+            .map_err(|e| format!("cannot verify the latest committed Maryport state: {e}"))?;
+        if bytes != latest {
+            return Err("Maryport checkpoint does not match the latest committed state".into());
+        }
+        Ok(())
+    }
+
+    pub fn load_committed(&self) -> Result<Option<SavedCheckpoint>, String> {
+        let Some((saved, bytes)) = self.read()? else {
+            return Ok(None);
+        };
+        self.verify_latest(&bytes)?;
+        Ok(Some(saved))
+    }
+
     /// A cab restart must use the exact session already committed by this
     /// writer. Even a valid, replayable older journal could lose a route lock.
     pub fn load_current_session(&self, live: &MaryportLive<'_, '_>) -> Option<SavedCheckpoint> {
-        let saved = self.load().ok().flatten()?;
+        let (saved, bytes) = self.read().ok().flatten()?;
         let Recording::Session(report) = &saved.recording else {
             return None;
         };
@@ -153,6 +183,7 @@ impl CheckpointStore {
         {
             return None;
         }
+        self.verify_latest(&bytes).ok()?;
         Some(saved)
     }
 
@@ -168,13 +199,13 @@ impl CheckpointStore {
         if checkpoint != self.published {
             if let Some((run_id, _)) = checkpoint {
                 let saved = SavedCheckpoint::capture(live, run_id, operating.is_some())?;
-                self.replace(|writer| {
-                    serde_json::to_writer(writer, &saved)?;
-                    Ok(())
-                })
-                .map_err(commit_error)?;
+                let bytes = serde_json::to_vec(&saved).map_err(|error| error.to_string())?;
+                for path in [&self.path, &self.latest] {
+                    Self::replace(path, |writer| writer.write_all(&bytes)).map_err(commit_error)?;
+                }
             } else {
                 fs::remove_file(&self.path).map_err(commit_error)?;
+                fs::remove_file(&self.latest).map_err(commit_error)?;
             }
             // Rename or unlink has taken effect even if the directory sync fails.
             self.published = checkpoint;
@@ -182,20 +213,23 @@ impl CheckpointStore {
         }
         if self.directory_dirty {
             self.directory.sync_all().map_err(commit_error)?;
+            File::open(self.latest.parent().expect("private state directory"))
+                .and_then(|directory| directory.sync_all())
+                .map_err(commit_error)?;
             self.directory_dirty = false;
         }
         Ok(())
     }
 
     fn replace(
-        &self,
+        path: &Path,
         write: impl FnOnce(&mut BufWriter<&File>) -> io::Result<()>,
     ) -> io::Result<()> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?;
         let temporary = with_suffix(
-            &self.path,
+            path,
             &format!(".tmp-{}-{}", std::process::id(), now.as_nanos()),
         );
         let file = private_file().create_new(true).open(&temporary)?;
@@ -204,7 +238,7 @@ impl CheckpointStore {
             write(&mut writer)?;
             writer.flush()?;
             file.sync_all()?;
-            fs::rename(&temporary, &self.path)
+            fs::rename(&temporary, path)
         };
         let result = commit();
         if result.is_err() {
@@ -212,6 +246,30 @@ impl CheckpointStore {
         }
         result
     }
+}
+
+// Use a stable slot per canonical destination, outside the journal backup.
+// A fresh process never scans other slots for an alternative it could accept.
+fn latest_record(path: &Path) -> io::Result<PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))
+        .ok_or_else(|| io::Error::other("cannot locate private Maryport state"))?;
+    let root = state.join("model-railway-control/maryport");
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(&root)?;
+    let root = root.canonicalize()?;
+    if path.starts_with(&root) {
+        return Err(io::Error::other("checkpoint inside private state directory"));
+    }
+    let mut components = path.components();
+    components.next();
+    let latest = root.join(components.as_path());
+    builder.create(latest.parent().expect("private state directory"))?;
+    Ok(latest)
 }
 
 fn private_file() -> OpenOptions {

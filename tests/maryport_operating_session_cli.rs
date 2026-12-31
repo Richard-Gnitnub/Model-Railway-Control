@@ -559,28 +559,16 @@ fn xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
     let (server, proved) = arm_xo3(&path, "500", "acknowledge_xo3_with_loss");
-    // The controller publishes by atomic rename. Pin the very bytes we
-    // inspect, even if the writer advances before the process is stopped.
-    let saved = path.with_extension("moving.json");
-    server.wait_for(|s| train(&s.state, SHUNTER).position_mm >= 2240);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let moving = loop {
-        let bytes = std::fs::read(&path).unwrap();
-        let snapshot: SessionCheckpoint = serde_json::from_slice(&bytes).unwrap();
-        let last = snapshot.recording.handover.steps.last().unwrap();
-        let head = train(&last.state, SHUNTER);
-        if head.position_mm == 2520 {
-            assert_eq!(head.speed_mm_per_tick, 100);
-            assert_eq!(snapshot.run_id, proved.run_id);
-            std::fs::write(&saved, bytes).unwrap();
-            break last.state.clone();
-        }
-        assert!(head.position_mm < 2520 && Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(20));
-    };
+    // The public snapshot follows durable publication. Stop on that tick and
+    // reopen the original slot rather than promoting a copied journal.
+    let observed = server.wait_for(|s| train(&s.state, SHUNTER).position_mm >= 2520);
     drop(server);
+    let moving = observed.state;
+    assert_eq!(observed.run_id, proved.run_id);
+    assert_eq!(train(&moving, SHUNTER).position_mm, 2520);
+    assert_eq!(train(&moving, SHUNTER).speed_mm_per_tick, 100);
 
-    let restarted = Server::spawn_at(XO3_OPTIONS, Some(&saved), "50");
+    let restarted = Server::spawn_at(XO3_OPTIONS, Some(&path), "50");
     let stopped = wait_for_recovery_standstill(&restarted, &restarted.state());
     assert!(stopped.run_id > proved.run_id);
     assert_eq!(stopped.session_recovery["hold"]["reason"], "restart");

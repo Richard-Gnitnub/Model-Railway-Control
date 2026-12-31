@@ -2174,7 +2174,10 @@ fn maryport_restart_requires_new_feedback_and_a_new_cab_lease() {
     );
     let forged_checkpoint = scratch.0.join("forged.json");
     fs::write(&forged_checkpoint, serde_json::to_vec(&forged).unwrap()).unwrap();
-    assert_checkpoint_startup_failed(&forged_checkpoint, "recording diverges");
+    assert_checkpoint_startup_failed(&forged_checkpoint, "cannot verify the latest committed");
+    let refused = replay(&serde_json::to_vec(&forged["recording"]).unwrap());
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
 
     // Kill the process while the original throttle connection still holds its lease.
     drop(server);
