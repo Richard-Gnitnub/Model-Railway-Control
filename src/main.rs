@@ -50,13 +50,16 @@ use maryport_http::CheckpointStart;
 
 const USAGE: &str = "\
 Usage:
-  model-railway-control simulate <scenario.json>
-  model-railway-control replay <report.json>
+  model-railway-control (--help | -h)
+  model-railway-control simulate (<scenario.json> | -)
+  model-railway-control replay (<report.json> | -)
   model-railway-control benchmark-scenario <2|4|8|16|32|64>
-  model-railway-control benchmark-timetable <scenario.json>
+  model-railway-control benchmark-timetable (<timetable.json> | -)
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
-      [withrottle-loopback:port] [--new-checkpoint <file> | --checkpoint <file>] [--braking-profile <file>]
-      [--operator-station <private-ip:port>] [--maryport-r13] [--layout-effects] [--live-language] [--session-recovery]
+      [withrottle-loopback:port] [--new-checkpoint <file> | --checkpoint <file>]
+      [--braking-profile (<profile.json> | -)]
+      [--operator-station <private-ipv4:port>] [--maryport-r13]
+      [--layout-effects] [--live-language] [--session-recovery]
       [--operating-session | --signalled-timetable | --r13-automatic | --r13-up-down | --r13-study-c | --r13-platform-loop |
        --engine-driver-demo |
        --driving-physics <light|heavy|low-adhesion> | --locomotive-cab <class-37|distributed-freight> |
@@ -64,13 +67,30 @@ Usage:
        --false-clear-drill | --siding-restart-drill | --wagon-pickup | --brake-test-drill | --train-separation-drill |
        --separation-recovery-drill | --brake-retest-drill]
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms> --accessory-node-drill
-  model-railway-control serve-withrottle <scenario.json> <loopback:port> <tick-ms>
-  model-railway-control probe-dcc-ex <monitor.json>
+  model-railway-control serve-withrottle (<handover.json> | -) <loopback:port> <tick-ms>
+  model-railway-control probe-dcc-ex (<monitor.json> | -)
   model-railway-control bench-dcc-ex <bench.json> --enable-control
 
+Use - only where shown to read one JSON document from standard input until EOF.
+Pass a report to replay and a timetable scenario to benchmark-timetable.
+serve-withrottle needs a handover scenario with automatic events only
+and a positive tick interval in milliseconds.
+
+Maryport takes a display file and a tick of 1 to 60000 ms. The accessory drill
+uses its embedded display. Put the optional WiThrottle address before flags.
+--engine-driver-demo requires that address. Choose at most one mode or drill.
+Timetables use built-in braking. The operator station, effects, live language
+and session recovery require a signalled timetable. The four --r13-* modes
+allow layout effects but exclude external cabs, live language and checkpoints.
+--session-recovery and --siding-restart-drill each require a checkpoint path.
+Timetable checkpoints require --session-recovery.
 Use --new-checkpoint for a new session at an unused path.
 Use --checkpoint to recover the latest committed session at the same path.
-Use - to read JSON from standard input.
+
+probe-dcc-ex queries an authorised endpoint using a monitor configuration.
+bench-dcc-ex requires a configuration file and --enable-control.
+It rejects - for configuration because standard input carries operator intents
+as one JSON object per line. Physical operation requires separate owner approval.
 ";
 
 struct JsonInput {
