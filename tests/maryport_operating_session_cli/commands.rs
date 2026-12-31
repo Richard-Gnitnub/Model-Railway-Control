@@ -96,6 +96,17 @@ fn r13_opposing_routes_never_admit_an_external_throttle_or_an_old_checkpoint() {
 }
 
 #[test]
+fn missing_recovery_file_must_not_start_a_new_session() {
+    let checkpoint = super::TestCheckpoint::new();
+    let path = checkpoint.path();
+    reject_options(
+        &["--session-recovery", "--checkpoint", path.to_str().unwrap()],
+        "missing Maryport checkpoint",
+    );
+    assert!(!path.exists());
+}
+
+#[test]
 fn recovery_and_operator_options_require_a_compatible_timetable() {
     let recovery = "--session-recovery";
     let station = "--operator-station";
