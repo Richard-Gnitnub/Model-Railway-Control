@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -14,6 +14,9 @@ use model_railway_control::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+#[path = "support/audit.rs"]
+mod audit_test;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
 const CAB: &str = "b16aad75-4b66-41c9-8d51-b5a5a3251aea";
@@ -33,6 +36,7 @@ impl Drop for Process {
 struct Server {
     _process: Process,
     address: SocketAddr,
+    state_home: PathBuf,
 }
 
 struct Response {
@@ -63,12 +67,21 @@ struct CommandReply {
 
 impl Server {
     fn spawn() -> Self {
+        let id = getrandom::u64().unwrap();
+        let state_home = std::env::temp_dir().join(format!("maryport-audit-{id}"));
+        Self::spawn_in(state_home, &[])
+    }
+
+    fn spawn_in(state_home: PathBuf, options: &[&str]) -> Self {
         let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
         let mut process = Process(
             Command::new(BINARY)
+                .env("XDG_STATE_HOME", &state_home)
                 .arg("serve-maryport")
                 .arg(display)
                 .args(["127.0.0.1:0", "60"])
+                .args(options)
+                .stderr(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("start live Maryport"),
@@ -95,6 +108,7 @@ impl Server {
         Self {
             _process: process,
             address,
+            state_home,
         }
     }
 
@@ -220,6 +234,230 @@ fn replay(report: &[u8]) -> Output {
         .write_all(report)
         .expect("write replay input");
     child.wait_with_output().expect("collect replay output")
+}
+
+#[test]
+fn malformed_cab_input_keeps_only_known_actions_and_default_targets() {
+    let server = Server::spawn();
+    let ready = server.state(None);
+    let run = ready.run_id;
+    for command in [
+        json!({"action":"speed", "run_id":run, "client":CAB, "epoch":1, "speed_step":256}),
+        json!({"action":"set_layout_time", "run_id":run, "client":CAB, "minute_of_day":65536}),
+        json!({"action":"private-action", "run_id":run, "client":CAB}),
+    ] {
+        assert_eq!(server.post(command).status, 400);
+        assert_eq!(server.state(None).state, ready.state);
+    }
+    let home = server.state_home.clone();
+    audit_test::read(Some(&home), run, 3);
+    drop(server);
+    let data = audit_test::read(Some(&home), run, 3);
+    assert!(!data.contains("private-action"));
+    assert!(!data.contains(CAB));
+    let expected = [
+        ("speed", "shunter"),
+        ("set_layout_time", "railway"),
+        ("unknown", "unknown"),
+    ];
+    for (line, (action, target)) in data.lines().zip(expected) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["action"], action);
+        assert_eq!(row["target"], target);
+        assert_eq!(row["reason"], "invalid_command");
+        assert_eq!(row["revision"], ready.revision);
+    }
+}
+
+#[test]
+fn rejected_train_selection_retains_a_private_decision_without_dispatch() {
+    let server = Server::spawn();
+    let before = server.state(None);
+    let start = json!({"action":"start", "client":CAB, "run_id":before.run_id});
+    let refused = server.request(
+        "POST",
+        "/api/cab",
+        &[
+            ("Origin", &format!("http://{}", server.address)),
+            ("X-Maryport-Locomotive", SHUNTER),
+            ("X-Maryport-Phone", "synthetic-secret"),
+        ],
+        &serde_json::to_vec(&start).unwrap(),
+    );
+    assert_eq!(refused.status, 400);
+    let after = server.state(None);
+    assert_eq!(after.revision, before.revision);
+    assert_eq!(after.state, before.state);
+    assert_eq!(server.command(start).outcome, "applied");
+    let home = server.state_home.clone();
+    audit_test::read(Some(&home), before.run_id, 2);
+    drop(server);
+    let bytes = audit_test::read(Some(&home), before.run_id, 2);
+    assert!(!bytes.contains(CAB));
+    assert!(!bytes.contains("synthetic-secret"));
+    let rows: Vec<Value> = bytes
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["action"], "start");
+    assert_eq!(rows[0]["target"], SHUNTER);
+    assert_eq!(rows[0]["operator"], "unknown");
+    assert_eq!(rows[0]["decision"], "refused");
+    assert_eq!(rows[0]["revision"], before.revision);
+    assert_eq!(rows[1]["decision"], "accepted");
+    assert_eq!(rows[1]["session"], before.run_id);
+}
+
+fn audit_warning(server: &mut Server) -> mpsc::Receiver<()> {
+    let stderr = server._process.0.stderr.take().unwrap();
+    let (sender, warning) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if line.contains("Command audit unavailable") {
+                let _ = sender.send(());
+                break;
+            }
+        }
+    });
+    warning
+}
+
+#[test]
+fn unavailable_storage_warns_and_still_allows_an_emergency_stop() {
+    use model_railway_control::handover::EmergencyStopState;
+
+    let home = std::env::temp_dir().join(format!("offline-audit-{}", getrandom::u64().unwrap()));
+    let mut file = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+    file.write(true).create_new(true).open(&home).unwrap();
+    let mut server = Server::spawn_in(home.clone(), &[]);
+    audit_warning(&mut server)
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+
+    let run = server.state(None).run_id;
+    let command = |action| server.command(json!({"action":action, "client":CAB, "run_id":run}));
+    assert_eq!(command("start").outcome, "applied");
+    server.wait_for(|s| train(&s.state, SHUNTER).speed_mm_per_tick > 0);
+    let stop = command("emergency_stop");
+    assert_eq!(stop.outcome, "applied");
+    let held = stop.snapshot.state;
+    assert_eq!(held.emergency_stop, Some(EmergencyStopState::Stopping));
+    assert!(!held.railway.locks.is_empty());
+    let stopped =
+        server.wait_for(|s| s.state.emergency_stop == Some(EmergencyStopState::StandstillVerified));
+    assert_eq!(stopped.state.railway.locks, held.railway.locks);
+    for id in [SHUNTER, PASSENGER] {
+        assert_eq!(train(&stopped.state, id).speed_mm_per_tick, 0);
+    }
+    drop(server);
+    std::fs::remove_file(home).unwrap();
+}
+
+#[test]
+fn repeated_stop_preserves_locks_and_a_missing_tail_is_detectable() {
+    let mut server = Server::spawn();
+    let warning = audit_warning(&mut server);
+    let run = server.state(None).run_id;
+    let command = |action| server.command(json!({"action":action, "client":CAB, "run_id":run}));
+    assert_eq!(command("start").outcome, "applied");
+    server.wait_for(|s| train(&s.state, SHUNTER).speed_mm_per_tick > 0);
+    let stop = command("emergency_stop");
+    assert_eq!(stop.outcome, "applied");
+    let first = stop.snapshot.state;
+    assert!(first.emergency_stop_id.is_some());
+    assert!(!first.railway.locks.is_empty());
+    let again = command("emergency_stop");
+    assert_eq!(again.outcome, "applied");
+    let second = again.snapshot.state;
+    assert_eq!(second.emergency_stop_id, first.emergency_stop_id);
+    assert_eq!(second.railway.locks, first.railway.locks);
+
+    let dir = server.state_home.join("model-railway-control/audit");
+    let journal = dir.join(format!("{run}.jsonl"));
+    let data = audit_test::read(Some(&server.state_home), run, 3);
+    let rows: Vec<Value> = data
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1]["decision"], "accepted");
+    assert_eq!(rows[2]["action"], "emergency_stop");
+    assert_eq!(rows[2]["decision"], "duplicate");
+    assert_eq!(rows[2]["duplicate_of"], 2);
+    let count = std::fs::read_to_string(journal.with_extension("count")).unwrap();
+    assert_eq!(count.trim(), "3");
+    let retained = data.lines().take(2).collect::<Vec<_>>().join("\n");
+    std::fs::write(&journal, format!("{retained}\n")).unwrap();
+    let reopened = std::fs::read_to_string(&journal).unwrap();
+    let expected: usize = count.trim().parse().unwrap();
+    assert_ne!(reopened.lines().count(), expected);
+    let final_stop = command("emergency_stop");
+    assert_eq!(final_stop.outcome, "applied");
+    assert_eq!(final_stop.snapshot.state.railway.locks, first.railway.locks);
+    warning.recv_timeout(Duration::from_secs(3)).unwrap();
+}
+
+#[test]
+fn accessory_decisions_include_origin_rejection_and_refused_route() {
+    let home = std::env::temp_dir().join(format!("drill-audit-{}", getrandom::u64().unwrap()));
+    let server = Server::spawn_in(home, &["--accessory-node-drill"]);
+    let snapshot = || {
+        let body = server.request("GET", "/api/state", &[], &[]).ok();
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    let ready = snapshot();
+    let run = ready["run_id"].as_u64().unwrap();
+    let reserve = json!({"action":"reserve", "revision":0, "run_id":run});
+    let untrusted = server.request("POST", "/api/cab", &[], b"private-origin");
+    assert_eq!(untrusted.status, 403);
+    assert_eq!(snapshot(), ready);
+    let invalid = json!({"action":"private-input", "revision":0, "run_id":run});
+    assert_eq!(server.post(invalid).status, 400);
+    let held: Value = serde_json::from_slice(&server.post(reserve.clone()).ok()).unwrap();
+    assert_eq!(server.post(reserve).status, 409);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while snapshot()["state"]["can_move"] != true {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let revision = snapshot()["revision"].clone();
+    let conflict = json!({"action":"conflict", "revision":revision, "run_id":run});
+    let refused: Value = serde_json::from_slice(&server.post(conflict).ok()).unwrap();
+    assert_eq!(refused["message"], "Conflicting route refused.");
+    let locks = &held["state"]["locks"];
+    assert_eq!(locks.as_object().unwrap().len(), 3);
+    assert_eq!(&refused["state"]["locks"], locks);
+    let report = server.request("GET", "/api/replay", &[], &[]).ok();
+    let replayed = replay(&report);
+    assert!(replayed.status.success());
+    assert_eq!(replayed.stdout, report);
+
+    let home = server.state_home.clone();
+    audit_test::read(Some(&home), run, 5);
+    drop(server);
+    let data = audit_test::read(Some(&home), run, 5);
+    assert!(!data.contains("private-"));
+    let expected = [
+        ("unknown", "refused"),
+        ("unknown", "refused"),
+        ("reserve", "accepted"),
+        ("reserve", "duplicate"),
+        ("conflict", "refused"),
+    ];
+    assert_eq!(data.lines().count(), expected.len());
+    for (i, (line, (action, decision))) in data.lines().zip(expected).enumerate() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["source"], "accessory");
+        assert_eq!(row["action"], action);
+        assert_eq!(row["decision"], decision);
+        assert_eq!(row["sequence"], i + 1);
+        if i == 3 {
+            assert_eq!(row["duplicate_of"], 3);
+        }
+    }
 }
 
 #[test]

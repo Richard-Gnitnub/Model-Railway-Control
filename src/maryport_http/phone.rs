@@ -1,8 +1,8 @@
 use std::{
     fmt::Write as _,
     io,
-    net::{IpAddr, SocketAddr, TcpListener},
-    sync::mpsc::{self, Receiver, SyncSender},
+    net::{IpAddr, SocketAddr, TcpListener, TcpStream},
+    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -11,7 +11,7 @@ use qrcode::{Color, QrCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{CabRequest, Rejection, Request, Response, listen, read_request};
+use super::{Audit, CabRequest, Rejection, Request, Response, audit, listen, read_request};
 
 pub(super) const CLIENT_PREFIX: &str = "phone-";
 const PHONE_LIMIT: usize = 16;
@@ -35,6 +35,17 @@ pub(super) struct PendingRequest {
     pub(super) request: Request,
     pub(super) reply: SyncSender<Response>,
     deadline: Instant,
+}
+
+fn audit_queue_failure(error: TrySendError<PendingRequest>, audit: &Audit, revision: usize) {
+    let request = match error {
+        TrySendError::Full(pending) | TrySendError::Disconnected(pending) => pending.request,
+    };
+    if request.post && request.path == "/api/cab" {
+        let command = serde_json::from_slice(&request.body).ok();
+        let entry = audit::cab(revision, None, None, &request, command.as_ref());
+        audit.record(entry.result(false, "queue_unavailable"));
+    }
 }
 
 struct Phone {
@@ -82,36 +93,16 @@ impl PhoneStation {
         &self.origin
     }
 
-    pub(super) fn poll(&mut self) -> io::Result<Option<PendingRequest>> {
+    pub(super) fn poll(
+        &mut self,
+        audit: &Audit,
+        revision: usize,
+    ) -> io::Result<Option<PendingRequest>> {
         self.workers.retain(|worker| !worker.is_finished());
         if self.workers.len() < CONNECTION_LIMIT {
             match self.listener.accept() {
-                Ok((mut stream, peer)) if private_ipv4(peer.ip()) => {
-                    let host = self.host.clone();
-                    let origin = self.origin.clone();
-                    let request_queue = self.request_queue.clone();
-                    let worker = thread::Builder::new()
-                        .name("maryport-phone-http".into())
-                        .spawn(move || {
-                            let Some(request) = read_request(&mut stream, &host, &origin) else {
-                                return;
-                            };
-                            let (reply, response) = mpsc::sync_channel(1);
-                            let deadline = Instant::now() + RESPONSE_TIMEOUT;
-                            let pending = PendingRequest {
-                                request,
-                                reply,
-                                deadline,
-                            };
-                            if request_queue.try_send(pending).is_err() {
-                                return;
-                            }
-                            let remaining = deadline.saturating_duration_since(Instant::now());
-                            if let Ok(response) = response.recv_timeout(remaining) {
-                                response.write(&mut stream);
-                            }
-                        })?;
-                    self.workers.push(worker);
+                Ok((stream, peer)) if private_ipv4(peer.ip()) => {
+                    self.start_worker(stream, audit, revision)?;
                 }
                 Ok(_) => {}
                 Err(error)
@@ -122,10 +113,48 @@ impl PhoneStation {
                 Err(error) => return Err(error),
             }
         }
-        Ok(self.next_request(Instant::now()))
+        Ok(self.next_request(Instant::now(), audit, revision))
     }
 
-    fn next_request(&self, now: Instant) -> Option<PendingRequest> {
+    fn start_worker(
+        &mut self,
+        mut stream: TcpStream,
+        audit: &Audit,
+        revision: usize,
+    ) -> io::Result<()> {
+        let host = self.host.clone();
+        let origin = self.origin.clone();
+        let request_queue = self.request_queue.clone();
+        let audit = audit.clone();
+        let worker = thread::Builder::new()
+            .name("maryport-phone-http".into())
+            .spawn(move || {
+                let Some(request) =
+                    read_request(&mut stream, &host, &origin, &audit, "phone", revision)
+                else {
+                    return;
+                };
+                let (reply, response) = mpsc::sync_channel(1);
+                let deadline = Instant::now() + RESPONSE_TIMEOUT;
+                let pending = PendingRequest {
+                    request,
+                    reply,
+                    deadline,
+                };
+                if let Err(error) = request_queue.try_send(pending) {
+                    audit_queue_failure(error, &audit, revision);
+                    return;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if let Ok(response) = response.recv_timeout(remaining) {
+                    response.write(&mut stream);
+                }
+            })?;
+        self.workers.push(worker);
+        Ok(())
+    }
+
+    fn next_request(&self, now: Instant, audit: &Audit, revision: usize) -> Option<PendingRequest> {
         self.responses.try_iter().find(|pending| {
             if now < pending.deadline {
                 return true;
@@ -133,12 +162,20 @@ impl PhoneStation {
             // A worker timeout must not leave a cab command waiting to run.
             // Late emergency stops still go through normal pairing and run checks.
             let request = &pending.request;
-            request.post
-                && request.path == "/api/cab"
-                && matches!(
-                    serde_json::from_slice(&request.body),
-                    Ok(CabRequest::EmergencyStop { .. })
-                )
+            if !request.post || request.path != "/api/cab" {
+                return false;
+            }
+            let command = serde_json::from_slice(&request.body).ok();
+            if matches!(command, Some(CabRequest::EmergencyStop { .. })) {
+                return true;
+            }
+            let paired = request
+                .credential
+                .as_deref()
+                .and_then(|token| self.paired_client(token));
+            let entry = audit::cab(revision, None, paired, request, command.as_ref());
+            audit.record(entry.result(false, "queue_expired"));
+            false
         })
     }
 
@@ -273,9 +310,95 @@ mod tests {
     }
 
     #[test]
-    fn queued_requests_expire_at_deadline_except_for_emergency_stop() {
-        let station =
+    fn phone_worker_records_only_cab_refusals_when_the_queue_is_full() -> io::Result<()> {
+        use crate::maryport_http::tests::test_request;
+        use std::io::Write;
+
+        let mut station =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
+        let host = station.listener.local_addr()?;
+        let run = getrandom::u64().unwrap();
+        let audit = Audit::start(run);
+        let peer = TcpStream::connect(host)?;
+        assert!(station.poll(&audit, 5)?.is_none());
+        assert!(station.workers.is_empty());
+        drop(peer);
+
+        // Exercise the HTTP worker separately from the private network admission check.
+        let send = |station: &mut PhoneStation, message: &str| -> io::Result<TcpStream> {
+            let mut client = TcpStream::connect(host)?;
+            client.set_read_timeout(Some(RESPONSE_TIMEOUT))?;
+            client.write_all(message.as_bytes())?;
+            let (stream, _) = station.listener.accept()?;
+            station.start_worker(stream, &audit, 5)?;
+            Ok(client)
+        };
+        let view = format!("GET /api/operator HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        let client = send(&mut station, &view)?;
+        let pending = station.responses.recv_timeout(RESPONSE_TIMEOUT).unwrap();
+        assert_eq!(pending.request.path, "/api/operator");
+        let metadata = station.metadata(false, false, &[]);
+        pending
+            .reply
+            .send(Response::json("200 OK", metadata))
+            .unwrap();
+        assert!(io::read_to_string(client)?.starts_with("HTTP/1.1 200 OK"));
+
+        let abandoned = send(&mut station, &view)?;
+        drop(station.responses.recv_timeout(RESPONSE_TIMEOUT).unwrap());
+        assert!(io::read_to_string(abandoned)?.is_empty());
+        let bad = format!("POST /api/cab HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        let rejected = send(&mut station, &bad)?;
+        assert!(io::read_to_string(rejected)?.starts_with("HTTP/1.1 403 Forbidden"));
+
+        for _ in 0..CONNECTION_LIMIT {
+            let pending = PendingRequest {
+                request: test_request("/api/operator", None),
+                reply: mpsc::sync_channel(1).0,
+                deadline: Instant::now(),
+            };
+            station.request_queue.try_send(pending).unwrap();
+        }
+        let body = json!({"action":"acquire", "client":"private-claim", "run_id":run}).to_string();
+        let post = format!(
+            "POST /api/cab HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+             X-Maryport-Phone: private-token\r\nX-Maryport-Locomotive: shunter\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        for message in [view, post.replace("/api/cab", "/api/operator/join"), post] {
+            assert!(io::read_to_string(send(&mut station, &message)?)?.is_empty());
+        }
+        assert!(station.next_request(Instant::now(), &audit, 5).is_none());
+        let data = crate::audit_test::read(None, run, 2);
+        assert!(!data.contains("private-"));
+        let mut rows = data
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let origin = rows.next().unwrap();
+        assert_eq!(
+            origin["reason"],
+            "Cab commands require the local page origin."
+        );
+        let full = rows.next().unwrap();
+        assert_eq!(full["source"], "phone");
+        assert_eq!(full["operator"], "unknown");
+        assert_eq!(full["action"], "acquire");
+        assert_eq!(full["target"], "shunter");
+        assert_eq!(full["decision"], "refused");
+        assert_eq!(full["reason"], "queue_unavailable");
+        Ok(())
+    }
+
+    #[test]
+    fn queued_requests_expire_at_deadline_except_for_emergency_stop() {
+        let mut station =
+            PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
+        let invitation = json!({"code": station.invitation}).to_string();
+        let joined = station.join(invitation.as_bytes()).unwrap();
+        let token = joined["credential"].as_str().unwrap();
+        let run = getrandom::u64().unwrap();
+        let audit = Audit::start(run);
         let now = Instant::now();
         for (action, deadline) in [
             ("start", now),
@@ -286,9 +409,9 @@ mod tests {
                 post: true,
                 path: "/api/cab".into(),
                 client: None,
-                credential: None,
+                credential: Some(token.into()),
                 locomotive: None,
-                body: json!({"action":action, "run_id":1, "client":"phone-1"})
+                body: json!({"action":action, "run_id":run, "client":"phone-1"})
                     .to_string()
                     .into_bytes(),
             };
@@ -301,12 +424,21 @@ mod tests {
             station.request_queue.try_send(pending).unwrap();
         }
         let next = || {
-            let pending = station.next_request(now).unwrap();
+            let pending = station.next_request(now, &audit, 7).unwrap();
             serde_json::from_slice::<CabRequest>(&pending.request.body).unwrap()
         };
         assert!(matches!(next(), CabRequest::EmergencyStop { .. }));
         assert!(matches!(next(), CabRequest::Start { .. }));
-        assert!(station.next_request(now).is_none());
+        assert!(station.next_request(now, &audit, 7).is_none());
+
+        let data = crate::audit_test::read(None, run, 1);
+        assert!(!data.contains(token));
+        let row: Value = serde_json::from_str(&data).unwrap();
+        assert!(row["source"] == "phone" && row["operator"] == "phone-1");
+        assert_eq!(row["action"], "start");
+        assert_eq!(row["decision"], "refused");
+        assert_eq!(row["reason"], "queue_expired");
+        assert_eq!(row["revision"], 7);
     }
 
     #[test]
@@ -348,7 +480,9 @@ mod tests {
         };
         let mut deliver = |at, live: &mut MaryportLive<'_, '_>| {
             let station = server.phone.as_ref().unwrap();
-            let pending = station.next_request(at).unwrap();
+            let pending = station
+                .next_request(at, &server.audit, live.revision())
+                .unwrap();
             let responder = Responder::Phone(pending.reply);
             let result = server.serve_request(pending.request, responder, live);
             assert!(result.unwrap().is_none());

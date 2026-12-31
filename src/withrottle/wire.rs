@@ -38,7 +38,7 @@ pub(super) enum Message<'a> {
     Throttle {
         slot: char,
         address: Option<Address>,
-        command: ThrottleCommand<'a>,
+        command: Result<ThrottleCommand<'a>, (&'static str, &'static str)>,
     },
 }
 
@@ -94,18 +94,31 @@ fn parse_throttle(line: &str) -> Result<Message<'_>, &'static str> {
     } else {
         Some(Address::parse(address)?)
     };
+    Ok(Message::Throttle {
+        slot,
+        address,
+        command: parse_command(*action, address, value),
+    })
+}
+
+// A rejected value must not discard the validated slot and address.
+fn parse_command(
+    action: u8,
+    address: Option<Address>,
+    value: &str,
+) -> Result<ThrottleCommand<'_>, (&'static str, &'static str)> {
     let command = match action {
         b'+' => {
-            let key = address.ok_or("Select a locomotive address first")?;
+            let key = address.ok_or(("acquire", "Select a locomotive address first"))?;
             if let Some(name) = value.strip_prefix('E') {
                 if name.is_empty() {
-                    return Err("Missing roster name");
+                    return Err(("acquire", "Missing roster name"));
                 }
                 ThrottleCommand::Acquire(AcquireTarget::Name(name))
             } else {
-                let target = Address::parse(value)?;
+                let target = Address::parse(value).map_err(|reason| ("acquire", reason))?;
                 if target != key {
-                    return Err("Selection does not match address");
+                    return Err(("acquire", "Selection does not match address"));
                 }
                 ThrottleCommand::Acquire(AcquireTarget::Address(target))
             }
@@ -121,21 +134,25 @@ fn parse_throttle(line: &str) -> Result<Message<'_>, &'static str> {
             "R1" => ThrottleCommand::Direction(true),
             "s1" => ThrottleCommand::SpeedMode,
             _ if value.starts_with('V') => {
-                let speed = decimal(&value[1..]).ok_or("Invalid speed step")?;
+                let speed = decimal(&value[1..]).ok_or(("speed", "Invalid speed step"))?;
                 if speed > 126 {
-                    return Err("Speed step outside 0 to 126");
+                    return Err(("speed", "Speed step outside 0 to 126"));
                 }
                 ThrottleCommand::Speed(speed as u8)
             }
-            _ => return Err("Unsupported throttle action"),
+            _ => {
+                let tag = if value.starts_with('R') {
+                    "direction"
+                } else {
+                    "unknown"
+                };
+                return Err((tag, "Unsupported throttle action"));
+            }
         },
-        _ => return Err("Unsupported throttle command"),
+        b'-' => return Err(("release", "Unsupported throttle command")),
+        _ => return Err(("unknown", "Unsupported throttle command")),
     };
-    Ok(Message::Throttle {
-        slot,
-        address,
-        command,
-    })
+    Ok(command)
 }
 
 fn decimal(value: &str) -> Option<u16> {

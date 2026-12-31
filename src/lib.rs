@@ -5,8 +5,12 @@
 use serde::{Deserialize, Serialize};
 
 pub mod accessory_node;
+#[cfg(test)]
+#[path = "../tests/support/audit.rs"]
+mod audit_test;
 mod bench_authority;
 pub mod benchmark_workload;
+pub mod command_audit;
 pub mod dcc_ex;
 pub mod handover;
 pub mod live_bench;

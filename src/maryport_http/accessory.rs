@@ -1,5 +1,7 @@
 //! Single-writer virtual accessory drill. No station, phone listener or checkpoint.
 
+use std::collections::BTreeMap;
+
 use model_railway_control::accessory_node::{Action, Node, Phase, validate_sites};
 use serde::Deserialize;
 
@@ -14,6 +16,8 @@ struct Command {
 }
 
 struct Drill {
+    audit: Audit,
+    decisions: BTreeMap<u64, (Action, u64)>,
     node: Node,
     run_id: u64,
     revision: u64,
@@ -21,8 +25,10 @@ struct Drill {
 }
 
 impl Drill {
-    fn new(run_id: u64) -> Self {
+    fn new(run_id: u64, audit: Audit) -> Self {
         Self {
+            audit,
+            decisions: BTreeMap::new(),
             node: Node::default(),
             run_id,
             revision: 0,
@@ -51,33 +57,57 @@ impl Drill {
     }
 
     fn command(&mut self, body: &[u8]) -> Response {
+        let step = self.node.report().steps.len();
+        let mut entry = Decision::new("accessory", "unknown", "P01/S01", step);
         let invalid = || Response::json("400 Bad Request", json!({"error": "Invalid drill input"}));
         let Ok(cmd) = serde_json::from_slice::<Command>(body) else {
+            self.audit.record(entry);
             return invalid();
         };
+        let reset = cmd.action == "reset";
+        let action = serde_json::from_value::<Action>(Value::String(cmd.action.clone()));
+        if reset || action.is_ok() {
+            entry.action = cmd.action;
+        }
         if cmd.run_id != self.run_id || cmd.revision != self.revision {
+            entry.reason = "stale_view".into();
+            if cmd.run_id == self.run_id
+                && let Ok(action) = action
+                && let Some(&(original, sequence)) = self.decisions.get(&cmd.revision)
+                && action == original
+            {
+                entry.decision = "duplicate";
+                entry.duplicate_of = Some(sequence);
+            }
+            self.audit.record(entry);
             return Response::json("409 Conflict", json!({"error": "Refresh the cab"}));
         }
-        if cmd.action == "reset" {
+        if reset {
             if !matches!(self.node.state().phase, Phase::Idle | Phase::Complete)
                 || self.run_id + 1 >= RUN_ID_LIMIT
             {
+                self.audit.record(entry.result(false, "reset_unavailable"));
                 return Response::json("409 Conflict", json!({"error": "Reset unavailable"}));
             }
-            *self = Self::new(self.run_id + 1);
+            self.audit.record(entry.result(true, "new_session"));
+            let next = self.run_id + 1;
+            *self = Self::new(next, Audit::start(next));
             return self.snapshot();
         }
-        let Ok(action) = serde_json::from_value::<Action>(Value::String(cmd.action)) else {
+        let Ok(action) = action else {
+            self.audit.record(entry);
             return invalid();
         };
         if matches!(
             action,
             Action::Tick | Action::StaleSample | Action::StaleCommand
         ) {
+            self.audit.record(entry.result(false, "internal_only"));
             return invalid();
         }
         self.revision += 1;
-        self.message = match (action, self.node.step(action)) {
+        let applied = self.node.step(action);
+        self.message = match (action, applied) {
             (Action::Conflict, false) => "Conflicting route refused.",
             (_, false) => "Request refused in this state.",
             (Action::Reserve, _) => "Route reserved for 08317.",
@@ -87,6 +117,9 @@ impl Drill {
             (Action::Acknowledge, _) => "Recovery acknowledged.",
             _ => "Fault applied. Route held.",
         };
+        entry.revision = self.node.report().steps.len();
+        let sequence = self.audit.record(entry.result(applied, self.message));
+        self.decisions.insert(cmd.revision, (action, sequence));
         self.snapshot()
     }
 
@@ -116,9 +149,9 @@ impl Drill {
 }
 
 impl Server {
-    pub(super) fn run_accessory(&self, run_id: u64) -> Result<(), String> {
+    pub(super) fn run_accessory(self, run_id: u64) -> Result<(), String> {
         validate_sites(&[("P01", "S01")])?;
-        let mut drill = Drill::new(run_id);
+        let mut drill = Drill::new(run_id, self.audit);
         println!("Live Maryport at {}", self.origin);
         io::stdout().flush().map_err(|error| error.to_string())?;
         let mut next_tick = Instant::now() + self.interval;
@@ -130,7 +163,14 @@ impl Server {
             }
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
-                    if let Some(request) = read_request(&mut stream, &self.host, &self.origin) {
+                    if let Some(request) = read_request(
+                        &mut stream,
+                        &self.host,
+                        &self.origin,
+                        &drill.audit,
+                        "accessory",
+                        drill.node.report().steps.len(),
+                    ) {
                         drill.respond(request, &self.display).write(&mut stream);
                     }
                 }
@@ -152,6 +192,11 @@ impl Server {
 mod tests {
     use super::*;
 
+    fn test_drill() -> Drill {
+        let id = 1 + getrandom::u64().unwrap() % (RUN_ID_LIMIT - 2);
+        Drill::new(id, Audit::start(id))
+    }
+
     fn send(drill: &mut Drill, revision: u64, action: &str) -> &'static str {
         let body = json!({"run_id":drill.run_id, "revision":revision, "action":action});
         drill.command(body.to_string().as_bytes()).status
@@ -160,8 +205,26 @@ mod tests {
     mod recording;
 
     #[test]
+    fn refusal_tracks_each_intermediate_tick_of_the_replay() {
+        let mut drill = test_drill();
+        assert_eq!(send(&mut drill, 0, "reserve"), "200 OK");
+        for _ in 0..2 {
+            drill.tick();
+            assert_eq!(drill.revision, 1);
+            assert_eq!(send(&mut drill, 0, "move"), "409 Conflict");
+        }
+        let data = crate::audit_test::read(None, drill.run_id, 3);
+        for (line, step) in data.lines().zip([1, 2, 3]) {
+            let row: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(row["revision"], step);
+            assert_eq!(row["decision"] == "refused", step > 1);
+        }
+        assert_eq!(drill.node.report().steps.len(), 3);
+    }
+
+    #[test]
     fn delayed_commands_must_be_based_on_the_current_proof() {
-        let mut drill = Drill::new(1);
+        let mut drill = test_drill();
         assert_eq!(send(&mut drill, 0, "reserve"), "200 OK");
         let before_clear = drill.revision;
         for _ in 0..8 {
@@ -191,22 +254,24 @@ mod tests {
 
     #[test]
     fn reset_and_duplicate_commands_cannot_bypass_locks() {
-        let mut drill = Drill::new(1);
+        let mut drill = test_drill();
+        let first = drill.run_id;
+        let next = first + 1;
         let cmd = |run_id: u64, revision: u64, action: &str| {
             json!({"run_id":run_id, "revision":revision, "action":action}).to_string()
         };
         let mut post =
             |run_id, rev, action| drill.command(cmd(run_id, rev, action).as_bytes()).status;
         for invalid in ["tick", "stale_sample", "stale_command", "set_speed"] {
-            assert_eq!(post(1, 0, invalid), "400 Bad Request");
+            assert_eq!(post(first, 0, invalid), "400 Bad Request");
         }
-        assert_eq!(post(1, 0, "reset"), "200 OK");
-        assert_eq!(post(1, 0, "reserve"), "409 Conflict");
-        assert_eq!(post(2, 0, "reserve"), "200 OK");
-        assert_eq!(post(2, 0, "reserve"), "409 Conflict");
-        assert_eq!(post(2, 1, "reset"), "409 Conflict");
-        assert_eq!(post(2, 1, "wifi_loss"), "200 OK");
-        assert_eq!(post(2, 2, "reset"), "409 Conflict");
+        assert_eq!(post(first, 0, "reset"), "200 OK");
+        assert_eq!(post(first, 0, "reserve"), "409 Conflict");
+        assert_eq!(post(next, 0, "reserve"), "200 OK");
+        assert_eq!(post(next, 0, "reserve"), "409 Conflict");
+        assert_eq!(post(next, 1, "reset"), "409 Conflict");
+        assert_eq!(post(next, 1, "wifi_loss"), "200 OK");
+        assert_eq!(post(next, 2, "reset"), "409 Conflict");
         assert_eq!(drill.node.state().locks.len(), 3);
         assert!(drill.node.state().recovery_required);
         assert_eq!(drill.node.report().steps.len(), 2);

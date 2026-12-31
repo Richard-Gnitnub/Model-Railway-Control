@@ -430,5 +430,59 @@
     "accept": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart",
     "reject": "tests/maryport_operating_session_cli.rs | a_failed_private_record_rename_preserves_the_last_committed_journal",
     "replay": "tests/maryport_operating_session_cli.rs | cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked"
+  },
+  {
+    "requirement": "For #171, retain paired and local decisions including the wrong phone identity and disallowed train selection. Preserve state, route locks and the original replay.",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay",
+    "reject": "tests/maryport_live_cli.rs | rejected_train_selection_retains_a_private_decision_without_dispatch",
+    "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
+  },
+  {
+    "requirement": "For #171, distinguish empty sessions from missing evidence. Stop writing if the journal becomes shared, linked or truncated.",
+    "accept": "src/lib.rs | command_audit::tests::empty_session_is_distinguishable_from_missing_evidence_and_never_reused",
+    "reject": "src/lib.rs | command_audit::tests::audit_stops_appending_to_truncated_shared_or_linked_records",
+    "replay": "tests/maryport_live_cli.rs | maryport_live_browser_handover_preserves_route_and_replays_exactly"
+  },
+  {
+    "requirement": "For #171, distinguish observer traffic from operational decisions even with a saturated phone queue. Retain stop attempts under a single observed latch.",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::observer_requests_leave_only_the_cab_decisions_and_one_stop_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::phone_worker_records_only_cab_refusals_when_the_queue_is_full",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset"
+  },
+  {
+    "requirement": "For #171, keep the known train or railway target when cab values cannot be decoded. Never retain an unrecognised action tag.",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay",
+    "reject": "tests/maryport_live_cli.rs | malformed_cab_input_keeps_only_known_actions_and_default_targets",
+    "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
+  },
+  {
+    "requirement": "For #171, link verified reselection to the original lease and reconcile each moving ownership transfer with replay. Keep raw throttle input out of decisions.",
+    "accept": "tests/drill_withrottle_cli.rs | maryport_reconciles_private_throttle_decisions_with_moving_handover",
+    "reject": "src/lib.rs | withrottle::tests::gateway::malformed_speed_stop_and_quit_retain_separate_private_decisions",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_reconciles_private_throttle_decisions_with_moving_handover"
+  },
+  {
+    "requirement": "For #171, retain repeated stops against the same latch and expose lost or unavailable audit storage without preventing emergency stopping under lock.",
+    "accept": "tests/maryport_live_cli.rs | repeated_stop_preserves_locks_and_a_missing_tail_is_detectable",
+    "reject": "tests/maryport_live_cli.rs | unavailable_storage_warns_and_still_allows_an_emergency_stop",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset"
+  },
+  {
+    "requirement": "For #171, record accessory route decisions including origin, stale input and lock refusals independently of replay.",
+    "accept": "tests/maryport_live_cli.rs | accessory_decisions_include_origin_rejection_and_refused_route",
+    "reject": "src/main.rs | maryport_http::accessory::tests::recording::replay_preserves_the_route_after_a_jam_and_a_refused_move",
+    "replay": "tests/maryport_live_cli.rs | accessory_decisions_include_origin_rejection_and_refused_route"
+  },
+  {
+    "requirement": "For #171, resolve standalone WiThrottle observations after exit. A full writer queue must expose loss without delaying a stop under lock.",
+    "accept": "tests/b04_cli.rs | standalone_throttle_keeps_requested_and_observed_speeds_after_exit",
+    "reject": "src/lib.rs | withrottle::tests::gateway::full_audit_queue_cannot_hold_back_a_throttle_stop",
+    "replay": "tests/b04_cli.rs | b04_replay_is_byte_identical_across_fresh_processes"
+  },
+  {
+    "requirement": "For #171, identify the exact accessory replay step and retain the cause of clock refusals without storing raw values.",
+    "accept": "src/main.rs | maryport_http::accessory::tests::refusal_tracks_each_intermediate_tick_of_the_replay",
+    "reject": "src/main.rs | maryport_http::tests::audit_decisions::clock_refusals_retain_the_cause_without_the_input",
+    "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
   }
 ]

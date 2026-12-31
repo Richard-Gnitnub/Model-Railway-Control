@@ -4,6 +4,9 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+#[path = "support/audit.rs"]
+mod audit_test;
+
 const BINARY: &str = env!("CARGO_BIN_EXE_model-railway-control");
 const FIXTURE: &str = include_str!("fixtures/b04.json");
 
@@ -446,7 +449,11 @@ fn b04_replay_rejects_tampered_lease_or_missing_route_lock() {
     }
 }
 
-fn start_gateway() -> (GatewayProcess, std::net::SocketAddr) {
+fn start_gateway() -> (
+    GatewayProcess,
+    std::net::SocketAddr,
+    std::sync::mpsc::Receiver<String>,
+) {
     use std::{
         io::{self, BufRead, BufReader},
         sync::mpsc,
@@ -467,11 +474,16 @@ fn start_gateway() -> (GatewayProcess, std::net::SocketAddr) {
     let mut process = GatewayProcess(child);
     let stderr = process.0.stderr.take().expect("read gateway status");
     let (ready, status) = mpsc::channel();
+    let (session, notice) = mpsc::channel();
     thread::spawn(move || {
         let mut stderr = BufReader::new(stderr);
         let mut line = String::new();
         let outcome = stderr.read_line(&mut line).and(Ok(line));
         let _ = ready.send(outcome);
+        let mut line = String::new();
+        if stderr.read_line(&mut line).is_ok() {
+            let _ = session.send(line);
+        }
         let _ = io::copy(&mut stderr, &mut io::sink());
     });
     let line = status
@@ -485,7 +497,7 @@ fn start_gateway() -> (GatewayProcess, std::net::SocketAddr) {
         .parse::<std::net::SocketAddr>()
         .expect("parse bound loopback address");
     assert!(address.ip().is_loopback());
-    (process, address)
+    (process, address, notice)
 }
 
 fn expect_greeting(client: &mut ThrottleClient) {
@@ -500,8 +512,32 @@ fn expect_greeting(client: &mut ThrottleClient) {
 }
 
 #[test]
+fn standalone_throttle_keeps_requested_and_observed_speeds_after_exit() {
+    let (process, address, session) = start_gateway();
+    let mut desk = ThrottleClient::connect(address);
+    expect_greeting(&mut desk);
+    desk.send(b"M0+S3<;>S3\nM0A*<;>V63\n");
+    desk.expect_line("M0+S3<;>");
+    desk.expect_line("M0AS3<;>V126");
+    desk.expect_line("M0AS3<;>V63");
+    let line = session
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("missing standalone audit session");
+    let run = line.trim().strip_prefix("Audit session ").unwrap();
+    let id = run.parse().unwrap();
+    audit_test::read(None, id, 2);
+    drop(process);
+    let data = audit_test::read(None, id, 2);
+    let speed: Value = serde_json::from_str(data.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(speed["action"], "speed");
+    assert_eq!(speed["decision"], "accepted");
+    assert_eq!(speed["motion"]["requested_mm_per_tick"], 125);
+    assert_eq!(speed["motion"]["observed_mm_per_tick"], 250);
+}
+
+#[test]
 fn b04_withrottle_tcp_acquires_controls_and_returns_a_moving_locomotive() {
-    let (_process, address) = start_gateway();
+    let (_process, address, _) = start_gateway();
     let mut desk = ThrottleClient::connect(address);
     let mut other = ThrottleClient::connect(address);
     expect_greeting(&mut desk);

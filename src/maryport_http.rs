@@ -13,6 +13,7 @@ use std::{
 #[cfg(test)]
 use model_railway_control::maryport_live::with_maryport_live_features;
 use model_railway_control::{
+    command_audit::{Audit, Decision},
     handover::Outcome,
     maryport_live::{
         BrakingRates, CabRequest, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
@@ -25,6 +26,7 @@ use serde_json::{Value, json};
 use crate::maryport_checkpoint::{CheckpointStore, RUN_ID_LIMIT, SavedCheckpoint};
 
 mod accessory;
+mod audit;
 mod phone;
 #[cfg(test)]
 mod timeouts;
@@ -126,6 +128,8 @@ pub fn serve(
         run_id = run_id.max(next);
     }
     let mut server = Server {
+        audit: Audit::start(run_id),
+        last_stop: None,
         listener,
         phone: addresses.operator.map(PhoneStation::start).transpose()?,
         display: display.into(),
@@ -153,6 +157,9 @@ pub fn serve(
                     saved
                         .restore(live)
                         .map_err(|error| format!("cannot restore Maryport checkpoint: {error}"))?;
+                    // Only the new recovery hold belongs to this session.
+                    let restored = live.handover_history().1.len().saturating_sub(1);
+                    audit::transfers(&server.audit, live, restored, "restart");
                 }
                 server.persist(live)?;
                 if let Some(responder) = pending_reply.take() {
@@ -188,6 +195,8 @@ pub fn serve(
             .checked_add(1)
             .filter(|next| *next < RUN_ID_LIMIT)
             .ok_or("Maryport run ID exhausted")?;
+        server.audit = Audit::start(run_id);
+        server.last_stop = None;
     }
 }
 
@@ -206,6 +215,8 @@ enum SessionChange {
 }
 
 struct Server {
+    audit: Audit,
+    last_stop: Option<(usize, u64)>,
     listener: TcpListener,
     phone: Option<PhoneStation>,
     display: Arc<[u8]>,
@@ -238,7 +249,9 @@ impl Server {
         // Interrupt one tick after proof loss, while the shunter is still
         // braking. Reopen the journal before serving any more requests.
         let braking = live.xo3_braking_restart_pending();
+        let before = live.handover_history().1.len();
         live.tick(now);
+        audit::transfers(&self.audit, live, before, "tick");
         self.persist(live)?;
         if braking && live.xo3_braking_restart_pending() {
             return Ok(Some(self.xo3_checkpoint(live)?));
@@ -251,7 +264,9 @@ impl Server {
         live: &mut MaryportLive<'_, '_>,
         now: Instant,
     ) -> Result<(), String> {
+        let before = live.handover_history().1.len();
         if live.poll_cab_timeouts(now) {
+            audit::transfers(&self.audit, live, before, "cab_timeout");
             self.persist(live)?;
         }
         Ok(())
@@ -262,6 +277,9 @@ impl Server {
         live: &mut MaryportLive<'_, '_>,
         mut gateway: Option<&mut Gateway>,
     ) -> Result<SessionChange, String> {
+        if let Some(gateway) = &mut gateway {
+            gateway.set_audit(self.audit.clone());
+        }
         let mut next_tick = Instant::now() + self.interval;
         loop {
             // Loss of contact takes precedence over a due movement tick, even
@@ -282,9 +300,15 @@ impl Server {
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
                     handled_request = true;
-                    if let Some(request) = read_request(&mut stream, &self.host, &self.origin)
-                        && let Some(change) =
-                            self.serve_request(request, Responder::Local(stream), live)?
+                    if let Some(request) = read_request(
+                        &mut stream,
+                        &self.host,
+                        &self.origin,
+                        &self.audit,
+                        "cab",
+                        live.revision(),
+                    ) && let Some(change) =
+                        self.serve_request(request, Responder::Local(stream), live)?
                     {
                         return Ok(change);
                     }
@@ -298,7 +322,7 @@ impl Server {
             }
             if let Some(phone) = &mut self.phone
                 && let Some(pending) = phone
-                    .poll()
+                    .poll(&self.audit, live.revision())
                     .map_err(|error| format!("Maryport phone listener failed: {error}"))?
             {
                 handled_request = true;
@@ -415,26 +439,42 @@ impl Server {
                     responder.send(Response::new("200 OK", JSON, disposition, bytes.into()));
                 }
             }
-            (true, "/api/cab") if !local && paired_client.is_none() => {
-                responder.reject(PHONE_AUTH_REQUIRED);
-            }
             (true, "/api/cab") => {
-                let command: CabRequest = match serde_json::from_slice(&request.body) {
+                let command = serde_json::from_slice::<CabRequest>(&request.body);
+                let mut decision = audit::cab(
+                    live.revision(),
+                    local.then(|| live.cab_locomotive()),
+                    paired_client,
+                    &request,
+                    command.as_ref().ok(),
+                );
+                if !local && paired_client.is_none() {
+                    self.audit
+                        .record(decision.result(false, "pairing_required"));
+                    responder.reject(PHONE_AUTH_REQUIRED);
+                    return Ok(None);
+                }
+                let command = match command {
                     Ok(command) => command,
                     Err(_) => {
+                        self.audit.record(decision);
                         responder
                             .send_json("400 Bad Request", json!({"error": "Invalid cab command."}));
                         return Ok(None);
                     }
                 };
                 let reset = matches!(command, CabRequest::Reset { .. });
+                let stop = matches!(command, CabRequest::EmergencyStop { .. });
                 let restart = matches!(command, CabRequest::RestartXo3 { .. });
                 let client = command.client().to_owned();
                 if local && reserved(&client) {
+                    self.audit
+                        .record(decision.result(false, "reserved_identity"));
                     responder.reject(PHONE_AUTH_REQUIRED);
                     return Ok(None);
                 }
                 if !local && paired_client != Some(client.as_str()) {
+                    self.audit.record(decision.result(false, "wrong_phone"));
                     responder.reject((
                         "403 Forbidden",
                         "The command does not belong to this phone.",
@@ -444,9 +484,11 @@ impl Server {
                 if let Err(rejection) =
                     check_target(self.phone.is_some(), local, &request, &command)
                 {
+                    self.audit.record(decision.result(false, rejection.1));
                     responder.reject(rejection);
                     return Ok(None);
                 }
+                let before = live.handover_history().1.len();
                 if let CabRequest::LanguageCommand {
                     run_id,
                     client,
@@ -457,6 +499,8 @@ impl Server {
                 {
                     let reply =
                         live.language_command(run_id, &client, observed_revision, source, &text);
+                    decision = audit::observed(decision, live, before);
+                    self.audit.record(audit::language(decision, &reply));
                     self.persist(live)?;
                     responder.send_json(
                         "200 OK",
@@ -468,18 +512,41 @@ impl Server {
                     Some(locomotive) => live.operator_command(locomotive, command, now),
                     None => live.command(command, now),
                 };
+                decision = audit::observed(decision, live, before);
                 if restart && outcome == Ok(Outcome::Applied) {
                     // The held tick was persisted before dispatch. Never write
                     // over missing or damaged evidence to make a restart work.
                     match self.xo3_checkpoint(live) {
                         Ok(saved) => {
+                            self.audit.record(decision.result(true, "restart_verified"));
                             return Ok(Some(SessionChange::RestartXo3(Some(responder), saved)));
                         }
                         Err(error) => {
+                            self.audit.record(decision.result(false, error));
                             responder.reject(("409 Conflict", error));
                             return Ok(None);
                         }
                     }
+                }
+                let mut decision = audit::outcome(decision, &outcome);
+                // Link only an observed latch. Always dispatch every stop first.
+                let latch = if stop && outcome == Ok(Outcome::Applied) {
+                    let (_, steps) = live.handover_history();
+                    steps.last().and_then(|step| step.state.emergency_stop_id)
+                } else {
+                    None
+                };
+                let previous = self.last_stop.filter(|(id, _)| Some(*id) == latch);
+                if let Some((_, first)) = previous {
+                    decision.decision = "duplicate";
+                    decision.reason = "already_latched".into();
+                    decision.duplicate_of = Some(first);
+                }
+                let sequence = self.audit.record(decision);
+                if let Some(id) = latch
+                    && previous.is_none()
+                {
+                    self.last_stop = Some((id, sequence));
                 }
                 self.persist(live)?;
                 match outcome {
@@ -519,7 +586,20 @@ fn check_target(
     {
         return Err(("403 Forbidden", "Restart XO3 from the local cab."));
     }
-    let locomotive_command = matches!(
+    let locomotive_command = locomotive_command(command);
+    match request.locomotive.as_deref() {
+        Some(_) if !enabled || !locomotive_command => {
+            Err(("400 Bad Request", "Unexpected locomotive selection."))
+        }
+        None if !local && locomotive_command => {
+            Err(("400 Bad Request", "Select a locomotive for this command."))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn locomotive_command(command: &CabRequest) -> bool {
+    matches!(
         command,
         CabRequest::Acquire { .. }
             | CabRequest::Speed { .. }
@@ -530,16 +610,7 @@ fn check_target(
             | CabRequest::CabReverser { .. }
             | CabRequest::CabHorn { .. }
             | CabRequest::CabAwsAcknowledge { .. }
-    );
-    match request.locomotive.as_deref() {
-        Some(_) if !enabled || !locomotive_command => {
-            Err(("400 Bad Request", "Unexpected locomotive selection."))
-        }
-        None if !local && locomotive_command => {
-            Err(("400 Bad Request", "Select a locomotive for this command."))
-        }
-        _ => Ok(()),
-    }
+    )
 }
 
 fn view(live: &MaryportLive<'_, '_>, client: Option<&str>) -> LiveSnapshot {
@@ -562,14 +633,18 @@ struct Request {
 }
 
 impl Request {
-    fn read(stream: &mut TcpStream, host: &str, origin: &str) -> Result<Self, Rejection> {
+    fn read(
+        stream: &mut TcpStream,
+        host: &str,
+        origin: &str,
+        bytes: &mut Vec<u8>,
+    ) -> Result<Self, Rejection> {
         let deadline = Instant::now() + REQUEST_TIMEOUT;
-        let mut bytes = Vec::new();
         let end = loop {
             if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                 break end;
             }
-            read_more(stream, &mut bytes, HEADER_LIMIT, deadline, Instant::now)?;
+            read_more(stream, bytes, HEADER_LIMIT, deadline, Instant::now)?;
         };
         let headers = std::str::from_utf8(&bytes[..end])
             .map_err(|_| ("400 Bad Request", "Invalid HTTP headers."))?;
@@ -646,7 +721,7 @@ impl Request {
         }
         let body_end = body_start + length;
         while bytes.len() < body_end {
-            read_more(stream, &mut bytes, body_end, deadline, Instant::now)?;
+            read_more(stream, bytes, body_end, deadline, Instant::now)?;
         }
         Ok(Self {
             post,
@@ -713,14 +788,26 @@ fn header<'a>(headers: &[(&str, &'a str)], name: &str) -> Result<Option<&'a str>
     Ok(value)
 }
 
-fn read_request(stream: &mut TcpStream, host: &str, origin: &str) -> Option<Request> {
+fn read_request(
+    stream: &mut TcpStream,
+    host: &str,
+    origin: &str,
+    audit: &Audit,
+    source: &'static str,
+    revision: usize,
+) -> Option<Request> {
     stream
         .set_nonblocking(false)
         .and_then(|()| stream.set_write_timeout(Some(REQUEST_TIMEOUT)))
         .ok()?;
-    match Request::read(stream, host, origin) {
+    let mut bytes = Vec::new();
+    match Request::read(stream, host, origin, &mut bytes) {
         Ok(request) => Some(request),
         Err((status, message)) => {
+            if bytes.starts_with(b"POST /api/cab ") {
+                let refusal = Decision::new(source, "unknown", "unknown", revision);
+                audit.record(refusal.result(false, message));
+            }
             Response::json(status, json!({"error": message})).write(stream);
             None
         }
@@ -795,6 +882,8 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
+    #[path = "audit.rs"]
+    mod audit_decisions;
     mod requests;
 
     pub(super) fn test_request(path: &str, body: Option<Value>) -> Request {
@@ -809,11 +898,17 @@ mod tests {
     }
 
     pub(super) fn test_server() -> Server {
+        test_server_for(getrandom::u64().unwrap())
+    }
+
+    fn test_server_for(run: u64) -> Server {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let phone =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
         let host = listener.local_addr().unwrap().to_string();
         Server {
+            audit: Audit::start(run),
+            last_stop: None,
             listener,
             display: Arc::from([]),
             phone: Some(phone),
@@ -1118,7 +1213,7 @@ mod tests {
         }
         client.write_all(b"\r\n").unwrap();
         client.write_all(&payload).unwrap();
-        match Request::read(&mut connection, host, expected_origin) {
+        match Request::read(&mut connection, host, expected_origin, &mut Vec::new()) {
             Ok(request) => {
                 let (reply, response) = mpsc::sync_channel(1);
                 assert!(

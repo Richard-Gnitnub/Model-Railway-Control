@@ -178,6 +178,117 @@ fn reselection_does_not_steal_a_slot_and_quit_drains_the_stop_reply() {
 }
 
 #[test]
+fn full_audit_queue_cannot_hold_back_a_throttle_stop() {
+    let id = getrandom::u64().unwrap();
+    let (audit, write) = Audit::prepare(id, 1);
+    run(prelude(), |gateway, session| {
+        gateway.set_audit(audit);
+        let mut cab = gateway.connect_cab(session);
+        gateway.exchange(session, &mut cab, b"M0+S3<;>Eshunter\n", MOVING);
+        let moving = session.state();
+        assert!(moving.leases["shunter"].requested_speed_mm_per_tick > 0);
+        assert!(!moving.railway.locks.is_empty());
+        gateway.exchange(session, &mut cab, b"M0A*<;>X\n", "M0AS3<;>V0\n");
+        let stopping = session.state();
+        assert_eq!(stopping.leases["shunter"].requested_speed_mm_per_tick, 0);
+        assert_eq!(stopping.railway.locks, moving.railway.locks);
+    });
+    // The writer could not drain a single decision until the stop was observed.
+    write();
+    let path = crate::audit_test::journal(None, id);
+    let count = std::fs::read_to_string(path.with_extension("count")).unwrap();
+    assert_eq!(count.trim(), "2");
+    let retained = std::fs::read_to_string(path).unwrap();
+    assert_eq!(retained.lines().count(), 1);
+    let only: serde_json::Value = serde_json::from_str(&retained).unwrap();
+    assert_eq!(only["action"], "acquire");
+}
+
+#[test]
+fn malformed_speed_stop_and_quit_retain_separate_private_decisions() {
+    let id = getrandom::u64().unwrap();
+    run(prelude(), |gateway, session| {
+        gateway.set_audit(Audit::start(id));
+        let mut cab = gateway.connect_cab(session);
+        gateway.exchange(session, &mut cab, b"M0+S3<;>Eshunter\n", MOVING);
+        let acquired = session.state();
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0A*<;>Vprivate-value\nM0AS3<;>V127\nMZA*<;>V1\nM0+*<;>S3\n",
+            "HMInvalid speed step\nHMSpeed step outside 0 to 126\n\
+             HMInvalid throttle slot\nHMSelect a locomotive address first\n",
+        );
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0-S3<;>private-value\nM0AS3<;>R2\n",
+            "HMUnsupported throttle command\nHMUnsupported throttle action\n",
+        );
+        assert_eq!(session.state(), acquired);
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0A*<;>R0\nM0A*<;>V126\n",
+            "M0AS3<;>R0\nM0AS3<;>V126\n",
+        );
+        gateway.exchange(session, &mut cab, b"MT+S3<;>S3\n", MOVING);
+        gateway.exchange(session, &mut cab, b"M0-*<;>r\n", "M0-S3<;>\n");
+        gateway.exchange(session, &mut cab, b"M0+S3<;>S3\n", MOVING);
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0A*<;>Vprivate-value\nM0A*<;>X\nQ\n",
+            "HMInvalid speed step\nM0AS3<;>V0\n",
+        );
+        gateway.exchange(session, &mut cab, b"", "");
+        let lost = session.state();
+        assert_eq!(lost.leases["shunter"].owner, Owner::Suspended);
+        assert_eq!(lost.leases["shunter"].requested_speed_mm_per_tick, 0);
+        assert_eq!(lost.railway.locks, acquired.railway.locks);
+    });
+
+    let expected = [
+        ("acquire", "shunter", "accepted"),
+        ("speed", "shunter", "refused"),
+        ("speed", "shunter", "refused"),
+        ("unknown", "unknown", "refused"),
+        ("acquire", "unknown", "refused"),
+        ("release", "shunter", "refused"),
+        ("direction", "shunter", "refused"),
+        ("direction", "shunter", "accepted"),
+        ("speed", "shunter", "accepted"),
+        ("acquire", "shunter", "duplicate"),
+        ("release", "shunter", "accepted"),
+        ("acquire", "shunter", "accepted"),
+        ("speed", "shunter", "refused"),
+        ("emergency_stop", "shunter", "accepted"),
+        ("disconnect", "railway", "accepted"),
+    ];
+    let records = crate::audit_test::read(None, id, expected.len());
+    assert!(!records.contains("private-value"));
+    let rows: Vec<serde_json::Value> = records
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for (row, (action, target, decision)) in rows.iter().zip(expected) {
+        assert_eq!(row["action"], action);
+        assert_eq!(row["target"], target);
+        assert_eq!(row["decision"], decision);
+    }
+    for row in &rows[1..7] {
+        assert_eq!(row["revision"], rows[0]["revision"]);
+    }
+    assert_eq!(rows[12]["revision"], rows[11]["revision"]);
+    assert_eq!(rows[1]["reason"], "Invalid speed step");
+    assert_eq!(rows[9]["duplicate_of"], 1);
+    assert!(rows[11]["duplicate_of"].is_null());
+    assert_eq!(rows[14]["reason"], "quit");
+    assert_eq!(rows[14]["transfers"][0]["previous"], "manual");
+    assert_eq!(rows[14]["transfers"][0]["new"], "suspended");
+}
+
+#[test]
 fn lost_proof_stops_the_cab_and_requires_both_acknowledgements() {
     let mut plan = prelude();
     plan.events.truncate(1);

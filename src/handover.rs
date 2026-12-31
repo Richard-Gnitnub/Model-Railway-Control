@@ -717,6 +717,10 @@ struct PointSample {
 }
 
 impl Session<'_> {
+    pub(crate) fn sequence(&self) -> usize {
+        self.sequence
+    }
+
     pub fn state(&self) -> HandoverState {
         let leases = self
             .leases

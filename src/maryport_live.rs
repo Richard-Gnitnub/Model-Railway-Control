@@ -1320,10 +1320,15 @@ fn with_plan<T>(
 }
 
 impl MaryportLive<'_, '_> {
-    fn revision(&self) -> usize {
+    pub fn revision(&self) -> usize {
         self.steps.len()
             + self.goods_mode.orders_without_steps()
             + self.layout_effects.as_ref().map_or(0, |env| env.revision)
+    }
+
+    /// The transport can observe new ownership changes without copying the report.
+    pub fn handover_history(&self) -> (&HandoverState, &[HandoverStep]) {
+        (&self.initial, &self.steps)
     }
 
     pub fn roster(&self) -> &[RosterEntry] {
@@ -2290,7 +2295,7 @@ impl MaryportLive<'_, '_> {
         Outcome::Applied
     }
 
-    fn cab_locomotive(&self) -> &'static str {
+    pub fn cab_locomotive(&self) -> &'static str {
         if self.driving_physics.is_some() || self.locomotive_cab.is_some() {
             PASSENGER
         } else {
@@ -3297,6 +3302,10 @@ impl MaryportLive<'_, '_> {
 }
 
 impl ThrottleSession for MaryportLive<'_, '_> {
+    fn throttle_revision(&self) -> usize {
+        self.revision()
+    }
+
     fn throttle_state(&self) -> HandoverState {
         self.state().clone()
     }
