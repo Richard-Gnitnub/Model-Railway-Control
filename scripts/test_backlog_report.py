@@ -183,6 +183,25 @@ class BacklogReport(unittest.TestCase):
         self.assertIn(f"- Ready {ticket(149)}", summary)
         self.assertNotIn("Missing blocker", summary)
 
+    def test_unlisted_prerequisite_keeps_conflicting_sources_and_paths(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[blockers(148)][0].append(dict(issue(400), state_reason="private diagnostic"))
+        self.pages[blockers(149)][0].append(dict(issue(400, "closed"), state_reason="completed"))
+
+        summary = self.readiness(verified="90,147")
+        self.assertEqual(summary.count(f"Unknown prerequisite {ticket(400)}"), 1)
+        self.assertEqual(summary.count(f"State evidence for {ticket(400)}"), 1)
+        self.assertIn(f"Blocker list for {ticket(148)} reports {ticket(400)} as open (unknown reason).", summary)
+        self.assertIn(f"Blocker list for {ticket(149)} reports {ticket(400)} as closed (completed).", summary)
+        for number in (148, 149):
+            self.assertIn(f"- Unverified {ticket(number)}", summary)
+            self.assertIn(f"{ticket(number)} → {ticket(400)}. Conflicting issue state", summary)
+        self.assertNotIn("private diagnostic", summary)
+        self.assertNotIn("Missing blocker", summary)
+        self.assertNotIn(blockers(400), self.reads)
+
     def test_shared_count_conflict_is_explained_once_across_transitive_paths(self):
         self.maryport()
         self.close_issue(90)
