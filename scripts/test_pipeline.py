@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -263,6 +264,24 @@ class VerificationWorkflow(unittest.TestCase):
                 row = next(r for r in data["jobs"] if r["name"] == failed["name"])
                 self.assertEqual((row["attempt"], row["result"]), (1, "evidence failure"))
                 self.assertIn("evidence failure", summary(data))
+
+    def test_standalone_archive_includes_every_operator_input(self):
+        step = next(s for s in self.jobs["simulation"]["steps"] if s.get("id") == "package")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "target/evidence").mkdir(parents=True)
+            for path in ("target/release/model-railway-control", "target/tv-display/index.html"):
+                (root / path).parent.mkdir()
+                (root / path).write_bytes(b"test build of " + path.encode())
+            env = dict(os.environ, GITHUB_WORKSPACE=str(Path.cwd()), GITHUB_OUTPUT=str(root / "outputs"))
+            subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], cwd=root, env=env, check=True)
+            with tarfile.open(root / "target/maryport.tar") as package:
+                examples = {"b00", "b01", "b02", "b03", "b04", "b05", "b06", "b07",
+                            "b09", "b11", "b04_live", "maryport-braking-profile"}
+                expected = {f"tests/fixtures/{name}.json" for name in examples}
+                self.assertEqual(expected - set(package.getnames()), set(), "Missing standalone inputs")
+                for name in expected:
+                    self.assertEqual(package.extractfile(name).read(), Path(name).read_bytes(), name)
 
     def test_only_trusted_main_can_offer_the_browser_tested_package(self):
         delivery = self.jobs.get("delivery")
