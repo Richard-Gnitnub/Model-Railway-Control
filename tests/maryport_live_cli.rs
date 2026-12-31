@@ -237,6 +237,39 @@ fn replay(report: &[u8]) -> Output {
 }
 
 #[test]
+fn malformed_cab_input_keeps_only_known_actions_and_default_targets() {
+    let server = Server::spawn();
+    let ready = server.state(None);
+    let run = ready.run_id;
+    for command in [
+        json!({"action":"speed", "run_id":run, "client":CAB, "epoch":1, "speed_step":256}),
+        json!({"action":"set_layout_time", "run_id":run, "client":CAB, "minute_of_day":65536}),
+        json!({"action":"private-action", "run_id":run, "client":CAB}),
+    ] {
+        assert_eq!(server.post(command).status, 400);
+        assert_eq!(server.state(None).state, ready.state);
+    }
+    let home = server.state_home.clone();
+    audit_test::read(Some(&home), run, 3);
+    drop(server);
+    let data = audit_test::read(Some(&home), run, 3);
+    assert!(!data.contains("private-action"));
+    assert!(!data.contains(CAB));
+    let expected = [
+        ("speed", "shunter"),
+        ("set_layout_time", "railway"),
+        ("unknown", "unknown"),
+    ];
+    for (line, (action, target)) in data.lines().zip(expected) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["action"], action);
+        assert_eq!(row["target"], target);
+        assert_eq!(row["reason"], "invalid_command");
+        assert_eq!(row["revision"], ready.revision);
+    }
+}
+
+#[test]
 fn rejected_train_selection_retains_a_private_decision_without_dispatch() {
     let server = Server::spawn();
     let before = server.state(None);
