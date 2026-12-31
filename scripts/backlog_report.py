@@ -20,8 +20,17 @@ class Backlog:
     failures: dict[int | None, str] = field(default_factory=dict)
     unverified: dict[int, str] = field(default_factory=dict)
     disputed_states: set[int] = field(default_factory=set)
+    state_sources: dict[int, dict[str, str]] = field(default_factory=lambda: defaultdict(dict))
     parent_disputes: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
+
+    def observe_state(self, number, record, source):
+        listed = self.issues.get(number)
+        if listed is None:
+            return
+        self.state_sources[number][source] = describe_state(record)
+        if any(listed.get(key) != record.get(key) for key in ("state", "state_reason")):
+            self.disputed_states.add(number)
 
     def link(self, number):
         return f"[#{number}](https://github.com/{self.repository}/issues/{number})"
@@ -66,8 +75,15 @@ def local_parent(api, url):
     return None
 
 
-def same_state(left, right):
-    return all(left.get(key) == right.get(key) for key in ("state", "state_reason"))
+def describe_state(record):
+    """Never copy arbitrary state reasons into a public summary."""
+    state = record["state"]
+    reason = record.get("state_reason")
+    if reason is None:
+        return state
+    if reason not in ("completed", "not_planned", "duplicate", "reopened"):
+        reason = "unknown reason"
+    return f"{state} ({reason})"
 
 
 def read_backlog(repository, parent=None):
@@ -105,8 +121,7 @@ def read_backlog(repository, parent=None):
 
         for child, record in children.items():
             claims[child].add(number)
-            if child in data.issues and not same_state(data.issues[child], record):
-                data.disputed_states.add(child)
+            data.observe_state(child, record, f"Child list for {data.link(number)}")
             named = local_parent(api, record.get("parent_issue_url"))
             if named is not None:
                 claims[child].add(named)
@@ -163,17 +178,9 @@ def resolve_parents(data, claims, api):
 
 
 def blocker_discrepancy(data, number, records):
-    inconsistent = []
-    for other, record in records.items():
-        listed = data.issues.get(other)
-        if not listed:
-            inconsistent.append(data.link(other))
-        elif not same_state(listed, record):
-            # This evidence also affects dependants reached through other reads.
-            data.disputed_states.add(other)
-            inconsistent.append(data.link(other))
-    if inconsistent:
-        return f"Unknown or inconsistent prerequisite {', '.join(inconsistent)}."
+    unknown = sorted(records.keys() - data.issues.keys())
+    if unknown:
+        return f"Unknown prerequisite {', '.join(data.link(n) for n in unknown)}."
     if "issue_dependencies_summary" in data.issues[number]:
         summary = data.issues[number]["issue_dependencies_summary"]
         counts = {"total_blocked_by": len(records),
@@ -231,14 +238,15 @@ def read_blockers(data, numbers):
             failures[number] = "Incomplete blocker list."
             continue
         for other, record in records.items():
+            data.observe_state(other, record, f"Blocker list for {data.link(number)}")
             if "parent_issue_url" in record:
                 claims[other][number] = local_parent(api, record["parent_issue_url"])
         problem = blocker_discrepancy(data, number, records)
         if problem:
             failures[number] = problem
-            continue
-        edges[number] = sorted(records)
-        pending.update(records.keys() - edges.keys())
+        # Incomplete evidence cannot prove absence. Known links still carry holds.
+        edges[number] = sorted(records.keys() & data.issues.keys())
+        pending.update(edges[number])
     reconcile_blocker_parents(data, claims)
     return edges, failures
 
@@ -247,7 +255,7 @@ def compare_blockers(data, approved, edges, failures):
     """An inherited hold does not replace an approved direct link."""
     findings = defaultdict(list)
     for number in data.disputed_states:
-        findings[number].append("Conflicting issue state across reads. Verify the outcome and retry.")
+        findings[number].append(f"Conflicting issue state. See state evidence for {data.link(number)}.")
     for number, reason in failures.items():
         expected = ", ".join(data.link(n) for n in sorted(approved.get(number, set())))
         if expected:
@@ -414,7 +422,8 @@ def report(repository, expectations, blockers="", verified=""):
                          f"found {link(actual)}. Move the ticket to the approved parent.")
         else:
             confirmed += 1
-            lines.append(f"- {ticket} ({issues[number]['state']})")
+            state = "state disputed" if number in data.disputed_states else issues[number]["state"]
+            lines.append(f"- {ticket} ({state})")
 
     for number, actual in sorted(parents.items()):
         if actual == parent and number not in expected:
@@ -427,6 +436,14 @@ def report(repository, expectations, blockers="", verified=""):
 
     for number in sorted(data.standalone - expected - {parent}):
         lines.append(f"- Review standalone issue {link(number)}. Confirm its role before linking it.")
+
+    for number in sorted(data.disputed_states):
+        issue = link(number)
+        lines.append(f"- State evidence for {issue}. Completion unverified. Verify the outcome. "
+                     "Check blocker access and retry.")
+        lines.append(f"  - Issue list reports {issue} as {describe_state(issues[number])}.")
+        for source, state in sorted(data.state_sources[number].items()):
+            lines.append(f"  - {source} reports {issue} as {state}.")
 
     incomplete = bool(data.failures or data.unverified)
     title = "Incomplete membership" if incomplete else "Membership"
