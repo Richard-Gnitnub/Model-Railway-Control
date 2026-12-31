@@ -18,7 +18,7 @@ fn with_store(
 ) -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("maryport-{name}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    let result = CheckpointStore::open(&dir.join("session.json")).and_then(|mut store| {
+    let result = CheckpointStore::create(&dir.join("session.json")).and_then(|mut store| {
         assert!(store.load()?.is_none());
         test(&mut store)
     });
@@ -126,7 +126,11 @@ fn a_checkpoint_needs_a_filename_and_an_accessible_parent() -> Result<(), String
     with_store("missing-directory", |store| {
         // A file in place of a directory reports NotADirectory, not a new layout.
         fs::write(&store.path, b"existing journal").unwrap();
+        let existing = store.require_unused().unwrap_err();
+        assert!(existing.contains("refusing to overwrite"));
         store.path.push("session.json");
+        let inaccessible = store.require_unused().unwrap_err();
+        assert!(inaccessible.contains("cannot check checkpoint"));
         assert!(store.load().is_err());
         let bytes = fs::read(store.path.parent().unwrap()).unwrap();
         assert_eq!(bytes, b"existing journal");

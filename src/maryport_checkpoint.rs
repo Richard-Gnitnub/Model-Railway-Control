@@ -87,14 +87,19 @@ pub struct CheckpointStore {
 impl CheckpointStore {
     pub fn create(path: &Path) -> Result<Self, String> {
         let mut store = Self::open(path)?;
-        for file in [&store.path, &store.latest] {
+        store.require_unused()?;
+        store.create_only = true;
+        Ok(store)
+    }
+
+    fn require_unused(&self) -> Result<(), String> {
+        for file in [&self.path, &self.latest] {
             let entry = metadata(file).map_err(|e| format!("cannot check checkpoint: {e}"))?;
             if entry.is_some() {
                 return Err("refusing to overwrite Maryport checkpoint evidence".into());
             }
         }
-        store.create_only = true;
-        Ok(store)
+        Ok(())
     }
 
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -238,8 +243,7 @@ impl CheckpointStore {
             self.check_record_directory().map_err(commit_error)?;
             if let Some((run_id, _)) = checkpoint {
                 let saved = SavedCheckpoint::capture(live, run_id, operating.is_some())?;
-                let bytes = serde_json::to_vec(&saved).map_err(|error| error.to_string())?;
-                self.publish(&bytes).map_err(commit_error)?;
+                self.publish(&saved).map_err(commit_error)?;
             } else {
                 fs::remove_file(&self.path).map_err(commit_error)?;
                 fs::remove_file(&self.latest).map_err(commit_error)?;
@@ -259,9 +263,10 @@ impl CheckpointStore {
         Ok(())
     }
 
-    fn publish(&self, bytes: &[u8]) -> io::Result<()> {
-        let journal = StagedFile::write(&self.path, |w| w.write_all(bytes))?;
-        let record = StagedFile::write(&self.latest, |w| w.write_all(bytes))?;
+    fn publish(&self, saved: &SavedCheckpoint) -> io::Result<()> {
+        let bytes = serde_json::to_vec(saved)?;
+        let journal = StagedFile::write(&self.path, |w| w.write_all(&bytes))?;
+        let record = StagedFile::write(&self.latest, |w| w.write_all(&bytes))?;
         // Stage both before changing either destination. An interruption
         // between publications leaves a mismatch, never a usable fallback.
         if self.create_only {
