@@ -185,6 +185,28 @@ class BacklogReport(unittest.TestCase):
         self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)}", result)
         self.assertNotIn("- Ready", result)
 
+    def test_shared_state_conflict_preserves_a_separate_open_blocker(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[ISSUES][0].append(issue(77))
+        self.pages[blockers(77)] = [[]]
+        self.pages[blockers(148)] = [[issue(147)], [issue(77)]]
+        expected = BLOCKERS + " 148=77"
+
+        summary = self.readiness(expected, "90,147")
+        self.assertIn(f"- Blocked {ticket(148)}", summary)
+        self.assertIn(f"{ticket(148)} → {ticket(77)} is open", summary)
+        self.assertIn(f"- Unverified {ticket(149)}", summary)
+        for number in (148, 149):
+            self.assertIn(f"{ticket(number)} → {ticket(147)}. Conflicting issue state", summary)
+        self.assertEqual(summary.count(f"Issue list reports {ticket(147)} as closed (completed)."), 1)
+        self.assertEqual(summary.count(f"Blocker list for {ticket(148)} reports {ticket(147)} as open."), 1)
+        self.assertNotIn("Missing blocker", summary)
+        self.assertNotIn("- Ready", summary)
+        self.pages[blockers(148)].reverse()
+        self.assertEqual(self.readiness(expected, "90,147"), summary)
+
     def test_conflicting_blocker_state_affects_every_dependant(self):
         self.maryport()
         self.close_issue(90)
