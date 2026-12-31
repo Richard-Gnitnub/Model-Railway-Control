@@ -340,6 +340,10 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
   --braking-profile tests/fixtures/maryport-braking-profile.json
 ```
 
+To read the profile JSON from standard input, use `--braking-profile -`
+and close the stream before opening the cab. Timetable modes use built-in
+braking rates and reject external profiles.
+
 Open the [browser cab](http://127.0.0.1:8773/cab), choose
 **Start braking pilot**, and watch the [TV display](http://127.0.0.1:8773/tv).
 The passenger card shows requested and observed speeds. When the lift-out
@@ -413,8 +417,9 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 4. Download the recording when the session completes. Use `replay` to check the
    signal aspects, stop and passage.
 
-The pilot uses the example braking profile. Supply `--braking-profile <file>` to
-use different rates. Stock Engine Driver uses the standard WiThrottle listener
+The pilot uses the example braking profile. Supply a different
+[profile](#run-the-braking-pilot) with `--braking-profile <file>` or
+`--braking-profile -`. Stock Engine Driver uses the standard WiThrottle listener
 on port `12094`. For Android over USB, forward it with
 `adb reverse tcp:12094 tcp:12094`.
 

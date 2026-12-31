@@ -64,12 +64,20 @@ use the links between stations. Train lengths range from 290 to 420 mm and
 cruise speeds from 300 to 450 mm per tick. The fixture uses 21 explicit ticks
 with no random inputs. All 12 services finish by tick 19.
 
-The same commands accept the simulation fixtures in the
-[progress table](PROGRESS.md). Reports contain the input scenario, initial state
-and per-event state. Each tick reports position in millimetres and speed in
-millimetres per tick. Replay rebuilds the report from a fresh simulation and
-exits nonzero if it differs. Use `-` in place of either input filename to read
-JSON from standard input.
+Use `simulate` with a scenario from the [progress table](PROGRESS.md).
+Reports contain the input scenario, initial state and per-event state.
+Each tick reports position in millimetres and speed in millimetres per tick.
+Replay rebuilds the report from a fresh simulation and exits nonzero if it
+differs. Both commands accept `-` for JSON on standard input. For example,
+pipe the B02 report straight to replay.
+
+```sh
+target/release/model-railway-control simulate - < tests/fixtures/b02.json |
+  target/release/model-railway-control replay -
+```
+
+Replay prints the same report. See [command inputs](reference.md#command-inputs)
+for other commands and their file requirements.
 
 ## Run the Maryport R12 scenario
 
