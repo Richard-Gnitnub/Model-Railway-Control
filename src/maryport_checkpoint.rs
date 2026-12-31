@@ -79,13 +79,14 @@ pub struct CheckpointStore {
     latest: PathBuf,
     directory: File,
     _lock: File,
+    create_only: bool,
     published: Option<(u64, usize)>,
     directory_dirty: bool,
 }
 
 impl CheckpointStore {
     pub fn create(path: &Path) -> Result<Self, String> {
-        let store = Self::open(path)?;
+        let mut store = Self::open(path)?;
         for file in [&store.path, &store.latest] {
             match file.symlink_metadata() {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -93,6 +94,7 @@ impl CheckpointStore {
                 Ok(_) => return Err("refusing to overwrite Maryport checkpoint evidence".into()),
             }
         }
+        store.create_only = true;
         Ok(store)
     }
 
@@ -119,6 +121,7 @@ impl CheckpointStore {
                 latest,
                 directory,
                 _lock: lock,
+                create_only: false,
                 published: None,
                 directory_dirty: false,
             })
@@ -232,7 +235,8 @@ impl CheckpointStore {
                 let saved = SavedCheckpoint::capture(live, run_id, operating.is_some())?;
                 let bytes = serde_json::to_vec(&saved).map_err(|error| error.to_string())?;
                 for path in [&self.path, &self.latest] {
-                    Self::replace(path, |writer| writer.write_all(&bytes)).map_err(commit_error)?;
+                    Self::replace(path, self.create_only, |w| w.write_all(&bytes))
+                        .map_err(commit_error)?;
                 }
             } else {
                 fs::remove_file(&self.path).map_err(commit_error)?;
@@ -240,6 +244,7 @@ impl CheckpointStore {
             }
             // Rename or unlink has taken effect even if the directory sync fails.
             self.published = checkpoint;
+            self.create_only = checkpoint.is_none();
             self.directory_dirty = true;
         }
         if self.directory_dirty {
@@ -254,6 +259,7 @@ impl CheckpointStore {
 
     fn replace(
         path: &Path,
+        create_only: bool,
         write: impl FnOnce(&mut BufWriter<&File>) -> io::Result<()>,
     ) -> io::Result<()> {
         let now = SystemTime::now()
@@ -269,7 +275,14 @@ impl CheckpointStore {
             write(&mut writer)?;
             writer.flush()?;
             file.sync_all()?;
-            fs::rename(&temporary, path)
+            if create_only {
+                // The destination may have appeared since the cab opened.
+                // Link only this file's synced temporary, never the other copy.
+                fs::hard_link(&temporary, path)?;
+                fs::remove_file(&temporary)
+            } else {
+                fs::rename(&temporary, path)
+            }
         };
         let result = commit();
         if result.is_err() {

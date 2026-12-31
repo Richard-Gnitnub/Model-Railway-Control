@@ -136,6 +136,16 @@ fn new_session_cannot_overwrite_either_half_of_a_committed_checkpoint() {
 }
 
 #[test]
+fn a_checkpoint_flag_is_not_a_filename() {
+    for flags in [
+        ["--session-recovery", "--new-checkpoint", "--checkpoint"],
+        ["--session-recovery", "--checkpoint", "--new-checkpoint"],
+    ] {
+        reject_options(&flags, "expected a checkpoint file");
+    }
+}
+
+#[test]
 fn recovery_and_operator_options_require_a_compatible_timetable() {
     let recovery = "--session-recovery";
     let station = "--operator-station";

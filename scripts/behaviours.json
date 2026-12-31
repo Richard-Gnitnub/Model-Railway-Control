@@ -412,5 +412,11 @@
     "accept": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart",
     "reject": "tests/maryport_operating_session_cli.rs | recovery_requires_an_independent_private_record",
     "replay": "tests/maryport_operating_session_cli.rs | xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves"
+  },
+  {
+    "requirement": "For #170, preserve a checkpoint restored between opening a new cab and starting the railway. Never acknowledge a conflicting first publication.",
+    "accept": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart",
+    "reject": "tests/maryport_operating_session_cli.rs | first_publication_preserves_evidence_restored_while_the_cab_was_ready",
+    "replay": "tests/maryport_operating_session_cli.rs | signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart"
   }
 ]

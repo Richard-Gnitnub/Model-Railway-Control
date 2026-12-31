@@ -46,7 +46,7 @@ fn interrupted_writer_preserves_the_committed_session_and_locks() -> Result<(), 
         let committed = fs::read(&store.path).unwrap();
         let locks = live.snapshot().state.railway.locks;
         assert!(!locks.is_empty());
-        let result = CheckpointStore::replace(&store.path, |writer| {
+        let result = CheckpointStore::replace(&store.path, false, |writer| {
             writer.write_all(&committed[..committed.len() / 2])?;
             writer.flush()?;
             Err(io::ErrorKind::Interrupted.into())
