@@ -282,18 +282,69 @@ def compare_blockers(data, approved, edges, failures):
     return findings
 
 
-def readiness(data, tickets, edges, verified, findings):
+@dataclass(frozen=True)
+class ReportEvidence:
+    data: Backlog
+    parent: int
+    tickets: set[int]
+    edges: dict[int, list[int]] = field(default_factory=dict)
+    verified: set[int] = field(default_factory=set)
+    findings: dict[int, list[str]] = field(default_factory=dict)
+    unavailable: str = ""
+
+
+def reconcile(repository, parent, tickets, blockers="", verified=""):
+    """Finish every requested read before handing either section its evidence."""
+    data = read_backlog(repository, parent)
+
+    def unavailable(reason):
+        return ReportEvidence(data, parent, tickets, unavailable=reason)
+
+    if not data.issues:
+        return unavailable("Issue list unavailable.")
+
+    approved = {n: set() for n in tickets | {parent}}
+    if blockers.strip() != "none":
+        pairs = blockers.split()
+        if not pairs:
+            return unavailable("Unverified readiness. Supply the approved blockers or `none`.")
+        for pair in pairs:
+            if not re.fullmatch(rf"{ISSUE_NUMBER}={ISSUE_NUMBER}", pair):
+                return unavailable("Unverified readiness. Supply issue=prerequisite pairs separated by spaces.")
+            number, blocker = map(int, pair.split("="))
+            if number not in approved or blocker in approved[number]:
+                return unavailable("Unverified readiness. Check the scope and duplicates in the blocker list.")
+            approved[number].add(blocker)
+    if verified and not re.fullmatch(rf"{ISSUE_NUMBER}(,{ISSUE_NUMBER})*", verified):
+        return unavailable("Unverified readiness. Check completion numbers.")
+    checked = set(map(int, verified.split(","))) if verified else set()
+    numbers = set(approved).union(*approved.values())
+    edges, failures = read_blockers(data, numbers)
+    findings = compare_blockers(data, approved, edges, failures)
+    for ticket in tickets:
+        if ticket not in data.unverified and data.parents.get(ticket) != parent:
+            findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
+                                    "before relying on inherited blockers.")
+    return ReportEvidence(data, parent, tickets, edges, checked, dict(findings))
+
+
+def readiness(evidence):
     """Parent links pass on holds without requiring the parent to close."""
+    if evidence.unavailable:
+        return evidence.unavailable
+    data = evidence.data
+    findings = evidence.findings
+
     def completed(number):
         issue = data.issues.get(number, {})
-        return (number in verified and issue.get("state") == "closed"
+        return (number in evidence.verified and issue.get("state") == "closed"
                 and issue.get("state_reason") == "completed")
 
     lines = []
     for number, reasons in sorted(findings.items()):
         lines.append(f"- Dependency evidence for {data.link(number)}")
         lines.extend(f"  - {reason}" for reason in reasons)
-    for ticket in sorted(tickets):
+    for ticket in sorted(evidence.tickets):
         pending = [(ticket, data.link(ticket))]
         seen = set()
         active = set()
@@ -326,7 +377,7 @@ def readiness(data, tickets, edges, verified, findings):
             if number in data.parents:
                 parent = data.parents[number]
                 pending.append((parent, f"{path} via parent {data.link(parent)}"))
-            for blocker in edges.get(number, []):
+            for blocker in evidence.edges.get(number, []):
                 chain = f"{path} → {data.link(blocker)}"
                 pending.append((blocker, chain))
                 if blocker in data.disputed_states:
@@ -348,33 +399,7 @@ def readiness(data, tickets, edges, verified, findings):
             links = ", ".join(data.link(n) for n in sorted(satisfied))
             reason = f"Verified prerequisites include {links}." if links else "No prerequisites."
             lines.append(f"- {status} {data.link(ticket)}. {reason}")
-    return lines
-
-
-def dependency_report(data, parent, tickets, blockers, verified):
-    approved = {n: set() for n in tickets | {parent}}
-    if blockers.strip() != "none":
-        pairs = blockers.split()
-        if not pairs:
-            return ["Unverified readiness. Supply the approved blockers or `none`."]
-        for pair in pairs:
-            if not re.fullmatch(rf"{ISSUE_NUMBER}={ISSUE_NUMBER}", pair):
-                return ["Unverified readiness. Supply issue=prerequisite pairs separated by spaces."]
-            number, blocker = map(int, pair.split("="))
-            if number not in approved or blocker in approved[number]:
-                return ["Unverified readiness. Check the scope and duplicates in the blocker list."]
-            approved[number].add(blocker)
-    if verified and not re.fullmatch(rf"{ISSUE_NUMBER}(,{ISSUE_NUMBER})*", verified):
-        return ["Unverified readiness. Check completion numbers."]
-    checked = set(map(int, verified.split(","))) if verified else set()
-    numbers = set(approved).union(*approved.values())
-    edges, failures = read_blockers(data, numbers)
-    findings = compare_blockers(data, approved, edges, failures)
-    for ticket in tickets:
-        if ticket not in data.unverified and data.parents.get(ticket) != parent:
-            findings[ticket].append(f"Verify membership of {data.link(ticket)} under {data.link(parent)} "
-                                    "before relying on inherited blockers.")
-    return readiness(data, tickets, edges, checked, findings)
+    return "\n".join(lines)
 
 
 def report(repository, expectations, blockers="", verified=""):
@@ -388,16 +413,18 @@ def report(repository, expectations, blockers="", verified=""):
     expected = set(map(int, numbers))
     if parent in expected or len(expected) != len(numbers):
         return invalid
-    data = read_backlog(repository, parent)
-    issues, parents, link = data.issues, data.parents, data.link
-
-    if not issues:
+    evidence = reconcile(repository, parent, expected, blockers, verified)
+    if not evidence.data.issues:
+        link = evidence.data.link
         tickets = ", ".join(link(n) for n in sorted(expected))
         return (f"## Incomplete membership report for {link(parent)}\n\n"
-                f"{data.failures[parent]} Unverified tickets — {tickets}.")
+                f"{evidence.data.failures[parent]} Unverified tickets — {tickets}.")
+    return f"{membership(evidence)}\n\n## Ticket readiness\n\n{readiness(evidence)}"
 
-    # Dependency records can contradict a parent observed in the child lists.
-    readiness_lines = dependency_report(data, parent, expected, blockers, verified)
+
+def membership(evidence):
+    data, parent, expected = evidence.data, evidence.parent, evidence.tickets
+    issues, parents, link = data.issues, data.parents, data.link
     confirmed = 0
     lines = []
     for number in sorted(expected):
@@ -453,7 +480,6 @@ def report(repository, expectations, blockers="", verified=""):
     heading = f"## {title} for {link(parent)}"
     if confirmed or not incomplete:
         heading += f" — {confirmed} confirmed"
-    lines.extend(["", "## Ticket readiness", "", *readiness_lines])
     return "\n".join([heading, "", *lines])
 
 

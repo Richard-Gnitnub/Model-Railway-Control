@@ -10,7 +10,7 @@ from subprocess import CalledProcessError, CompletedProcess
 import unittest
 from unittest.mock import patch
 
-from backlog_report import report
+from backlog_report import membership, readiness, reconcile, report
 
 
 REPO = "example/railway"
@@ -42,6 +42,7 @@ def issue(number, state="open", children=0):
 
 class BacklogReport(unittest.TestCase):
     def setUp(self):
+        self.reads = []
         self.pages = {
             ISSUES: [
                 [issue(86, children=3), issue(147), {"number": 80, "pull_request": {}}],
@@ -53,6 +54,7 @@ class BacklogReport(unittest.TestCase):
     def github(self, args, **kwargs):
         # No writes, credentials, network or dependence on today's backlog.
         self.assertEqual(args[:-1], ["gh", "api", "--method", "GET", "--paginate", "--slurp"])
+        self.reads.append(args[-1])
         if self.pages[args[-1]] is None:
             raise CalledProcessError(1, args, stderr="private diagnostic")
         return CompletedProcess(args, 0, json.dumps(self.pages[args[-1]]))
@@ -76,6 +78,7 @@ class BacklogReport(unittest.TestCase):
         return self.workflow(BLOCKERS=expected, VERIFIED=verified)
 
     def workflow(self, **inputs):
+        self.reads.clear()
         output = StringIO()
         env = {"GITHUB_REPOSITORY": REPO, "BREAKDOWN": "86=147,148,149", **inputs}
         with patch.dict(os.environ, env), patch("subprocess.run", self.github), redirect_stdout(output):
@@ -400,6 +403,44 @@ class BacklogReport(unittest.TestCase):
         self.assertNotIn("Attach the ticket", uncertain)
         self.assertNotIn("Missing parent", uncertain)
         self.assertNotIn("- Ready", uncertain)
+
+    def test_sections_agree_in_either_order_without_further_reads(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[blockers(148)][0][0]["parent_issue_url"] = f"https://api.github.com/{API}/42"
+        summary = self.readiness(verified="90,147")
+        self.assertIn(f"{SPEC} — 2 confirmed", summary)
+        self.assertIn(f"- Unverified {ticket(149)}", summary)
+
+        for order in ((membership, readiness), (readiness, membership)):
+            with self.subTest(first=order[0].__name__), patch("subprocess.run", self.github):
+                self.reads.clear()
+                evidence = reconcile(REPO, 86, {147, 148, 149}, BLOCKERS, "90,147")
+                self.assertCountEqual(self.reads, self.pages.keys())
+                sections = {render: render(evidence) for render in order}
+                self.assertEqual(f"{sections[membership]}\n\n## Ticket readiness\n\n{sections[readiness]}\n",
+                                 summary)
+                for render in reversed(order):
+                    self.assertEqual(render(evidence), sections[render])
+                self.assertCountEqual(self.reads, self.pages.keys())
+
+    def test_failed_blocker_read_is_local_and_never_retried(self):
+        self.maryport()
+        self.close_issue(90)
+        self.close_issue(147)
+        self.pages[blockers(148)] = None
+        membership_only = self.workflow(BLOCKERS="")
+        self.assertIn(f"{SPEC} — 3 confirmed", membership_only)
+        self.assertCountEqual(self.reads, [ISSUES, CHILDREN])
+        summary = self.readiness(verified="90,147")
+        self.assertCountEqual(self.reads, self.pages.keys())
+        self.assertIn(f"{SPEC} — 3 confirmed", summary)
+        self.assertIn(f"- Unverified {ticket(148)}", summary)
+        self.assertIn(f"- Ready {ticket(149)}", summary)
+        self.assertIn("Incomplete blocker list", summary)
+        self.assertNotIn("Missing blocker", summary)
+        self.assertNotIn("private diagnostic", summary)
 
     def test_workflow_entry_point_emits_the_summary(self):
         output = self.workflow()
