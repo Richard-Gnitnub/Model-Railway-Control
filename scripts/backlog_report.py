@@ -25,10 +25,12 @@ class Backlog:
     parent_disputes: set[int] = field(default_factory=set)
     standalone: set[int] = field(default_factory=set)
 
-    def observe_parent(self, child, source, named):
+    def observe_parent(self, child, source, api, url):
+        named = local_parent(api, url)
         claim = f"names {self.link(named)}" if named is not None else "gives an invalid reference"
         fact = f"{source} {claim} as the parent of {self.link(child)}."
         self.parent_sources[child][fact] = named
+        return named
 
     def parent_evidence(self, child):
         return [f"  - {fact}" for fact in sorted(self.parent_sources.get(child, ()))]
@@ -139,8 +141,8 @@ def read_backlog(repository, parent=None):
             data.parent_sources[child][f"{source} includes {data.link(child)}."] = number
             data.observe_state(child, record, source)
             if "parent_issue_url" in record:
-                named = local_parent(api, record["parent_issue_url"])
-                data.observe_parent(child, f"Child record under {data.link(number)}", named)
+                named = data.observe_parent(child, f"Child record under {data.link(number)}",
+                                            api, record["parent_issue_url"])
                 if named is not None:
                     claims[child].add(named)
         parent_url = f"{api}/{number}"
@@ -168,10 +170,10 @@ def resolve_parents(data, claims, api):
     for number in data.issues.keys() | claims.keys():
         candidates = claims.get(number, set())
         issue = data.issues.get(number, {})
-        named = local_parent(api, issue.get("parent_issue_url"))
         linked.update(candidates)
+        named = None
         if "parent_issue_url" in issue:
-            data.observe_parent(number, "Issue record", named)
+            named = data.observe_parent(number, "Issue record", api, issue["parent_issue_url"])
         if named is not None:
             linked.add(named)
             if not candidates:
@@ -238,10 +240,10 @@ def read_blockers(data, numbers):
         for other, record in records.items():
             if other not in data.issues:
                 failures[other] = f"Unknown prerequisite {data.link(other)}."
-            data.observe_state(other, record, f"Blocker list for {data.link(number)}")
+            source = f"Blocker list for {data.link(number)}"
+            data.observe_state(other, record, source)
             if "parent_issue_url" in record:
-                named = local_parent(api, record["parent_issue_url"])
-                data.observe_parent(other, f"Blocker list for {data.link(number)}", named)
+                named = data.observe_parent(other, source, api, record["parent_issue_url"])
                 if named is None or named != data.parents.get(other):
                     disputed.add(other)
                     data.standalone.discard(named)
