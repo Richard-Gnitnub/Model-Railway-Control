@@ -203,6 +203,18 @@ class BacklogReport(unittest.TestCase):
         self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)}", result)
         self.assertNotIn("- Ready", result)
 
+    def test_open_hold_survives_a_disputed_state_reason(self):
+        self.maryport()
+        self.close_issue(147)
+        self.pages[blockers(147)][0][0]["state_reason"] = "reopened"
+        summary = self.readiness(verified="147")
+        for number in (147, 148, 149):
+            self.assertIn(f"- Blocked {ticket(number)}", summary)
+        self.assertIn(f"{ticket(148)} → {ticket(147)} → {ticket(90)} is open", summary)
+        self.assertIn(f"{ticket(147)} → {ticket(90)}. Conflicting issue state", summary)
+        self.assertEqual(summary.count(f"reports {ticket(90)} as open (reopened)."), 1)
+        self.assertNotIn("- Ready", summary)
+
     def test_shared_state_conflict_preserves_a_separate_open_blocker(self):
         self.maryport()
         self.close_issue(90)
