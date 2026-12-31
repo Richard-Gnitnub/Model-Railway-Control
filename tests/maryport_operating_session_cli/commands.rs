@@ -28,21 +28,46 @@ fn reject_options(options: &[&str], reason: &str) {
     refused(&args, reason);
 }
 
-#[test]
-fn help_lists_local_controls_and_incomplete_commands_never_start_them() {
+fn command_help() -> String {
     let help = Command::new(BINARY).arg("--help").output().unwrap();
     assert!(help.status.success());
     assert!(help.stderr.is_empty());
-    let usage = String::from_utf8(help.stdout).unwrap();
+    String::from_utf8(help.stdout).unwrap()
+}
+
+#[test]
+fn help_distinguishes_json_streams_from_the_required_bench_file() {
+    let usage = command_help();
+    assert!(!usage.contains("Use - to read JSON from standard input."));
+    for input in [
+        "simulate (<scenario.json> | -)",
+        "replay (<report.json> | -)",
+        "benchmark-timetable (<timetable.json> | -)",
+        "--braking-profile (<profile.json> | -)",
+        "serve-withrottle (<handover.json> | -)",
+        "probe-dcc-ex (<monitor.json> | -)",
+        "bench-dcc-ex <bench.json> --enable-control",
+        "bench-dcc-ex requires a configuration file",
+        "standard input carries operator intents",
+        "4096 bytes including the line ending",
+    ] {
+        assert!(usage.contains(input), "missing {input} in {usage}");
+    }
+}
+
+#[test]
+fn help_lists_local_controls_and_incomplete_commands_never_start_them() {
+    let usage = command_help();
     for command in ["serve-maryport", "serve-withrottle"] {
         assert!(usage.contains(command));
         refused(&[command], "expected a command and its arguments");
     }
     assert!(usage.contains("--r13-automatic"));
     assert!(usage.contains("--session-recovery"));
+    refused(&["bench-dcc-ex", "-"], "expected a command");
     refused(
         &["bench-dcc-ex", "-", "--enable-control"],
-        "standard input carries operator intents",
+        "error: bench configuration must be a file; standard input carries operator intents",
     );
 }
 

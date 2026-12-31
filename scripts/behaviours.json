@@ -484,5 +484,11 @@
     "accept": "src/main.rs | maryport_http::accessory::tests::refusal_tracks_each_intermediate_tick_of_the_replay",
     "reject": "src/main.rs | maryport_http::tests::audit_decisions::clock_refusals_retain_the_cause_without_the_input",
     "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
+  },
+  {
+    "requirement": "For #172, mark only supported JSON inputs with - in command help. Require a bench configuration file and --enable-control, reserving standard input for operator intents.",
+    "accept": "tests/maryport_operating_session_cli.rs | commands::help_distinguishes_json_streams_from_the_required_bench_file",
+    "reject": "tests/maryport_operating_session_cli.rs | commands::help_lists_local_controls_and_incomplete_commands_never_start_them",
+    "replay": "tests/b02_cli.rs | b02_replay_repeats_the_full_recording_across_processes"
   }
 ]

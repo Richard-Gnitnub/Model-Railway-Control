@@ -2,8 +2,9 @@
 
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
 
-**Parked.** Purchase and power require separate owner approval. See the
-[hardware proposal](accessories/README.md) before reviewing the bench.
+**Parked.** Purchase, power and physical operation require separate owner
+approval. See the [hardware proposal](accessories/README.md) before reviewing
+the bench.
 
 - [B08 DCC-EX adapter](#b08-dcc-ex-adapter)
 
@@ -12,7 +13,8 @@
 The Rust `dcc_ex::Adapter` uses the DCC-EX native TCP protocol. `probe-dcc-ex`
 opens a read-only session, sends status and sensor queries, and prints received
 events with the detector snapshot. Use the monitor with an authorised endpoint.
-This configuration illustrates a local test server and example detector IDs.
+Supply the monitor configuration as a JSON file or use `-` to read it from
+standard input. This example uses a local test server and sample detector IDs.
 
 ```json
 {
@@ -58,9 +60,18 @@ and
 
 ### Supervised bench authority
 
-For an authorised session, `bench-dcc-ex <bench.json> --enable-control` accepts
-one JSON intent per line on standard input and emits newline-delimited audit
-records. The controller supports one held route at a time. It locks the origin,
+`bench-dcc-ex <bench.json> --enable-control` requires a JSON configuration
+file followed by the explicit `--enable-control` flag. Physical operation
+still requires separate owner approval. The command rejects `-` for the
+configuration because standard input carries operator intents, one JSON
+object per line. It writes one JSON audit record per line to standard output.
+
+Name the intent in the `type` field, for example `{"type":"status"}`. Each
+line may contain at most 4,096 bytes including the line ending. Keep standard
+input open until `{"type":"quit"}`. An oversized line or end of input triggers
+shutdown and can discard queued intents.
+
+The controller supports one held route at a time. It locks the origin,
 point zone, destination and turnout before sending a point command. A bad or
 stale observation blocks starting. An occupied destination detector triggers a
 service stop. The controller keeps the route locked until independent operator
