@@ -1304,6 +1304,111 @@ fn maryport_false_clear_holds_siding_entry_until_fresh_occupied_feedback() {
 }
 
 #[test]
+fn maryport_reconciles_private_throttle_decisions_with_moving_handover() {
+    let scratch = ScratchDirectory::new();
+    let mut command = server_command_at(None, "60");
+    command.env("XDG_STATE_HOME", &scratch.0);
+    let server = Server::start(command);
+    let ready = server.state();
+    let mut cab = Cab::connect(server.withrottle);
+    cab.expect("VN2.0");
+    cab.send("Nprivate-name\nHUprivate-id\nM0+S3<;>Eprivate-claim\n");
+    cab.expect("HMLocomotive is not on the simulation roster");
+    assert_eq!(server.state().state, ready.state);
+
+    assert_eq!(server.command(ready.run_id, "start"), Outcome::Applied);
+    server.wait_for(|snapshot| {
+        let train = shunter(&snapshot.state);
+        train.active_route.as_deref() == Some("shunt-to-siding") && train.speed_mm_per_tick > 0
+    });
+    cab.send("M0+S3<;>Eshunter\nMT+S3<;>S3\nM0-*<;>r\n");
+    cab.expect("M0+S3<;>");
+    cab.expect("M0+S3<;>");
+    cab.expect("M0-S3<;>");
+    server.wait_for(|snapshot| snapshot.status == "complete");
+    let recording = server.request("/api/replay", None);
+    let replayed = replay(&recording);
+    assert!(replayed.status.success());
+    assert_eq!(replayed.stdout, recording);
+    let report: HandoverReport = serde_json::from_slice(&recording).unwrap();
+
+    let path = scratch
+        .0
+        .join("model-railway-control/audit")
+        .join(format!("{}.jsonl", ready.run_id));
+    let deadline = Instant::now() + TIMEOUT;
+    let read = || fs::read_to_string(&path).unwrap_or_default();
+    while read().matches('\n').count() < 5 {
+        assert!(Instant::now() < deadline, "missing throttle decisions");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(server);
+    let retained = fs::read_to_string(path).unwrap();
+    for marker in ["private-", "drill-desk", "<;>"] {
+        assert!(!retained.contains(marker));
+    }
+    let rows: Vec<Value> = retained
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let expected = [
+        ("withrottle", "acquire", SHUNTER, "refused"),
+        ("cab", "start", "railway", "accepted"),
+        ("withrottle", "acquire", SHUNTER, "accepted"),
+        ("withrottle", "acquire", SHUNTER, "duplicate"),
+        ("withrottle", "release", SHUNTER, "accepted"),
+    ];
+    assert_eq!(rows.len(), expected.len());
+    for (i, (source, action, target, decision)) in expected.into_iter().enumerate() {
+        let row = &rows[i];
+        assert_eq!(row["sequence"], i + 1);
+        assert_eq!(row["session"], ready.run_id);
+        assert_eq!(row["operator"], "unknown");
+        assert_eq!(row["source"], source);
+        assert_eq!(row["action"], action);
+        assert_eq!(row["target"], target);
+        assert_eq!(row["decision"], decision);
+        assert!(!row["reason"].as_str().unwrap().is_empty());
+        if i != 2 && i != 4 {
+            assert!(row["transfers"].as_array().is_none_or(Vec::is_empty));
+        }
+    }
+    assert_eq!(rows[0]["revision"], 0);
+    assert_eq!(rows[1]["revision"], 1);
+    assert_eq!(rows[3]["duplicate_of"], 3);
+    let revision = rows[3]["revision"].as_u64().unwrap() as usize;
+    assert_eq!(report.steps[revision - 1].state.leases[SHUNTER].epoch, 1);
+
+    let mut transfers = report.steps.windows(2).filter(|steps| {
+        steps[0].state.leases[SHUNTER].epoch != steps[1].state.leases[SHUNTER].epoch
+    });
+    for (index, previous, new, epoch) in [
+        (2, Owner::Automation, Owner::Manual, 0),
+        (4, Owner::Manual, Owner::Automation, 1),
+    ] {
+        let steps = transfers.next().expect("moving handover");
+        let before = &steps[0].state;
+        let after = &steps[1].state;
+        assert_eq!(before.leases[SHUNTER].owner, previous);
+        assert_eq!(after.leases[SHUNTER].owner, new);
+        assert_eq!(before.leases[SHUNTER].epoch, epoch);
+        assert_eq!(after.leases[SHUNTER].epoch, epoch + 1);
+        assert!(shunter(before).speed_mm_per_tick > 0);
+        assert!(before.railway.locks.contains_key("point:xo3-yard"));
+        assert_eq!(before.railway, after.railway);
+        assert_eq!(rows[index]["revision"], steps[1].sequence);
+        assert_eq!(
+            rows[index]["transfers"],
+            json!([{
+                "target": SHUNTER, "previous": previous, "new": new,
+                "previous_epoch": epoch, "new_epoch": epoch + 1
+            }])
+        );
+    }
+    assert!(transfers.next().is_none());
+}
+
+#[test]
 fn maryport_detector_drill_shares_authority_with_withrottle_and_replays() {
     let server = Server::spawn();
     let run = server.state().run_id;
