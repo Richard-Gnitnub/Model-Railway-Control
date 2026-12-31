@@ -45,7 +45,15 @@ on the blanket JSON advice and
 with the same assertions. The command rejected `-` for bench configuration
 and refused a missing control flag. The [B02 test](../tests/b02_cli.rs)
 [replayed the report byte for byte](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53046615746)
-using standard input. These checks did not operate a physical bench.
+using standard input. The [B10 tests](../tests/b10_cli.rs)
+[passed at `b951d4b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53046960125/job/164259940330)
+for all six train counts, including generation, replay and the report inside
+the timing output.
+
+The [review regression at `67fdd85`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53049446700)
+confirmed the specific file-only diagnostic and exposed the missing
+[intent line limit](bench.md#supervised-bench-authority) in help.
+These checks did not operate a physical bench.
 
 ## Simulation stages
 

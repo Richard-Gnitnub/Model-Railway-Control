@@ -27,7 +27,7 @@ Close standard input to finish the document.
 | `serve-maryport display.html loopback:port tick-ms` | Matching HTML display path, numeric loopback address and 1–60,000 ms. See [options](#maryport-options). | Only the JSON argument to `--braking-profile` |
 | `serve-withrottle handover.json loopback:port tick-ms` | [B04 handover scenario](#take-over-with-withrottle), numeric loopback address and positive whole milliseconds. | Scenario |
 | `probe-dcc-ex monitor.json` | [Monitor configuration](bench.md#b08-dcc-ex-adapter) for read-only queries to an authorised TCP endpoint. | Monitor configuration |
-| `bench-dcc-ex bench.json --enable-control` | [Bench configuration file](bench.md#supervised-bench-authority) and explicit flag required. Standard input carries one JSON operator intent per line. | Nowhere |
+| `bench-dcc-ex bench.json --enable-control` | [Bench configuration file](bench.md#supervised-bench-authority) and explicit flag required. Keep standard input open for JSON operator intents, one per line, up to 4,096 bytes including the line ending. | Nowhere |
 
 Physical operation requires separate owner approval. Both DCC-EX commands
 can connect to equipment.

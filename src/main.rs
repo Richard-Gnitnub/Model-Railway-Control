@@ -79,6 +79,9 @@ and a positive tick interval in milliseconds.
 Maryport takes a display file and a tick of 1 to 60000 ms. The accessory drill
 uses its embedded display. Put the optional WiThrottle address before flags.
 --engine-driver-demo requires that address. Choose at most one mode or drill.
+--maryport-r13 requires a timetable or wagon drill. With no mode specified,
+it selects the signalled timetable. --signal-pilot and --point-proof-pilot
+require R12.
 Timetables use built-in braking. The operator station, effects, live language
 and session recovery require a signalled timetable. The four --r13-* modes
 allow layout effects but exclude external cabs, live language and checkpoints.
@@ -89,8 +92,11 @@ Use --checkpoint to recover the latest committed session at the same path.
 
 probe-dcc-ex queries an authorised endpoint using a monitor configuration.
 bench-dcc-ex requires a configuration file and --enable-control.
-It rejects - for configuration because standard input carries operator intents
-as one JSON object per line. Physical operation requires separate owner approval.
+It rejects - for configuration because standard input carries operator intents.
+Send one JSON object per line, up to 4096 bytes including the line ending.
+Keep input open until {\"type\":\"quit\"}. EOF or an oversized line can discard
+queued intents.
+Physical operation requires separate owner approval.
 ";
 
 struct JsonInput {

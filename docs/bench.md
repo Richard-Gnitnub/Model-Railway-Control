@@ -66,6 +66,11 @@ still requires separate owner approval. The command rejects `-` for the
 configuration because standard input carries operator intents, one JSON
 object per line. It writes one JSON audit record per line to standard output.
 
+Name the intent in the `type` field, for example `{"type":"status"}`. Each
+line may contain at most 4,096 bytes including the line ending. Keep standard
+input open until `{"type":"quit"}`. An oversized line or end of input triggers
+shutdown and can discard queued intents.
+
 The controller supports one held route at a time. It locks the origin,
 point zone, destination and turnout before sending a point command. A bad or
 stale observation blocks starting. An occupied destination detector triggers a
