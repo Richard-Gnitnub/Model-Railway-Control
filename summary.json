@@ -1,12 +1,12 @@
 {
   "repository": "Richard-Gnitnub/Model-Railway-Control",
-  "sha": "76311dc3c1b93276862df8fbbdeb63a998630777",
-  "run_id": 53022110051,
+  "sha": "ebf13c17fce93977e018a9e7a57616e4e7a91669",
+  "run_id": 53044343015,
   "run_attempt": 1,
   "post_merge_lines": {
     "rust": {
-      "covered": 18966,
-      "total": 19808
+      "covered": 19662,
+      "total": 20497
     },
     "javascript": {
       "covered": 4424,
@@ -18,18 +18,18 @@
     }
   },
   "pull_request": {
-    "number": 175,
-    "sha": "f96909e81273ae25a1198d113fa5ea8647792056",
-    "run_id": 53016886552,
+    "number": 176,
+    "sha": "93178e4476ea75b1ab6b8eef662dd3946fe1a612",
+    "run_id": 53040204660,
     "run_attempt": 1
   },
   "lines": {
     "rust": {
-      "covered": 18966,
-      "total": 19808
+      "covered": 19662,
+      "total": 20497
     },
     "javascript": {
-      "covered": 4425,
+      "covered": 4422,
       "total": 4557
     },
     "css": {
