@@ -425,7 +425,8 @@ impl Server {
                 let mut decision =
                     audit::cab(live, local, paired_client, &request, command.as_ref().ok());
                 if !local && paired_client.is_none() {
-                    self.audit.record(decision.result(false, "pairing_required"));
+                    self.audit
+                        .record(decision.result(false, "pairing_required"));
                     responder.reject(PHONE_AUTH_REQUIRED);
                     return Ok(None);
                 }

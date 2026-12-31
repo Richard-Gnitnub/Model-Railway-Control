@@ -68,7 +68,10 @@ pub(super) fn outcome(entry: Decision, outcome: &Result<Outcome, String>) -> Dec
                 outcome,
                 Outcome::Applied | Outcome::Acquired | Outcome::Released | Outcome::Disconnected
             );
-            entry.result(accepted, json!(outcome).as_str().expect("typed cab outcome"))
+            entry.result(
+                accepted,
+                json!(outcome).as_str().expect("typed cab outcome"),
+            )
         }
         Err(message) => {
             let reason = match message.as_str() {
