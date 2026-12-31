@@ -78,12 +78,13 @@ USB, forward it with `adb reverse tcp:12097 tcp:12097`.
 
 ## Run the occupied-siding restart drill
 
-Use the packaged display. Start the controller with a dedicated checkpoint file.
+Use the packaged display. Start the controller with a dedicated
+[checkpoint path](protection.md#recover-a-live-maryport-session).
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
   127.0.0.1:8798 650 127.0.0.1:12098 \
-  --checkpoint target/maryport-siding-recovery.json --siding-restart-drill
+  --new-checkpoint target/maryport-siding-recovery.json --siding-restart-drill
 ```
 
 1. Open the [browser cab](http://127.0.0.1:8798/cab) and
@@ -92,8 +93,9 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
    stops the passenger under its own route while the siding detector disagrees.
    If a cab has the passenger, stop it under that route before restarting.
 2. When the cab shows the checkpoint is ready, stop the controller process and
-   run the same command again. TV shows **Recovery required**, the parked wagon
-   and the retained passenger route locks.
+   restart with `--checkpoint` in place of `--new-checkpoint`. Keep the same
+   path and account. TV shows **Recovery required**, the parked wagon and
+   the retained passenger route locks.
 3. **Test stale feedback** submits an old sample and leaves recovery latched.
    **Restore siding feedback** takes a fresh **Occupied** sample. After
    standstill is verified, choose **Acknowledge siding recovery** to let the
@@ -175,8 +177,9 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
    includes refused samples, the test result and the lock transfer.
 
 To practise a restart, add
-`--session-recovery --checkpoint target/r13-brakes.json` from the start. Restart
-the same command while the test is held. Complete session recovery and retry
+`--session-recovery --new-checkpoint target/r13-brakes.json` from the start.
+While the test is held, restart with `--checkpoint` in place of
+`--new-checkpoint`. Keep the path unchanged. Complete session recovery and retry
 with a new pair of readings. A pass can be used only once, on the current or
 next simulation tick. A restart before transfer invalidates it. A retry has a
 new test ID and starts with sample 1 again.
@@ -237,16 +240,17 @@ Use the same path to recover an existing hold.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
-  127.0.0.1:8889 200 --brake-retest-drill --checkpoint target/r13-retest.json
+  127.0.0.1:8889 200 --brake-retest-drill --new-checkpoint target/r13-retest.json
 ```
 
 1. Open the [TV](http://127.0.0.1:8889/tv) and [cab](http://127.0.0.1:8889/cab).
    Start the drill, restore siding feedback, check contact, recouple, apply and
    release the brakes. Wait for **Brake retest passed**. Leave the
    acknowledgement pending.
-2. Stop the simulator with Ctrl+C. Run the same command again. Refresh both
-   views. The TV shows **Recovery required**. Both trains keep their positions
-   and route locks. The saved pass is invalid. The coupling call stays silent.
+2. Stop the simulator with Ctrl+C. Restart with `--checkpoint` in place of
+   `--new-checkpoint`. Refresh both views. The TV shows **Recovery required**.
+   Both trains keep their positions and route locks. The saved pass is
+   invalid. The coupling call stays silent.
 3. Wait for **Standstill verified**. Try **Test stale feedback**. The old
    reading cannot clear the hold. Choose **Restore siding feedback** to confirm
    the wagon still occupies the siding.

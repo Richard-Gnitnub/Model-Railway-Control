@@ -96,12 +96,100 @@ fn r13_opposing_routes_never_admit_an_external_throttle_or_an_old_checkpoint() {
 }
 
 #[test]
+fn missing_recovery_file_must_not_start_a_new_session() {
+    let checkpoint = super::TestCheckpoint::new();
+    let path = checkpoint.path();
+    reject_options(
+        &["--session-recovery", "--checkpoint", path.to_str().unwrap()],
+        "missing Maryport checkpoint",
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn new_session_cannot_overwrite_either_half_of_a_committed_checkpoint() {
+    use super::{Outcome, RECOVERY_OPTIONS, Server, TestCheckpoint, recovery_command};
+    use serde_json::json;
+    use std::fs;
+
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let server = Server::create(RECOVERY_OPTIONS, &path, "60000");
+    let start = recovery_command(&server, &server.state(), "start", json!({}));
+    assert_eq!(start.outcome, Outcome::Applied);
+    drop(server);
+    let committed = fs::read(&path).unwrap();
+    let file = path.to_str().unwrap();
+    let create = ["--session-recovery", "--new-checkpoint", file];
+    reject_options(&create, "refusing to overwrite");
+    assert_eq!(fs::read(&path).unwrap(), committed);
+    fs::remove_file(&path).unwrap();
+    reject_options(&create, "refusing to overwrite");
+    assert!(!path.exists());
+
+    let other = checkpoint.0.join("other.json");
+    fs::write(&other, &committed).unwrap();
+    super::assert_recovery_refused(&other, "cannot verify the latest committed");
+    fs::write(&path, committed).unwrap();
+    // Keep a matching journal and state record, but select another layout.
+    reject_options(
+        &[
+            "--maryport-r13",
+            "--signalled-timetable",
+            "--session-recovery",
+            "--checkpoint",
+            file,
+        ],
+        "does not match the configured Maryport operating session",
+    );
+    let held = Server::recovery(&path).state();
+    assert_eq!(held.state.railway.locks, start.snapshot.state.railway.locks);
+}
+
+#[test]
+fn recovery_requires_a_private_state_location() {
+    let checkpoint = super::TestCheckpoint::new();
+    let mut command = super::Server::program(super::RECOVERY_OPTIONS, None, "120");
+    command
+        .env_remove("HOME")
+        .env_remove("XDG_STATE_HOME")
+        .arg("--new-checkpoint")
+        .arg(checkpoint.path())
+        .stderr(Stdio::piped());
+    let mut child = Process(command.spawn().unwrap());
+    expect_failure(&mut child, "cannot locate private Maryport state");
+    assert!(!checkpoint.path().exists());
+}
+
+#[test]
+fn a_checkpoint_flag_is_not_a_filename() {
+    for flags in [
+        ["--session-recovery", "--new-checkpoint", "--checkpoint"],
+        ["--session-recovery", "--checkpoint", "--new-checkpoint"],
+    ] {
+        reject_options(&flags, "expected a checkpoint file");
+    }
+}
+
+#[test]
 fn recovery_and_operator_options_require_a_compatible_timetable() {
     let recovery = "--session-recovery";
     let station = "--operator-station";
     let reason = "requires a signalled virtual timetable";
     reject_options(&[recovery], "requires --checkpoint");
     reject_options(&[recovery, "--checkpoint"], "expected a checkpoint file");
+    reject_options(
+        &[recovery, "--new-checkpoint"],
+        "expected a checkpoint file",
+    );
+    reject_options(
+        &["--checkpoint", "old", "--new-checkpoint", "new"],
+        "invalid Maryport options",
+    );
+    reject_options(
+        &["--new-checkpoint", "new", "--checkpoint", "old"],
+        "invalid Maryport options",
+    );
     for drill in [
         "--point-proof-pilot",
         "--wagon-setout",

@@ -2125,7 +2125,9 @@ fn maryport_rejects_a_zero_braking_rate_before_startup() {
 fn maryport_restart_requires_new_feedback_and_a_new_cab_lease() {
     let scratch = ScratchDirectory::new();
     let checkpoint = scratch.0.join("checkpoint.json");
-    let server = Server::spawn_with_checkpoint(Some(&checkpoint));
+    let mut command = server_command(None);
+    command.arg("--new-checkpoint").arg(&checkpoint);
+    let server = Server::start(command);
     let run = server.state().run_id;
     assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
     server.wait_for(|snapshot| {
@@ -2174,7 +2176,27 @@ fn maryport_restart_requires_new_feedback_and_a_new_cab_lease() {
     );
     let forged_checkpoint = scratch.0.join("forged.json");
     fs::write(&forged_checkpoint, serde_json::to_vec(&forged).unwrap()).unwrap();
-    assert_checkpoint_startup_failed(&forged_checkpoint, "recording diverges");
+    assert_checkpoint_startup_failed(&forged_checkpoint, "cannot verify the latest committed");
+    let refused = replay(&serde_json::to_vec(&forged["recording"]).unwrap());
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+
+    // Even two identical files must pass semantic replay before serving a cab.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let state = scratch.0.join("state");
+        let root = state.join("model-railway-control/maryport");
+        let journal = forged_checkpoint.canonicalize().unwrap();
+        let record = root.join(journal.strip_prefix("/").unwrap());
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::copy(&journal, &record).unwrap();
+        fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+        let mut command = server_command(Some(&journal));
+        command.env("XDG_STATE_HOME", state);
+        assert_startup_failed(command, "recording diverges");
+    }
 
     // Kill the process while the original throttle connection still holds its lease.
     drop(server);
@@ -2329,12 +2351,13 @@ fn maryport_siding_restart_preserves_authority_and_requires_fresh_occupied_feedb
 
     let scratch = ScratchDirectory::new();
     let checkpoint = scratch.0.join("siding-checkpoint.json");
-    let command = || {
-        let mut command = server_command(Some(&checkpoint));
-        command.arg("--siding-restart-drill");
+    let command = |flag: &str| {
+        let mut command = server_command(None);
+        command.args(["--siding-restart-drill", flag]);
+        command.arg(&checkpoint);
         command
     };
-    let server = Server::start(command());
+    let server = Server::start(command("--new-checkpoint"));
     let run = server.state().run_id;
     assert_eq!(server.command(run, "start_drill"), Outcome::Applied);
     server.wait_for(|snapshot| {
@@ -2368,7 +2391,7 @@ fn maryport_siding_restart_preserves_authority_and_requires_fresh_occupied_feedb
     assert_eq!(wagon.block.as_deref(), Some(SIDING));
     assert_eq!(wagon.attached_to, None);
 
-    let server = Server::start(command());
+    let server = Server::start(command("--checkpoint"));
     let recovered = server.state();
     assert_ne!(recovered.run_id, run);
     assert_eq!(recovered.status, "running");
@@ -2420,7 +2443,7 @@ fn maryport_siding_restart_preserves_authority_and_requires_fresh_occupied_feedb
 
     // Fresh evidence from this process cannot authorise movement in the next one.
     drop(server);
-    let server = Server::start(command());
+    let server = Server::start(command("--checkpoint"));
     let recovered_again = server.state();
     assert_ne!(recovered_again.run_id, run);
     assert!(recovered_again.state.recovery_required);

@@ -43,6 +43,8 @@ mod live_cli;
 mod maryport_checkpoint;
 mod maryport_http;
 
+use maryport_http::CheckpointStart;
+
 const USAGE: &str = "\
 Usage:
   model-railway-control simulate <scenario.json>
@@ -50,7 +52,7 @@ Usage:
   model-railway-control benchmark-scenario <2|4|8|16|32|64>
   model-railway-control benchmark-timetable <scenario.json>
   model-railway-control serve-maryport <display.html> <loopback:port> <tick-ms>
-      [withrottle-loopback:port] [--checkpoint <file>] [--braking-profile <file>]
+      [withrottle-loopback:port] [--new-checkpoint <file> | --checkpoint <file>] [--braking-profile <file>]
       [--operator-station <private-ip:port>] [--maryport-r13] [--layout-effects] [--live-language] [--session-recovery]
       [--operating-session | --signalled-timetable | --r13-automatic | --r13-up-down | --r13-study-c | --r13-platform-loop |
        --engine-driver-demo |
@@ -63,6 +65,8 @@ Usage:
   model-railway-control probe-dcc-ex <monitor.json>
   model-railway-control bench-dcc-ex <bench.json> --enable-control
 
+Use --new-checkpoint for a new session at an unused path.
+Use --checkpoint to recover the latest committed session at the same path.
 Use - to read JSON from standard input.
 ";
 
@@ -337,9 +341,19 @@ fn run() -> Result<(), String> {
                     flag if flag == "--session-recovery" && !session_recovery => {
                         session_recovery = true;
                     }
-                    flag if flag == "--checkpoint" && checkpoint.is_none() => {
-                        let file = flags.next().ok_or("expected a checkpoint file")?;
-                        checkpoint = Some(Path::new(file));
+                    flag if flag == "--checkpoint" || flag == "--new-checkpoint" => {
+                        if checkpoint.is_some() {
+                            return Err(format!("invalid Maryport options\n{USAGE}"));
+                        }
+                        let file = flags
+                            .next()
+                            .filter(|arg| !arg.as_encoded_bytes().starts_with(b"--"))
+                            .ok_or("expected a checkpoint file")?;
+                        checkpoint = Some(if flag == "--new-checkpoint" {
+                            CheckpointStart::New(Path::new(file))
+                        } else {
+                            CheckpointStart::Recover(Path::new(file))
+                        });
                     }
                     flag if flag == "--braking-profile" && braking_profile.is_none() => {
                         let file = flags.next().ok_or("expected a braking profile file")?;
@@ -499,11 +513,14 @@ fn run() -> Result<(), String> {
             if maryport_r13 && pilot.is_none() {
                 pilot = Some(MaryportPilot::SignalledTimetable);
             }
-            if pilot == Some(MaryportPilot::SidingRestart) && checkpoint.is_none() {
-                return Err("--siding-restart-drill requires --checkpoint <file>".to_owned());
-            }
-            if session_recovery && checkpoint.is_none() {
-                return Err("--session-recovery requires --checkpoint <file>".to_owned());
+            if checkpoint.is_none() {
+                let required = "requires --checkpoint <file> or --new-checkpoint <file>";
+                if pilot == Some(MaryportPilot::SidingRestart) {
+                    return Err(format!("--siding-restart-drill {required}"));
+                }
+                if session_recovery {
+                    return Err(format!("--session-recovery {required}"));
+                }
             }
             if matches!(
                 pilot,

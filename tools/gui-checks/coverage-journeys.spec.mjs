@@ -351,7 +351,7 @@ test('a detector checkpoint discards pre-restart clearance and keeps passenger l
     const retained = locks(fresh);
     expect(retained).toHaveProperty('block:up-ne-liftout');
     await first.shutdown();
-    const next = await serve(options);
+    const next = await serve({ ...options, recover: true });
     await openViews(next, cab, tv);
     await expect(tv.locator('#detector-headline')).toHaveText('Recovery required');
     await expect(tv.locator('#detector-detail')).toContainText('Unknown. Fresh feedback required.');
@@ -381,7 +381,7 @@ test('an occupied siding survives restart and stale feedback cannot clear the wa
     expect(Object.keys(locks(held)).length).toBeGreaterThan(0);
     await first.shutdown();
     await expect(tv.locator('#siding-feedback-status')).toHaveText('Feedback unavailable');
-    const next = await serve(options);
+    const next = await serve({ ...options, recover: true });
     await openViews(next, cab, tv);
     await expect(tv.locator('#siding-feedback-status')).toHaveText('Stale feedback');
     await expect(tv.locator('#detector-detail')).toContainText('Fresh occupied siding feedback required.');

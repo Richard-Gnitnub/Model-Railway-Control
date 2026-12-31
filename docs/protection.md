@@ -76,13 +76,14 @@ cover the cab and the 1080p and 4K displays.
 ## Restart while braking for XO3
 
 Start the [installed simulator](start.md) with a new private checkpoint path.
-Keep the file if you want to resume the same run.
+To [resume the same run](#recover-a-live-maryport-session), replace
+`--new-checkpoint` with `--checkpoint` and keep the path unchanged.
 
 ```sh
 mkdir -p target/maryport-recovery
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
   127.0.0.1:8892 550 --maryport-r13 --signalled-timetable --session-recovery \
-  --checkpoint target/maryport-recovery/xo3-braking.json
+  --new-checkpoint target/maryport-recovery/xo3-braking.json
 ```
 
 1. Open the [local cab](http://127.0.0.1:8892/cab) and [TV](http://127.0.0.1:8892/tv).
@@ -117,7 +118,7 @@ reopens a moving checkpoint in a new process. The
 standstill and altered events. [Display checks](../tools/gui-checks/xo3.spec.mjs)
 cover the cab and both TV sizes.
 
-A moving checkpoint taken before the interruption can be restored. An older
+Only the latest committed moving checkpoint can be restored. An older
 journal that already recorded an instant stop on restart during this approach
 will fail strict replay. Preserve that file for inspection.
 
@@ -175,7 +176,7 @@ root, start the [installed simulator](start.md) with session recovery enabled.
 mkdir -p target/maryport-recovery
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
   127.0.0.1:8892 550 --maryport-r13 --signalled-timetable --session-recovery \
-  --checkpoint target/maryport-recovery/xo3.json
+  --new-checkpoint target/maryport-recovery/xo3.json
 ```
 
 1. Open the [local cab](http://127.0.0.1:8892/cab) and [TV](http://127.0.0.1:8892/tv).
@@ -196,10 +197,10 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
    The signal clears under lock. The passenger waits until the wagon clears
    the crossover and the main end proves Normal. All eight moves can finish.
 
-The local restart refuses a missing, damaged or outdated journal. A fresh
-process treats a missing file as a new session. To rehearse a process failure,
-stop the simulator at step 2 and relaunch with the same command and intact
-file. Restarting during the four readings or before acknowledgement also
+Both the local restart and a new process refuse a missing, damaged or
+outdated journal. To rehearse a process failure, stop the simulator at step 2
+and relaunch with `--checkpoint` in place of `--new-checkpoint`. Keep the
+same path. Restarting during the four readings or before acknowledgement
 discards the old proof. An emergency stop needs its own reset.
 
 [Process checks](../tests/maryport_operating_session_cli.rs) ·
@@ -209,27 +210,30 @@ discards the old proof. An emergency stop needs its own reset.
 ## Recover a live Maryport session
 
 Use the [TV bundle](start.md#watch-the-simulation-on-a-tv), then start the
-signalled simulator with a private checkpoint path.
+signalled simulator with a private checkpoint path. `--new-checkpoint`
+refuses to overwrite an existing journal or its private recovery record.
 
 ```sh
 mkdir -p target/maryport-recovery
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
   127.0.0.1:8876 800 --session-recovery --layout-effects \
-  --checkpoint target/maryport-recovery/session.json
+  --new-checkpoint target/maryport-recovery/session.json
 ```
 
 Start from the [cab](http://127.0.0.1:8876/cab) and follow the
 [TV](http://127.0.0.1:8876/tv). In the cab you can inject a detector, point or
 virtual command-station fault. To rehearse a process failure, stop the simulator
-while the wagon is parked or a train is moving, then run the same command. The
-checkpoint restores the timetable, train positions, wagon occupancy and route
-locks. The TV shows **Recovery required** while movement is held.
+while the wagon is parked or a train is moving. Restart under the same account
+and change only `--new-checkpoint` to `--checkpoint`. Use the same canonical
+path and state directory. Check the retained timetable, train positions,
+wagon occupancy and route locks. The TV shows **Recovery required** while
+the controller holds movement.
 
 Request fresh virtual feedback from the cab. Acknowledge recovery once the cab
-shows standstill and valid station, detector and point proof. The timetable
-resumes from its retained progress. Download the finished replay to verify the
-hold, proof, acknowledgement and remaining movements. Keep the checkpoint with
-the same simulator options when restarting.
+shows standstill and valid station, detector and point proof. Movement needs
+fresh authority. Old cab leases and demands cannot resume traction. Download
+the finished replay to verify the hold, proof, acknowledgement and remaining
+movements.
 
 A further session fault retires the earlier acknowledgement and its proof.
 Request another sample after standstill. A detector or point disagreement also
@@ -238,11 +242,20 @@ pending, recover the suspended cab and acknowledge AWS before applying power or
 handing back. Old journals that depend on an invalid hold release can fail
 strict replay. Preserve the original recording for investigation.
 
-If the simulator refuses a checkpoint, preserve the file and check the startup
-error. Only one simulator can hold the checkpoint lock. The simulator reads the
-named file and ignores leftover temporary files. A missing file starts a new
-session. An unreadable or inconsistent file stops startup. If you restart after
-a successful poll, the new cab still needs a fresh poll and acknowledgement.
+Only one simulator can hold the checkpoint lock. It keeps an exact copy of
+the latest committed journal under `$XDG_STATE_HOME/model-railway-control/maryport`
+(default `~/.local/state/model-railway-control/maryport`). Keep that directory
+private and separate from checkpoint backups. On Linux the record must be
+a regular file with owner-only permissions and no other links. The controller
+cannot detect a simultaneous rollback of both copies.
+
+`--checkpoint` requires both copies to match and the journal to pass replay
+and configuration checks. Missing, partial, stale or unsupported data stops
+startup. Leftover temporary files cannot supply proof. Preserve the originals
+and inspect the error, including after an interrupted write. Never recreate
+the private record from a backup. A supported legacy recording can still
+replay without establishing that its state is current. Even after a successful
+poll, a restart requires a fresh poll and acknowledgement.
 
 ## Run the detector-loss drill
 
@@ -288,14 +301,15 @@ existing directory.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \
-  127.0.0.1:8770 650 127.0.0.1:12091 --checkpoint target/maryport-recovery.json
+  127.0.0.1:8770 650 127.0.0.1:12091 --new-checkpoint target/maryport-recovery.json
 ```
 
 1. Open the [browser cab](http://127.0.0.1:8770/cab) and
    [TV](http://127.0.0.1:8770/tv). Choose **Start detector-loss drill**. Wait
    for the passenger to show **Stopped** and the Up lift-out to show
    **Unknown**.
-2. Stop the simulator with Ctrl+C in its terminal. Rerun the same command. The
+2. Stop the simulator with Ctrl+C in its terminal. Restart with
+   `--checkpoint` in place of `--new-checkpoint` at the same path. The
    views reconnect and show **Recovery required** with the saved positions and
    route locks. The controller invalidates the previous feedback sample and cab
    leases.
@@ -343,8 +357,8 @@ and stock WiThrottle commands on port `12092`. For Engine Driver over USB,
 forward it with `adb reverse tcp:12092 tcp:12092`.
 
 The recording includes the profile. To run the pilot through the restart drill,
-add `--checkpoint target/maryport-braking-recovery.json` and use the same
-profile when restarting.
+add `--new-checkpoint target/maryport-braking-recovery.json`. Restart with
+`--checkpoint` at the same path and keep the same braking profile.
 
 ## Run the emergency-stop drill
 

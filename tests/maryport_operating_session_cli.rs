@@ -93,6 +93,11 @@ impl Server {
         Self::spawn(RECOVERY_OPTIONS, Some(checkpoint))
     }
 
+    fn create(options: &[&str], path: &Path, tick_ms: &str) -> Self {
+        let mut command = Self::program(options, None, tick_ms);
+        Self::launch(command.arg("--new-checkpoint").arg(path))
+    }
+
     fn program(options: &[&str], checkpoint: Option<&Path>, tick_ms: &str) -> Command {
         let display = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/tv-display/monitor.html");
         let mut command = Command::new(BINARY);
@@ -243,6 +248,12 @@ impl Drop for TestCheckpoint {
     }
 }
 
+fn private_record(state: &Path, path: &Path) -> PathBuf {
+    let journal = path.canonicalize().unwrap();
+    let root = state.join("model-railway-control/maryport");
+    root.join(journal.strip_prefix("/").unwrap())
+}
+
 fn expect_failure(child: &mut Process, expected: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
@@ -272,6 +283,60 @@ fn assert_recovery_refused(path: &Path, expected: &str) {
 }
 
 #[test]
+fn first_publication_preserves_evidence_restored_while_the_cab_was_ready() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let mut command = Server::program(RECOVERY_OPTIONS, None, "60000");
+    command.arg("--new-checkpoint").arg(&path);
+    let mut server = Server::launch(command.stderr(Stdio::piped()));
+    let ready = server.state();
+    let original = b"operator restored this file while the cab was idle";
+    std::fs::write(&path, original).unwrap();
+    let start = json!({"action": "start", "client": CAB, "run_id": ready.run_id});
+    let reply = server.exchange("/api/cab", Some(start));
+    assert!(reply.is_empty(), "conflicting save acknowledged");
+    expect_failure(&mut server.process, "cannot commit Maryport checkpoint");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_failed_private_record_rename_preserves_the_last_committed_journal() {
+    use std::fs;
+
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let state = checkpoint.0.join("state");
+    let mut command = Server::program(RECOVERY_OPTIONS, None, "60000");
+    command.env("XDG_STATE_HOME", &state);
+    command.arg("--new-checkpoint").arg(&path);
+    let mut server = Server::launch(command.stderr(Stdio::piped()));
+    let ready = server.state();
+    let start = recovery_command(&server, &ready, "start", json!({}));
+    assert_eq!(start.outcome, Outcome::Applied);
+    let committed = fs::read(&path).unwrap();
+    let record = private_record(&state, &path);
+    let original = state.join("original");
+    fs::rename(&record, &original).unwrap();
+    fs::create_dir(&record).unwrap();
+    let fault = json!({
+        "action": "inject_session_fault", "fault": "detector",
+        "run_id": ready.run_id, "client": CAB
+    });
+    let reply = server.exchange("/api/cab", Some(fault));
+    assert!(reply.is_empty());
+    expect_failure(&mut server.process, "cannot commit Maryport checkpoint");
+    assert!(fs::read(&path).unwrap() == committed, "journal advanced");
+    assert_eq!(fs::read(&original).unwrap(), committed);
+    fs::remove_dir(&record).unwrap();
+    fs::rename(original, record).unwrap();
+    let mut recover = Server::program(RECOVERY_OPTIONS, Some(&path), "120");
+    let held = Server::launch(recover.env("XDG_STATE_HOME", state)).state();
+    assert_eq!(held.state.railway.locks, start.snapshot.state.railway.locks);
+    assert_recovery_proof(&held, false);
+}
+
+#[test]
 fn failed_checkpoint_commit_withholds_the_reply_and_preserves_the_last_grant() {
     let checkpoint = TestCheckpoint::new();
     let directory = checkpoint.0.join("active");
@@ -279,7 +344,8 @@ fn failed_checkpoint_commit_withholds_the_reply_and_preserves_the_last_grant() {
     std::fs::create_dir(&directory).unwrap();
     let path = directory.join("session.json");
     // Keep the clock between ticks so the command itself must commit the next revision.
-    let mut command = Server::program(RECOVERY_OPTIONS, Some(&path), "60000");
+    let mut command = Server::program(RECOVERY_OPTIONS, None, "60000");
+    command.arg("--new-checkpoint").arg(&path);
     let mut server = Server::launch(command.stderr(Stdio::piped()));
     let ready = server.state();
     let start = recovery_command(&server, &ready, "start", json!({}));
@@ -398,9 +464,14 @@ fn clear_session_hold(server: &Server, held: &Snapshot) -> Snapshot {
 }
 
 fn start_xo3_outage(path: &Path, tick_ms: &str) -> (Server, Snapshot) {
-    let server = Server::spawn_at(XO3_OPTIONS, Some(path), tick_ms);
+    let server = Server::create(XO3_OPTIONS, path, tick_ms);
+    let held = hold_xo3(&server);
+    (server, held)
+}
+
+fn hold_xo3(server: &Server) -> Snapshot {
     let ready = server.state();
-    let started = recovery_command(&server, &ready, "start_xo3_drill", json!({}));
+    let started = recovery_command(server, &ready, "start_xo3_drill", json!({}));
     assert_eq!(started.outcome, Outcome::Applied);
     let held = server.wait_for(|snapshot| {
         let nodes = snapshot.state.xo3.as_ref().unwrap();
@@ -416,7 +487,7 @@ fn start_xo3_outage(path: &Path, tick_ms: &str) -> (Server, Snapshot) {
             "point:xo3-yard",
         ])
     );
-    (server, held)
+    held
 }
 
 #[test]
@@ -559,28 +630,16 @@ fn xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
     let (server, proved) = arm_xo3(&path, "500", "acknowledge_xo3_with_loss");
-    // The controller publishes by atomic rename. Pin the very bytes we
-    // inspect, even if the writer advances before the process is stopped.
-    let saved = path.with_extension("moving.json");
-    server.wait_for(|s| train(&s.state, SHUNTER).position_mm >= 2240);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let moving = loop {
-        let bytes = std::fs::read(&path).unwrap();
-        let snapshot: SessionCheckpoint = serde_json::from_slice(&bytes).unwrap();
-        let last = snapshot.recording.handover.steps.last().unwrap();
-        let head = train(&last.state, SHUNTER);
-        if head.position_mm == 2520 {
-            assert_eq!(head.speed_mm_per_tick, 100);
-            assert_eq!(snapshot.run_id, proved.run_id);
-            std::fs::write(&saved, bytes).unwrap();
-            break last.state.clone();
-        }
-        assert!(head.position_mm < 2520 && Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(20));
-    };
+    // The public snapshot follows durable publication. Stop on that tick and
+    // reopen the original slot rather than promoting a copied journal.
+    let observed = server.wait_for(|s| train(&s.state, SHUNTER).position_mm >= 2520);
     drop(server);
+    let moving = observed.state;
+    assert_eq!(observed.run_id, proved.run_id);
+    assert_eq!(train(&moving, SHUNTER).position_mm, 2520);
+    assert_eq!(train(&moving, SHUNTER).speed_mm_per_tick, 100);
 
-    let restarted = Server::spawn_at(XO3_OPTIONS, Some(&saved), "50");
+    let restarted = Server::spawn_at(XO3_OPTIONS, Some(&path), "50");
     let stopped = wait_for_recovery_standstill(&restarted, &restarted.state());
     assert!(stopped.run_id > proved.run_id);
     assert_eq!(stopped.session_recovery["hold"]["reason"], "restart");
@@ -624,7 +683,11 @@ fn xo3_process_restart_during_braking_replays_the_stop_and_all_eight_moves() {
 fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
-    let (server, held) = start_xo3_outage(&path, "120");
+    let state = checkpoint.0.join("state");
+    let mut command = Server::program(XO3_OPTIONS, None, "120");
+    command.env("XDG_STATE_HOME", &state);
+    let server = Server::launch(command.arg("--new-checkpoint").arg(&path));
+    let held = hold_xo3(&server);
     let earlier = std::fs::read(&path).unwrap();
     // Preserve a valid earlier journal with the same run ID and locks.
     let stale = recovery_command(&server, &held, "test_stale_xo3_feedback", json!({}));
@@ -639,6 +702,19 @@ fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
         assert_eq!(after.revision, stale.snapshot.revision);
         assert_eq!(after.state, stale.snapshot.state);
     };
+    // Keep the journal identical to the live writer. Only the independent
+    // record is missing or stale, so replay alone cannot detect the fault.
+    let record = private_record(&state, &path);
+    let backup = state.join("original");
+    std::fs::rename(&record, &backup).unwrap();
+    reject();
+    assert!(!record.exists());
+    std::fs::rename(backup, &record).unwrap();
+    std::fs::write(&record, &earlier).unwrap();
+    reject();
+    assert_eq!(std::fs::read(&path).unwrap(), current);
+    assert_eq!(std::fs::read(&record).unwrap(), earlier);
+    std::fs::write(&record, &current).unwrap();
     std::fs::remove_file(&path).unwrap();
     reject();
     assert!(!path.exists());
@@ -669,10 +745,122 @@ fn xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff() {
 }
 
 #[test]
+fn cold_restart_rejects_a_valid_journal_from_before_the_wagon_was_parked() {
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let server = Server::create(RECOVERY_OPTIONS, &path, "120");
+    let start = recovery_command(&server, &server.state(), "start", json!({}));
+    assert_eq!(start.outcome, Outcome::Applied);
+    let earlier = std::fs::read(&path).unwrap();
+    let parked = server.wait_for(|s| {
+        s.state.railway.occupancy[SIDING].as_deref() == Some("wagon")
+            && train(&s.state, PASSENGER).speed_mm_per_tick > 0
+    });
+    let fault = recovery_command(
+        &server,
+        &parked,
+        "inject_session_fault",
+        json!({"fault": "detector"}),
+    );
+    assert_eq!(fault.outcome, Outcome::Applied);
+    let stopped = wait_for_recovery_standstill(&server, &fault.snapshot);
+    let ledger = stopped.state.railway;
+    assert_eq!(ledger.occupancy[SIDING].as_deref(), Some("wagon"));
+    drop(server);
+
+    let latest = std::fs::read(&path).unwrap();
+    assert_ne!(earlier, latest);
+    std::fs::write(&path, earlier).unwrap();
+    assert_recovery_refused(&path, "does not match the latest committed state");
+
+    std::fs::write(&path, latest).unwrap();
+    let restarted = Server::recovery(&path);
+    let restored = restarted.state();
+    assert_eq!(restored.session_recovery["hold"]["reason"], "restart");
+    assert_recovery_proof(&restored, false);
+    assert_eq!(restored.state.railway.locks, ledger.locks);
+    assert_eq!(restored.state.railway.occupancy, ledger.occupancy);
+    assert_eq!(restored.state.railway.wagon, ledger.wagon);
+
+    clear_session_hold(&restarted, &restored);
+    restarted.wait_for(|s| s.status == "complete");
+    let bytes = restarted.request("/api/replay", None);
+    let replayed = replay(&bytes);
+    assert!(replayed.status.success());
+    assert_eq!(replayed.stdout, bytes);
+    let report: OperatingSessionReport = serde_json::from_slice(&replayed.stdout).unwrap();
+    let restart = event_index(&report.handover, |event| {
+        matches!(
+            event,
+            HandoverEvent::HoldSession {
+                reason: model_railway_control::handover::SessionRecoveryReason::Restart
+            }
+        )
+    });
+    assert_eq!(report.handover.steps[restart - 1].state.railway, ledger);
+}
+
+#[test]
+#[cfg(unix)]
+fn recovery_requires_an_independent_private_record() {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let checkpoint = TestCheckpoint::new();
+    let path = checkpoint.path();
+    let server = Server::create(RECOVERY_OPTIONS, &path, "60000");
+    let start = recovery_command(&server, &server.state(), "start", json!({}));
+    assert_eq!(start.outcome, Outcome::Applied);
+    drop(server);
+    let journal = fs::read(&path).unwrap();
+
+    // Simulate a misconfigured state store without changing the real record.
+    let state = checkpoint.0.join("state");
+    let root = state.join("model-railway-control/maryport");
+    let record = private_record(&state, &path);
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let refuse = || {
+        let mut command = Server::program(RECOVERY_OPTIONS, Some(&path), "120");
+        command.env("XDG_STATE_HOME", &state).stderr(Stdio::piped());
+        let mut child = Process(command.spawn().unwrap());
+        expect_failure(&mut child, "cannot verify the latest committed");
+        assert_eq!(fs::read(&path).unwrap(), journal);
+    };
+
+    symlink(&path, &record).unwrap();
+    refuse();
+    fs::remove_file(&record).unwrap();
+    fs::hard_link(&path, &record).unwrap();
+    refuse();
+    fs::remove_file(&record).unwrap();
+    fs::write(&record, &journal).unwrap();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o644)).unwrap();
+    refuse();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&record, state.join("alias")).unwrap();
+    refuse();
+
+    fs::remove_file(&record).unwrap();
+    let parent = record.parent().unwrap();
+    fs::remove_dir(parent).unwrap();
+    symlink(path.parent().unwrap(), parent).unwrap();
+    refuse();
+
+    let mut nested = Server::program(RECOVERY_OPTIONS, None, "120");
+    nested
+        .env("XDG_STATE_HOME", &state)
+        .arg("--new-checkpoint")
+        .arg(root.join("journal.json"))
+        .stderr(Stdio::piped());
+    let mut child = Process(nested.spawn().unwrap());
+    expect_failure(&mut child, "checkpoint inside private state directory");
+}
+
+#[test]
 fn signalled_timetable_recovers_parked_wagon_and_authority_after_a_real_restart() {
     let checkpoint = TestCheckpoint::new();
     let path = checkpoint.path();
-    let server = Server::recovery(&path);
+    let server = Server::create(RECOVERY_OPTIONS, &path, "120");
     let ready = server.state();
     assert_eq!(
         recovery_command(&server, &ready, "start", json!({})).outcome,
