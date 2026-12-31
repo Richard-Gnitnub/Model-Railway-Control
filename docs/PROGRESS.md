@@ -12,6 +12,14 @@ simulated behaviour. Neither authorises physical operation.
 
 ## Backlog checks
 
+[Explain shared backlog conflicts consistently in the Actions report](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/167)
+applies the [backlog evidence rules](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/166)
+to the [on-demand report](../CONTRIBUTING.md#check-the-backlog-on-demand).
+[Preflight at `44f046e`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52922378495/job/163845333341)
+checked [synthetic cases](../scripts/test_backlog_report.py) for both section
+orders, shared conflicts, independent holds and failed reads. These cases
+do not assess the live backlog.
+
 [Find unmapped parent and child requirements privately](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/153)
 adds a [private comparison](../CONTRIBUTING.md#check-requirement-links-privately)
 using the same issue reader. The [development run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52862052813)
