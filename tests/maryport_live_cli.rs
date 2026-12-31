@@ -342,6 +342,76 @@ fn repeated_stop_preserves_locks_and_a_missing_tail_is_detectable() {
 }
 
 #[test]
+fn accessory_decisions_include_origin_rejection_and_refused_route() {
+    let home = std::env::temp_dir().join(format!("drill-audit-{}", getrandom::u64().unwrap()));
+    let server = Server::spawn_in(home, &["--accessory-node-drill"]);
+    let snapshot = || {
+        let body = server.request("GET", "/api/state", &[], &[]).ok();
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    let ready = snapshot();
+    let run = ready["run_id"].as_u64().unwrap();
+    let reserve = json!({"action":"reserve", "revision":0, "run_id":run});
+    let untrusted = server.request("POST", "/api/cab", &[], b"private-origin");
+    assert_eq!(untrusted.status, 403);
+    assert_eq!(snapshot(), ready);
+    let invalid = json!({"action":"private-input", "revision":0, "run_id":run});
+    assert_eq!(server.post(invalid).status, 400);
+    let held: Value = serde_json::from_slice(&server.post(reserve.clone()).ok()).unwrap();
+    assert_eq!(server.post(reserve).status, 409);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while snapshot()["state"]["can_move"] != true {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let revision = snapshot()["revision"].clone();
+    let conflict = json!({"action":"conflict", "revision":revision, "run_id":run});
+    let refused: Value = serde_json::from_slice(&server.post(conflict).ok()).unwrap();
+    assert_eq!(refused["message"], "Conflicting route refused.");
+    let locks = &held["state"]["locks"];
+    assert_eq!(locks.as_object().unwrap().len(), 3);
+    assert_eq!(&refused["state"]["locks"], locks);
+    let report = server.request("GET", "/api/replay", &[], &[]).ok();
+    let replayed = replay(&report);
+    assert!(replayed.status.success());
+    assert_eq!(replayed.stdout, report);
+
+    let dir = server.state_home.join("model-railway-control/audit");
+    let journal = dir.join(format!("{run}.jsonl"));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while std::fs::read_to_string(&journal)
+        .unwrap_or_default()
+        .matches('\n')
+        .count()
+        < 5
+    {
+        assert!(Instant::now() < deadline, "missing accessory decisions");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(server);
+    let data = std::fs::read_to_string(journal).unwrap();
+    assert!(!data.contains("private-"));
+    let expected = [
+        ("unknown", "refused"),
+        ("unknown", "refused"),
+        ("reserve", "accepted"),
+        ("reserve", "duplicate"),
+        ("conflict", "refused"),
+    ];
+    assert_eq!(data.lines().count(), expected.len());
+    for (i, (line, (action, decision))) in data.lines().zip(expected).enumerate() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["source"], "accessory");
+        assert_eq!(row["action"], action);
+        assert_eq!(row["decision"], decision);
+        assert_eq!(row["sequence"], i + 1);
+        if i == 3 {
+            assert_eq!(row["duplicate_of"], 3);
+        }
+    }
+}
+
+#[test]
 fn maryport_live_browser_handover_preserves_route_and_replays_exactly() {
     let server = Server::spawn();
     let ready = server.state(None);
