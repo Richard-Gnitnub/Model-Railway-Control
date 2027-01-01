@@ -502,8 +502,8 @@
   {
     "requirement": "For #179, refuse unauthorised cab commands, retain the recognised action and preserve continued operation and replay.",
     "reproducer": "src/main.rs | maryport_http::tests::audit_decisions::refused_command_retains_its_action_after_transport_redaction",
-    "accept": "src/main.rs | maryport_http::tests::audit_decisions::unpaired_refusals_leave_the_cab_in_control_under_lock",
-    "reject": "src/main.rs | maryport_http::tests::audit_decisions::refused_command_retains_its_action_after_transport_redaction",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::observer_requests_leave_only_the_cab_decisions_and_one_stop_latch",
+    "reject": "src/main.rs | maryport_http::tests::audit_decisions::unpaired_refusals_leave_the_cab_in_control_under_lock",
     "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
   }
 ]
