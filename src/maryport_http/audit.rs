@@ -14,61 +14,92 @@ struct Tag {
     action: String,
 }
 
-// Invalid bodies cannot supply arbitrary labels. Only these wire tags identify a target.
-fn malformed_target<'a>(action: &str, local: Option<&'a str>) -> Option<&'a str> {
-    match action {
-        "acquire"
-        | "release"
-        | "speed"
-        | "sand"
-        | "cab_drive"
-        | "cab_reverser"
-        | "cab_horn"
-        | "cab_aws_acknowledge"
-        | "heartbeat" => Some(local.unwrap_or("unselected")),
-        "manual_goods" => Some("shunter"),
-        "start"
-        | "start_drill"
-        | "start_xo3_drill"
-        | "restart_xo3"
-        | "test_stale_xo3_feedback"
-        | "restore_xo3_feedback"
-        | "reconnect_xo3_jammed"
-        | "reconnect_xo3_conflict"
-        | "correct_xo3_contacts"
-        | "clear_xo3_jam"
-        | "acknowledge_xo3_with_loss"
-        | "acknowledge_xo3_with_restart"
-        | "acknowledge_xo3"
-        | "set_weather"
-        | "set_season"
-        | "set_operating_date"
-        | "set_layout_time"
-        | "set_clock_held"
-        | "language_command"
-        | "sample_brake_test"
-        | "retry_brake_test"
-        | "inject_session_fault"
-        | "sample_session_recovery"
-        | "acknowledge_session_recovery"
-        | "restore_signal_proof"
-        | "acknowledge_signal_proof"
-        | "restore_feedback"
-        | "restore_siding_feedback"
-        | "test_stale_siding_feedback"
-        | "acknowledge_siding_recovery"
-        | "confirm_separation_contact"
-        | "recouple_separated_wagon"
-        | "acknowledge_separation_recovery"
-        | "acknowledge_brake_retest"
-        | "acknowledge_detector"
-        | "restore_point_feedback"
-        | "acknowledge_point_proof"
-        | "emergency_stop"
-        | "reset_emergency_stop"
-        | "reset"
-        | "start_aws_drill" => Some("railway"),
-        _ => None,
+// Keep the exhaustive command mapping and the allowlist for invalid bodies together.
+macro_rules! cab_actions {
+    (
+        locomotive { $($train:ident => $local:literal,)+ }
+        railway { $($other:ident => $global:literal,)+ }
+    ) => {
+        fn cab_action(command: &CabRequest) -> String {
+            match command {
+                $(CabRequest::$train { .. } => $local,)+
+                $(CabRequest::$other { .. } => $global,)+
+                CabRequest::LanguageCommand { source, .. } => match source {
+                    LanguageSource::Text => "text_command",
+                    LanguageSource::Voice => "voice_command",
+                },
+                CabRequest::ManualGoods { operation, .. } => {
+                    let name = json!(operation);
+                    return format!("manual_goods.{}", name.as_str().unwrap_or("unknown"));
+                }
+            }
+            .into()
+        }
+
+        fn malformed_target<'a>(action: &str, local: Option<&'a str>) -> Option<&'a str> {
+            match action {
+                $($local)|+ => Some(local.unwrap_or("unselected")),
+                $($global)|+ | "language_command" => Some("railway"),
+                "manual_goods" => Some("shunter"),
+                _ => None,
+            }
+        }
+    };
+}
+
+cab_actions! {
+    locomotive {
+        Acquire => "acquire",
+        Release => "release",
+        Speed => "speed",
+        Sand => "sand",
+        CabDrive => "cab_drive",
+        CabReverser => "cab_reverser",
+        CabHorn => "cab_horn",
+        CabAwsAcknowledge => "cab_aws_acknowledge",
+        Heartbeat => "heartbeat",
+    }
+    railway {
+        Start => "start",
+        StartDrill => "start_drill",
+        StartXo3Drill => "start_xo3_drill",
+        RestartXo3 => "restart_xo3",
+        TestStaleXo3Feedback => "test_stale_xo3_feedback",
+        RestoreXo3Feedback => "restore_xo3_feedback",
+        ReconnectXo3Jammed => "reconnect_xo3_jammed",
+        ReconnectXo3Conflict => "reconnect_xo3_conflict",
+        CorrectXo3Contacts => "correct_xo3_contacts",
+        ClearXo3Jam => "clear_xo3_jam",
+        AcknowledgeXo3WithLoss => "acknowledge_xo3_with_loss",
+        AcknowledgeXo3WithRestart => "acknowledge_xo3_with_restart",
+        AcknowledgeXo3 => "acknowledge_xo3",
+        SetWeather => "set_weather",
+        SetSeason => "set_season",
+        SetOperatingDate => "set_operating_date",
+        SetLayoutTime => "set_layout_time",
+        SetClockHeld => "set_clock_held",
+        SampleBrakeTest => "sample_brake_test",
+        RetryBrakeTest => "retry_brake_test",
+        InjectSessionFault => "inject_session_fault",
+        SampleSessionRecovery => "sample_session_recovery",
+        AcknowledgeSessionRecovery => "acknowledge_session_recovery",
+        RestoreSignalProof => "restore_signal_proof",
+        AcknowledgeSignalProof => "acknowledge_signal_proof",
+        RestoreFeedback => "restore_feedback",
+        RestoreSidingFeedback => "restore_siding_feedback",
+        TestStaleSidingFeedback => "test_stale_siding_feedback",
+        AcknowledgeSidingRecovery => "acknowledge_siding_recovery",
+        ConfirmSeparationContact => "confirm_separation_contact",
+        RecoupleSeparatedWagon => "recouple_separated_wagon",
+        AcknowledgeSeparationRecovery => "acknowledge_separation_recovery",
+        AcknowledgeBrakeRetest => "acknowledge_brake_retest",
+        AcknowledgeDetector => "acknowledge_detector",
+        RestorePointFeedback => "restore_point_feedback",
+        AcknowledgePointProof => "acknowledge_point_proof",
+        EmergencyStop => "emergency_stop",
+        ResetEmergencyStop => "reset_emergency_stop",
+        Reset => "reset",
+        StartAwsDrill => "start_aws_drill",
     }
 }
 
@@ -129,29 +160,12 @@ pub(super) fn cab(
         }
         return entry;
     };
-    entry.action = match command {
-        CabRequest::EmergencyStop { .. } => "emergency_stop".into(),
-        CabRequest::ManualGoods { operation, .. } => {
-            format!("manual_goods.{}", json!(operation).as_str().unwrap())
-        }
-        _ => {
-            serde_json::from_slice::<Tag>(&request.body)
-                .expect("decoded cab action")
-                .action
-        }
-    };
+    entry.action = cab_action(command);
     if request.locomotive.is_none() {
         entry.target = match command {
             CabRequest::ManualGoods { .. } => "shunter",
             _ if super::locomotive_command(command) => local_locomotive.unwrap_or("unselected"),
             _ => "railway",
-        }
-        .into();
-    }
-    if let CabRequest::LanguageCommand { source, .. } = command {
-        entry.action = match source {
-            LanguageSource::Text => "text_command",
-            LanguageSource::Voice => "voice_command",
         }
         .into();
     }
