@@ -496,7 +496,7 @@
     "reproducer": "scripts/test_pipeline.py | VerificationWorkflow.test_standalone_archive_includes_every_operator_input",
     "integrity": "scripts/test_pipeline.py | VerificationWorkflow.test_browser_rejects_a_substitution_even_with_matching_package_checksums",
     "accept": "coverage-journeys.spec.mjs | the installed braking profile stops the passenger under lock and replays the cab download byte for byte",
-    "reject": "tests/maryport_operating_session_cli.rs | commands::missing_displays_and_busy_cab_or_throttle_ports_abort_startup",
+    "reject": "tests/drill_withrottle_cli.rs | incomplete_installation_cannot_fall_back_to_the_checkout_braking_profile",
     "replay": "tests/drill_withrottle_cli.rs | maryport_braking_pilot_caps_withrottle_and_stops_short_under_lock"
   }
 ]
