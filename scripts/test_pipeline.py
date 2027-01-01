@@ -353,6 +353,29 @@ class VerificationWorkflow(unittest.TestCase):
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_reuse_rejects_links_to_identical_development_files(self):
+        step = next(s for s in self.jobs["browser-guis"]["steps"] if s.get("id") == "reuse")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = self.build_package(root)
+            for name in (None, "tests/fixtures/b09.json", "tests/fixtures", "target/release/model-railway-control"):
+                with self.subTest(link=name), tempfile.TemporaryDirectory() as work:
+                    installed = Path(work, "maryport")
+                    with tarfile.open(root / "target/maryport.tar") as archive:
+                        archive.extractall(installed, filter="data")
+                    if name:
+                        path = installed / name
+                        original = path.rename(Path(work, "external"))
+                        path.symlink_to(original)
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]],
+                                            cwd=root / "target", env=dict(env, MARYPORT_GUI_ROOT=str(installed)),
+                                            capture_output=True, text=True)
+                    if name:
+                        self.assertNotEqual(result.returncode, 0, f"Accepted linked {name}")
+                        self.assertTrue(path.is_symlink())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_only_trusted_main_can_offer_the_browser_tested_package(self):
         delivery = self.jobs.get("delivery")
         self.assertIsNotNone(delivery, "The upload precedes browser checks and needs verified delivery")
