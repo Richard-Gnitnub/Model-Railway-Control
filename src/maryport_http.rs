@@ -506,7 +506,10 @@ impl Server {
                     && matches!(
                         command,
                         CabRequest::ResetEmergencyStop { .. }
-                            | CabRequest::Speed { speed_step: 1.., .. }
+                            | CabRequest::Speed {
+                                speed_step: 1..,
+                                ..
+                            }
                             | CabRequest::CabDrive { .. }
                     )
                 {
