@@ -199,12 +199,28 @@ fn stop_with_full_audit_queue(stop: &[u8]) {
         let stopping = session.state();
         assert_eq!(stopping.leases["shunter"].requested_speed_mm_per_tick, 0);
         assert_eq!(stopping.railway.locks, moving.railway.locks);
+        gateway.exchange(session, &mut cab, stop, "M0AS3<;>V0\n");
+        assert_eq!(session.state(), stopping);
+
+        let stopped = session.apply(&HandoverEvent::Tick {}).state;
+        let shunter = stopped
+            .railway
+            .locomotives
+            .iter()
+            .find(|train| train.id == "shunter")
+            .unwrap();
+        assert_eq!(shunter.speed_mm_per_tick, 0);
+        assert_eq!(stopped.leases["shunter"], stopping.leases["shunter"]);
+        for key in ["block:headshunt", "block:goods-siding", "point:xo3-yard"] {
+            assert_eq!(moving.railway.locks[key].locomotive, "shunter");
+            assert_eq!(stopped.railway.locks[key], moving.railway.locks[key]);
+        }
     });
     // The writer could not drain a single decision until the stop was observed.
     write();
     let path = crate::audit_test::journal(None, id);
     let count = std::fs::read_to_string(path.with_extension("count")).unwrap();
-    assert_eq!(count.trim(), "2");
+    assert_eq!(count.trim(), "3");
     let retained = std::fs::read_to_string(path).unwrap();
     assert_eq!(retained.lines().count(), 1);
     let only: serde_json::Value = serde_json::from_str(&retained).unwrap();
@@ -220,6 +236,8 @@ fn engine_driver_stops_preserve_ownership_and_distinguish_ordinary_zero_in_the_a
         ("V-1", "emergency_stop"),
         ("V0", "speed"),
         ("X", "emergency_stop"),
+        ("X", "emergency_stop"),
+        ("V0", "speed"),
         ("I", "speed"),
     ];
     run(prelude(), |gateway, session| {
