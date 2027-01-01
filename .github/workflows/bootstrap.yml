@@ -42,6 +42,8 @@ jobs:
       extended: ${{ steps.scope.outputs.extended }}
       package: ${{ steps.package.outputs.sha256 }}
       built-by: ${{ steps.package.outputs.run }}
+      tree: ${{ steps.package.outputs.tree }}
+      version: ${{ steps.package.outputs.version }}
       download: ${{ steps.archive.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,12 +111,7 @@ jobs:
       - name: Package the exact simulator and TV used for browser tests
         id: package
         run: |
-          built=(target/release/model-railway-control target/tv-display/index.html)
-          resources=(tests/fixtures/{b0{0..7},b09,b11,b04_live,maryport-braking-profile}.json)
-          sha256sum "${built[@]}" > target/evidence/SHA256SUMS
-          (cd "$GITHUB_WORKSPACE" && sha256sum "${resources[@]}") >> target/evidence/SHA256SUMS
-          tar -cf target/maryport.tar "${built[@]}" target/evidence/SHA256SUMS \
-            -C "$GITHUB_WORKSPACE" "${resources[@]}"
+          python3 "$GITHUB_WORKSPACE/scripts/package_simulator.py"
           echo "sha256=$(sha256sum target/maryport.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "run=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - id: archive
@@ -414,9 +411,15 @@ jobs:
           digest=$(sha256sum maryport.tar | cut -d' ' -f1)
           [[ "$digest" == "$TESTED_SHA256" ]]
       - name: Record simulator delivery
+        env:
+          TREE: ${{ needs.simulation.outputs.tree }}
+          VERSION: ${{ needs.simulation.outputs.version }}
         run: |
           test -n "$DOWNLOAD"
+          test -n "$VERSION"
+          [[ "$TREE" =~ ^[0-9a-f]{40}$ ]]
           jq -n '{repository:env.GITHUB_REPOSITORY, commit:env.GITHUB_SHA,
+            tree:env.TREE, version:env.VERSION, target:"linux-x86_64",
             run:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT,
             package:env.DOWNLOAD, tar_sha256:env.DIGEST}' > delivery.json
       - name: Upload delivery record

@@ -6,7 +6,7 @@ For current operation, use the [automatic R13 timetable](r13-automatic.md).
 The sessions below retain their original controls and operating rules.
 
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
-from the repository root.
+from the installation directory.
 
 - [Operate live Maryport](#operate-live-maryport)
 - [Review private command decisions](#review-private-command-decisions)
@@ -20,7 +20,7 @@ from the repository root.
 ## Operate live Maryport
 
 Start the [packaged simulator](start.md#run-the-headless-simulation) from the
-repository root.
+installation directory.
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html 127.0.0.1:8766 650

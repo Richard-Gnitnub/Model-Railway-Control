@@ -3,7 +3,7 @@
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
 
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
-from the repository root.
+from the installation directory.
 
 - [Run Maryport with layout effects](#run-maryport-with-layout-effects)
 - [Dispatch Maryport by text or voice](#dispatch-maryport-by-text-or-voice)
@@ -104,6 +104,8 @@ keeps the track map in place as calls and timetable details change. Weather,
 cues and their evidence replay with the timetable.
 [RSSB Rule Book S4 on trains detained at signals](https://www.rssb.co.uk/standards-catalogue/CatalogueItem/GERT8000-S4-Iss-5)
 
+The verified TV includes its standard audio. Optional voice customisation
+requires a separate source build. Keep that build outside the installation.
 Use `--radio-voices /path/to/exports` when building the TV bundle to install
 your own dialogue recordings. Export each conversation from ElevenLabs Studio as
 one WAV or MP3. Use the base names `signal_at_danger`, `brake_test`,
