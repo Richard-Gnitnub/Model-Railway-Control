@@ -285,6 +285,10 @@ impl Server {
             // Loss of contact takes precedence over a due movement tick, even
             // when the operator has selected a very slow simulation clock.
             self.poll_cab_timeouts(live, Instant::now())?;
+            // Drain ready stops before another movement tick or a blocking local read.
+            while let Some(stop) = self.phone.as_ref().and_then(PhoneStation::next_stop) {
+                self.serve_request(stop.request, Responder::Phone(stop.reply), live)?;
+            }
             if let Some(gateway) = &mut gateway {
                 gateway.poll(live)?;
                 self.persist(live)?;

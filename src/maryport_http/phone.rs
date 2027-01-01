@@ -28,6 +28,8 @@ pub(super) struct PhoneStation {
     phones: Vec<Phone>,
     responses: Receiver<PendingRequest>,
     request_queue: SyncSender<PendingRequest>,
+    stops: Receiver<PendingRequest>,
+    stop_queue: SyncSender<PendingRequest>,
     workers: Vec<JoinHandle<()>>,
 }
 
@@ -76,6 +78,7 @@ impl PhoneStation {
         let invitation = random_token::<16>()?;
         let qr = qr_rows(&join_url(&origin, &invitation))?;
         let (request_queue, responses) = mpsc::sync_channel(CONNECTION_LIMIT);
+        let (stop_queue, stops) = mpsc::sync_channel(CONNECTION_LIMIT);
         Ok(Self {
             listener,
             host,
@@ -85,6 +88,8 @@ impl PhoneStation {
             phones: Vec::new(),
             responses,
             request_queue,
+            stops,
+            stop_queue,
             workers: Vec::new(),
         })
     }
@@ -125,6 +130,7 @@ impl PhoneStation {
         let host = self.host.clone();
         let origin = self.origin.clone();
         let request_queue = self.request_queue.clone();
+        let stop_queue = self.stop_queue.clone();
         let audit = audit.clone();
         let worker = thread::Builder::new()
             .name("maryport-phone-http".into())
@@ -141,7 +147,21 @@ impl PhoneStation {
                     reply,
                     deadline,
                 };
-                if let Err(error) = request_queue.try_send(pending) {
+                // Only the worker may wait for stop capacity. The writer still checks authority.
+                let stop = pending.request.post
+                    && pending.request.path == "/api/cab"
+                    && matches!(
+                        serde_json::from_slice(&pending.request.body),
+                        Ok(CabRequest::EmergencyStop { .. })
+                    );
+                let sent = if stop {
+                    stop_queue
+                        .send(pending)
+                        .map_err(|error| TrySendError::Disconnected(error.0))
+                } else {
+                    request_queue.try_send(pending)
+                };
+                if let Err(error) = sent {
                     audit_queue_failure(error, &audit, revision);
                     return;
                 }
@@ -154,7 +174,14 @@ impl PhoneStation {
         Ok(())
     }
 
+    pub(super) fn next_stop(&self) -> Option<PendingRequest> {
+        self.stops.try_recv().ok()
+    }
+
     fn next_request(&self, now: Instant, audit: &Audit, revision: usize) -> Option<PendingRequest> {
+        if let Some(stop) = self.next_stop() {
+            return Some(stop);
+        }
         self.responses.try_iter().find(|pending| {
             if now < pending.deadline {
                 return true;

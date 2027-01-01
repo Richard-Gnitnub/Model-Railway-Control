@@ -519,5 +519,12 @@
     "accept": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays",
     "reject": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop",
     "replay": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop"
+  },
+  {
+    "requirement": "For #173, process paired emergency stops ahead of a full ordinary phone queue after a lost reply. Preserve authority checks, locks and the private decision.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost",
+    "accept": "src/main.rs | maryport_http::phone::tests::paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost",
+    "reject": "src/main.rs | maryport_http::phone::tests::late_stop_still_needs_pairing_and_current_run",
+    "replay": "src/main.rs | maryport_http::phone::tests::paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost"
   }
 ]
