@@ -14,7 +14,7 @@ routes and records each movement for replay.
 ## Run Maryport R13
 
 [Install the matching simulator and display](docs/start.md#run-the-headless-simulation).
-From the repository root on Linux x86-64, run
+From the installation directory on Linux x86-64, run
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \

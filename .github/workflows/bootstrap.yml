@@ -41,7 +41,11 @@ jobs:
     outputs:
       extended: ${{ steps.scope.outputs.extended }}
       package: ${{ steps.package.outputs.sha256 }}
+      binary: ${{ steps.package.outputs.binary }}
+      display: ${{ steps.package.outputs.display }}
       built-by: ${{ steps.package.outputs.run }}
+      tree: ${{ steps.package.outputs.tree }}
+      version: ${{ steps.package.outputs.version }}
       download: ${{ steps.archive.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,8 +113,9 @@ jobs:
       - name: Package the exact simulator and TV used for browser tests
         id: package
         run: |
-          sha256sum target/release/model-railway-control target/tv-display/index.html > target/evidence/SHA256SUMS
-          tar -cf target/maryport.tar target/release/model-railway-control target/tv-display/index.html target/evidence/SHA256SUMS
+          echo "binary=$(sha256sum target/release/model-railway-control | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "display=$(sha256sum target/tv-display/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          python3 "$GITHUB_WORKSPACE/scripts/package_simulator.py"
           echo "sha256=$(sha256sum target/maryport.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "run=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - id: archive
@@ -148,12 +153,22 @@ jobs:
         id: integrity
         env:
           EXPECTED: ${{ needs.simulation.outputs.package }}
+          BINARY_SHA256: ${{ needs.simulation.outputs.binary }}
+          DISPLAY_SHA256: ${{ needs.simulation.outputs.display }}
         run: |
           digest=$(sha256sum maryport.tar | cut -d' ' -f1)
           [[ "$digest" == "$EXPECTED" ]]
+          python3 "$GITHUB_WORKSPACE/scripts/check_package.py"
+          (cd "$RUNNER_TEMP/maryport" && sha256sum --check --strict target/evidence/SHA256SUMS)
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
-          tar -xf maryport.tar
-          sha256sum --check target/evidence/SHA256SUMS
+      - name: Exercise the installed examples without source or development fixtures
+        run: |
+          git sparse-checkout set scripts
+          [[ ! -e src && ! -e tools && ! -e tests ]]
+          [[ "$(uname -m)" == x86_64 ]]
+          grep -Fx 'VERSION_ID="24.04"' /etc/os-release
+          (cd "$RUNNER_TEMP/maryport" && python3 "$GITHUB_WORKSPACE/scripts/test_installed.py" -v)
+          git sparse-checkout disable
       - name: Install pinned browser test dependencies
         working-directory: tools/gui-checks
         run: |
@@ -165,12 +180,24 @@ jobs:
         run: node --test coverage-*.unit.mjs
       - name: Verify TV and browser cabs
         env:
+          MARYPORT_GUI_ROOT: ${{ runner.temp }}/maryport
           MARYPORT_COVERAGE: '1'
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: ${{ github.workspace }}/target/browser.xml
         run: |
-          mkdir target/displays
+          mkdir -p target/displays
+          mkdir -m 700 "$RUNNER_TEMP/maryport-home"
           npm --prefix tools/gui-checks test -- --reporter=list,junit --forbid-only
           python3 scripts/regression_report.py target/browser.xml
+      - name: Recheck installed files against the verified archive
+        id: reuse
+        env:
+          MARYPORT_GUI_ROOT: ${{ runner.temp }}/maryport
+        run: |
+          unsafe=$(find -P "$MARYPORT_GUI_ROOT" ! -type d \( ! -type f -o -links +1 \) -print -quit)
+          test -z "$unsafe"
+          test -x "$MARYPORT_GUI_ROOT/target/release/model-railway-control"
+          tar -xOf maryport.tar target/evidence/SHA256SUMS | cmp - "$MARYPORT_GUI_ROOT/target/evidence/SHA256SUMS"
+          (cd "$MARYPORT_GUI_ROOT" && sha256sum --check --strict target/evidence/SHA256SUMS)
       - name: Measure JavaScript and CSS with Monocart
         id: ui
         run: |
@@ -410,9 +437,15 @@ jobs:
           digest=$(sha256sum maryport.tar | cut -d' ' -f1)
           [[ "$digest" == "$TESTED_SHA256" ]]
       - name: Record simulator delivery
+        env:
+          TREE: ${{ needs.simulation.outputs.tree }}
+          VERSION: ${{ needs.simulation.outputs.version }}
         run: |
           test -n "$DOWNLOAD"
+          test -n "$VERSION"
+          [[ "$TREE" =~ ^[0-9a-f]{40}$ ]]
           jq -n '{repository:env.GITHUB_REPOSITORY, commit:env.GITHUB_SHA,
+            tree:env.TREE, version:env.VERSION, target:"linux-x86_64",
             run:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT,
             package:env.DOWNLOAD, tar_sha256:env.DIGEST}' > delivery.json
       - name: Upload delivery record

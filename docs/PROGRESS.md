@@ -34,6 +34,30 @@ missing and reversed links, cycles and incomplete evidence. The
 [development run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/52844828254)
 passed with synthetic GitHub responses.
 
+## Standalone installation
+
+[Deliver a complete standalone simulator installation](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/174)
+adds the [operator guides and inputs](start.md#run-the-headless-simulation).
+The [packaging regression](../scripts/test_pipeline.py)
+[found all twelve inputs missing](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53058904456)
+and [passed after inclusion](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53058993132).
+The inventory check [exposed missing guides and build identity](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53059116331)
+and [passed at `2a90ae6`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53059290814).
+
+With replacement checksums, the former browser step
+[accepted six faulty packages](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53059394796).
+The [independent comparison](../scripts/check_package.py)
+[rejected all six at `d0ebd92`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53059517447/job/164300813824).
+The [browser path regression](../tools/gui-checks/installation.unit.mjs)
+[exposed checkout fallback and mixed paths](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53060283117).
+Both checks [passed at `da133c2`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53060463173).
+The [reuse regression](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53064767961)
+showed that identical bytes could hide a linked controller, example or
+fixture directory. Check for links before reading installed checksums.
+These preflight checks use synthetic builds and paths. See
+[installed checks and limits](verification.md#installed-simulator) for the
+separate runtime evidence required.
+
 ## Command inputs
 
 [Correct command-line input guidance](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/172)

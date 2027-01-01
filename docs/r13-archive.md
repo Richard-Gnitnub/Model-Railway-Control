@@ -98,7 +98,7 @@ references. Recordings retain the plan used for that run.
 ## Earlier timetable
 
 On Linux x86-64, [install the simulator and TV bundle](start.md) from a
-successful build of `main`. From the repository root, run
+successful build of `main`. From the installation directory, run
 
 ```sh
 target/release/model-railway-control serve-maryport target/tv-display/index.html \

@@ -3,7 +3,7 @@
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
 
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
-from the repository root.
+from the installation directory.
 
 - [Prove both ends of XO3](#prove-both-ends-of-xo3)
 - [Lose XO3 proof after Proceed](#lose-xo3-proof-after-proceed)
@@ -169,8 +169,8 @@ The controls affect the virtual railway only.
 
 ## Restart with the XO3 yard node offline
 
-Use a private checkpoint file for this virtual session. From the repository
-root, start the [installed simulator](start.md) with session recovery enabled.
+Use a private checkpoint file for this virtual session. From the installation
+directory, start the [installed simulator](start.md) with session recovery enabled.
 
 ```sh
 mkdir -p target/maryport-recovery

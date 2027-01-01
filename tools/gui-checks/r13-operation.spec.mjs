@@ -1,10 +1,7 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { expect, test, visit } from './coverage-fixture.mjs';
-import { binaryPath, launchMaryport } from './support.mjs';
+import { launchMaryport, replayDownload } from './support.mjs';
 
 const train = (state, id) => state.railway.locomotives.find(loco => loco.id === id);
 const tickMs = 550;
@@ -92,11 +89,7 @@ for (const mode of ['automatic', 'manual']) {
       const [download] = await Promise.all([cab.waitForEvent('download'), cab.locator('#live-recording').click()]);
       const path = output(`${mode}.json`);
       await download.saveAs(path);
-      const bytes = await readFile(path);
-      const { stdout } = await promisify(execFile)(binaryPath, ['replay', path], {
-        encoding: 'buffer', maxBuffer: 64 * 1024 * 1024,
-      });
-      expect(stdout.equals(bytes)).toBe(true);
+      const bytes = await replayDownload(path);
       const report = JSON.parse(bytes.toString());
       expect(report.maryport_r13).toBe(true);
       const { tick, movements } = report.operating_session;

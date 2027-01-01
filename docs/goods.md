@@ -3,7 +3,7 @@
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
 
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
-from the repository root.
+from the installation directory.
 
 - [Run the wagon set-out](#run-the-wagon-set-out)
 - [Run the false-clear drill](#run-the-false-clear-drill)

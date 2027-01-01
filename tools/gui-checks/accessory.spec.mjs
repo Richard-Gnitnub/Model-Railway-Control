@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, test as base, visit, closePage } from './coverage-fixture.mjs';
-import { binaryPath, launchMaryport } from './support.mjs';
+import { binaryPath, controllerOptions, launchMaryport } from './support.mjs';
 
 const run = promisify(execFile);
 const hd = { width: 1920, height: 1080 };
@@ -117,7 +117,7 @@ test('VA01/02 a jam holds 08317 on the phone and TV, then a fresh proof permits 
     const path = testInfo.outputPath('site.json');
     await download.saveAs(path);
     const report = JSON.parse(await readFile(path, 'utf8'));
-    const { stdout } = await run(binaryPath, ['replay', path]);
+    const { stdout } = await run(binaryPath, ['replay', path], controllerOptions);
     expect(JSON.parse(stdout)).toEqual(report);
     expect(report.steps).toContainEqual(expect.objectContaining({ action: 'conflict', applied: false }));
     // Read every transition, including movements too brief for the TV polling interval.
@@ -139,7 +139,7 @@ test('VA01/02 a jam holds 08317 on the phone and TV, then a fresh proof permits 
     jam.state.point.observed = 'reverse';
     const altered = testInfo.outputPath('false-proof.json');
     await writeFile(altered, JSON.stringify(report));
-    await expect(run(binaryPath, ['replay', altered])).rejects.toMatchObject({ code: 1 });
+    await expect(run(binaryPath, ['replay', altered], controllerOptions)).rejects.toMatchObject({ code: 1 });
   });
 
 test('VA03/04 the 4K TV separates the last arm position from fresh proof across power and wireless loss',

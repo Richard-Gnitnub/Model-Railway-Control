@@ -1,11 +1,14 @@
 """Check the verification entry point without compiling a second copy of the railway."""
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
+import tomllib
 import unittest
 
 
@@ -263,6 +266,135 @@ class VerificationWorkflow(unittest.TestCase):
                 row = next(r for r in data["jobs"] if r["name"] == failed["name"])
                 self.assertEqual((row["attempt"], row["result"]), (1, "evidence failure"))
                 self.assertIn("evidence failure", summary(data))
+
+    def build_package(self, root):
+        step = next(s for s in self.jobs["simulation"]["steps"] if s.get("id") == "package")
+        (root / "target/evidence").mkdir(parents=True)
+        for path in ("target/release/model-railway-control", "target/tv-display/index.html"):
+            (root / path).parent.mkdir()
+            (root / path).write_bytes(b"test build of " + path.encode())
+        env = dict(os.environ, GITHUB_WORKSPACE=str(Path.cwd()), GITHUB_OUTPUT=str(root / "outputs"))
+        subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], cwd=root, env=env, check=True)
+        return env
+
+    def test_standalone_archive_includes_every_operator_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = self.build_package(root)
+            with tarfile.open(root / "target/maryport.tar") as package:
+                examples = {"b00", "b01", "b02", "b03", "b04", "b05", "b06", "b07",
+                            "b09", "b11", "b04_live", "maryport-braking-profile"}
+                expected = {f"tests/fixtures/{name}.json" for name in examples}
+                self.assertEqual(expected - set(package.getnames()), set(), "Missing standalone inputs")
+                for name in expected:
+                    self.assertEqual(package.extractfile(name).read(), Path(name).read_bytes(), name)
+                expected.update({
+                    "target/release/model-railway-control", "target/tv-display/index.html",
+                    "target/evidence/BUILD.json", "target/evidence/SHA256SUMS",
+                    "README.md", "THIRD_PARTY_NOTICES.md", "LICENSE",
+                    "docs/start.md", "docs/reference.md", "docs/operations.md", "docs/bench.md",
+                    "docs/effects.md", "docs/goods.md", "docs/protection.md", "docs/accessory-drill.md",
+                    "docs/r13-automatic.md", "docs/r13-archive.md", "docs/maryport-r13-automatic.svg",
+                    "docs/maryport-r13-signals.svg", "docs/maryport-cab-view-b.svg", "docs/maryport-cab-view-c.svg",
+                })
+                self.assertCountEqual(package.getnames(), expected)
+                build = json.load(package.extractfile("target/evidence/BUILD.json"))
+                commit, tree = subprocess.check_output(["git", "log", "-1", "--format=%H %T"], text=True).split()
+                self.assertEqual(build, dict(
+                    version=tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"],
+                    target="linux-x86_64", repository=env["GITHUB_REPOSITORY"], commit=commit, tree=tree,
+                    run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
+                ))
+                self.assertNotIn(b"matching source checkout", package.extractfile("docs/start.md").read())
+                readme = package.extractfile("README.md").read().decode()
+                self.assertIn("(docs/start.md#run-the-headless-simulation)", readme)
+                self.assertIn("(docs/maryport-r13-automatic.svg)", readme)
+                self.assertIn(f"(https://github.com/{env['GITHUB_REPOSITORY']}/blob/{commit}/docs/architecture/README.md)", readme)
+
+    def test_browser_rejects_a_substitution_even_with_matching_package_checksums(self):
+        step = next(s for s in self.jobs["browser-guis"]["steps"] if s.get("id") == "integrity")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = self.build_package(root)
+            binary = "target/release/model-railway-control"
+            display = "target/tv-display/index.html"
+            sums = "target/evidence/SHA256SUMS"
+            with tarfile.open(root / "target/maryport.tar") as original:
+                files = {name: original.extractfile(name).read() for name in original.getnames() if name != sums}
+            env.update(BINARY_SHA256=hashlib.sha256((root / binary).read_bytes()).hexdigest(),
+                       DISPLAY_SHA256=hashlib.sha256((root / display).read_bytes()).hexdigest())
+
+            for changed, data in [(None, None), ("tests/fixtures/b09.json", None),
+                                  ("tests/fixtures/maryport-braking-profile.json", b"{}"),
+                                  (binary, b"another controller"), (display, b"another display"),
+                                  ("target/evidence/BUILD.json", b"{}"), ("private.json", b"extra")]:
+                with self.subTest(changed=changed), tempfile.TemporaryDirectory() as work:
+                    candidate = files.copy()
+                    if changed and data is None:
+                        del candidate[changed]
+                    elif changed:
+                        candidate[changed] = data
+                    candidate[sums] = "".join(f"{hashlib.sha256(value).hexdigest()}  {name}\n"
+                                              for name, value in candidate.items()).encode()
+                    path = Path(work, "maryport.tar")
+                    with tarfile.open(path, "w") as archive:
+                        for name, value in candidate.items():
+                            entry = tarfile.TarInfo(name)
+                            entry.size = len(value)
+                            entry.mode = 0o755 if name == binary else 0o644
+                            archive.addfile(entry, io.BytesIO(value))
+                    env.update(EXPECTED=hashlib.sha256(path.read_bytes()).hexdigest(), RUNNER_TEMP=work)
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]],
+                                            cwd=work, env=env, text=True, capture_output=True)
+                    if changed:
+                        self.assertNotEqual(result.returncode, 0, f"Accepted substitution: {changed}")
+                        self.assertIn(changed, result.stderr)
+                        self.assertFalse(Path(work, "maryport").exists(), "Rejected archive was extracted")
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def recheck_installation(self, root, installed, env):
+        step = next(s for s in self.jobs["browser-guis"]["steps"] if s.get("id") == "reuse")
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]],
+                              cwd=root / "target", env=dict(env, MARYPORT_GUI_ROOT=str(installed)),
+                              capture_output=True, text=True)
+
+    def test_reuse_rejects_a_hard_link_to_an_unchanged_fixture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = self.build_package(root)
+            installed = root / "maryport"
+            with tarfile.open(root / "target/maryport.tar") as archive:
+                archive.extractall(installed, filter="data")
+            fixture = installed / "tests/fixtures/b09.json"
+            external = root / "external"
+            external.hardlink_to(fixture)
+            self.assertEqual(fixture.stat().st_nlink, 2)
+            self.assertNotEqual(self.recheck_installation(root, installed, env).returncode, 0)
+            self.assertTrue(fixture.samefile(external))
+            external.unlink()
+            result = self.recheck_installation(root, installed, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_reuse_rejects_links_to_identical_development_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = self.build_package(root)
+            for name in (None, "tests/fixtures/b09.json", "tests/fixtures", "target/release/model-railway-control"):
+                with self.subTest(link=name), tempfile.TemporaryDirectory() as work:
+                    installed = Path(work, "maryport")
+                    with tarfile.open(root / "target/maryport.tar") as archive:
+                        archive.extractall(installed, filter="data")
+                    if name:
+                        path = installed / name
+                        original = path.rename(Path(work, "external"))
+                        path.symlink_to(original)
+                    result = self.recheck_installation(root, installed, env)
+                    if name:
+                        self.assertNotEqual(result.returncode, 0, f"Accepted linked {name}")
+                        self.assertTrue(path.is_symlink())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_only_trusted_main_can_offer_the_browser_tested_package(self):
         delivery = self.jobs.get("delivery")

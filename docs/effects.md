@@ -3,7 +3,7 @@
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
 
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
-from the repository root.
+from the installation directory.
 
 - [Run Maryport with layout effects](#run-maryport-with-layout-effects)
 - [Dispatch Maryport by text or voice](#dispatch-maryport-by-text-or-voice)
@@ -104,6 +104,8 @@ keeps the track map in place as calls and timetable details change. Weather,
 cues and their evidence replay with the timetable.
 [RSSB Rule Book S4 on trains detained at signals](https://www.rssb.co.uk/standards-catalogue/CatalogueItem/GERT8000-S4-Iss-5)
 
+The verified TV includes its standard audio. Optional voice customisation
+requires a separate source build. Keep that build outside the installation.
 Use `--radio-voices /path/to/exports` when building the TV bundle to install
 your own dialogue recordings. Export each conversation from ElevenLabs Studio as
 one WAV or MP3. Use the base names `signal_at_danger`, `brake_test`,
@@ -118,6 +120,12 @@ Add the optional
 drive from a paired phone during the same session.
 
 ### Generate ElevenLabs crew voices
+
+This optional developer example needs Python 3 and a separate source tree
+at the commit in `target/evidence/BUILD.json`. From that source tree, run
+`mkdir -p target/release` and copy the matching executable into `target/release/`.
+Write the custom display only to that tree's `target/tv-display/index.html`.
+Leave the installed controller and verified display together and unchanged.
 
 Studio is the preferred recording workflow. Keep private recordings and the
 resulting custom HTML out of public CI. To use your Studio exports for playback,

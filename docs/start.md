@@ -11,28 +11,64 @@
 For Linux x86-64, open **Verified simulator for review** in a successful
 [verification run](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/workflows/bootstrap.yml)
 on trusted `main`. Download the linked `maryport-<commit>` artefact within
-seven days. An upload alone can precede browser checks. Check that the commit,
-run and attempt match the `delivery-<commit>` record. Extract the ZIP and
-compare `sha256sum maryport.tar` with the SHA-256 in that run’s summary.
-Stop on a mismatch or missing evidence. For an expired package or a partial
-retry without matching evidence, verify the complete candidate again.
+seven days. An upload alone can precede browser checks. This package is for
+simulation review only. Use a private Linux account, the standard archive and
+checksum tools and a browser. No compiler or source files are needed.
 
-This package is for simulation review only. Use the matching source checkout
-for the examples and fixtures. Unpack `maryport.tar` in the
-repository root. It contains the executable and offline TV tested together by
-Actions. Keep any customised TV bundle in a separate directory before unpacking.
+1. Get the separate `delivery-<commit>` record from the same run. Match the
+   repository, package link, commit, tree, run and attempt to the successful
+   verification. Extract the ZIP. Before unpacking the tar, compare
+   `sha256sum maryport.tar` with both `tar_sha256` in the record and the
+   digest in the run summary.
+2. From the directory containing the verified tar, install in a **new** empty
+   directory. Keep earlier installations, recordings and private state separate.
+
+   ```sh
+   mkdir -m 700 maryport &&
+     tar -xf maryport.tar -C maryport &&
+     cd maryport &&
+     sha256sum --check --strict target/evidence/SHA256SUMS &&
+     cat target/evidence/BUILD.json
+   ```
+
+3. Compare the printed version, target, repository, commit, tree, run and
+   attempt with the delivery record. All checksums must pass. Stop on a
+   mismatch, missing evidence or failed command. For an expired package or
+   partial retry without matching evidence, request a fresh complete run.
+   Never fill gaps from another installation. Keep the original verified tar.
+
+Before reuse, repeat step 1. From the directory containing the verified tar,
+check that the installation contains only directories and regular files
+without links. A link to a development file can pass a checksum today and
+change later. Compare the installed checksum list with the verified copy.
+Continue only when all commands succeed and every file reports `OK`.
+Otherwise stop, preserve private sessions and use a fresh installation.
+
+```sh
+unsafe=$(find -P maryport ! -type d \( ! -type f -o -links +1 \) -print -quit) &&
+  test -z "$unsafe" &&
+  test -x maryport/target/release/model-railway-control &&
+  tar -xOf maryport.tar target/evidence/SHA256SUMS | cmp - maryport/target/evidence/SHA256SUMS &&
+  cd maryport &&
+  sha256sum --check --strict target/evidence/SHA256SUMS
+```
+
+Run the examples from this installation directory. It contains the controller,
+the offline TV, this guide and the [command reference](reference.md).
+Engineering links open the corresponding sources online. Live servers need
+private writable [state storage](operations.md#review-private-command-decisions).
 
 For normal operation, return to [Run Maryport R13](../README.md#run-maryport-r13)
 after unpacking. The live cab starts the automatic timetable. The standalone
 HTML file opens the historical replay viewer.
 
-The examples below run the simulator. The
-[verification workflow](verification.md#verify) compiles it using
-[rustup](https://rustup.rs/) and the [pinned toolchain](../rust-toolchain.toml).
+For a quick check, run the eight-train timetable. A successful comparison
+prints nothing. A difference or failed replay invalidates the result.
 
 ```sh
-target/release/model-railway-control simulate tests/fixtures/b09.json > b09-report.json
-target/release/model-railway-control replay b09-report.json
+target/release/model-railway-control simulate tests/fixtures/b09.json > b09-report.json &&
+  target/release/model-railway-control replay b09-report.json > b09-replay.json &&
+  cmp b09-report.json b09-replay.json
 ```
 
 The B03 fixture follows the Workington throat of Maryport R12 with synthetic
@@ -64,7 +100,11 @@ use the links between stations. Train lengths range from 290 to 420 mm and
 cruise speeds from 300 to 450 mm per tick. The fixture uses 21 explicit ticks
 with no random inputs. All 12 services finish by tick 19.
 
-Use `simulate` with a scenario from the [progress table](PROGRESS.md).
+Use `simulate` with `tests/fixtures/b00.json` through `b07.json`, `b09.json`
+or `b11.json`. Two other files in the same directory serve specific commands.
+Use `b04_live.json` for [WiThrottle](reference.md#take-over-with-withrottle)
+and `maryport-braking-profile.json` for the
+[braking pilot](protection.md#run-the-braking-pilot).
 Reports contain the input scenario, initial state and per-event state.
 Each tick reports position in millimetres and speed in millimetres per tick.
 Replay rebuilds the report from a fresh simulation and exits nonzero if it

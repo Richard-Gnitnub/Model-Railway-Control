@@ -2207,6 +2207,27 @@ fn maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset() {
 }
 
 #[test]
+fn incomplete_installation_cannot_fall_back_to_the_checkout_braking_profile() {
+    let installation = ScratchDirectory::new();
+    let profile = "tests/fixtures/maryport-braking-profile.json";
+    let installed = installation.0.join(profile);
+    fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    let command = || {
+        let mut command = server_command(None);
+        command
+            .current_dir(&installation.0)
+            .args(["--braking-profile", profile]);
+        command
+    };
+
+    assert_startup_failed(command(), &format!("cannot open {profile}"));
+    fs::copy(profile, installed).unwrap();
+    let server = Server::start(command());
+    let state: Value = serde_json::from_slice(&server.request("/api/state", None)).unwrap();
+    assert_eq!(state["braking_pilot"], true);
+}
+
+#[test]
 fn maryport_rejects_a_zero_braking_rate_before_startup() {
     let scratch = ScratchDirectory::new();
     let profile = scratch.0.join("braking.json");

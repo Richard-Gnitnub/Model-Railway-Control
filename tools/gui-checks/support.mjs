@@ -1,16 +1,34 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
 const repository = fileURLToPath(new URL('../../', import.meta.url));
-const target = resolve(repository, process.env.CARGO_TARGET_DIR ?? 'target');
-export const binaryPath = resolve(process.env.MARYPORT_GUI_BINARY ?? `${target}/release/model-railway-control`);
-export const displayPath = resolve(process.env.MARYPORT_GUI_DISPLAY ?? `${target}/tv-display/index.html`);
+const { MARYPORT_GUI_ROOT: root, MARYPORT_GUI_BINARY: binary, MARYPORT_GUI_DISPLAY: display } = process.env;
+const installed = root ? resolve(root) : (binary || display) && resolve(binary || display, '../../..');
+const target = installed ? resolve(installed, 'target') : resolve(repository, process.env.CARGO_TARGET_DIR ?? 'target');
+export const controllerOptions = installed
+  ? { cwd: installed, env: { HOME: resolve(installed, '../maryport-home'), PATH: '' } }
+  : { cwd: repository };
+export const binaryPath = resolve(target, 'release/model-railway-control');
+export const displayPath = resolve(target, 'tv-display/index.html');
+if ((binary && resolve(binary) !== binaryPath) || (display && resolve(display) !== displayPath)) {
+  throw new Error('The controller and display must belong to the same installation.');
+}
+
+export async function replayDownload(path) {
+  const bytes = await readFile(path);
+  const { stdout } = await promisify(execFile)(binaryPath, ['replay', path], {
+    ...controllerOptions, encoding: 'buffer', maxBuffer: bytes.length + 1,
+  });
+  if (!stdout.equals(bytes)) throw new Error('Replay differs from the downloaded recording.');
+  return bytes;
+}
 
 function isPrivateV4(address) {
   const [first, second] = address.split('.').map(Number);
@@ -34,7 +52,7 @@ export async function launchMaryport({
   if (withrottle) options.push('127.0.0.1:0');
   if (operator) options.push('--operator-station', `${operatorAddress()}:0`);
   if (checkpoint) options.push(recover ? '--checkpoint' : '--new-checkpoint', checkpoint);
-  const child = spawn(binaryPath, [...options, ...args], {stdio: ['ignore', 'pipe', 'pipe']});
+  const child = spawn(binaryPath, [...options, ...args], { ...controllerOptions, stdio: ['ignore', 'pipe', 'pipe'] });
   const lines = createInterface({input: child.stdout});
   const log = [];
   child.stderr.setEncoding('utf-8').on('data', (data) => log.push(data));

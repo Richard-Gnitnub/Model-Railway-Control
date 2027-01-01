@@ -63,6 +63,7 @@ coverage-journeys.spec.mjs | keyboard replay respects focused controls and stops
 coverage-journeys.spec.mjs | speech failures preserve the draft and a reverse request cannot override the timetable
 coverage-journeys.spec.mjs | losing the connection aborts recognition and late speech cannot dispatch a train
 coverage-journeys.spec.mjs | a paired cab can download a finished replay and loses controls when authorisation expires
+coverage-journeys.spec.mjs | the installed braking profile stops the passenger under lock and replays the cab download byte for byte
 coverage-journeys.spec.mjs | loss of the WiThrottle connection stops the shunter under lock before local recovery
 coverage-journeys.spec.mjs | the point pilot holds the lift-out at red through disagreement, disconnection and restoration
 coverage-journeys.spec.mjs | a detector checkpoint discards pre-restart clearance and keeps passenger locks until acknowledgement

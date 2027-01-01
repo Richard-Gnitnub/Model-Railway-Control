@@ -3,7 +3,7 @@
 [Home](../README.md) · [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md)
 
 Use the [Actions package](start.md#run-the-headless-simulation). Run commands
-from the repository root.
+from the installation directory.
 
 - [Run the current R13 timetable](../README.md#run-maryport-r13) · [Operating principles](r13-automatic.md)
 - [Command inputs](#command-inputs) · [Maryport options](#maryport-options)
@@ -87,9 +87,11 @@ are fixed.
 | 32 | 16 | 96 | 64 | 48 |
 | 64 | 32 | 192 | 128 | 96 |
 
-Extended Actions runs use the
+The installed commands below generate, simulate and time a timetable without
+development tools. The separate **developer benchmark** in extended Actions
+runs uses the
 [benchmark harness](../tools/benchmark-timetable.py) with Python 3 and GNU time
-on Linux. The following command documents the shorter B10 series.
+on Linux. This shorter harness example is for the source tree only.
 
 ```sh
 python3 tools/benchmark-timetable.py target/release/model-railway-control \
