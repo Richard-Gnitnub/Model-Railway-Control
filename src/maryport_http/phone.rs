@@ -499,6 +499,94 @@ mod tests {
     }
 
     #[test]
+    fn repeated_stop_supersedes_a_queued_reset_of_the_same_latch() -> Result<(), String> {
+        use crate::maryport_http::{
+            Responder,
+            tests::{test_request, test_server},
+            timeouts::{exchange, post},
+        };
+        use model_railway_control::{
+            handover::{EmergencyStopState, Outcome},
+            maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
+        };
+
+        let mut server = test_server();
+        let run = getrandom::u64().unwrap();
+        server.audit = Audit::start(run);
+        let station = server.phone.as_mut().unwrap();
+        let invitation = json!({"code": station.invitation}).to_string();
+        let joined = station.join(invitation.as_bytes()).unwrap();
+        let token = joined["credential"].as_str().unwrap();
+        let queue = station.request_queue.clone();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let start = CabRequest::Start {
+                run_id: 12,
+                client: "local".into(),
+            };
+            let now = Instant::now();
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            live.tick(now);
+            let stop = json!({"action":"emergency_stop","client":"local","run_id":12});
+            let message = post(&server, &stop);
+            assert_eq!(exchange(&mut server, live, &message, true).0, 200);
+            live.tick(now);
+            let held = live.snapshot().state;
+            assert_eq!(
+                held.emergency_stop,
+                Some(EmergencyStopState::StandstillVerified)
+            );
+            let reset = json!({
+                "action":"reset_emergency_stop","client":"phone-1","run_id":12,
+                "stop_id":held.emergency_stop_id.unwrap()
+            });
+            for stale in [true, false] {
+                let mut request = test_request("/api/cab", Some(reset.clone()));
+                request.credential = Some(token.into());
+                let (reply, response) = mpsc::sync_channel(1);
+                let queued = Instant::now();
+                queue
+                    .try_send(PendingRequest {
+                        request,
+                        reply,
+                        deadline: queued + RESPONSE_TIMEOUT,
+                    })
+                    .unwrap();
+                if stale {
+                    assert_eq!(exchange(&mut server, live, &message, true).0, 200);
+                }
+                let station = server.phone.as_ref().unwrap();
+                if let Some(next) = station.next_request(queued, &server.audit, live.revision()) {
+                    server.serve_request(next.request, Responder::Phone(next.reply), live)?;
+                }
+                let reply = response.try_recv().unwrap();
+                if stale {
+                    assert_eq!(reply.status, "409 Conflict");
+                    assert_eq!(live.snapshot().state, held);
+                } else {
+                    assert_eq!(reply.status, "200 OK");
+                    assert!(live.snapshot().state.emergency_stop.is_none());
+                    assert_eq!(live.snapshot().state.railway, held.railway);
+                }
+            }
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, run, 4);
+        assert!(!data.contains(token));
+        let rows: Vec<Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[1]["duplicate_of"], rows[0]["sequence"]);
+        assert_eq!(rows[2]["action"], "reset_emergency_stop");
+        assert_eq!(rows[2]["decision"], "refused");
+        assert_eq!(rows[3]["decision"], "accepted");
+        Ok(())
+    }
+
+    #[test]
     fn queued_requests_expire_at_deadline_except_for_emergency_stop() {
         let mut station =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
