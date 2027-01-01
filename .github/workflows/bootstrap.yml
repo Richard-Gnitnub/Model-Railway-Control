@@ -41,6 +41,8 @@ jobs:
     outputs:
       extended: ${{ steps.scope.outputs.extended }}
       package: ${{ steps.package.outputs.sha256 }}
+      binary: ${{ steps.package.outputs.binary }}
+      display: ${{ steps.package.outputs.display }}
       built-by: ${{ steps.package.outputs.run }}
       tree: ${{ steps.package.outputs.tree }}
       version: ${{ steps.package.outputs.version }}
@@ -111,6 +113,8 @@ jobs:
       - name: Package the exact simulator and TV used for browser tests
         id: package
         run: |
+          echo "binary=$(sha256sum target/release/model-railway-control | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "display=$(sha256sum target/tv-display/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           python3 "$GITHUB_WORKSPACE/scripts/package_simulator.py"
           echo "sha256=$(sha256sum target/maryport.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "run=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -149,12 +153,14 @@ jobs:
         id: integrity
         env:
           EXPECTED: ${{ needs.simulation.outputs.package }}
+          BINARY_SHA256: ${{ needs.simulation.outputs.binary }}
+          DISPLAY_SHA256: ${{ needs.simulation.outputs.display }}
         run: |
           digest=$(sha256sum maryport.tar | cut -d' ' -f1)
           [[ "$digest" == "$EXPECTED" ]]
+          python3 "$GITHUB_WORKSPACE/scripts/check_package.py"
+          (cd "$RUNNER_TEMP/maryport" && sha256sum --check --strict target/evidence/SHA256SUMS)
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
-          tar -xf maryport.tar
-          sha256sum --check target/evidence/SHA256SUMS
       - name: Install pinned browser test dependencies
         working-directory: tools/gui-checks
         run: |
@@ -166,10 +172,12 @@ jobs:
         run: node --test coverage-*.unit.mjs
       - name: Verify TV and browser cabs
         env:
+          MARYPORT_GUI_BINARY: ${{ runner.temp }}/maryport/target/release/model-railway-control
+          MARYPORT_GUI_DISPLAY: ${{ runner.temp }}/maryport/target/tv-display/index.html
           MARYPORT_COVERAGE: '1'
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: ${{ github.workspace }}/target/browser.xml
         run: |
-          mkdir target/displays
+          mkdir -p target/displays
           npm --prefix tools/gui-checks test -- --reporter=list,junit --forbid-only
           python3 scripts/regression_report.py target/browser.xml
       - name: Measure JavaScript and CSS with Monocart
