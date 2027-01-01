@@ -8,6 +8,7 @@ use std::{
 };
 
 use model_railway_control::{
+    command_audit::Audit,
     handover::{HandoverEvent, HandoverState, Outcome, Owner},
     maryport_live::{
         CabRequest, LiveSnapshot, LiveStatus, MaryportLive, MaryportPilot, OperatingSessionReport,
@@ -17,6 +18,9 @@ use model_railway_control::{
     timetable::MovementStatus,
     withrottle::Gateway,
 };
+
+#[path = "support/audit.rs"]
+mod audit_test;
 
 const RUN_ID: u64 = 1;
 const SHUNTER: &str = "shunter";
@@ -355,6 +359,81 @@ fn engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays()
         )
         .unwrap();
         assert_cli_replay(&report);
+    }
+}
+
+#[test]
+fn delayed_traction_cannot_override_a_selected_emergency_stop() {
+    for stop in ["V-1", "X"] {
+        let audit_id = getrandom::u64().unwrap();
+        let report = with_maryport_live_pilot(
+            RUN_ID,
+            None,
+            Some(MaryportPilot::EngineDriverDemo),
+            |live| {
+                let mut gateway = Gateway::bind(
+                    "127.0.0.1:0".parse().unwrap(),
+                    live.roster(),
+                    live.locomotives(),
+                )?;
+                gateway.set_audit(Audit::start(audit_id));
+                let mut phone = Phone::connect(&gateway, "EngineDriver");
+                phone.verify_roster(&mut gateway, live);
+                let mut clock = Instant::now();
+                start(live, clock);
+                let moving = moving_shunter_before_passenger_departure(live, &mut clock);
+                let locks = locked_resources(&moving.state, SHUNTER);
+                phone.send(ACQUIRE);
+                phone.expect(&mut gateway, live, "M0AS3<;>s1");
+                let held = live.snapshot().state.leases[SHUNTER].clone();
+
+                // Send the old demand before reading any replies. qR marks the end of the burst.
+                phone.send(&format!("M0A*<;>{stop}\nM0A*<;>V63\nM0A*<;>qR\n"));
+                phone.expect(&mut gateway, live, "M0AS3<;>R0");
+                let pending = live.snapshot().state;
+                assert_eq!(pending.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+                assert_eq!(train(&pending, SHUNTER).speed_mm_per_tick, 140);
+                let stopped = advance_until(live, &mut clock, |snapshot| {
+                    train(&snapshot.state, SHUNTER).speed_mm_per_tick == 0
+                });
+                assert_eq!(locked_resources(&stopped.state, SHUNTER), locks);
+
+                // Neither zero nor reselection proves a new driver demand.
+                phone.send(&format!("M0A*<;>V0\n{ACQUIRE}M0A*<;>V63\n"));
+                phone.expect(&mut gateway, live, "M0AS3<;>s1");
+                phone.expect(&mut gateway, live, "HMEmergency stop is active");
+                let departure = advance_until(live, &mut clock, |snapshot| {
+                    train(&snapshot.state, PASSENGER).speed_mm_per_tick > 0
+                });
+                let state = &departure.state;
+                assert_eq!(state.leases[SHUNTER].epoch, held.epoch);
+                assert_eq!(state.leases[SHUNTER].client, held.client);
+                assert_eq!(state.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+                assert_eq!(train(state, SHUNTER).speed_mm_per_tick, 0);
+                assert_eq!(locked_resources(state, SHUNTER), locks);
+                phone.send(RELEASE);
+                phone.expect(&mut gateway, live, "M0-S3<;>");
+                Ok(finish(live, &mut clock))
+            },
+        )
+        .unwrap();
+        assert_cli_replay(&report);
+        let expected = [
+            ("acquire", "accepted"),
+            ("emergency_stop", "accepted"),
+            ("speed", "refused"),
+            ("speed", "accepted"),
+            ("acquire", "duplicate"),
+            ("speed", "refused"),
+            ("release", "accepted"),
+        ];
+        let data = audit_test::read(None, audit_id, expected.len());
+        for (line, (action, decision)) in data.lines().zip(expected) {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(row["target"], SHUNTER);
+            assert_eq!(row["action"], action);
+            assert_eq!(row["decision"], decision);
+        }
     }
 }
 
