@@ -266,6 +266,42 @@ test('The freight desk retains a stopped route when reverse power is refused', a
   }
 });
 
+test('The cab can repeat an emergency stop before the first reply arrives', async ({ page: cab }) => {
+  const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'], tickMs: 500 });
+  try {
+    await cab.addInitScript(() => {
+      const send = window.fetch;
+      let first = true;
+      window.fetch = async (...args) => {
+        const response = await send(...args);
+        if (first && args[0] === '/api/cab' && JSON.parse(args[1].body).action === 'emergency_stop') {
+          first = false;
+          await new Promise(resolve => { window.releaseStop = resolve; });
+        }
+        return response;
+      };
+    });
+    await visit(cab, live.origin + '/cab');
+    await controls(cab, '#live-start', 'start');
+    await controls(cab, '#live-acquire', 'acquire', 'acquired');
+    const first = await controls(cab, '#live-emergency-stop', 'emergency_stop');
+    await cab.waitForFunction(() => Boolean(window.releaseStop));
+    const button = cab.locator('#live-emergency-stop');
+    expect(await button.isEnabled()).toBe(true);
+    const repeated = await controls(cab, '#live-emergency-stop', 'emergency_stop');
+    expect(first.state.emergency_stop_id).toBeGreaterThan(0);
+    expect(repeated.state.emergency_stop_id).toBe(first.state.emergency_stop_id);
+    await cab.evaluate(() => window.releaseStop());
+    await expect(cab.locator('#emergency-detail')).toContainText('Standstill verified', { timeout: 10_000 });
+    const stopped = await live.state();
+    expect(stopped.state.emergency_stop_id).toBe(first.state.emergency_stop_id);
+    expect(stopped.state.railway.locks).toEqual(first.state.railway.locks);
+    expect(stopped.state.railway.locomotives.every(train => train.speed_mm_per_tick === 0)).toBe(true);
+  } finally {
+    await live.close();
+  }
+});
+
 test('An emergency stop preempts a queued horn during a slow heartbeat', async ({ page: cab }) => {
   const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'], tickMs: 500 });
   try {
