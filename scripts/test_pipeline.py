@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import unittest
 
 
@@ -282,6 +283,24 @@ class VerificationWorkflow(unittest.TestCase):
                 self.assertEqual(expected - set(package.getnames()), set(), "Missing standalone inputs")
                 for name in expected:
                     self.assertEqual(package.extractfile(name).read(), Path(name).read_bytes(), name)
+                expected.update({
+                    "target/release/model-railway-control", "target/tv-display/index.html",
+                    "target/evidence/BUILD.json", "target/evidence/SHA256SUMS",
+                    "README.md", "THIRD_PARTY_NOTICES.md", "LICENSE",
+                    "docs/start.md", "docs/reference.md", "docs/operations.md", "docs/bench.md",
+                    "docs/effects.md", "docs/goods.md", "docs/protection.md", "docs/accessory-drill.md",
+                    "docs/r13-automatic.md", "docs/r13-archive.md", "docs/maryport-r13-automatic.svg",
+                    "docs/maryport-r13-signals.svg", "docs/maryport-cab-view-b.svg", "docs/maryport-cab-view-c.svg",
+                })
+                self.assertCountEqual(package.getnames(), expected)
+                build = json.load(package.extractfile("target/evidence/BUILD.json"))
+                commit, tree = subprocess.check_output(["git", "log", "-1", "--format=%H %T"], text=True).split()
+                self.assertEqual(build, dict(
+                    version=tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"],
+                    target="linux-x86_64", repository=env["GITHUB_REPOSITORY"], commit=commit, tree=tree,
+                    run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
+                ))
+                self.assertNotIn(b"matching source checkout", package.extractfile("docs/start.md").read())
 
     def test_only_trusted_main_can_offer_the_browser_tested_package(self):
         delivery = self.jobs.get("delivery")
