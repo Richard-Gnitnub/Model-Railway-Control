@@ -1,6 +1,7 @@
 """Check the verification entry point without compiling a second copy of the railway."""
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -266,16 +267,20 @@ class VerificationWorkflow(unittest.TestCase):
                 self.assertEqual((row["attempt"], row["result"]), (1, "evidence failure"))
                 self.assertIn("evidence failure", summary(data))
 
-    def test_standalone_archive_includes_every_operator_input(self):
+    def build_package(self, root):
         step = next(s for s in self.jobs["simulation"]["steps"] if s.get("id") == "package")
+        (root / "target/evidence").mkdir(parents=True)
+        for path in ("target/release/model-railway-control", "target/tv-display/index.html"):
+            (root / path).parent.mkdir()
+            (root / path).write_bytes(b"test build of " + path.encode())
+        env = dict(os.environ, GITHUB_WORKSPACE=str(Path.cwd()), GITHUB_OUTPUT=str(root / "outputs"))
+        subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], cwd=root, env=env, check=True)
+        return env
+
+    def test_standalone_archive_includes_every_operator_input(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "target/evidence").mkdir(parents=True)
-            for path in ("target/release/model-railway-control", "target/tv-display/index.html"):
-                (root / path).parent.mkdir()
-                (root / path).write_bytes(b"test build of " + path.encode())
-            env = dict(os.environ, GITHUB_WORKSPACE=str(Path.cwd()), GITHUB_OUTPUT=str(root / "outputs"))
-            subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], cwd=root, env=env, check=True)
+            env = self.build_package(root)
             with tarfile.open(root / "target/maryport.tar") as package:
                 examples = {"b00", "b01", "b02", "b03", "b04", "b05", "b06", "b07",
                             "b09", "b11", "b04_live", "maryport-braking-profile"}
@@ -301,6 +306,47 @@ class VerificationWorkflow(unittest.TestCase):
                     run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
                 ))
                 self.assertNotIn(b"matching source checkout", package.extractfile("docs/start.md").read())
+
+    def test_browser_rejects_a_substitution_even_with_matching_package_checksums(self):
+        step = next(s for s in self.jobs["browser-guis"]["steps"] if s.get("id") == "integrity")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = self.build_package(root)
+            binary = "target/release/model-railway-control"
+            display = "target/tv-display/index.html"
+            sums = "target/evidence/SHA256SUMS"
+            with tarfile.open(root / "target/maryport.tar") as original:
+                files = {name: original.extractfile(name).read() for name in original.getnames() if name != sums}
+            env.update(BINARY_SHA256=hashlib.sha256((root / binary).read_bytes()).hexdigest(),
+                       DISPLAY_SHA256=hashlib.sha256((root / display).read_bytes()).hexdigest())
+
+            for changed, data in [(None, None), ("tests/fixtures/b09.json", None),
+                                  ("tests/fixtures/maryport-braking-profile.json", b"{}"),
+                                  (binary, b"another controller"), (display, b"another display"),
+                                  ("target/evidence/BUILD.json", b"{}"), ("private.json", b"extra")]:
+                with self.subTest(changed=changed), tempfile.TemporaryDirectory() as work:
+                    candidate = files.copy()
+                    if changed and data is None:
+                        del candidate[changed]
+                    elif changed:
+                        candidate[changed] = data
+                    candidate[sums] = "".join(f"{hashlib.sha256(value).hexdigest()}  {name}\n"
+                                              for name, value in candidate.items()).encode()
+                    path = Path(work, "maryport.tar")
+                    with tarfile.open(path, "w") as archive:
+                        for name, value in candidate.items():
+                            entry = tarfile.TarInfo(name)
+                            entry.size = len(value)
+                            entry.mode = 0o755 if name == binary else 0o644
+                            archive.addfile(entry, io.BytesIO(value))
+                    env.update(EXPECTED=hashlib.sha256(path.read_bytes()).hexdigest(), RUNNER_TEMP=work)
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]],
+                                            cwd=work, env=env, text=True, capture_output=True)
+                    if changed:
+                        self.assertNotEqual(result.returncode, 0, f"Accepted substitution: {changed}")
+                        self.assertIn(changed, result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_only_trusted_main_can_offer_the_browser_tested_package(self):
         delivery = self.jobs.get("delivery")
