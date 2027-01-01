@@ -58,6 +58,18 @@ These preflight checks use synthetic builds and paths. See
 [installed checks and limits](verification.md#installed-simulator) for the
 separate runtime evidence required.
 
+## Cab decisions
+
+[Preserve cab availability and audit integrity during command refusal](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/179)
+keeps the recognised action in the [private decision record](operations.md#review-private-command-decisions).
+The [synthetic regression at `0e44019`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53159226316)
+found a different action after reopening the record. The same assertion
+[passed at `8f3e6ec`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53160405252/job/164619561147).
+The [cab checks](../src/maryport_http/tests/audit.rs) compare retained
+decisions with independent attempts. They check that phone refusals leave
+ownership, route locks and replay bytes unchanged, then exercise cab contact
+and an emergency stop in simulation.
+
 ## Command inputs
 
 [Correct command-line input guidance](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/172)

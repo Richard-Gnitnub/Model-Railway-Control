@@ -2,6 +2,129 @@ use super::*;
 use model_railway_control::maryport_live::replay_operating_session;
 
 #[test]
+fn refused_command_retains_its_action_after_transport_redaction() {
+    let run = 1 + getrandom::u64().unwrap() % (RUN_ID_LIMIT - 1);
+    let audit = Audit::start(run);
+    let command = CabRequest::Start {
+        run_id: run,
+        client: "unverified".into(),
+    };
+    let envelope = test_request("/api/cab", Some(json!({"action":"redacted"})));
+    let entry = audit::cab(0, None, None, &envelope, Some(&command));
+    audit.record(entry.result(false, "pairing_required"));
+    drop(audit);
+
+    let data = crate::audit_test::read(None, run, 1);
+    let row: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(row["action"], "start");
+    assert_eq!(row["target"], "railway");
+    assert_eq!(row["operator"], "unknown");
+    assert_eq!(row["decision"], "refused");
+    assert_eq!(row["reason"], "pairing_required");
+    assert!(!data.contains("unverified"));
+}
+
+#[test]
+fn unpaired_refusals_leave_the_cab_in_control_under_lock() -> Result<(), String> {
+    use crate::maryport_http::timeouts::{exchange, post};
+
+    let run = 1 + getrandom::u64().unwrap() % (RUN_ID_LIMIT - 1);
+    let mut server = test_server_for(run);
+    let origin = server.phone.as_ref().unwrap().origin().to_owned();
+    let pilot = Some(MaryportPilot::SignalledTimetable);
+    with_maryport_live_features(run, None, pilot, LiveFeatures::default(), |live| {
+        let command = |action| json!({"action":action, "run_id":run, "client":"desk"});
+        let start = command("start");
+        let ready = live.snapshot();
+        let refused = post_language(&mut server, live, &origin, None, &start);
+        assert_eq!(refused.status, "403 Forbidden");
+        assert_eq!(live.snapshot().status, LiveStatus::Ready);
+        assert!(live.snapshot().state == ready.state);
+        assert_eq!(live.revision(), ready.revision);
+
+        let local = post(&server, &start);
+        let (status, reply) = exchange(&mut server, live, &local, true);
+        assert_eq!(status, 200);
+        assert_eq!(reply["outcome"], "applied");
+        for _ in 0..20 {
+            live.tick(Instant::now());
+            let trains = live.snapshot().state.railway.locomotives;
+            if trains.iter().any(|train| {
+                train.active_route.as_deref() == Some("shunt-to-siding")
+                    && train.speed_mm_per_tick > 0
+            }) {
+                break;
+            }
+        }
+        let take = post(&server, &command("acquire"));
+        let (status, reply) = exchange(&mut server, live, &take, true);
+        assert_eq!(status, 200);
+        assert_eq!(reply["outcome"], "acquired");
+        let before = live.snapshot();
+        let lease = &before.state.leases["shunter"];
+        assert_eq!(lease.client.as_deref(), Some("desk"));
+        assert!(!before.state.railway.locks.is_empty());
+        let report = live.operating_session_report().unwrap();
+        let history = serde_json::to_vec_pretty(&report).unwrap();
+
+        let stop = command("emergency_stop");
+        let mut goods = command("manual_goods");
+        goods["operation"] = json!("start");
+        for body in [goods, command("private-label"), stop.clone()] {
+            let response = post_language(&mut server, live, &origin, None, &body);
+            assert_eq!(response.status, "403 Forbidden");
+            assert!(live.snapshot().state == before.state);
+            assert_eq!(live.revision(), before.revision);
+            let current = live.operating_session_report().unwrap();
+            assert!(serde_json::to_vec_pretty(&current).unwrap() == history);
+        }
+        let replay = replay_operating_session(&report)?;
+        assert!(serde_json::to_vec_pretty(&replay).unwrap() == history);
+        let mut heartbeat = command("heartbeat");
+        heartbeat["epoch"] = json!(lease.epoch);
+        for body in [heartbeat, stop] {
+            let message = post(&server, &body);
+            let (status, reply) = exchange(&mut server, live, &message, true);
+            assert_eq!(status, 200);
+            assert_eq!(reply["outcome"], "applied");
+        }
+        let stopped = live.snapshot().state;
+        assert!(stopped.emergency_stop.is_some());
+        assert_eq!(stopped.railway.locks, before.state.railway.locks);
+        Ok(())
+    })?;
+    drop(server);
+
+    let expected = [
+        ("phone", "start", "railway", "pairing_required"),
+        ("cab", "start", "railway", "applied"),
+        ("cab", "acquire", "shunter", "acquired"),
+        ("phone", "manual_goods.start", "shunter", "pairing_required"),
+        ("phone", "unknown", "unknown", "pairing_required"),
+        ("phone", "emergency_stop", "railway", "pairing_required"),
+        ("cab", "heartbeat", "shunter", "applied"),
+        ("cab", "emergency_stop", "railway", "applied"),
+    ];
+    let data = crate::audit_test::read(None, run, expected.len());
+    assert!(!data.contains("private-label") && !data.contains("desk"));
+    for (line, (source, action, target, reason)) in data.lines().zip(expected) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["source"], source);
+        assert_eq!(row["operator"], "unknown");
+        assert_eq!(row["action"], action);
+        assert_eq!(row["target"], target);
+        assert_eq!(row["reason"], reason);
+        if source == "phone" {
+            assert_eq!(row["decision"], "refused");
+            assert!(row["transfers"].as_array().unwrap().is_empty());
+        } else {
+            assert_eq!(row["decision"], "accepted");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn observer_requests_leave_only_the_cab_decisions_and_one_stop_latch() -> Result<(), String> {
     use crate::maryport_http::timeouts::{exchange, post};
 
