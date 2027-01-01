@@ -34,8 +34,18 @@ fn unpaired_refusals_leave_the_cab_in_control_under_lock() -> Result<(), String>
     let pilot = Some(MaryportPilot::SignalledTimetable);
     with_maryport_live_features(run, None, pilot, LiveFeatures::default(), |live| {
         let command = |action| json!({"action":action, "run_id":run, "client":"desk"});
-        let start = post(&server, &command("start"));
-        assert_eq!(exchange(&mut server, live, &start, true).0, 200);
+        let start = command("start");
+        let ready = live.snapshot();
+        let refused = post_language(&mut server, live, &origin, None, &start);
+        assert_eq!(refused.status, "403 Forbidden");
+        assert_eq!(live.snapshot().status, LiveStatus::Ready);
+        assert!(live.snapshot().state == ready.state);
+        assert_eq!(live.revision(), ready.revision);
+
+        let local = post(&server, &start);
+        let (status, reply) = exchange(&mut server, live, &local, true);
+        assert_eq!(status, 200);
+        assert_eq!(reply["outcome"], "applied");
         for _ in 0..20 {
             live.tick(Instant::now());
             let trains = live.snapshot().state.railway.locomotives;
@@ -86,6 +96,7 @@ fn unpaired_refusals_leave_the_cab_in_control_under_lock() -> Result<(), String>
     drop(server);
 
     let expected = [
+        ("phone", "start", "railway", "pairing_required"),
         ("cab", "start", "railway", "applied"),
         ("cab", "acquire", "shunter", "acquired"),
         ("phone", "manual_goods.start", "shunter", "pairing_required"),
