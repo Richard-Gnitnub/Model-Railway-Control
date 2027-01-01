@@ -2,6 +2,29 @@ use super::*;
 use model_railway_control::maryport_live::replay_operating_session;
 
 #[test]
+fn refused_command_retains_its_action_after_transport_redaction() {
+    let run = 1 + getrandom::u64().unwrap() % (RUN_ID_LIMIT - 1);
+    let audit = Audit::start(run);
+    let command = CabRequest::Start {
+        run_id: run,
+        client: "unverified".into(),
+    };
+    let envelope = test_request("/api/cab", Some(json!({"action":"redacted"})));
+    let entry = audit::cab(0, None, None, &envelope, Some(&command));
+    audit.record(entry.result(false, "pairing_required"));
+    drop(audit);
+
+    let data = crate::audit_test::read(None, run, 1);
+    let row: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(row["action"], "start");
+    assert_eq!(row["target"], "railway");
+    assert_eq!(row["operator"], "unknown");
+    assert_eq!(row["decision"], "refused");
+    assert_eq!(row["reason"], "pairing_required");
+    assert!(!data.contains("unverified"));
+}
+
+#[test]
 fn observer_requests_leave_only_the_cab_decisions_and_one_stop_latch() -> Result<(), String> {
     use crate::maryport_http::timeouts::{exchange, post};
 
