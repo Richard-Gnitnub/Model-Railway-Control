@@ -353,8 +353,30 @@ class VerificationWorkflow(unittest.TestCase):
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_reuse_rejects_links_to_identical_development_files(self):
+    def recheck_installation(self, root, installed, env):
         step = next(s for s in self.jobs["browser-guis"]["steps"] if s.get("id") == "reuse")
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]],
+                              cwd=root / "target", env=dict(env, MARYPORT_GUI_ROOT=str(installed)),
+                              capture_output=True, text=True)
+
+    def test_reuse_rejects_a_hard_link_to_an_unchanged_fixture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = self.build_package(root)
+            installed = root / "maryport"
+            with tarfile.open(root / "target/maryport.tar") as archive:
+                archive.extractall(installed, filter="data")
+            fixture = installed / "tests/fixtures/b09.json"
+            external = root / "external"
+            external.hardlink_to(fixture)
+            self.assertEqual(fixture.stat().st_nlink, 2)
+            self.assertNotEqual(self.recheck_installation(root, installed, env).returncode, 0)
+            self.assertTrue(fixture.samefile(external))
+            external.unlink()
+            result = self.recheck_installation(root, installed, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_reuse_rejects_links_to_identical_development_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             env = self.build_package(root)
@@ -367,9 +389,7 @@ class VerificationWorkflow(unittest.TestCase):
                         path = installed / name
                         original = path.rename(Path(work, "external"))
                         path.symlink_to(original)
-                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]],
-                                            cwd=root / "target", env=dict(env, MARYPORT_GUI_ROOT=str(installed)),
-                                            capture_output=True, text=True)
+                    result = self.recheck_installation(root, installed, env)
                     if name:
                         self.assertNotEqual(result.returncode, 0, f"Accepted linked {name}")
                         self.assertTrue(path.is_symlink())
