@@ -37,14 +37,19 @@ checksum tools and a browser. No compiler or source files are needed.
    partial retry without matching evidence, request a fresh complete run.
    Never fill gaps from another installation. Keep the original verified tar.
 
-Before reuse, repeat step 1. From inside `maryport`, compare the installed
-checksum list with the copy from that verified tar before checking the
-files. Stop on any difference or error, even if the installed list alone
-passes. Preserve any private sessions and use a fresh installation.
+Before reuse, repeat step 1. From the directory containing the verified tar,
+check that the installation contains only directories and regular files
+without links. A link to a development file can pass a checksum today and
+change later. Compare the installed checksum list with the verified copy.
+Continue only when all commands succeed and every file reports `OK`.
+Otherwise stop, preserve private sessions and use a fresh installation.
 
 ```sh
-tar -xOf ../maryport.tar target/evidence/SHA256SUMS |
-  cmp - target/evidence/SHA256SUMS &&
+unsafe=$(find -P maryport ! -type d \( ! -type f -o -links +1 \) -print -quit) &&
+  test -z "$unsafe" &&
+  test -x maryport/target/release/model-railway-control &&
+  tar -xOf maryport.tar target/evidence/SHA256SUMS | cmp - maryport/target/evidence/SHA256SUMS &&
+  cd maryport &&
   sha256sum --check --strict target/evidence/SHA256SUMS
 ```
 

@@ -193,6 +193,9 @@ jobs:
         env:
           MARYPORT_GUI_ROOT: ${{ runner.temp }}/maryport
         run: |
+          unsafe=$(find -P "$MARYPORT_GUI_ROOT" ! -type d \( ! -type f -o -links +1 \) -print -quit)
+          test -z "$unsafe"
+          test -x "$MARYPORT_GUI_ROOT/target/release/model-railway-control"
           tar -xOf maryport.tar target/evidence/SHA256SUMS | cmp - "$MARYPORT_GUI_ROOT/target/evidence/SHA256SUMS"
           (cd "$MARYPORT_GUI_ROOT" && sha256sum --check --strict target/evidence/SHA256SUMS)
       - name: Measure JavaScript and CSS with Monocart
