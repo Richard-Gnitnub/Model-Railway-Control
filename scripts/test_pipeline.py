@@ -306,6 +306,10 @@ class VerificationWorkflow(unittest.TestCase):
                     run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
                 ))
                 self.assertNotIn(b"matching source checkout", package.extractfile("docs/start.md").read())
+                readme = package.extractfile("README.md").read().decode()
+                self.assertIn("(docs/start.md#run-the-headless-simulation)", readme)
+                self.assertIn("(docs/maryport-r13-automatic.svg)", readme)
+                self.assertIn(f"(https://github.com/{env['GITHUB_REPOSITORY']}/blob/{commit}/docs/architecture/README.md)", readme)
 
     def test_browser_rejects_a_substitution_even_with_matching_package_checksums(self):
         step = next(s for s in self.jobs["browser-guis"]["steps"] if s.get("id") == "integrity")
@@ -345,6 +349,7 @@ class VerificationWorkflow(unittest.TestCase):
                     if changed:
                         self.assertNotEqual(result.returncode, 0, f"Accepted substitution: {changed}")
                         self.assertIn(changed, result.stderr)
+                        self.assertFalse(Path(work, "maryport").exists(), "Rejected archive was extracted")
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
 
