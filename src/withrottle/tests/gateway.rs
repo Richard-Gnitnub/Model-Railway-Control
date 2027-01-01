@@ -119,7 +119,9 @@ fn malformed_frames_do_not_drive_the_selected_train_or_hide_the_next_query() {
             ("M0+L10239<;>L10239", absent),
             ("M0AL10240<;>V1", "Invalid locomotive address"),
             ("M0AS4<;>V1", wrong),
-            ("M0A*<;>V-1", "Invalid speed step"),
+            ("M0A*<;>V-2", "Invalid speed step"),
+            ("M0A*<;>V-01", "Invalid speed step"),
+            ("M0A*<;>V-1x", "Invalid speed step"),
             ("M0A*<;>V127", "Speed step outside 0 to 126"),
             ("M0A*<;>R2", "Unsupported throttle action"),
             ("M0SS3<;>S3", "Unsupported throttle command"),
@@ -179,6 +181,11 @@ fn reselection_does_not_steal_a_slot_and_quit_drains_the_stop_reply() {
 
 #[test]
 fn full_audit_queue_cannot_hold_back_a_throttle_stop() {
+    stop_with_full_audit_queue(b"M0A*<;>X\n");
+    stop_with_full_audit_queue(b"M0A*<;>V-1\n");
+}
+
+fn stop_with_full_audit_queue(stop: &[u8]) {
     let id = getrandom::u64().unwrap();
     let (audit, write) = Audit::prepare(id, 1);
     run(prelude(), |gateway, session| {
@@ -188,20 +195,96 @@ fn full_audit_queue_cannot_hold_back_a_throttle_stop() {
         let moving = session.state();
         assert!(moving.leases["shunter"].requested_speed_mm_per_tick > 0);
         assert!(!moving.railway.locks.is_empty());
-        gateway.exchange(session, &mut cab, b"M0A*<;>X\n", "M0AS3<;>V0\n");
+        gateway.exchange(session, &mut cab, stop, "M0AS3<;>V0\n");
         let stopping = session.state();
         assert_eq!(stopping.leases["shunter"].requested_speed_mm_per_tick, 0);
         assert_eq!(stopping.railway.locks, moving.railway.locks);
+        gateway.exchange(session, &mut cab, stop, "M0AS3<;>V0\n");
+        assert_eq!(session.state(), stopping);
+
+        let stopped = session.apply(&HandoverEvent::Tick {}).state;
+        let shunter = stopped
+            .railway
+            .locomotives
+            .iter()
+            .find(|train| train.id == "shunter")
+            .unwrap();
+        assert_eq!(shunter.speed_mm_per_tick, 0);
+        assert_eq!(stopped.leases["shunter"], stopping.leases["shunter"]);
+        for key in ["block:headshunt", "block:goods-siding", "point:xo3-yard"] {
+            assert_eq!(moving.railway.locks[key].locomotive, "shunter");
+            assert_eq!(stopped.railway.locks[key], moving.railway.locks[key]);
+        }
     });
     // The writer could not drain a single decision until the stop was observed.
     write();
     let path = crate::audit_test::journal(None, id);
     let count = std::fs::read_to_string(path.with_extension("count")).unwrap();
-    assert_eq!(count.trim(), "2");
+    assert_eq!(count.trim(), "3");
     let retained = std::fs::read_to_string(path).unwrap();
     assert_eq!(retained.lines().count(), 1);
     let only: serde_json::Value = serde_json::from_str(&retained).unwrap();
     assert_eq!(only["action"], "acquire");
+}
+
+#[test]
+fn engine_driver_stops_preserve_ownership_and_distinguish_ordinary_zero_in_the_audit() {
+    let id = getrandom::u64().unwrap();
+    let stops = [
+        ("V0", "speed"),
+        ("V-1", "emergency_stop"),
+        ("V-1", "emergency_stop"),
+        ("V0", "speed"),
+        ("X", "emergency_stop"),
+        ("X", "emergency_stop"),
+        ("V0", "speed"),
+        ("I", "speed"),
+    ];
+    run(prelude(), |gateway, session| {
+        gateway.set_audit(Audit::start(id));
+        let mut cab = gateway.connect_cab(session);
+        gateway.exchange(session, &mut cab, b"M0+S3<;>S3\n", MOVING);
+        let mut expected = session.state();
+        let denied = "HMNo locomotive selected\n";
+        gateway.exchange(session, &mut cab, b"M1A*<;>V-1\n", denied);
+        assert_eq!(session.state(), expected);
+        gateway.exchange(
+            session,
+            &mut cab,
+            b"M0AS4<;>V-1\n",
+            "HMLocomotive is not selected on this throttle\n",
+        );
+        assert_eq!(session.state(), expected);
+
+        // Before a tick only the selected locomotive's demand may change.
+        let lease = expected.leases.get_mut("shunter").unwrap();
+        assert_eq!(lease.requested_speed_mm_per_tick, 250);
+        lease.requested_speed_mm_per_tick = 0;
+        for (value, _) in stops {
+            let frame = format!("M0A*<;>{value}\n");
+            gateway.exchange(session, &mut cab, frame.as_bytes(), "M0AS3<;>V0\n");
+            assert_eq!(session.state(), expected, "{value}");
+        }
+    });
+
+    let records = crate::audit_test::read(None, id, 3 + stops.len());
+    let rows: Vec<serde_json::Value> = records
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows[0]["action"], "acquire");
+    for (row, target) in rows[1..3].iter().zip(["unknown", "main-train"]) {
+        assert_eq!(row["action"], "emergency_stop");
+        assert_eq!(row["target"], target);
+        assert_eq!(row["decision"], "refused");
+    }
+    for (row, (_, action)) in rows[3..].iter().zip(stops) {
+        assert_eq!(row["action"], action);
+        assert_eq!(row["target"], "shunter");
+        assert_eq!(row["decision"], "accepted");
+        assert_eq!(row["motion"]["requested_mm_per_tick"], 0);
+        assert_eq!(row["motion"]["observed_mm_per_tick"], 250);
+    }
 }
 
 #[test]
@@ -359,6 +442,9 @@ fn a_revoked_slot_cannot_drive_after_reconnect_or_host_reset() {
         gateway.exchange(session, &mut cab, b"", "M0-S3<;>\n");
         let denied = "HMNo locomotive selected\n";
         gateway.exchange(session, &mut cab, b"M0A*<;>I\n", denied);
+        let revoked = session.state();
+        gateway.exchange(session, &mut cab, b"M0A*<;>V-1\n", denied);
+        assert_eq!(session.state(), revoked);
         gateway.reset_clients();
         gateway.exchange(session, &mut cab, b"", "");
 

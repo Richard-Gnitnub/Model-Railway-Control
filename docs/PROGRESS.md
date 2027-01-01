@@ -58,6 +58,22 @@ These preflight checks use synthetic builds and paths. See
 [installed checks and limits](verification.md#installed-simulator) for the
 separate runtime evidence required.
 
+## Engine Driver emergency stops
+
+[Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)
+covers the [selected locomotive stop](operations.md#stop-the-selected-locomotive).
+The [simulator regression](../tests/maryport_engine_driver_cli.rs)
+[failed at `ad6f96f`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53195885223/job/164731660140)
+when the gateway refused `V-1` as an invalid speed. The same case
+[passed at `c46adb7`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53196166494/job/164732559837).
+Each stop form alone brought the shunter to observed standstill under lock.
+The passenger departed and the recording replayed byte for byte.
+The [gateway cases](../src/withrottle/tests/gateway.rs) cover refusals,
+repeated stops, mixed ordinary and emergency requests and a full audit queue.
+Real Android delivery, timing and stopping remain open for
+[#173](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/173)
+and [#96](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/96).
+
 ## Cab decisions
 
 [Preserve cab availability and audit integrity during command refusal](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/179)

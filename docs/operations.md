@@ -187,6 +187,20 @@ The moving handover was exercised with stock Engine Driver 2.44.237 on an
 Android 9 emulator. The repository tests exercise loss of the TCP connection and
 recovery, plus refusal of a second cab while the original lease is held.
 
+### Stop the selected locomotive
+
+The simulator accepts WiThrottle `X` and the exact `V-1` sent by
+[Engine Driver 2.44.237](https://github.com/JMRI/EngineDriver/releases/tag/release-2.44.237)
+as emergency stops for the locomotive on that throttle. Both require the
+current lease and leave the route locked while the train stops. Other
+negative speed values are invalid. Ordinary `V0` and idle `I` remain
+zero-speed requests in the [decision record](#review-private-command-decisions).
+
+The `V0` reply confirms zero demand. Check the observed speed on the TV
+before handing back control. Other trains can keep moving. Only the
+[browser cab emergency stop](protection.md#run-the-emergency-stop-drill)
+latches the whole layout.
+
 ## Run the Maryport driving physics comparison
 
 Use the [local TV bundle](start.md#watch-the-simulation-on-a-tv), then start one

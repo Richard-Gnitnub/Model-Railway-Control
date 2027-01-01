@@ -299,6 +299,66 @@ fn engine_driver_release_returns_the_moving_shunter_while_the_passenger_departs(
 }
 
 #[test]
+fn engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays() {
+    for stop in ["M0A*<;>V-1\n", "M0A*<;>X\n"] {
+        let report = with_maryport_live_pilot(
+            RUN_ID,
+            None,
+            Some(MaryportPilot::EngineDriverDemo),
+            |live| {
+                let mut gateway = Gateway::bind(
+                    "127.0.0.1:0".parse().unwrap(),
+                    live.roster(),
+                    live.locomotives(),
+                )?;
+                let mut phone = Phone::connect(&gateway, "EngineDriver");
+                phone.verify_roster(&mut gateway, live);
+                let mut clock = Instant::now();
+                start(live, clock);
+                let moving = moving_shunter_before_passenger_departure(live, &mut clock);
+                let locks = locked_resources(&moving.state, SHUNTER);
+                phone.send(ACQUIRE);
+                phone.expect(&mut gateway, live, "M0AS3<;>V74");
+                let leased = live.snapshot();
+                let lease = &leased.state.leases[SHUNTER];
+                assert_eq!(lease.owner, Owner::Manual);
+                assert_eq!(lease.requested_speed_mm_per_tick, 140);
+
+                // A companion V0 or a disconnect could stop the train even if this frame failed.
+                phone.send(stop);
+                phone.expect(&mut gateway, live, "M0AS3<;>V0");
+                let pending = live.snapshot();
+                assert_eq!(pending.state.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+                assert_eq!(train(&pending.state, SHUNTER).speed_mm_per_tick, 140);
+                assert_eq!(locked_resources(&pending.state, SHUNTER), locks);
+
+                let stopped = advance_until(live, &mut clock, |snapshot| {
+                    train(&snapshot.state, SHUNTER).speed_mm_per_tick == 0
+                });
+                let departure = advance_until(live, &mut clock, |snapshot| {
+                    train(&snapshot.state, PASSENGER).speed_mm_per_tick > 0
+                });
+                for snapshot in [&stopped, &departure] {
+                    let state = &snapshot.state;
+                    assert_eq!(train(state, SHUNTER).speed_mm_per_tick, 0);
+                    assert_eq!(locked_resources(state, SHUNTER), locks);
+                    assert_eq!(state.leases[SHUNTER].owner, Owner::Manual);
+                    assert_eq!(state.leases[SHUNTER].client, lease.client);
+                    assert_eq!(state.leases[SHUNTER].epoch, lease.epoch);
+                    assert!(state.emergency_stop.is_none());
+                }
+
+                phone.send(RELEASE);
+                phone.expect(&mut gateway, live, "M0-S3<;>");
+                Ok(finish(live, &mut clock))
+            },
+        )
+        .unwrap();
+        assert_cli_replay(&report);
+    }
+}
+
+#[test]
 fn dropped_engine_driver_connection_holds_the_route_until_a_reconciled_reacquisition() {
     let report = with_maryport_live_pilot(
         RUN_ID,

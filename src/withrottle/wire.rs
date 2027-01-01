@@ -126,7 +126,8 @@ fn parse_command(
         b'-' if matches!(value, "" | "r" | "d") => ThrottleCommand::Release,
         b'A' => match value {
             "r" | "d" | "Q" => ThrottleCommand::Release,
-            "X" => ThrottleCommand::EmergencyStop,
+            // Stock Engine Driver 2.44.237 sends V-1 for a throttle emergency stop.
+            "X" | "V-1" => ThrottleCommand::EmergencyStop,
             "I" => ThrottleCommand::Speed(0),
             "qV" => ThrottleCommand::QuerySpeed,
             "qR" => ThrottleCommand::QueryDirection,

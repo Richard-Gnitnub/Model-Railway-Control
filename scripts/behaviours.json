@@ -505,5 +505,12 @@
     "accept": "src/main.rs | maryport_http::tests::audit_decisions::observer_requests_leave_only_the_cab_decisions_and_one_stop_latch",
     "reject": "src/main.rs | maryport_http::tests::audit_decisions::unpaired_refusals_leave_the_cab_in_control_under_lock",
     "replay": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay"
+  },
+  {
+    "requirement": "For #181, accept Engine Driver 2.44.237 V-1 and WiThrottle X independently as stops for the selected locomotive under lock. Reject other negative speeds.",
+    "reproducer": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays",
+    "accept": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays",
+    "reject": "src/lib.rs | withrottle::tests::gateway::malformed_frames_do_not_drive_the_selected_train_or_hide_the_next_query",
+    "replay": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays"
   }
 ]
