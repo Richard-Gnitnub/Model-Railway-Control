@@ -214,9 +214,15 @@ enum SessionChange {
     RestartXo3(Option<Responder>, SavedCheckpoint),
 }
 
+struct LatchedStop {
+    id: usize,
+    first_decision: u64,
+    latest: Instant,
+}
+
 struct Server {
     audit: Audit,
-    last_stop: Option<(usize, u64)>,
+    last_stop: Option<LatchedStop>,
     listener: TcpListener,
     phone: Option<PhoneStation>,
     display: Arc<[u8]>,
@@ -492,6 +498,23 @@ impl Server {
                     responder.reject(rejection);
                     return Ok(None);
                 }
+                // A repeated stop keeps its latch ID but supersedes earlier queued demands.
+                if self
+                    .last_stop
+                    .as_ref()
+                    .is_some_and(|last| request.started <= last.latest)
+                    && matches!(
+                        command,
+                        CabRequest::ResetEmergencyStop { .. }
+                            | CabRequest::Speed { speed_step: 1.., .. }
+                            | CabRequest::CabDrive { .. }
+                    )
+                {
+                    self.audit
+                        .record(decision.result(false, "superseded_by_stop"));
+                    responder.reject(("409 Conflict", "Command superseded by emergency stop."));
+                    return Ok(None);
+                }
                 let before = live.handover_history().1.len();
                 if let CabRequest::LanguageCommand {
                     run_id,
@@ -540,17 +563,23 @@ impl Server {
                 } else {
                     None
                 };
-                let previous = self.last_stop.filter(|(id, _)| Some(*id) == latch);
-                if let Some((_, first)) = previous {
+                let previous = self
+                    .last_stop
+                    .as_ref()
+                    .filter(|last| Some(last.id) == latch)
+                    .map(|last| last.first_decision);
+                if let Some(first) = previous {
                     decision.decision = "duplicate";
                     decision.reason = "already_latched".into();
                     decision.duplicate_of = Some(first);
                 }
                 let sequence = self.audit.record(decision);
-                if let Some(id) = latch
-                    && previous.is_none()
-                {
-                    self.last_stop = Some((id, sequence));
+                if let Some(id) = latch {
+                    self.last_stop = Some(LatchedStop {
+                        id,
+                        first_decision: previous.unwrap_or(sequence),
+                        latest: Instant::now(),
+                    });
                 }
                 self.persist(live)?;
                 match outcome {
@@ -628,6 +657,7 @@ fn view(live: &MaryportLive<'_, '_>, client: Option<&str>) -> LiveSnapshot {
 }
 
 struct Request {
+    started: Instant,
     post: bool,
     path: String,
     client: Option<String>,
@@ -643,7 +673,8 @@ impl Request {
         origin: &str,
         bytes: &mut Vec<u8>,
     ) -> Result<Self, Rejection> {
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let started = Instant::now();
+        let deadline = started + REQUEST_TIMEOUT;
         let end = loop {
             if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                 break end;
@@ -692,6 +723,7 @@ impl Request {
                 return Err(("400 Bad Request", "GET requests do not carry a body."));
             }
             return Ok(Self {
+                started,
                 post,
                 path,
                 client,
@@ -728,6 +760,7 @@ impl Request {
             read_more(stream, bytes, body_end, deadline, Instant::now)?;
         }
         Ok(Self {
+            started,
             post,
             path,
             client,
@@ -892,6 +925,7 @@ mod tests {
 
     pub(super) fn test_request(path: &str, body: Option<Value>) -> Request {
         Request {
+            started: Instant::now(),
             post: body.is_some(),
             path: path.into(),
             client: None,
@@ -1023,6 +1057,7 @@ mod tests {
                 let before = live.snapshot();
                 assert!(!before.state.railway.locks.is_empty());
                 let request = Request {
+                    started: Instant::now(),
                     post: true,
                     path: "/api/cab".into(),
                     client: None,
@@ -1050,6 +1085,7 @@ mod tests {
                 let denied = local_reply(request)?;
                 assert!(denied.starts_with("HTTP/1.1 403 Forbidden"));
                 let view = local_reply(Request {
+                    started: Instant::now(),
                     post: false,
                     path: "/api/state".into(),
                     client: Some(client.into()),
@@ -1086,6 +1122,7 @@ mod tests {
             let mut call = |path: &str, credential: Option<&str>, payload: Value| {
                 let (reply, response) = mpsc::sync_channel(1);
                 let request = Request {
+                    started: Instant::now(),
                     post: true,
                     path: path.to_owned(),
                     client: None,

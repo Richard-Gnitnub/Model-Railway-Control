@@ -602,6 +602,7 @@ mod tests {
             ("start", now + RESPONSE_TIMEOUT),
         ] {
             let request = Request {
+                started: Instant::now(),
                 post: true,
                 path: "/api/cab".into(),
                 client: None,
@@ -658,6 +659,7 @@ mod tests {
         let deadline = now + RESPONSE_TIMEOUT;
         let enqueue = |credential: Option<&str>, train: Option<&str>, body: Value| {
             let request = Request {
+                started: Instant::now(),
                 post: true,
                 path: "/api/cab".into(),
                 client: None,

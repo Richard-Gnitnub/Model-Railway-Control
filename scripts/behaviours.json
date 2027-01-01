@@ -526,5 +526,12 @@
     "accept": "src/main.rs | maryport_http::phone::tests::paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost",
     "reject": "src/main.rs | maryport_http::phone::tests::late_stop_still_needs_pairing_and_current_run",
     "replay": "src/main.rs | maryport_http::phone::tests::paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost"
+  },
+  {
+    "requirement": "For #173, a repeated stop supersedes a queued reset even when the latch ID matches. Retain the original decision and allow a fresh reset only at verified standstill.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "accept": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset",
+    "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "replay": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch"
   }
 ]
