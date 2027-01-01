@@ -48,7 +48,9 @@ With replacement checksums, the former browser step
 [accepted six faulty packages](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53059394796).
 The [independent comparison](../scripts/check_package.py)
 [rejected all six at `d0ebd92`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53059517447/job/164300813824).
-These preflight checks use synthetic builds. See
+The [browser path regression](../tools/gui-checks/installation.unit.mjs)
+[exposed checkout fallback and mixed paths](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53060283117).
+These preflight checks use synthetic builds and paths. See
 [installed checks and limits](verification.md#installed-simulator) for the
 separate runtime evidence required.
 

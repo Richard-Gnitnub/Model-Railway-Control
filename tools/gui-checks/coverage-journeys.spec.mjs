@@ -1,10 +1,7 @@
-import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
 import { expect, test as base, visit, reload } from './coverage-fixture.mjs';
-import { binaryPath, controllerOptions, displayPath, launchMaryport } from './support.mjs';
+import { displayPath, launchMaryport, replayDownload } from './support.mjs';
 
 // Keep the earlier operating modes and their interlocks exercised alongside
 // the automatic cab. Each case runs against its own virtual controller.
@@ -234,7 +231,7 @@ test('a paired cab can download a finished replay and loses controls when author
     await expect(phone.locator('#live-feedback')).toContainText('Recording unavailable');
     const [download] = await Promise.all([phone.waitForEvent('download'), replay.click()]);
     expect(download.suggestedFilename()).toBe('maryport-operating-session.json');
-    const report = JSON.parse(await readFile(await download.path(), 'utf8'));
+    const report = JSON.parse(await replayDownload(await download.path()));
     const timetable = (await live.state()).operating_session;
     expect(report.operating_session).toEqual(timetable);
     expect(timetable.movements.every(m => m.status === 'completed')).toBe(true);
@@ -357,11 +354,7 @@ test('the installed braking profile stops the passenger under lock and replays t
     await expect(link).toBeVisible(wait);
     const [download] = await Promise.all([cab.waitForEvent('download'), link.click()]);
     const path = await download.path();
-    const bytes = await readFile(path);
-    const { stdout } = await promisify(execFile)(binaryPath, ['replay', path], {
-      ...controllerOptions, encoding: 'buffer', maxBuffer: bytes.length + 1,
-    });
-    expect(stdout.equals(bytes)).toBe(true);
+    await replayDownload(path);
   });
 
 test('a detector checkpoint discards pre-restart clearance and keeps passenger locks until acknowledgement',

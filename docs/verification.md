@@ -1005,9 +1005,14 @@ connection loss and emergency-stop status. They verify that the Signals and
 Route locks sections stay in place through a proof loss and that longer proof
 details remain accessible by keyboard. They also cover pairing, moving phone
 handover, both locomotive desks, the reviewed speech transcript and session
-recovery. The paired tests use a private IPv4 interface on the host. To test an
-installed binary and TV bundle, set `MARYPORT_GUI_BINARY` and
-`MARYPORT_GUI_DISPLAY` to their paths. GitHub Actions runs the browser checks
+recovery. The paired tests use a private IPv4 interface on the host.
+For installed checks set `MARYPORT_GUI_ROOT` to the absolute path of the
+fresh, verified installation in the runner's temporary directory. Create
+a new private sibling directory named `maryport-home` with mode 700 for
+state. The controller runs from the installation with no tool search path.
+The older `MARYPORT_GUI_BINARY` and `MARYPORT_GUI_DISPLAY` settings also
+select this directory using their standard paths under `target/`. Mixed
+paths fail before launch. GitHub Actions runs the browser checks
 separately from the Rust checks. [TV checks](../tools/gui-checks/tv.spec.mjs) ·
 [Cab checks](../tools/gui-checks/cab.spec.mjs)
 

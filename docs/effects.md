@@ -121,6 +121,12 @@ drive from a paired phone during the same session.
 
 ### Generate ElevenLabs crew voices
 
+This optional developer example needs Python 3 and a separate source tree
+at the commit in `target/evidence/BUILD.json`. Run the commands there.
+Copy the matching executable into that tree's `target/release/` directory.
+Write the custom display only to that tree's `target/tv-display/index.html`.
+Leave the installed controller and verified display together and unchanged.
+
 Studio is the preferred recording workflow. Keep private recordings and the
 resulting custom HTML out of public CI. To use your Studio exports for playback,
 put them in your local voice directory and run the TV builder with the

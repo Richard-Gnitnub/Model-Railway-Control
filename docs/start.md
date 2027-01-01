@@ -35,8 +35,18 @@ checksum tools and a browser. No compiler or source files are needed.
    attempt with the delivery record. All checksums must pass. Stop on a
    mismatch, missing evidence or failed command. For an expired package or
    partial retry without matching evidence, request a fresh complete run.
-   Never fill gaps from another installation. Repeat the integrity checks
-   before reuse. Keep the original verified tar.
+   Never fill gaps from another installation. Keep the original verified tar.
+
+Before reuse, repeat step 1. From inside `maryport`, compare the installed
+checksum list with the copy from that verified tar before checking the
+files. Stop on any difference or error, even if the installed list alone
+passes. Preserve any private sessions and use a fresh installation.
+
+```sh
+tar -xOf ../maryport.tar target/evidence/SHA256SUMS |
+  cmp - target/evidence/SHA256SUMS &&
+  sha256sum --check --strict target/evidence/SHA256SUMS
+```
 
 Run the examples from this installation directory. It contains the controller,
 the offline TV, this guide and the [command reference](reference.md).

@@ -4,12 +4,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tomllib
-
-from package_simulator import operator_guide
-
 
 # Independent of the packager's selection and the archive's own manifest.
 EXAMPLES = {"b00", "b01", "b02", "b03", "b04", "b05", "b06", "b07",
@@ -26,6 +24,20 @@ EXPECTED = {
     "docs/maryport-r13-signals.svg", "docs/maryport-cab-view-b.svg", "docs/maryport-cab-view-c.svg",
     *(f"tests/fixtures/{name}.json" for name in EXAMPLES),
 }
+
+
+def check_guide(name, guide, source):
+    """Undo only pinned engineering links, leaving operator links intact."""
+    def relative(match):
+        path = match[1]
+        if path in EXPECTED:
+            raise ValueError(f"Offline link in {name} points online: {path}")
+        return "](" + os.path.relpath(path, Path(name).parent)
+
+    for link in re.findall(r"\]\(([^)#\s]+)", guide):
+        if ":" not in link and os.path.normpath(Path(name).parent / link) not in EXPECTED:
+            raise ValueError(f"Missing offline link in {name}: {link}")
+    return re.sub(re.escape(f"]({source}/") + r"([^#)\s]+)", relative, guide).encode()
 
 
 def install():
@@ -60,7 +72,7 @@ def install():
                 original = subprocess.check_output(["git", "show", f"HEAD:{name}"], cwd=root)
                 if name.endswith(".md"):
                     source = f"https://github.com/{env['GITHUB_REPOSITORY']}/blob/{commit}"
-                    original = operator_guide(name, original.decode(), source).encode()
+                    data = check_guide(name, data.decode(), source)
                 matches = data == original
             if not matches:
                 raise ValueError(f"Does not match the tested build: {name}")

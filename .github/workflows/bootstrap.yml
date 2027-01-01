@@ -187,6 +187,7 @@ jobs:
           mkdir -p target/displays
           mkdir -m 700 "$RUNNER_TEMP/maryport-home"
           npm --prefix tools/gui-checks test -- --reporter=list,junit --forbid-only
+          tar -xOf maryport.tar target/evidence/SHA256SUMS | cmp - "$MARYPORT_GUI_ROOT/target/evidence/SHA256SUMS"
           (cd "$MARYPORT_GUI_ROOT" && sha256sum --check --strict target/evidence/SHA256SUMS)
           python3 scripts/regression_report.py target/browser.xml
       - name: Measure JavaScript and CSS with Monocart
