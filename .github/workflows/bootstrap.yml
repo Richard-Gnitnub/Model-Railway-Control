@@ -161,6 +161,14 @@ jobs:
           python3 "$GITHUB_WORKSPACE/scripts/check_package.py"
           (cd "$RUNNER_TEMP/maryport" && sha256sum --check --strict target/evidence/SHA256SUMS)
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - name: Exercise the installed examples without source or development fixtures
+        run: |
+          git sparse-checkout set scripts
+          [[ ! -e src && ! -e tools && ! -e tests ]]
+          [[ "$(uname -m)" == x86_64 ]]
+          grep -Fx 'VERSION_ID="24.04"' /etc/os-release
+          (cd "$RUNNER_TEMP/maryport" && python3 "$GITHUB_WORKSPACE/scripts/test_installed.py" -v)
+          git sparse-checkout disable
       - name: Install pinned browser test dependencies
         working-directory: tools/gui-checks
         run: |
@@ -172,13 +180,14 @@ jobs:
         run: node --test coverage-*.unit.mjs
       - name: Verify TV and browser cabs
         env:
-          MARYPORT_GUI_BINARY: ${{ runner.temp }}/maryport/target/release/model-railway-control
-          MARYPORT_GUI_DISPLAY: ${{ runner.temp }}/maryport/target/tv-display/index.html
+          MARYPORT_GUI_ROOT: ${{ runner.temp }}/maryport
           MARYPORT_COVERAGE: '1'
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: ${{ github.workspace }}/target/browser.xml
         run: |
           mkdir -p target/displays
+          mkdir -m 700 "$RUNNER_TEMP/maryport-home"
           npm --prefix tools/gui-checks test -- --reporter=list,junit --forbid-only
+          (cd "$MARYPORT_GUI_ROOT" && sha256sum --check --strict target/evidence/SHA256SUMS)
           python3 scripts/regression_report.py target/browser.xml
       - name: Measure JavaScript and CSS with Monocart
         id: ui

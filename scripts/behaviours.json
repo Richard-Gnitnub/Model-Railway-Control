@@ -490,5 +490,13 @@
     "accept": "tests/maryport_operating_session_cli.rs | commands::help_distinguishes_json_streams_from_the_required_bench_file",
     "reject": "tests/maryport_operating_session_cli.rs | commands::help_lists_local_controls_and_incomplete_commands_never_start_them",
     "replay": "tests/b02_cli.rs | b02_replay_repeats_the_full_recording_across_processes"
+  },
+  {
+    "requirement": "For #174, ship all twelve inputs with the verified controller, display and guides. Refuse incomplete or substituted installations before use.",
+    "reproducer": "scripts/test_pipeline.py | VerificationWorkflow.test_standalone_archive_includes_every_operator_input",
+    "integrity": "scripts/test_pipeline.py | VerificationWorkflow.test_browser_rejects_a_substitution_even_with_matching_package_checksums",
+    "accept": "coverage-journeys.spec.mjs | the installed braking profile stops the passenger under lock and replays the cab download byte for byte",
+    "reject": "tests/maryport_operating_session_cli.rs | commands::missing_displays_and_busy_cab_or_throttle_ports_abort_startup",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_braking_pilot_caps_withrottle_and_stops_short_under_lock"
   }
 ]

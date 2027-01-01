@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, test, visit } from './coverage-fixture.mjs';
-import { binaryPath, launchMaryport } from './support.mjs';
+import { binaryPath, controllerOptions, launchMaryport } from './support.mjs';
 
 const tickMs = 550;
 const shunter = state => state.railway.locomotives.find(train => train.id === 'shunter');
@@ -136,7 +136,7 @@ test('R13 local cab calls and drives all four goods moves while the passenger ru
       await download.saveAs(path);
       const bytes = await readFile(path);
       const { stdout } = await promisify(execFile)(binaryPath, ['replay', path], {
-        encoding: 'buffer', maxBuffer: 64 * 1024 * 1024,
+        ...controllerOptions, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024,
       });
       expect(stdout.equals(bytes)).toBe(true);
       const report = JSON.parse(bytes.toString());

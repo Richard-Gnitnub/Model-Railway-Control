@@ -944,6 +944,35 @@ command. Finish the timetable and compare both packages’ replay output with th
 downloaded report. [Qualification harness](../tests/maryport_qualification.rs) ·
 [Session recovery](protection.md#recover-a-live-maryport-session)
 
+### Installed simulator
+
+For [the standalone package](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/174),
+the browser job compares the downloaded tar with the build job’s digest
+before extraction. It checks the [expected inventory](../scripts/check_package.py),
+file types, permissions, identity and checksums. The binary and HTML must
+match the hashes taken before packaging. Inputs and guides come from the
+tested Git tree. Operator links stay local. Other project links point to
+that commit. Only the successful trusted main run can provide the separate
+[delivery record](start.md#run-the-headless-simulation).
+
+On hosted Ubuntu 24.04 x86-64, the [installed examples](../scripts/test_installed.py)
+run outside the checkout while its source, tools and fixtures are absent.
+The simulator has a fresh home and an empty command search path. Compare
+each simulation with replay, check the six generated fleet sizes and
+connect to the B04 live roster on loopback. The checkout then supplies the
+browser harness, coverage sources and separate custom audio checks.
+The [braking pilot](../tools/gui-checks/coverage-journeys.spec.mjs) uses the
+installed profile, checks the stop under lock and compares the downloaded
+cab report with the installed executable’s replay byte for byte.
+
+Retain the run, attempt, tar hash, file checks, commands, startup, service
+state and replay results separately for each [clean installation](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/95).
+Keep exact environment details private. A hosted runner still has development
+tools. Clean Ubuntu and matching Linux Mint installations, release history
+and the [device and interface demonstrations](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/96)
+require separate evidence. Leave unavailable cases unverified. A branch
+run cannot deliver a verified release.
+
 ### Verify browser GUIs
 
 The [display suite](../tools/gui-checks/displays.spec.mjs) captures the

@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, test as base, visit, reload } from './coverage-fixture.mjs';
-import { displayPath, launchMaryport } from './support.mjs';
+import { binaryPath, controllerOptions, displayPath, launchMaryport } from './support.mjs';
 
 // Keep the earlier operating modes and their interlocks exercised alongside
 // the automatic cab. Each case runs against its own virtual controller.
@@ -332,6 +334,34 @@ test('the point pilot holds the lift-out at red through disagreement, disconnect
     await expect(tv.locator('#point-proof-status')).toHaveText('Position proved');
     await expect(cab.locator('#live-recording')).toBeVisible(wait);
     await expect(aspect).toHaveText('Red · Stop');
+  });
+
+test('the installed braking profile stops the passenger under lock and replays the cab download byte for byte',
+  async ({ page: cab, context, serve }) => {
+    const live = await serve({ withrottle: true, tickMs: 90,
+      args: ['--braking-profile', 'tests/fixtures/maryport-braking-profile.json'] });
+    const tv = await context.newPage();
+    await openViews(live, cab, tv);
+    await expect(cab.locator('#live-start-drill')).toHaveText('Start braking pilot');
+    await send(cab, '#live-start-drill', 'start_drill');
+    await expect(tv.locator('#detector-headline')).toContainText('Unknown', wait);
+    await expect.poll(async () => train(await live.state()).speed_mm_per_tick).toBe(0);
+    const stopped = await live.state();
+    expect(train(stopped)).toMatchObject({ block: 'up-east', position_mm: 89 });
+    expect(locks(stopped)).toHaveProperty('block:up-ne-liftout');
+    await expect(cab.locator('#live-acknowledge-detector')).toBeDisabled();
+    const fresh = await send(cab, '#live-restore-feedback', 'restore_feedback');
+    expect(locks(fresh)).toEqual(locks(stopped));
+    await send(cab, '#live-acknowledge-detector', 'acknowledge_detector');
+    const link = cab.locator('#live-recording');
+    await expect(link).toBeVisible(wait);
+    const [download] = await Promise.all([cab.waitForEvent('download'), link.click()]);
+    const path = await download.path();
+    const bytes = await readFile(path);
+    const { stdout } = await promisify(execFile)(binaryPath, ['replay', path], {
+      ...controllerOptions, encoding: 'buffer', maxBuffer: bytes.length + 1,
+    });
+    expect(stdout.equals(bytes)).toBe(true);
   });
 
 test('a detector checkpoint discards pre-restart clearance and keeps passenger locks until acknowledgement',

@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const repository = fileURLToPath(new URL('../../', import.meta.url));
-const target = resolve(repository, process.env.CARGO_TARGET_DIR ?? 'target');
+const installed = process.env.MARYPORT_GUI_ROOT;
+const target = installed ? resolve(installed, 'target') : resolve(repository, process.env.CARGO_TARGET_DIR ?? 'target');
+export const controllerOptions = installed
+  ? { cwd: installed, env: { HOME: resolve(installed, '../maryport-home'), PATH: '' } }
+  : { cwd: repository };
 export const binaryPath = resolve(process.env.MARYPORT_GUI_BINARY ?? `${target}/release/model-railway-control`);
 export const displayPath = resolve(process.env.MARYPORT_GUI_DISPLAY ?? `${target}/tv-display/index.html`);
 
@@ -34,7 +38,7 @@ export async function launchMaryport({
   if (withrottle) options.push('127.0.0.1:0');
   if (operator) options.push('--operator-station', `${operatorAddress()}:0`);
   if (checkpoint) options.push(recover ? '--checkpoint' : '--new-checkpoint', checkpoint);
-  const child = spawn(binaryPath, [...options, ...args], {stdio: ['ignore', 'pipe', 'pipe']});
+  const child = spawn(binaryPath, [...options, ...args], { ...controllerOptions, stdio: ['ignore', 'pipe', 'pipe'] });
   const lines = createInterface({input: child.stdout});
   const log = [];
   child.stderr.setEncoding('utf-8').on('data', (data) => log.push(data));
