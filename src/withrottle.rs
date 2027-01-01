@@ -271,6 +271,7 @@ struct Selection {
     address: Address,
     epoch: u64,
     acquisition: Option<u64>,
+    emergency_stopped: bool,
     advertised_step: u8,
     advertised_direction: Direction,
 }
@@ -559,6 +560,11 @@ impl Client {
                 client,
                 epoch,
             },
+            // Stock frames cannot prove a positive demand was issued after the stop.
+            ThrottleCommand::Speed(1..) if selected.emergency_stopped => {
+                self.motion(&session.throttle_state(), entry, epoch)?;
+                return Err("Emergency stop is active");
+            }
             ThrottleCommand::Speed(speed_step) => HandoverEvent::ManualSpeed {
                 locomotive,
                 client,
@@ -613,6 +619,8 @@ impl Client {
                 self.slots.insert(
                     slot,
                     Selection {
+                        emergency_stopped: selected.emergency_stopped
+                            || matches!(command, ThrottleCommand::EmergencyStop),
                         advertised_step: speed,
                         advertised_direction: direction,
                         ..selected
@@ -669,7 +677,8 @@ impl Client {
             })
             .ok_or("Locomotive is not on the simulation roster")?;
 
-        let (epoch, state) = if let Some(selected) = self.slots.get(&slot) {
+        let previous = self.slots.get(&slot);
+        let (epoch, state) = if let Some(selected) = previous {
             if selected.address != address {
                 return Err("Release the current locomotive before selecting another");
             }
@@ -697,6 +706,7 @@ impl Client {
                 address,
                 epoch,
                 acquisition: None,
+                emergency_stopped: previous.is_some_and(|s| s.emergency_stopped),
                 advertised_step: speed,
                 advertised_direction: direction,
             },
