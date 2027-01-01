@@ -512,5 +512,12 @@
     "accept": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays",
     "reject": "src/lib.rs | withrottle::tests::gateway::malformed_frames_do_not_drive_the_selected_train_or_hide_the_next_query",
     "replay": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays"
+  },
+  {
+    "requirement": "For #173, keep a selected locomotive stopped under lock after V-1 or X despite pending replies, positive speed, ordinary zero or reselection. Preserve reconciled release and independent traffic.",
+    "reproducer": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop",
+    "accept": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays",
+    "reject": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop",
+    "replay": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop"
   }
 ]

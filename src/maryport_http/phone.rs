@@ -391,6 +391,87 @@ mod tests {
     }
 
     #[test]
+    fn paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost() -> Result<(), String> {
+        use crate::maryport_http::{
+            Responder,
+            tests::{test_request, test_server},
+        };
+        use model_railway_control::{
+            handover::{EmergencyStopState, Outcome},
+            maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
+        };
+        use std::io::Write;
+
+        let mut server = test_server();
+        let run = getrandom::u64().unwrap();
+        server.audit = Audit::start(run);
+        let station = server.phone.as_mut().unwrap();
+        let invitation = json!({"code": station.invitation}).to_string();
+        let joined = station.join(invitation.as_bytes()).unwrap();
+        let token = joined["credential"].as_str().unwrap();
+        let now = Instant::now();
+        for _ in 0..CONNECTION_LIMIT {
+            let pending = PendingRequest {
+                request: test_request("/api/state", None),
+                reply: mpsc::sync_channel(1).0,
+                deadline: now + RESPONSE_TIMEOUT,
+            };
+            station.request_queue.try_send(pending).unwrap();
+        }
+        let host = station.listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(host).unwrap();
+        let body = json!({"action":"emergency_stop","client":"phone-1","run_id":12}).to_string();
+        let message = format!(
+            "POST /api/cab HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+             X-Maryport-Phone: {token}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        client.write_all(message.as_bytes()).unwrap();
+        let (stream, _) = station.listener.accept().unwrap();
+        station.start_worker(stream, &server.audit, 0).unwrap();
+        drop(client);
+        station.workers.pop().unwrap().join().unwrap();
+
+        // Poll at the same logical instant so every ordinary request is still eligible.
+        let first = station.next_request(now, &server.audit, 0).unwrap();
+        assert_eq!(first.request.path, "/api/cab");
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let start = CabRequest::Start {
+                run_id: 12,
+                client: "local".into(),
+            };
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            live.tick(now);
+            let moving = live.snapshot().state;
+            assert!(moving.leases["shunter"].requested_speed_mm_per_tick > 0);
+            assert!(!moving.railway.locks.is_empty());
+            server.serve_request(first.request, Responder::Phone(first.reply), live)?;
+            let stopping = live.snapshot().state;
+            assert_eq!(stopping.emergency_stop, Some(EmergencyStopState::Stopping));
+            assert_eq!(stopping.leases["shunter"].requested_speed_mm_per_tick, 0);
+            live.tick(Instant::now());
+            let stopped = live.snapshot().state;
+            assert_eq!(
+                stopped.emergency_stop,
+                Some(EmergencyStopState::StandstillVerified)
+            );
+            assert_eq!(stopped.railway.locks, moving.railway.locks);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, run, 1);
+        assert!(!data.contains(token));
+        let row: Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(row["operator"], "phone-1");
+        assert_eq!(row["action"], "emergency_stop");
+        assert_eq!(row["decision"], "accepted");
+        Ok(())
+    }
+
+    #[test]
     fn queued_requests_expire_at_deadline_except_for_emergency_stop() {
         let mut station =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
