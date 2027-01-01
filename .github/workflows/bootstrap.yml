@@ -109,8 +109,12 @@ jobs:
       - name: Package the exact simulator and TV used for browser tests
         id: package
         run: |
-          sha256sum target/release/model-railway-control target/tv-display/index.html > target/evidence/SHA256SUMS
-          tar -cf target/maryport.tar target/release/model-railway-control target/tv-display/index.html target/evidence/SHA256SUMS
+          built=(target/release/model-railway-control target/tv-display/index.html)
+          resources=(tests/fixtures/{b0{0..7},b09,b11,b04_live,maryport-braking-profile}.json)
+          sha256sum "${built[@]}" > target/evidence/SHA256SUMS
+          (cd "$GITHUB_WORKSPACE" && sha256sum "${resources[@]}") >> target/evidence/SHA256SUMS
+          tar -cf target/maryport.tar "${built[@]}" target/evidence/SHA256SUMS \
+            -C "$GITHUB_WORKSPACE" "${resources[@]}"
           echo "sha256=$(sha256sum target/maryport.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "run=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - id: archive
