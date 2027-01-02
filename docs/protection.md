@@ -387,7 +387,13 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
    locks, rejected commands and reset.
 
 You can press **Emergency stop** while waiting for a start, stop or reset
-reply. Check the live indication even if a reply is lost. Repeating the stop keeps
+reply. If the session is still **Ready**, a valid stop cancels earlier queued
+starts, including signal, XO3 and AWS drills. The cab can report that the
+session is not running. No stop is latched. Check the live state and send a
+fresh start only when you intend to run. If the session has already started,
+the usual layout stop applies.
+
+Check the live indication even if a reply is lost. Repeating the stop keeps
 the latch and cancels any earlier reset still waiting in the phone queue.
 The cab sends throttle, desk power and reset without waiting for a heartbeat
 reply. A late heartbeat cannot submit those commands after another cab stops.

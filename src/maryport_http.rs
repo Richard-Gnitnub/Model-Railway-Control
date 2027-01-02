@@ -214,15 +214,15 @@ enum SessionChange {
     RestartXo3(Option<Responder>, SavedCheckpoint),
 }
 
-struct LatchedStop {
-    id: usize,
-    first_decision: u64,
-    barrier: Instant,
+struct StopBarrier {
+    at: Instant,
+    // Only a running session has a latch ID and an original audit decision to link.
+    latch: Option<(usize, u64)>,
 }
 
 struct Server {
     audit: Audit,
-    last_stop: Option<LatchedStop>,
+    last_stop: Option<StopBarrier>,
     listener: TcpListener,
     phone: Option<PhoneStation>,
     display: Arc<[u8]>,
@@ -497,14 +497,18 @@ impl Server {
                     responder.reject(rejection);
                     return Ok(None);
                 }
-                // A repeated stop keeps its latch ID but supersedes earlier queued demands.
+                // A stop can overtake a queued start while the session is still Ready.
                 if self
                     .last_stop
                     .as_ref()
-                    .is_some_and(|last| request.started <= last.barrier)
+                    .is_some_and(|last| request.started <= last.at)
                     && matches!(
                         command,
-                        CabRequest::ResetEmergencyStop { .. }
+                        CabRequest::Start { .. }
+                            | CabRequest::StartDrill { .. }
+                            | CabRequest::StartXo3Drill { .. }
+                            | CabRequest::StartAwsDrill { .. }
+                            | CabRequest::ResetEmergencyStop { .. }
                             | CabRequest::Speed {
                                 speed_step: 1..,
                                 ..
@@ -537,6 +541,7 @@ impl Server {
                     );
                     return Ok(None);
                 }
+                let stop_in_ready = live.stop_in_ready(&command);
                 let outcome = match request.locomotive.as_deref() {
                     Some(locomotive) => live.operator_command(locomotive, command, now),
                     None => live.command(command, now),
@@ -568,26 +573,26 @@ impl Server {
                 let previous = self
                     .last_stop
                     .as_ref()
-                    .filter(|last| Some(last.id) == latch)
-                    .map(|last| last.first_decision);
+                    .and_then(|last| last.latch)
+                    .filter(|(id, _)| Some(*id) == latch)
+                    .map(|(_, first)| first);
                 if let Some(first) = previous {
                     decision.decision = "duplicate";
                     decision.reason = "already_latched".into();
                     decision.duplicate_of = Some(first);
                 }
                 let sequence = self.audit.record(decision);
-                if let Some(id) = latch {
-                    self.last_stop = Some(LatchedStop {
-                        id,
-                        first_decision: previous.unwrap_or(sequence),
-                        barrier: Instant::now(),
+                if stop_in_ready || latch.is_some() {
+                    self.last_stop = Some(StopBarrier {
+                        at: Instant::now(),
+                        latch: latch.map(|id| (id, previous.unwrap_or(sequence))),
                     });
                 } else if clear_stop
                     && outcome == Ok(Outcome::Applied)
                     && let Some(last) = &mut self.last_stop
                 {
                     // Only a demand admitted after reset can restore manual traction.
-                    last.barrier = Instant::now();
+                    last.at = Instant::now();
                 }
                 self.persist(live)?;
                 match outcome {

@@ -117,6 +117,13 @@ returned. The [Rust cases](https://github.com/Richard-Gnitnub/Model-Railway-Cont
 checked fresh power on the same lease, emergency priority at the ordinary
 queue deadline, unavailable audit storage and a full audit queue.
 
+With both requests still queued, [the stop overtook the start at `ada21e8`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53286509826/job/165021214974).
+The writer refused the stop in Ready and then entered Running. The
+[paired phone regression](../src/maryport_http/phone.rs) requires the
+earlier start to leave the railway unchanged. It checks ordinary, signal,
+XO3 and AWS starts against the audit and replay. The [PR evidence](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/183)
+links the tested revisions.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)
