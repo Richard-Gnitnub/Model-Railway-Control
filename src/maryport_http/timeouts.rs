@@ -242,7 +242,10 @@ fn a_complete_local_stop_preempts_traction_before_a_due_tick() -> Result<(), Str
             train.position_mm,
         );
         let expected = ("HTTP/1.1 409 Conflict", 0, 0, parked.position_mm);
-        assert_eq!(observed, expected, "speed reply, demand, speed and position");
+        assert_eq!(
+            observed, expected,
+            "speed reply, demand, speed and position"
+        );
         assert_eq!(train.block, parked.block);
         assert!(first.emergency_stop.is_some());
         assert_eq!(rows[0]["action"], "emergency_stop");
