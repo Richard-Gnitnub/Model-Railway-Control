@@ -90,6 +90,13 @@ pub fn serve_withrottle(
 /// The simulator owns movement authority and records operations for replay.
 pub trait ThrottleSession {
     fn throttle_revision(&self) -> usize;
+
+    /// Sequence of the last successful layout stop reset, initially zero.
+    /// Without reset history, treat any revision change as a possible reset.
+    fn throttle_reset_sequence(&self) -> usize {
+        self.throttle_revision()
+    }
+
     fn throttle_state(&self) -> HandoverState;
     fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep;
 }
@@ -97,6 +104,10 @@ pub trait ThrottleSession {
 impl ThrottleSession for Session<'_> {
     fn throttle_revision(&self) -> usize {
         self.sequence()
+    }
+
+    fn throttle_reset_sequence(&self) -> usize {
+        self.last_emergency_reset()
     }
 
     fn throttle_state(&self) -> HandoverState {
@@ -169,6 +180,7 @@ pub struct Gateway {
     roster: Vec<RosterItem>,
     clients: Vec<Client>,
     next_client: u64,
+    last_reset: usize,
     display_name: &'static str,
     audit: Option<Audit>,
 }
@@ -201,6 +213,7 @@ impl Gateway {
             roster,
             clients: Vec::new(),
             next_client: 1,
+            last_reset: 0,
             display_name,
             audit: None,
         })
@@ -217,6 +230,7 @@ impl Gateway {
     /// Close sockets from a completed session when the host resets the simulation.
     pub fn reset_clients(&mut self) {
         self.clients.clear();
+        self.last_reset = 0;
     }
 
     /// Handle pending socket work without advancing the simulation clock.
@@ -240,8 +254,13 @@ impl Gateway {
             }
         }
 
+        // The entire stop and reset can occur between polls. Only old fragments cross it.
+        let reset = session.throttle_reset_sequence();
+        let reset_since_poll = reset != self.last_reset;
+        self.last_reset = reset;
         let audit = self.audit.as_ref();
         self.clients.retain_mut(|client| {
+            client.frame_during_stop |= reset_since_poll && !client.frame.is_empty();
             if client.poll(session, &self.roster, audit) {
                 true
             } else {

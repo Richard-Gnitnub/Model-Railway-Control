@@ -575,6 +575,7 @@ pub fn with_session<T>(
                 detector_hold: None,
                 detector_recovery_required: false,
                 emergency_stop: None,
+                last_emergency_reset: 0,
                 signal: scenario.signal.clone().map(|config| Signal {
                     config,
                     clear_sample_tick: None,
@@ -666,6 +667,7 @@ pub struct Session<'a> {
     detector_hold: Option<DetectorHold>,
     detector_recovery_required: bool,
     emergency_stop: Option<(usize, EmergencyStopState)>,
+    last_emergency_reset: usize,
     signal: Option<Signal>,
     route_signals: Vec<RouteSignal>,
     xo3: Option<Xo3Snapshot>,
@@ -719,6 +721,10 @@ struct PointSample {
 impl Session<'_> {
     pub(crate) fn sequence(&self) -> usize {
         self.sequence
+    }
+
+    pub(crate) fn last_emergency_reset(&self) -> usize {
+        self.last_emergency_reset
     }
 
     pub fn state(&self) -> HandoverState {
@@ -1340,6 +1346,7 @@ impl Session<'_> {
                 if self.all_stopped_and_reconciled() =>
             {
                 self.emergency_stop = None;
+                self.last_emergency_reset = self.sequence;
                 Outcome::Applied
             }
             Some(_) => Outcome::Unreconciled,

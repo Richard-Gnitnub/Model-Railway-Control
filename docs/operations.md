@@ -211,8 +211,9 @@ current bounded read before disconnecting. It refuses further speed and
 release requests in that read. A disconnect can stop a train without
 proving that the gateway received the stop frame. Check the audit record.
 The gateway rejects positive speed buffered across a layout stop, even
-if the frame ends after reset. It cannot date a frame that first reaches
-the gateway after reset.
+when the stop and reset both occur between gateway polls. A fresh frame
+still needs a valid selection and lease. The gateway cannot date a frame
+that first reaches it after reset.
 
 ## Run the Maryport driving physics comparison
 

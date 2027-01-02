@@ -155,7 +155,14 @@ With a complete paired stop waiting at dispatch, [a queued reset cleared
 the latch](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53327401206/job/165149997885).
 The [reset regression](../src/maryport_http/phone.rs) requires HTTP 409,
 the original latch and locks, and a refusal recorded at the revision
-of the repeated stop. A fresh reset still requires verified standstill.
+of the repeated stop. [The same case passed at `b7ca0f3`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53330319572/job/165159269824).
+A fresh reset still requires verified standstill.
+
+That run still restored a demand of 120 mm/tick
+when the stop, standstill and reset occurred between WiThrottle polls.
+The [gateway regression](../src/withrottle.rs) checks that only the final
+delimiter arrives after reset. The buffered demand must leave power at
+zero, while a fresh frame can request speed on the same lease.
 
 ## Engine Driver emergency stops
 

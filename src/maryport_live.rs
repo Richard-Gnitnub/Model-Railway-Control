@@ -3318,6 +3318,10 @@ impl ThrottleSession for MaryportLive<'_, '_> {
         self.revision()
     }
 
+    fn throttle_reset_sequence(&self) -> usize {
+        self.session.last_emergency_reset()
+    }
+
     fn throttle_state(&self) -> HandoverState {
         self.state().clone()
     }
