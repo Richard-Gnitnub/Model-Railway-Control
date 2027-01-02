@@ -163,6 +163,13 @@ when the stop, standstill and reset occurred between WiThrottle polls.
 The [gateway regression](../src/withrottle.rs) checks that only the final
 delimiter arrives after reset. The buffered demand must leave power at
 zero, while a fresh frame can request speed on the same lease.
+[Both regressions passed at `8b080bf`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53331250053/job/165162215850).
+
+When a cab expired between a repeated stop and refusal of an older reset,
+[the audit at `4dc73ed`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53333686715/job/165170047221)
+attributed the refusal to the disconnect at revision 10. The reset
+must refer to the stop at revision 9. The disconnect keeps its own
+ownership record. The latch and route locks remain in place.
 
 ## Engine Driver emergency stops
 

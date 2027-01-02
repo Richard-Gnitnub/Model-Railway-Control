@@ -221,7 +221,9 @@ enum SessionChange {
 }
 
 struct StopBarrier {
-    at: Instant,
+    stopped_at: Instant,
+    revision: usize,
+    blocked_through: Instant,
     // Only a running session has a latch ID and an original audit decision to link.
     latch: Option<(usize, u64)>,
 }
@@ -649,11 +651,13 @@ impl Server {
                             .is_some_and(|phone| phone.uncertain(request.started))
                     };
                     let stale_traction = !check_intake && refill;
-                    if self
-                        .last_stop
-                        .as_ref()
-                        .is_some_and(|last| request.started <= last.at || stale_traction)
+                    if let Some(last) = &self.last_stop
+                        && (request.started <= last.blocked_through || stale_traction)
                     {
+                        // A later cab timeout has its own revision and audit decision.
+                        if clear_stop && request.started <= last.stopped_at {
+                            decision.revision = last.revision;
+                        }
                         self.audit
                             .record(decision.result(false, "superseded_by_stop"));
                         responder.reject(("409 Conflict", "Command superseded by emergency stop."));
@@ -746,12 +750,14 @@ impl Server {
                     }
                     if stopped {
                         self.last_stop = Some(StopBarrier {
-                            at,
+                            stopped_at: at,
+                            revision: live.revision(),
+                            blocked_through: at,
                             latch: latch.map(|id| (id, previous.unwrap_or(sequence))),
                         });
                     } else if let Some(last) = &mut self.last_stop {
                         // Only a demand admitted after reset can restore manual traction.
-                        last.at = at;
+                        last.blocked_through = at;
                     }
                 }
                 match outcome {

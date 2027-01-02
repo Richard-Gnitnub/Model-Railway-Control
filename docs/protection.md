@@ -410,6 +410,8 @@ The writer normally checks up to eight waiting connections per listener.
 At stop and reset it can mark a ninth connection. The next check can
 inspect all nine. The audit records `superseded_by_stop` for a known
 earlier start or reset and `ordering_uncertain` when it cannot tell the order.
+A reset overtaken by a stop refers to that stop's revision in the audit,
+even if a cab disconnects before the reset is refused.
 The server cannot establish when a handset sent a request.
 
 Check the live indication even if a reply is lost. Repeating the stop keeps

@@ -659,5 +659,18 @@
     "accept": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset",
     "reject": "src/lib.rs | withrottle::tests::buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls",
     "replay": "src/lib.rs | withrottle::tests::buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls"
+  },
+  {
+    "requirement": "For #173 and #171, retain the intervening stop revision on a superseded reset even when a later cab timeout changes ownership. Record the timeout separately.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_cab_timeout_cannot_relabel_the_stop_that_superseded_a_reset",
+    "accept": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_cab_timeout_cannot_relabel_the_stop_that_superseded_a_reset",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_cab_timeout_cannot_relabel_the_stop_that_superseded_a_reset"
+  },
+  {
+    "requirement": "For #173, refuse an emergency reset with uncertain order while a phone reader holds an incomplete request. Preserve the latch and locks, then allow a fresh reset after classification.",
+    "accept": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_reset_cannot_pass_an_unclassified_phone_request",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_reset_cannot_pass_an_unclassified_phone_request"
   }
 ]

@@ -1456,6 +1456,81 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_cannot_pass_an_unclassified_phone_request() -> Result<(), String> {
+        use crate::maryport_http::timeouts::{exchange, post};
+        use model_railway_control::{
+            handover::{EmergencyStopState, Outcome},
+            maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
+        };
+        use std::io::Write;
+
+        let (mut server, run, token) = paired_server();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let start = CabRequest::Start {
+                run_id: 12,
+                client: "local".into(),
+            };
+            let now = Instant::now();
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            live.tick(now);
+            let stop = json!({"action":"emergency_stop","client":"local","run_id":12});
+            let message = post(&server, &stop);
+            assert_eq!(exchange(&mut server, live, &message, true).0, 200);
+            live.tick(now);
+            let held = live.snapshot().state;
+            assert_eq!(
+                held.emergency_stop,
+                Some(EmergencyStopState::StandstillVerified)
+            );
+            assert!(!held.railway.locks.is_empty());
+            let body = json!({
+                "action":"reset_emergency_stop","client":"local","run_id":12,
+                "stop_id":held.emergency_stop_id.unwrap()
+            });
+            let reset = post(&server, &body);
+            let phone = server.phone.as_mut().unwrap();
+            let message = phone_message(phone, &token, "emergency_stop");
+            let mut socket = TcpStream::connect(&phone.host).unwrap();
+            socket.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+            let (prefix, tail) = message.as_bytes().split_at(message.len() - 1);
+            socket.write_all(prefix).unwrap();
+            admit_loopback(phone, &server.audit);
+
+            let (status, reply) = exchange(&mut server, live, &reset, true);
+            assert_eq!(status, 409);
+            let message = "Reset order is uncertain. Check the cab state.";
+            assert_eq!(reply["error"], message);
+            assert_eq!(live.snapshot().state, held);
+            socket.write_all(tail).unwrap();
+            let phone = server.phone.as_mut().unwrap();
+            phone.workers.pop().unwrap().join().unwrap();
+            assert!(server.drain_stops(live)?);
+            let reply = io::read_to_string(socket).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200"));
+            assert_eq!(live.snapshot().state, held);
+            assert_eq!(exchange(&mut server, live, &reset, true).0, 200);
+            assert!(live.snapshot().state.emergency_stop.is_none());
+            assert_eq!(live.snapshot().state.railway.locks, held.railway.locks);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, run, 4);
+        assert!(!data.contains(&token));
+        let rows: Vec<Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[1]["action"], "reset_emergency_stop");
+        assert_eq!(rows[1]["decision"], "refused");
+        assert_eq!(rows[1]["reason"], "ordering_uncertain");
+        assert_eq!(rows[2]["duplicate_of"], rows[0]["sequence"]);
+        assert_eq!(rows[3]["decision"], "accepted");
+        Ok(())
+    }
+
+    #[test]
     fn traction_received_during_a_stop_cannot_run_after_reset() -> Result<(), String> {
         use crate::maryport_http::{
             Responder,
