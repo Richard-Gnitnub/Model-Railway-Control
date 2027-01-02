@@ -611,11 +611,16 @@ impl Server {
                         | CabRequest::StartXo3Drill { .. }
                         | CabRequest::StartAwsDrill { .. }
                 );
-                let check_intake = start || clear_stop;
-                let mut uncertain = false;
-                if check_intake {
+                let traction = matches!(
+                    command,
+                    CabRequest::Speed {
+                        speed_step: 1..,
+                        ..
+                    } | CabRequest::CabDrive { .. }
+                );
+                if start || clear_stop || traction {
                     let mut stops = Vec::new();
-                    uncertain = self
+                    let mut uncertain = self
                         .local_queue
                         .collect_stops(&self.listener, &self.host, &self.origin, false, &mut stops)
                         .map_err(|error| format!("Maryport listener failed: {error}"))?;
@@ -627,22 +632,11 @@ impl Server {
                     for (request, reply) in stops {
                         self.serve_request(request, reply, live)?;
                     }
-                }
-                if check_intake
-                    || matches!(
-                        command,
-                        CabRequest::Speed {
-                            speed_step: 1..,
-                            ..
-                        } | CabRequest::CabDrive { .. }
-                    )
-                {
-                    // A stop can become ready during a local read or ordinary queue selection.
-                    if self.drain_stops(live)? || check_intake {
-                        now = Instant::now();
-                        self.poll_cab_timeouts(live, now)?;
-                        decision.revision = live.revision();
-                    }
+                    // A phone reader can publish a stop during the listener scan.
+                    self.drain_stops(live)?;
+                    now = Instant::now();
+                    self.poll_cab_timeouts(live, now)?;
+                    decision.revision = live.revision();
                     let refill = if local {
                         self.local_queue.uncertain(request.started)
                     } else {
@@ -650,7 +644,7 @@ impl Server {
                             .as_ref()
                             .is_some_and(|phone| phone.uncertain(request.started))
                     };
-                    let stale_traction = !check_intake && refill;
+                    let stale_traction = traction && refill;
                     if let Some(last) = &self.last_stop
                         && (request.started <= last.blocked_through || stale_traction)
                     {
@@ -663,7 +657,8 @@ impl Server {
                         responder.reject(("409 Conflict", "Command superseded by emergency stop."));
                         return Ok(None);
                     }
-                    if check_intake && (uncertain || refill) {
+                    // An unclassified request alone must not block a running cab's brakes.
+                    if (start || clear_stop) && (uncertain || refill) {
                         self.audit
                             .record(decision.result(false, "ordering_uncertain"));
                         let message = if clear_stop {

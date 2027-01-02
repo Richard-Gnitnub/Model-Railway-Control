@@ -686,5 +686,11 @@
     "accept": "tests/maryport_operating_session_cli.rs | xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff",
     "reject": "src/main.rs | maryport_http::phone::tests::a_published_phone_stop_cannot_be_lost_to_an_xo3_restart",
     "replay": "src/main.rs | maryport_http::phone::tests::a_published_phone_stop_cannot_be_lost_to_an_xo3_restart"
+  },
+  {
+    "requirement": "For #173, distinguish a complete stop from a phone reader still awaiting input. Refuse the overtaken traction demand, but let the running desk apply brakes under lock while the reader is idle.",
+    "accept": "src/main.rs | maryport_http::phone::tests::an_unclassified_phone_request_does_not_block_desk_braking",
+    "reject": "src/main.rs | maryport_http::timeouts::a_complete_local_stop_preempts_traction_before_a_due_tick",
+    "replay": "src/main.rs | maryport_http::phone::tests::an_unclassified_phone_request_does_not_block_desk_braking"
   }
 ]

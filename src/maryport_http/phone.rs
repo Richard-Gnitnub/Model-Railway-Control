@@ -1947,6 +1947,87 @@ mod tests {
     }
 
     #[test]
+    fn an_unclassified_phone_request_does_not_block_desk_braking() -> Result<(), String> {
+        use crate::maryport_http::timeouts::{exchange, post};
+        use model_railway_control::{
+            handover::Outcome,
+            maryport_live::{
+                CabKind, MaryportPilot, replay_operating_session, with_maryport_live_pilot,
+            },
+            shunting::CabDriveDemand,
+        };
+        use std::io::Write;
+
+        let (mut server, _, token) = paired_server();
+        let pilot = Some(MaryportPilot::LocomotiveCab(CabKind::Class37));
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let now = Instant::now();
+            let start = CabRequest::Start {
+                run_id: 12,
+                client: "desk".into(),
+            };
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            let trains = live.snapshot().state.railway.locomotives;
+            let index = trains.iter().position(|t| t.id == "passenger").unwrap();
+            for _ in 0..500 {
+                live.tick(now);
+                let train = &live.snapshot().state.railway.locomotives[index];
+                if train.speed_mm_per_tick > 0 {
+                    break;
+                }
+            }
+            let take = CabRequest::Acquire {
+                run_id: 12,
+                client: "desk".into(),
+            };
+            assert_eq!(live.command(take, now)?, Outcome::Acquired);
+            let moving = live.snapshot().state;
+            let speed = moving.railway.locomotives[index].speed_mm_per_tick;
+            assert!(speed > 0);
+            let epoch = moving.leases["passenger"].epoch;
+            // A brake application cuts tractive effort even with the power handle open.
+            let drive = CabDriveDemand {
+                power: 50,
+                train_brake: 100,
+                ..CabDriveDemand::default()
+            };
+            let body = json!({
+                "action":"cab_drive","client":"desk","run_id":12,"epoch":epoch,"drive":drive
+            });
+            let brake = post(&server, &body);
+            let phone = server.phone.as_mut().unwrap();
+            let message = phone_message(phone, &token, "emergency_stop");
+            let mut socket = TcpStream::connect(&phone.host).unwrap();
+            socket.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+            admit_loopback(phone, &server.audit);
+            let (status, reply) = exchange(&mut server, live, &brake, true);
+            assert_eq!(status, 200);
+            assert_eq!(reply["outcome"], "applied");
+            live.tick(now);
+            let braked = live.snapshot().state;
+            let train = &braked.railway.locomotives[index];
+            let force = train.traction.as_ref().unwrap().cab_force.as_ref().unwrap();
+            assert!(force.train_brake_force_n > 0);
+            assert_eq!(force.lead_tractive_effort_n, 0);
+            assert!(train.speed_mm_per_tick < speed);
+            assert!(braked.emergency_stop.is_none());
+            assert_eq!(braked.leases["passenger"].epoch, epoch);
+            assert_eq!(braked.railway.locks, moving.railway.locks);
+
+            socket.write_all(message.as_bytes()).unwrap();
+            let phone = server.phone.as_mut().unwrap();
+            phone.workers.pop().unwrap().join().unwrap();
+            assert!(server.drain_stops(live)?);
+            let reply = io::read_to_string(socket).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200"));
+            assert!(live.snapshot().state.emergency_stop.is_some());
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn operator_listener_allows_only_explicit_private_ipv4() {
         for rejected in [
             "0.0.0.0",

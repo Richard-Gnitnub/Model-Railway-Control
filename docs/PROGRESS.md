@@ -171,6 +171,13 @@ attributed the refusal to the disconnect at revision 10. The reset
 must refer to the stop at revision 9. The disconnect keeps its own
 ownership record. The latch and route locks remain in place.
 
+With a complete local stop waiting behind a speed request, the shunter
+[moved 19 mm before the stop took effect](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53341851013/job/165196175829).
+The [loopback regression](../src/maryport_http/timeouts.rs) verifies the
+stop bytes at the listener before dispatch. With one tick due before
+the next read, it requires refusal of the earlier speed request, zero
+movement, the original manual lease and route locks, and matching replay.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)

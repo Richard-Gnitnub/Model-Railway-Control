@@ -393,10 +393,12 @@ The cab can report that the session is not running. No stop is latched.
 Check the live state and send a fresh start only when you intend to run.
 If the session has already started, the usual layout stop applies.
 
-Before dispatching a start or emergency reset, the writer checks both HTTP
-listeners for complete stops. A repeat stop waiting behind a reset keeps
-the same latch and cancels the earlier reset. The usual pairing, identity,
-run and target checks still apply. A partial request cannot latch a stop.
+Before dispatching a start, emergency reset, positive speed or cab drive
+command, the writer checks both HTTP listeners for complete stops. A valid
+stop in that scan cancels earlier power demands before the next tick.
+A repeat stop waiting behind a reset keeps the same latch and cancels the
+earlier reset. The usual pairing, identity, run and target checks still
+apply. A partial request alone cannot latch a stop or block cab braking.
 
 **Start order is uncertain** or **Reset order is uncertain** means the
 request was refused. A full listener can hide a stop, a socket inspection
