@@ -958,7 +958,7 @@ impl SlowReply {
         use std::sync::atomic::Ordering::Relaxed;
 
         SLOW_REPLIES
-            .fetch_update(Relaxed, Relaxed, |n| {
+            .try_update(Relaxed, Relaxed, |n| {
                 (n < phone::CONNECTION_LIMIT).then_some(n + 1)
             })
             .ok()
