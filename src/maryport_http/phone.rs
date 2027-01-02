@@ -527,6 +527,23 @@ mod tests {
             let now = Instant::now();
             assert_eq!(live.command(start, now)?, Outcome::Applied);
             live.tick(now);
+            let take = CabRequest::Acquire {
+                run_id: 12,
+                client: "phone-1".into(),
+            };
+            let taken = live.operator_command("shunter", take, now)?;
+            assert_eq!(taken, Outcome::Acquired);
+            let epoch = live.snapshot().state.leases["shunter"].epoch;
+            let speed = json!({
+                "action":"speed","client":"phone-1","run_id":12,"epoch":epoch,"speed_step":10
+            });
+            let demand = || {
+                let mut request = test_request("/api/cab", Some(speed.clone()));
+                request.credential = Some(token.into());
+                request.locomotive = Some("shunter".into());
+                request
+            };
+            let delayed = demand();
             let stop = json!({"action":"emergency_stop","client":"local","run_id":12});
             let message = post(&server, &stop);
             assert_eq!(exchange(&mut server, live, &message, true).0, 200);
@@ -569,11 +586,23 @@ mod tests {
                     assert_eq!(live.snapshot().state.railway, held.railway);
                 }
             }
+            // The old demand arrives at dispatch after reset with the same valid lease.
+            let (reply, response) = mpsc::sync_channel(1);
+            server.serve_request(delayed, Responder::Phone(reply), live)?;
+            assert_eq!(response.try_recv().unwrap().status, "409 Conflict");
+            let lease = &live.snapshot().state.leases["shunter"];
+            assert_eq!(lease.epoch, epoch);
+            assert_eq!(lease.requested_speed_mm_per_tick, 0);
+            let (reply, response) = mpsc::sync_channel(1);
+            server.serve_request(demand(), Responder::Phone(reply), live)?;
+            assert_eq!(response.try_recv().unwrap().status, "200 OK");
+            let resumed = live.snapshot().state;
+            assert!(resumed.leases["shunter"].requested_speed_mm_per_tick > 0);
             let report = live.operating_session_report().unwrap();
             assert_eq!(replay_operating_session(&report)?, report);
             Ok(())
         })?;
-        let data = crate::audit_test::read(None, run, 4);
+        let data = crate::audit_test::read(None, run, 6);
         assert!(!data.contains(token));
         let rows: Vec<Value> = data
             .lines()
@@ -583,6 +612,9 @@ mod tests {
         assert_eq!(rows[2]["action"], "reset_emergency_stop");
         assert_eq!(rows[2]["decision"], "refused");
         assert_eq!(rows[3]["decision"], "accepted");
+        assert_eq!(rows[4]["action"], "speed");
+        assert_eq!(rows[4]["reason"], "superseded_by_stop");
+        assert_eq!(rows[5]["decision"], "accepted");
         Ok(())
     }
 

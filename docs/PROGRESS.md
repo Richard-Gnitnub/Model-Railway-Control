@@ -58,6 +58,27 @@ These preflight checks use synthetic builds and paths. See
 [installed checks and limits](verification.md#installed-simulator) for the
 separate runtime evidence required.
 
+## Emergency-stop priority
+
+Stage 1 of [Prevent repeated commands from producing duplicate effects](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/173)
+covers [selected locomotive stops](operations.md#stop-the-selected-locomotive)
+and the [layout emergency latch](protection.md#run-the-emergency-stop-drill).
+
+The [Engine Driver regression](../tests/maryport_engine_driver_cli.rs)
+[found a demand of 120 mm/tick after a stop](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53212585568/job/164784722055).
+The [same case passed at `ccb83b9`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53212757126/job/164787097771)
+with both encodings, separate audit decisions and byte-identical replay.
+The shunter stopped under lock and the passenger departed.
+
+The [paired phone regressions](../src/maryport_http/phone.rs)
+[exposed a lost stop behind observer requests](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53213549796/job/164787864301)
+and [passed the full queue case at `ef4e0ae`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53214392248/job/164790480493).
+A [queued reset could still clear a repeated stop](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53215502065/job/164798567236).
+The [reset case passed at `2585465`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53217989229/job/164801887102).
+The controller refused the older request and accepted a fresh reset after
+verified standstill. These checks cover simulation and server receipt order.
+They cannot establish handset intent, Wi-Fi timing or delivery before receipt.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)

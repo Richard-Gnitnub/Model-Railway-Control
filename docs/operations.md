@@ -196,8 +196,13 @@ current lease and leave the route locked while the train stops. Other
 negative speed values are invalid. Ordinary `V0` and idle `I` remain
 zero-speed requests in the [decision record](#review-private-command-decisions).
 
-The `V0` reply confirms zero demand. Check the observed speed on the TV
-before handing back control. Other trains can keep moving. Only the
+The `V0` reply confirms zero demand. Check the observed speed on the TV.
+After `X` or `V-1`, wait for standstill and release the locomotive to hand
+control back to automation. The gateway refuses positive speed on that
+selection even after an ordinary zero, a query or another selection of the
+same locomotive. A stock speed frame carries no proof that the driver sent
+it after the stop. An ordinary zero by itself does not impose this hold.
+Other trains can keep moving. Only the
 [browser cab emergency stop](protection.md#run-the-emergency-stop-drill)
 latches the whole layout.
 
@@ -310,5 +315,8 @@ The optional listener uses local HTTP for the virtual simulator on a trusted
 private network. The simulator computer's loopback listener remains available
 for local operation. The second listener requires a paired credential for
 commands. When enabled, it reserves phone identities for paired clients.
-Ordinary phone requests expire after two seconds in the queue. Emergency stops
-still require a paired client and current run ID even if delayed.
+Ordinary phone requests expire after two seconds in the queue. Decoded
+emergency stops have a separate queue and still require a paired client
+and the current run ID even if the reply times out. A stop takes priority
+over queued demands. If the cab reports that a stop superseded a reset,
+check the live state and wait for verified standstill before resetting.
