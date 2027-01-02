@@ -953,6 +953,65 @@ mod tests {
     }
 
     #[test]
+    fn waiting_phone_stops_require_pairing_private_peer_and_current_run() -> Result<(), String> {
+        use crate::maryport_http::timeouts::{exchange, post};
+        use model_railway_control::maryport_live::{
+            LiveStatus, MaryportPilot, replay_operating_session, with_maryport_live_pilot,
+        };
+        use std::io::Write;
+
+        let (mut server, run, token) = paired_server();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let ready = live.snapshot();
+            let body = json!({"action":"start","client":"cab","run_id":12});
+            let start = post(&server, &body);
+            let wait = |phone: &mut PhoneStation, message: &str| {
+                let mut client = TcpStream::connect(&phone.host).unwrap();
+                client.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+                client.write_all(message.as_bytes()).unwrap();
+                let (stream, _) = phone.listener.accept().unwrap();
+                // Only the accepted peer address is synthetic. Traffic stays on loopback.
+                let peer = "192.168.0.2:1234".parse().unwrap();
+                let socket = (stream, peer, Instant::now());
+                phone.connections.waiting.push_back(socket);
+                client
+            };
+            let phone = server.phone.as_mut().unwrap();
+            let valid = phone_message(phone, &token, "emergency_stop");
+            let stop = wait(phone, &valid);
+            let (status, reply) = exchange(&mut server, live, &start, true);
+            assert_eq!(status, 409);
+            assert_eq!(reply["error"], "Command superseded by emergency stop.");
+            let stopped = io::read_to_string(stop).unwrap();
+            assert!(stopped.starts_with("HTTP/1.1 409"));
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.snapshot().state, ready.state);
+
+            let phone = server.phone.as_mut().unwrap();
+            let bad = phone_message(phone, "unpaired", "emergency_stop");
+            let unpaired = wait(phone, &bad);
+            let stale = wait(phone, &valid.replace("\"run_id\":12", "\"run_id\":11"));
+            let _loopback = send_phone(phone, &token, "emergency_stop");
+            assert_eq!(exchange(&mut server, live, &start, true).0, 200);
+            let denied = io::read_to_string(unpaired).unwrap();
+            assert!(denied.starts_with("HTTP/1.1 403"));
+            let refused = io::read_to_string(stale).unwrap();
+            assert!(refused.starts_with("HTTP/1.1 409"));
+            assert_eq!(live.snapshot().status, LiveStatus::Running);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, run, 5);
+        assert_eq!(data.matches("superseded_by_stop").count(), 1);
+        assert_eq!(data.matches("pairing_required").count(), 1);
+        assert_eq!(data.matches("stale_session").count(), 1);
+        assert!(!data.contains(&token));
+        Ok(())
+    }
+
+    #[test]
     fn a_start_cannot_pass_an_unclassified_phone_request() -> Result<(), String> {
         use crate::maryport_http::timeouts::{exchange, post};
         use model_railway_control::maryport_live::{

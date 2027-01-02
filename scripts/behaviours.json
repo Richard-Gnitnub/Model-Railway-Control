@@ -642,7 +642,7 @@
   {
     "requirement": "For #173, refuse a start when a phone reader holds an unclassified request. Only a complete authorised stop may establish stop priority. Accept a fresh start after classification.",
     "reproducer": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request",
-    "accept": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay",
+    "accept": "src/main.rs | maryport_http::phone::tests::waiting_phone_stops_require_pairing_private_peer_and_current_run",
     "reject": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request",
     "replay": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request"
   }

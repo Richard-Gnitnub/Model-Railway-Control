@@ -405,10 +405,10 @@ reply can be refused while the backlog drains. Check the live state.
 Send a new start only when you intend to run. There is no automatic retry.
 Sustained traffic can prevent starting indefinitely.
 
-The writer inspects batches of eight per listener. At stop and reset it
-also marks one more waiting connection to distinguish a known earlier
-request from later arrivals. The audit records `superseded_by_stop` for
-a known earlier start and `ordering_uncertain` for an uncertain start.
+The writer normally checks up to eight waiting connections per listener.
+At stop and reset it can mark a ninth connection. The next check can
+inspect all nine. The audit records `superseded_by_stop` for a known
+earlier start and `ordering_uncertain` for an uncertain start.
 The server cannot establish when a handset sent a request.
 
 Check the live indication even if a reply is lost. Repeating the stop keeps
