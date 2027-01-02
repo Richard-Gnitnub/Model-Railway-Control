@@ -893,8 +893,20 @@ mod tests {
                 for request in [queued, demand()] {
                     let (reply, response) = mpsc::sync_channel(1);
                     server.serve_request(request, Responder::Phone(reply), live)?;
-                    let status = response.try_recv().unwrap().status;
+                    let response = response.try_recv().unwrap();
+                    let status = response.status;
                     replies.push((train, status, live.snapshot().state == reset));
+                    if status == "200 OK" {
+                        let body: Value = serde_json::from_slice(&response.body).unwrap();
+                        assert_eq!(body["outcome"], "applied");
+                    }
+                }
+                let fresh = live.snapshot().state;
+                assert_eq!(fresh.leases[train].epoch, epoch);
+                assert_eq!(fresh.leases[train].client.as_deref(), Some("phone-1"));
+                assert!(fresh.leases[train].requested_speed_mm_per_tick > 0);
+                if train == "passenger" {
+                    assert_eq!(fresh.cab_controls[train].drive, drive);
                 }
                 let report = live.operating_session_report().unwrap();
                 assert_eq!(replay_operating_session(&report)?, report);
