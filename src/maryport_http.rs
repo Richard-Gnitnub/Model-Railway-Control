@@ -908,6 +908,11 @@ impl Response {
     }
 
     fn write(self, stream: &mut TcpStream) {
+        // A lost reply never changes the controller's decision.
+        let _ = self.try_write(stream);
+    }
+
+    fn try_write(self, stream: &mut TcpStream) -> io::Result<()> {
         let header = format!(
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
              Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\
@@ -918,38 +923,29 @@ impl Response {
             self.body.len(),
             self.extra
         );
-        if stream.set_nonblocking(true).is_err() {
-            return;
-        }
+        stream.set_nonblocking(true)?;
         let parts = [
             io::IoSlice::new(header.as_bytes()),
             io::IoSlice::new(&self.body),
         ];
         let sent = match stream.write_vectored(&parts) {
-            Ok(n) if n == header.len() + self.body.len() => return,
+            Ok(n) if n == header.len() + self.body.len() => return Ok(()),
             Ok(n) => n,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => 0,
-            Err(_) => return,
+            Err(error) => return Err(error),
         };
         // Only a slow reader needs a worker. Never wait for capacity on the layout writer.
-        let Ok(mut socket) = stream.try_clone() else {
-            return;
-        };
-        let Some(slot) = SlowReply::reserve() else {
-            return;
-        };
-        let _ = thread::Builder::new()
+        let slot = SlowReply::reserve().ok_or(io::ErrorKind::WouldBlock)?;
+        let mut socket = stream.try_clone()?;
+        thread::Builder::new()
             .name("maryport-http-reply".into())
             .spawn(move || {
                 let _slot = slot;
-                if socket.set_nonblocking(false).is_err() {
-                    return;
-                }
-                if sent < header.len() && socket.write_all(&header.as_bytes()[sent..]).is_err() {
-                    return;
-                }
-                let _ = socket.write_all(&self.body[sent.saturating_sub(header.len())..]);
-            });
+                socket.set_nonblocking(false)?;
+                socket.write_all(&header.as_bytes()[sent.min(header.len())..])?;
+                socket.write_all(&self.body[sent.saturating_sub(header.len())..])
+            })?;
+        Ok(())
     }
 }
 
@@ -961,8 +957,12 @@ impl SlowReply {
     fn reserve() -> Option<Self> {
         use std::sync::atomic::Ordering::Relaxed;
 
-        let previous = SLOW_REPLIES.fetch_add(1, Relaxed);
-        (previous < phone::CONNECTION_LIMIT).then_some(Self)
+        SLOW_REPLIES
+            .fetch_update(Relaxed, Relaxed, |n| {
+                (n < phone::CONNECTION_LIMIT).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self)
     }
 }
 

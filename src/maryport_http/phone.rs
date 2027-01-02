@@ -582,6 +582,115 @@ mod tests {
     }
 
     #[test]
+    fn writer_latches_a_ready_stop_before_the_next_tick_and_queued_view() {
+        use crate::maryport_http::{SessionChange, tests::test_request};
+        use model_railway_control::{
+            handover::Outcome,
+            maryport_live::{
+                LiveFeatures, MaryportPilot, replay_operating_session, with_maryport_plan,
+            },
+            withrottle::Gateway,
+        };
+        use std::io::Write;
+
+        let (mut server, _, token) = paired_server();
+        server.interval = Duration::from_millis(1);
+        let station = server.phone.as_mut().unwrap();
+        let queue = station.request_queue.clone();
+        let enqueue = |path, body| {
+            let (reply, response) = mpsc::sync_channel(1);
+            let mut request = test_request(path, body);
+            request.credential = Some(token.clone());
+            let pending = PendingRequest {
+                request,
+                reply: Responder::Phone(reply),
+                deadline: Instant::now() + RESPONSE_TIMEOUT,
+            };
+            queue.try_send(pending).unwrap();
+            response
+        };
+        let view = enqueue("/api/state", None);
+        let phone = submit_stop(station, &token, &server.audit);
+        station.workers.pop().unwrap().join().unwrap();
+        let mut invalid = TcpStream::connect(server.listener.local_addr().unwrap()).unwrap();
+        invalid.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+        let extra = b"GET /api/state HTTP/1.1 extra\r\n\r\n";
+        invalid.write_all(extra).unwrap();
+        let worker = thread::spawn(move || {
+            let pilot = Some(MaryportPilot::Automatic);
+            let features = LiveFeatures::default();
+            with_maryport_plan(12, None, pilot, features, true, |live| {
+                let start = CabRequest::Start {
+                    run_id: 12,
+                    client: "local".into(),
+                };
+                let now = Instant::now();
+                assert_eq!(live.command(start, now)?, Outcome::Applied);
+                for _ in 0..260 {
+                    live.tick(now);
+                    let trains = live.snapshot().state.railway.locomotives;
+                    let down = trains.iter().find(|t| t.id == "passenger-down").unwrap();
+                    if down.speed_mm_per_tick > 0 {
+                        break;
+                    }
+                }
+                let moving = live.snapshot().state.railway;
+                assert!(!moving.locks.is_empty());
+                let local = "127.0.0.1:0".parse().unwrap();
+                let mut gateway = Gateway::bind(local, live.roster(), live.locomotives())?;
+                let change = server.run(live, Some(&mut gateway))?;
+                assert!(matches!(change, SessionChange::Reset(_)));
+                let report = live.operating_session_report().unwrap();
+                assert_eq!(replay_operating_session(&report)?, report);
+                Ok(moving)
+            })
+        });
+        let timeout = Duration::from_secs(15);
+        let response = io::read_to_string(phone).unwrap();
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        let stop: Value = serde_json::from_str(body).unwrap();
+        let state = &stop["snapshot"]["state"];
+        assert_eq!(state["emergency_stop"], "stopping");
+        let refused = io::read_to_string(invalid).unwrap();
+        assert!(refused.starts_with("HTTP/1.1 400"));
+        let read = |response: mpsc::Receiver<super::super::Response>| {
+            let reply = response.recv_timeout(timeout).unwrap();
+            assert_eq!(reply.status, "200 OK");
+            serde_json::from_slice::<Value>(&reply.body).unwrap()
+        };
+        let first = read(view);
+        let id = &state["emergency_stop_id"];
+        assert_eq!(first["state"]["emergency_stop_id"], *id);
+        let until = Instant::now() + timeout;
+        let wait = |field: &str, expected: &str| loop {
+            assert!(Instant::now() < until, "missing {expected}");
+            let current = read(enqueue("/api/state", None));
+            if current.pointer(field).unwrap() == expected {
+                break current;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let held = wait("/state/emergency_stop", "standstill_verified");
+        let reset = |stop_id| {
+            let body = json!({"action":"reset_emergency_stop","client":"phone-1",
+                              "run_id":12,"stop_id":stop_id});
+            read(enqueue("/api/cab", Some(body)))
+        };
+        assert_eq!(reset(json!(0))["outcome"], "no_authority");
+        assert_eq!(reset(id.clone())["outcome"], "applied");
+        wait("/status", "complete");
+        let finish = json!({"action":"reset","client":"phone-1","run_id":12});
+        let reply = enqueue("/api/cab", Some(finish));
+        assert!(matches!(
+            reply.recv_timeout(timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let moving = worker.join().unwrap().unwrap();
+        assert_eq!(state["railway"]["tick"], moving.tick);
+        assert_eq!(held["state"]["railway"]["locks"], json!(moving.locks));
+    }
+
+    #[test]
     fn repeated_stop_supersedes_a_queued_reset_of_the_same_latch() -> Result<(), String> {
         use crate::maryport_http::{
             Responder,
