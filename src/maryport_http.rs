@@ -229,6 +229,8 @@ struct StopBarrier {
 #[derive(Default)]
 struct Connections {
     waiting: VecDeque<(TcpStream, SocketAddr, Instant)>,
+    backlogged: bool,
+    uncertain_through: Option<Instant>,
 }
 
 impl Connections {
@@ -236,8 +238,16 @@ impl Connections {
     fn collect(&mut self, listener: &TcpListener, at: Instant, limit: usize) -> io::Result<()> {
         while self.waiting.len() < limit {
             match listener.accept() {
-                Ok((stream, peer)) => self.waiting.push_back((stream, peer, at)),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Ok((stream, peer)) => {
+                    if self.backlogged {
+                        self.uncertain_through = Some(at);
+                    }
+                    self.waiting.push_back((stream, peer, at));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    self.backlogged = false;
+                    break;
+                }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
             }
@@ -246,7 +256,14 @@ impl Connections {
     }
 
     fn mark_waiting(&mut self, listener: &TcpListener, at: Instant) -> io::Result<()> {
-        self.collect(listener, at, phone::CONNECTION_LIMIT)
+        // One lookahead distinguishes a start already behind eight views from later refills.
+        self.collect(listener, at, phone::CONNECTION_LIMIT + 1)?;
+        self.backlogged = self.waiting.len() > phone::CONNECTION_LIMIT;
+        Ok(())
+    }
+
+    fn uncertain(&self, started: Instant) -> bool {
+        self.uncertain_through.is_some_and(|end| started <= end)
     }
 
     fn collect_stops(
@@ -259,24 +276,29 @@ impl Connections {
     ) -> io::Result<bool> {
         self.collect(listener, Instant::now(), phone::CONNECTION_LIMIT)?;
         // Removing a stop or an invalid peer below cannot prove the backlog was empty.
-        let full = self.waiting.len() == phone::CONNECTION_LIMIT;
+        let mut uncertain = self.waiting.len() >= phone::CONNECTION_LIMIT;
         for _ in 0..self.waiting.len() {
             let (mut stream, peer, at) = self.waiting.pop_front().unwrap();
             if phone && !phone::private_ipv4(peer.ip()) {
                 continue;
             }
-            if let Some(request) = Request::waiting_stop(&mut stream, host, origin, at)? {
-                let reply = if phone {
-                    Responder::PhoneSocket(stream)
-                } else {
-                    Responder::Local(stream)
-                };
-                stops.push((request, reply));
-            } else {
-                self.waiting.push_back((stream, peer, at));
+            match Request::waiting_stop(&mut stream, host, origin, at) {
+                Ok(Some(request)) => {
+                    let reply = if phone {
+                        Responder::PhoneSocket(stream)
+                    } else {
+                        Responder::Local(stream)
+                    };
+                    stops.push((request, reply));
+                }
+                Ok(None) => self.waiting.push_back((stream, peer, at)),
+                Err(_) => {
+                    uncertain = true;
+                    self.waiting.push_back((stream, peer, at));
+                }
             }
         }
-        Ok(full)
+        Ok(uncertain)
     }
 
     fn next(
@@ -285,11 +307,8 @@ impl Connections {
     ) -> io::Result<Option<(TcpStream, SocketAddr, Instant)>> {
         self.collect(listener, Instant::now(), 1)?;
         let next = self.waiting.pop_front();
-        // A full batch cannot prove the next connection arrived after the stop.
-        if let Some((_, _, admitted)) = &next
-            && self.waiting.len() == phone::CONNECTION_LIMIT - 1
-        {
-            self.mark_waiting(listener, *admitted)?;
+        if self.backlogged {
+            self.collect(listener, Instant::now(), phone::CONNECTION_LIMIT)?;
         }
         Ok(next)
     }
@@ -622,17 +641,24 @@ impl Server {
                         self.poll_cab_timeouts(live, now)?;
                         decision.revision = live.revision();
                     }
+                    let refill = if local {
+                        self.local_queue.uncertain(request.started)
+                    } else {
+                        self.phone
+                            .as_ref()
+                            .is_some_and(|phone| phone.uncertain(request.started))
+                    };
                     if self
                         .last_stop
                         .as_ref()
-                        .is_some_and(|last| request.started <= last.at)
+                        .is_some_and(|last| request.started <= last.at || (!start && refill))
                     {
                         self.audit
                             .record(decision.result(false, "superseded_by_stop"));
                         responder.reject(("409 Conflict", "Command superseded by emergency stop."));
                         return Ok(None);
                     }
-                    if uncertain {
+                    if start && (uncertain || refill) {
                         self.audit
                             .record(decision.result(false, "ordering_uncertain"));
                         responder.reject((
@@ -828,8 +854,10 @@ impl Request {
     ) -> io::Result<Option<Self>> {
         stream.set_nonblocking(true)?;
         let mut bytes = vec![0; HEADER_LIMIT + BODY_LIMIT];
-        let Ok(size) = stream.peek(&mut bytes) else {
-            return Ok(None);
+        let size = match stream.peek(&mut bytes) {
+            Ok(size) => size,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+            Err(error) => return Err(error),
         };
         bytes.truncate(size);
         let parsed = Self::parse(host, origin, &mut bytes, at, |_, _| Err(REQUEST_TIMED_OUT));

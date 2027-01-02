@@ -104,6 +104,10 @@ impl PhoneStation {
         self.connections.mark_waiting(&self.listener, at)
     }
 
+    pub(super) fn uncertain(&self, started: Instant) -> bool {
+        self.connections.uncertain(started)
+    }
+
     pub(super) fn collect_stops(
         &mut self,
         stops: &mut Vec<(Request, Responder)>,
