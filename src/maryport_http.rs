@@ -640,9 +640,10 @@ impl Server {
                     decision.duplicate_of = Some(first);
                 }
                 let sequence = self.audit.record(decision);
+                let at = Instant::now();
+                self.persist(live)?;
                 let stopped = stop_in_ready || latch.is_some();
                 if stopped || (clear_stop && outcome == Ok(Outcome::Applied)) {
-                    let at = Instant::now();
                     self.local_queue
                         .mark_waiting(&self.listener, at)
                         .map_err(|error| format!("Maryport listener failed: {error}"))?;
@@ -661,7 +662,6 @@ impl Server {
                         last.at = at;
                     }
                 }
-                self.persist(live)?;
                 match outcome {
                     Ok(Outcome::Applied) if reset => {
                         return Ok(Some(SessionChange::Reset(responder)));
