@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
-    sync::{Arc, mpsc::SyncSender},
+    sync::Arc,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -293,7 +293,7 @@ impl Server {
             self.poll_cab_timeouts(live, Instant::now())?;
             // Drain ready stops before another movement tick or a blocking local read.
             while let Some(stop) = self.phone.as_ref().and_then(PhoneStation::next_stop) {
-                self.serve_request(stop.request, Responder::Phone(stop.reply), live)?;
+                self.serve_request(stop.request, stop.reply, live)?;
             }
             if let Some(gateway) = &mut gateway {
                 gateway.poll(live)?;
@@ -336,9 +336,7 @@ impl Server {
                     .map_err(|error| format!("Maryport phone listener failed: {error}"))?
             {
                 handled_request = true;
-                if let Some(change) =
-                    self.serve_request(pending.request, Responder::Phone(pending.reply), live)?
-                {
+                if let Some(change) = self.serve_request(pending.request, pending.reply, live)? {
                     return Ok(change);
                 }
             }
@@ -863,13 +861,16 @@ fn read_request(
 
 enum Responder {
     Local(TcpStream),
-    Phone(SyncSender<Response>),
+    PhoneSocket(TcpStream),
+    #[cfg(test)]
+    Phone(std::sync::mpsc::SyncSender<Response>),
 }
 
 impl Responder {
     fn send(self, response: Response) {
         match self {
-            Self::Local(mut stream) => response.write(&mut stream),
+            Self::Local(mut stream) | Self::PhoneSocket(mut stream) => response.write(&mut stream),
+            #[cfg(test)]
             Self::Phone(reply) => {
                 let _ = reply.send(response);
             }
@@ -906,9 +907,8 @@ impl Response {
         Self::new(status, JSON, "", body.to_string().into_bytes().into())
     }
 
-    fn write(&self, stream: &mut TcpStream) {
-        let result = write!(
-            stream,
+    fn write(self, stream: &mut TcpStream) {
+        let header = format!(
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
              Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\
              Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
@@ -918,9 +918,57 @@ impl Response {
             self.body.len(),
             self.extra
         );
-        if result.is_ok() {
-            let _ = stream.write_all(&self.body);
+        if stream.set_nonblocking(true).is_err() {
+            return;
         }
+        let parts = [
+            io::IoSlice::new(header.as_bytes()),
+            io::IoSlice::new(&self.body),
+        ];
+        let sent = match stream.write_vectored(&parts) {
+            Ok(n) if n == header.len() + self.body.len() => return,
+            Ok(n) => n,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => 0,
+            Err(_) => return,
+        };
+        // Only a slow reader needs a worker. Never wait for capacity on the layout writer.
+        let Ok(mut socket) = stream.try_clone() else {
+            return;
+        };
+        let Some(slot) = SlowReply::reserve() else {
+            return;
+        };
+        let _ = thread::Builder::new()
+            .name("maryport-http-reply".into())
+            .spawn(move || {
+                let _slot = slot;
+                if socket.set_nonblocking(false).is_err() {
+                    return;
+                }
+                if sent < header.len() && socket.write_all(&header.as_bytes()[sent..]).is_err() {
+                    return;
+                }
+                let _ = socket.write_all(&self.body[sent.saturating_sub(header.len())..]);
+            });
+    }
+}
+
+struct SlowReply;
+
+static SLOW_REPLIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl SlowReply {
+    fn reserve() -> Option<Self> {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let previous = SLOW_REPLIES.fetch_add(1, Relaxed);
+        (previous < phone::CONNECTION_LIMIT).then_some(Self)
+    }
+}
+
+impl Drop for SlowReply {
+    fn drop(&mut self) {
+        SLOW_REPLIES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

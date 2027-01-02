@@ -69,6 +69,10 @@ The [Engine Driver regression](../tests/maryport_engine_driver_cli.rs)
 The [same case passed at `ccb83b9`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53212757126/job/164787097771)
 with both encodings, separate audit decisions and byte-identical replay.
 The shunter stopped under lock and the passenger departed.
+At the reply limit the gateway [disconnected without applying either stop at `c27e983`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53229762534/job/164843508404).
+The [same case at `1ec7e3b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53231584923/job/164845834206)
+checked both stop events before disconnect, refusal of speed and release,
+standstill under lock, the reopened audit and deterministic replay.
 
 The [paired phone regressions](../src/maryport_http/phone.rs)
 [exposed a lost stop behind observer requests](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53213549796/job/164787864301)

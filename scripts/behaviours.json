@@ -554,5 +554,12 @@
     "accept": "src/lib.rs | withrottle::tests::pending_replies_cannot_hide_stops_before_disconnect",
     "reject": "src/lib.rs | withrottle::tests::expired_throttle_discards_queued_heartbeat_speed_and_release",
     "replay": "src/lib.rs | withrottle::tests::pending_replies_cannot_hide_stops_before_disconnect"
+  },
+  {
+    "requirement": "For #173, keep HTTP admission and paired stops effective while phone replies and local display output are pending. Preserve the address restriction and audit each decision.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::outstanding_phone_and_display_replies_leave_stop_admission_open",
+    "accept": "src/main.rs | maryport_http::phone::tests::outstanding_phone_and_display_replies_leave_stop_admission_open",
+    "reject": "src/main.rs | maryport_http::phone::tests::operator_listener_allows_only_explicit_private_ipv4",
+    "replay": "src/main.rs | maryport_http::phone::tests::outstanding_phone_and_display_replies_leave_stop_admission_open"
   }
 ]

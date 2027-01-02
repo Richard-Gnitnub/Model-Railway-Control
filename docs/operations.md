@@ -206,6 +206,11 @@ Other trains can keep moving. Only the
 [browser cab emergency stop](protection.md#run-the-emergency-stop-drill)
 latches the whole layout.
 
+If the reply buffer overflows, the gateway checks complete stops in the
+current bounded read before disconnecting. It refuses further speed and
+release requests in that read. A disconnect can stop a train without
+proving that the gateway received the stop frame. Check the audit record.
+
 ## Run the Maryport driving physics comparison
 
 Use the [local TV bundle](start.md#watch-the-simulation-on-a-tv), then start one
@@ -320,3 +325,8 @@ emergency stops have a separate queue and still require a paired client
 and the current run ID even if the reply times out. A stop takes priority
 over queued demands. If the cab reports that a stop superseded a reset,
 check the live state and wait for verified standstill before resetting.
+Only send a new manual throttle or cab drive demand after reset. The
+server refuses older demands even if the lease is still current.
+Pending replies do not occupy phone readers. Up to eight slow HTTP
+writes can finish in the background. If these slots fill, a reply can
+be incomplete even when the command took effect.

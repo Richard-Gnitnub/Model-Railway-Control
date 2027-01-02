@@ -11,11 +11,11 @@ use qrcode::{Color, QrCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Audit, CabRequest, Rejection, Request, Response, audit, listen, read_request};
+use super::{Audit, CabRequest, Rejection, Request, Responder, audit, listen, read_request};
 
 pub(super) const CLIENT_PREFIX: &str = "phone-";
 const PHONE_LIMIT: usize = 16;
-const CONNECTION_LIMIT: usize = 8;
+pub(super) const CONNECTION_LIMIT: usize = 8;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const BAD_INVITATION: Rejection = ("403 Forbidden", "Scan the pairing code on the local TV.");
 
@@ -35,7 +35,7 @@ pub(super) struct PhoneStation {
 
 pub(super) struct PendingRequest {
     pub(super) request: Request,
-    pub(super) reply: SyncSender<Response>,
+    pub(super) reply: Responder,
     deadline: Instant,
 }
 
@@ -143,12 +143,10 @@ impl PhoneStation {
                     return;
                 };
                 request.started = admitted;
-                let (reply, response) = mpsc::sync_channel(1);
-                let deadline = Instant::now() + RESPONSE_TIMEOUT;
                 let pending = PendingRequest {
                     request,
-                    reply,
-                    deadline,
+                    reply: Responder::PhoneSocket(stream),
+                    deadline: Instant::now() + RESPONSE_TIMEOUT,
                 };
                 // Only the worker may wait for stop capacity. The writer still checks authority.
                 let stop = pending.request.post
@@ -166,11 +164,6 @@ impl PhoneStation {
                 };
                 if let Err(error) = sent {
                     audit_queue_failure(error, &audit, revision);
-                    return;
-                }
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if let Ok(response) = response.recv_timeout(remaining) {
-                    response.write(&mut stream);
                 }
             })?;
         self.workers.push(worker);
@@ -189,7 +182,7 @@ impl PhoneStation {
             if now < pending.deadline {
                 return true;
             }
-            // A worker timeout must not leave a cab command waiting to run.
+            // An expired request must not leave a cab command waiting to run.
             // Late emergency stops still go through normal pairing and run checks.
             let request = &pending.request;
             if !request.post || request.path != "/api/cab" {
@@ -396,10 +389,7 @@ mod tests {
         let pending = station.responses.recv_timeout(RESPONSE_TIMEOUT).unwrap();
         assert_eq!(pending.request.path, "/api/operator");
         let metadata = station.metadata(false, false, &[]);
-        pending
-            .reply
-            .send(Response::json("200 OK", metadata))
-            .unwrap();
+        pending.reply.send_json("200 OK", metadata);
         assert!(io::read_to_string(client)?.starts_with("HTTP/1.1 200 OK"));
 
         let abandoned = send(&mut station, &view)?;
@@ -412,7 +402,7 @@ mod tests {
         for _ in 0..CONNECTION_LIMIT {
             let pending = PendingRequest {
                 request: test_request("/api/operator", None),
-                reply: mpsc::sync_channel(1).0,
+                reply: Responder::Phone(mpsc::sync_channel(1).0),
                 deadline: Instant::now(),
             };
             station.request_queue.try_send(pending).unwrap();
@@ -450,7 +440,7 @@ mod tests {
 
     #[test]
     fn paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost() -> Result<(), String> {
-        use crate::maryport_http::{Responder, tests::test_request};
+        use crate::maryport_http::tests::test_request;
         use model_railway_control::{
             handover::{EmergencyStopState, Outcome},
             maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
@@ -462,7 +452,7 @@ mod tests {
         for _ in 0..CONNECTION_LIMIT {
             let pending = PendingRequest {
                 request: test_request("/api/state", None),
-                reply: mpsc::sync_channel(1).0,
+                reply: Responder::Phone(mpsc::sync_channel(1).0),
                 deadline: now + RESPONSE_TIMEOUT,
             };
             station.request_queue.try_send(pending).unwrap();
@@ -484,7 +474,7 @@ mod tests {
             let moving = live.snapshot().state;
             assert!(moving.leases["shunter"].requested_speed_mm_per_tick > 0);
             assert!(!moving.railway.locks.is_empty());
-            server.serve_request(first.request, Responder::Phone(first.reply), live)?;
+            server.serve_request(first.request, first.reply, live)?;
             let stopping = live.snapshot().state;
             assert_eq!(stopping.emergency_stop, Some(EmergencyStopState::Stopping));
             assert_eq!(stopping.leases["shunter"].requested_speed_mm_per_tick, 0);
@@ -564,7 +554,7 @@ mod tests {
             };
             let phone = submit_stop(station, &token, &server.audit);
             let stop = station.stops.recv_timeout(RESPONSE_TIMEOUT).unwrap();
-            server.serve_request(stop.request, Responder::Phone(stop.reply), live)?;
+            server.serve_request(stop.request, stop.reply, live)?;
             let response = io::read_to_string(phone).unwrap();
             assert!(response.starts_with("HTTP/1.1 200"));
             live.tick(Instant::now());
@@ -653,7 +643,7 @@ mod tests {
                 queue
                     .try_send(PendingRequest {
                         request,
-                        reply,
+                        reply: Responder::Phone(reply),
                         deadline: queued + RESPONSE_TIMEOUT,
                     })
                     .unwrap();
@@ -662,7 +652,7 @@ mod tests {
                 }
                 let station = server.phone.as_ref().unwrap();
                 if let Some(next) = station.next_request(queued, &server.audit, live.revision()) {
-                    server.serve_request(next.request, Responder::Phone(next.reply), live)?;
+                    server.serve_request(next.request, next.reply, live)?;
                 }
                 let reply = response.try_recv().unwrap();
                 if stale {
@@ -843,7 +833,7 @@ mod tests {
             let (reply, _) = mpsc::sync_channel(1);
             let pending = PendingRequest {
                 request,
-                reply,
+                reply: Responder::Phone(reply),
                 deadline,
             };
             station.request_queue.try_send(pending).unwrap();
@@ -898,7 +888,7 @@ mod tests {
             let (reply, response) = mpsc::sync_channel(1);
             let pending = PendingRequest {
                 request,
-                reply,
+                reply: Responder::Phone(reply),
                 deadline,
             };
             queue.try_send(pending).unwrap();
@@ -909,8 +899,7 @@ mod tests {
             let pending = station
                 .next_request(at, &server.audit, live.revision())
                 .unwrap();
-            let responder = Responder::Phone(pending.reply);
-            let result = server.serve_request(pending.request, responder, live);
+            let result = server.serve_request(pending.request, pending.reply, live);
             assert!(result.unwrap().is_none());
         };
 
