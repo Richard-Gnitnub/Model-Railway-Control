@@ -438,6 +438,73 @@ fn delayed_traction_cannot_override_a_selected_emergency_stop() {
 }
 
 #[test]
+fn buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset() {
+    let audit_id = getrandom::u64().unwrap();
+    let pilot = Some(MaryportPilot::EngineDriverDemo);
+    let report = with_maryport_live_pilot(RUN_ID, None, pilot, |live| {
+        let local = "127.0.0.1:0".parse().unwrap();
+        let mut gateway = Gateway::bind(local, live.roster(), live.locomotives())?;
+        gateway.set_audit(Audit::start(audit_id));
+        let mut phone = Phone::connect(&gateway, "EngineDriver");
+        phone.verify_roster(&mut gateway, live);
+        let mut clock = Instant::now();
+        start(live, clock);
+        let moving = moving_shunter_before_passenger_departure(live, &mut clock);
+        let locks = locked_resources(&moving.state, SHUNTER);
+        phone.send(ACQUIRE);
+        phone.expect(&mut gateway, live, "M0AS3<;>s1");
+        let stop = CabRequest::EmergencyStop {
+            run_id: RUN_ID,
+            client: "operator-desk".into(),
+        };
+        assert_eq!(live.command(stop, clock)?, Outcome::Applied);
+        phone.expect(&mut gateway, live, "M0AS3<;>V0");
+        let held = advance_until(live, &mut clock, |snapshot| {
+            train(&snapshot.state, SHUNTER).speed_mm_per_tick == 0
+        });
+        assert_eq!(locked_resources(&held.state, SHUNTER), locks);
+
+        // Only the delimiter arrives after the operator resets the layout.
+        phone.send("M0A*<;>qR\nM0A*<;>V63");
+        phone.expect(&mut gateway, live, "M0AS3<;>R0");
+        let reset = CabRequest::ResetEmergencyStop {
+            run_id: RUN_ID,
+            client: "operator-desk".into(),
+            stop_id: held.state.emergency_stop_id.unwrap(),
+        };
+        assert_eq!(live.command(reset, clock)?, Outcome::Applied);
+        phone.send("\nM0A*<;>qR\n");
+        phone.expect(&mut gateway, live, "M0AS3<;>R0");
+        let refused = live.snapshot().state;
+        assert_eq!(refused.leases[SHUNTER].requested_speed_mm_per_tick, 0);
+        assert_eq!(refused.leases[SHUNTER], held.state.leases[SHUNTER]);
+        assert_eq!(locked_resources(&refused, SHUNTER), locks);
+
+        phone.send("M0A*<;>V63\n");
+        phone.expect(&mut gateway, live, "M0AS3<;>V63");
+        let fresh = live.snapshot().state;
+        assert_eq!(fresh.leases[SHUNTER].requested_speed_mm_per_tick, 120);
+        phone.send("M0A*<;>X\n");
+        phone.expect(&mut gateway, live, "M0AS3<;>V0");
+        phone.send(RELEASE);
+        phone.expect(&mut gateway, live, "M0-S3<;>");
+        Ok(finish(live, &mut clock))
+    })
+    .unwrap();
+    assert_cli_replay(&report);
+    let data = audit_test::read(None, audit_id, 5);
+    let rows: Vec<serde_json::Value> = data
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows[1]["action"], "speed");
+    assert_eq!(rows[1]["decision"], "refused");
+    assert_eq!(rows[2]["decision"], "accepted");
+    assert_eq!(rows[3]["action"], "emergency_stop");
+    assert_eq!(rows[3]["decision"], "accepted");
+}
+
+#[test]
 fn dropped_engine_driver_connection_holds_the_route_until_a_reconciled_reacquisition() {
     let report = with_maryport_live_pilot(
         RUN_ID,
