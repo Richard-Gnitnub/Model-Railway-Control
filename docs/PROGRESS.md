@@ -79,9 +79,15 @@ The controller refused the older request and accepted a fresh reset after
 verified standstill. These checks cover simulation and server receipt order.
 They cannot establish handset intent, Wi-Fi timing or delivery before receipt.
 
+Both the shunter and Class 37 [accepted power queued during a stop at `0d802bb`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53227851895/job/164833801314).
+The [same test at `5e5e6e8`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53228871974/job/164837043354)
+confirmed refusal without changing the railway, then accepted a fresh
+request with the same lease and reproduced the session in replay.
+
 The [browser regression](../tools/gui-checks/radio-coverage.spec.mjs)
 [found the stop button disabled while awaiting a stop reply](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53222376802/job/164818535464).
-It checks that a second press reaches the same latch and that the cab shows
+The [same test at `5576662`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53224518765/job/164825682248)
+checked that a second press reaches the same latch and that the cab shows
 verified standstill with the route locks retained.
 
 ## Engine Driver emergency stops

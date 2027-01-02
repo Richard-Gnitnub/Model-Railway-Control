@@ -547,5 +547,12 @@
     "accept": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset",
     "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
     "replay": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset"
+  },
+  {
+    "requirement": "For #173, apply selected stops in the bounded WiThrottle read before disconnecting on reply overflow. Refuse further speed and release commands and retain route locks.",
+    "reproducer": "src/lib.rs | withrottle::tests::pending_replies_cannot_hide_stops_before_disconnect",
+    "accept": "src/lib.rs | withrottle::tests::pending_replies_cannot_hide_stops_before_disconnect",
+    "reject": "src/lib.rs | withrottle::tests::expired_throttle_discards_queued_heartbeat_speed_and_release",
+    "replay": "src/lib.rs | withrottle::tests::pending_replies_cannot_hide_stops_before_disconnect"
   }
 ]

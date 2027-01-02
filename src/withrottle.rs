@@ -324,7 +324,7 @@ impl Client {
                 && self.flush()
                 && !self.outgoing.is_empty();
         }
-        if self.activity.elapsed() >= HEARTBEAT || self.outgoing.len() > MAX_PENDING_BYTES {
+        if self.activity.elapsed() >= HEARTBEAT {
             return false;
         }
 
@@ -356,9 +356,6 @@ impl Client {
                             self.slots.clear();
                             break;
                         }
-                        if self.outgoing.len() > MAX_PENDING_BYTES {
-                            return false;
-                        }
                     } else {
                         if self.frame.len() == MAX_FRAME_BYTES {
                             self.reject_frame(session, audit, "WiThrottle frame too long");
@@ -373,7 +370,9 @@ impl Client {
             Err(_) => return false,
         }
 
-        self.flush() && (!self.quitting || !self.outgoing.is_empty())
+        self.outgoing.len() <= MAX_PENDING_BYTES
+            && self.flush()
+            && (!self.quitting || !self.outgoing.is_empty())
     }
 
     fn reject_frame(
@@ -477,7 +476,14 @@ impl Client {
                     }
                     _ => None,
                 };
-                let result = self.throttle(slot, address, &command, session, roster);
+                // Finish stops in this bounded read before disconnecting a slow reader.
+                let result = if self.outgoing.len() > MAX_PENDING_BYTES
+                    && !matches!(command, ThrottleCommand::EmergencyStop)
+                {
+                    Err("WiThrottle reply buffer full")
+                } else {
+                    self.throttle(slot, address, &command, session, roster)
+                };
                 if let Err(error) = result {
                     self.alert(error);
                 }
@@ -792,6 +798,9 @@ impl Client {
     }
 
     fn line(&mut self, line: &str) {
+        if self.outgoing.len() > MAX_PENDING_BYTES {
+            return;
+        }
         self.outgoing.extend_from_slice(line.as_bytes());
         self.outgoing.push(b'\n');
     }
