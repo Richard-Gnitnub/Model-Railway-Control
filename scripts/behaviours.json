@@ -568,5 +568,12 @@
     "accept": "radio-coverage.spec.mjs | Emergency stop stays available across accepted start and reset replies",
     "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
     "replay": "src/main.rs | maryport_http::phone::tests::writer_latches_a_ready_stop_before_the_next_tick_and_queued_view"
+  },
+  {
+    "requirement": "For #173, a WiThrottle speed payload buffered during a layout stop cannot restore power when its delimiter arrives after reset. Accept a fresh frame under the same authority.",
+    "reproducer": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset",
+    "accept": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset",
+    "reject": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop",
+    "replay": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset"
   }
 ]

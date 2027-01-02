@@ -283,6 +283,7 @@ struct Client {
     quitting: bool,
     slots: BTreeMap<char, Selection>,
     frame: Vec<u8>,
+    frame_during_stop: bool,
     outgoing: Vec<u8>,
 }
 
@@ -302,6 +303,7 @@ impl Client {
             quitting: false,
             slots: BTreeMap::new(),
             frame: Vec::new(),
+            frame_during_stop: false,
             outgoing: Vec::new(),
         };
         client.line("VN2.0");
@@ -348,6 +350,7 @@ impl Client {
                         };
                         frame.clear();
                         self.frame = frame;
+                        self.frame_during_stop = false;
                         if !connected {
                             // Q revokes the lease immediately. Drain any replies
                             // queued by preceding commands before closing TCP.
@@ -560,17 +563,25 @@ impl Client {
         let client = self.id.clone();
         let epoch = selected.epoch;
 
+        // A late delimiter cannot make buffered traction a post-reset instruction.
+        if matches!(command, ThrottleCommand::Speed(1..))
+            && (selected.emergency_stopped || self.frame_during_stop)
+        {
+            let state = session.throttle_state();
+            self.motion(&state, entry, epoch)?;
+            if selected.emergency_stopped {
+                return Err("Emergency stop is active");
+            }
+            if state.emergency_stop.is_none() {
+                return Err("Speed superseded by emergency stop");
+            }
+        }
         let event = match command {
             ThrottleCommand::Release => HandoverEvent::Release {
                 locomotive,
                 client,
                 epoch,
             },
-            // Stock frames cannot prove a positive demand was issued after the stop.
-            ThrottleCommand::Speed(1..) if selected.emergency_stopped => {
-                self.motion(&session.throttle_state(), entry, epoch)?;
-                return Err("Emergency stop is active");
-            }
             ThrottleCommand::Speed(speed_step) => HandoverEvent::ManualSpeed {
                 locomotive,
                 client,
@@ -759,6 +770,7 @@ impl Client {
     }
 
     fn announce_motion(&mut self, state: &HandoverState, roster: &[RosterItem]) {
+        self.frame_during_stop |= !self.frame.is_empty() && state.emergency_stop.is_some();
         for (&slot, &selected) in &self.slots.clone() {
             let Some(entry) = roster
                 .iter()
