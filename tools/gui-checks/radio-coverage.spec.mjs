@@ -284,9 +284,10 @@ test('The cab can repeat an emergency stop before the first reply arrives', asyn
     await visit(cab, live.origin + '/cab');
     await controls(cab, '#live-start', 'start');
     await controls(cab, '#live-acquire', 'acquire', 'acquired');
-    const first = await controls(cab, '#live-emergency-stop', 'emergency_stop');
-    await cab.waitForFunction(() => Boolean(window.releaseStop));
     const button = cab.locator('#live-emergency-stop');
+    await button.click();
+    await cab.waitForFunction(() => Boolean(window.releaseStop));
+    const first = await live.state();
     expect(await button.isEnabled()).toBe(true);
     const repeated = await controls(cab, '#live-emergency-stop', 'emergency_stop');
     expect(first.state.emergency_stop_id).toBeGreaterThan(0);
