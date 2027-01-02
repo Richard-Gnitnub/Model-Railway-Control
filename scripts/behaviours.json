@@ -533,5 +533,12 @@
     "accept": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset",
     "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
     "replay": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch"
+  },
+  {
+    "requirement": "For #173, allow another emergency stop while a previous reply is pending. Discard queued control and keep the same latch through verified standstill.",
+    "reproducer": "radio-coverage.spec.mjs | The cab can repeat an emergency stop before the first reply arrives",
+    "accept": "radio-coverage.spec.mjs | The cab can repeat an emergency stop before the first reply arrives",
+    "reject": "radio-coverage.spec.mjs | An emergency stop preempts a queued horn during a slow heartbeat",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset"
   }
 ]

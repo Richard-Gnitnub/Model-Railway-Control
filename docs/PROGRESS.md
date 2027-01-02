@@ -79,6 +79,11 @@ The controller refused the older request and accepted a fresh reset after
 verified standstill. These checks cover simulation and server receipt order.
 They cannot establish handset intent, Wi-Fi timing or delivery before receipt.
 
+The [browser regression](../tools/gui-checks/radio-coverage.spec.mjs)
+[found the stop button disabled while awaiting a stop reply](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53222376802/job/164818535464).
+It checks that a second press reaches the same latch and that the cab shows
+verified standstill with the route locks retained.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)

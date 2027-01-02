@@ -4973,7 +4973,7 @@
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
       emergencyStop.hidden = !running || stopLatched;
-      emergencyStop.disabled = !authorized() || !online || !running || stopLatched || pending?.action === "emergency_stop";
+      emergencyStop.disabled = !authorized() || !online || !running || stopLatched;
       resetEmergencyStop.hidden = !stopLatched;
       resetEmergencyStop.disabled = !available || emergencyStatus !== "standstill_verified";
       byId("live-recording").hidden = !online || !completed || (station?.enabled && !station.authorized);
@@ -5292,11 +5292,10 @@
       if (sceneEdit) sceneError.hidden = true;
       const runId = liveSnapshot.run_id;
       if (pending) {
-        if (action === "emergency_stop" && pending.action !== "emergency_stop") {
-          // Submit the stop immediately. A delayed reply to an earlier cab
-          // command must not apply its snapshot or dispatch queued throttle.
+        if (action === "emergency_stop") {
+          // Never cancel an earlier stop in flight. Only the latest reply can update the cab.
           queued = null;
-          pending.controller.abort();
+          if (pending.action !== "emergency_stop") pending.controller.abort();
         } else {
           if (pending.action === "heartbeat" && !heartbeat && !queued) {
             queued = { action, parameters, runId };
