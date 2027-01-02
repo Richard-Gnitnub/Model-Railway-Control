@@ -177,6 +177,17 @@ The [loopback regression](../src/maryport_http/timeouts.rs) verifies the
 stop bytes at the listener before dispatch. With one tick due before
 the next read, it requires refusal of the earlier speed request, zero
 movement, the original manual lease and route locks, and matching replay.
+[The same case passed at `dced2ff`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53346952569/job/165212494821).
+The Class 37 desk also applied the train brake with the power handle
+open while a phone reader waited for input.
+
+In that run, a local XO3 restart still replaced run 12 before the writer
+handled a paired stop. Run 13 refused the stop as stale. The recovery
+hold protected all five locks, but the emergency latch was absent.
+The [paired stop regression](../src/maryport_http/phone.rs) requires
+the writer to latch the stop in run 12 and refuse the restart. The
+[PR evidence](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/183)
+links the tested revisions and replay results.
 
 ## Engine Driver emergency stops
 

@@ -669,6 +669,10 @@ impl Server {
                         responder.reject(("409 Conflict", message));
                         return Ok(None);
                     }
+                } else if restart && self.drain_stops(live)? {
+                    // Apply published stops in their original run before XO3 checks the latch.
+                    now = Instant::now();
+                    self.poll_cab_timeouts(live, now)?;
                 }
                 let before = live.handover_history().1.len();
                 if let CabRequest::LanguageCommand {

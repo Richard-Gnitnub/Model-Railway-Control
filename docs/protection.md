@@ -203,6 +203,12 @@ and relaunch with `--checkpoint` in place of `--new-checkpoint`. Keep the
 same path. Restarting during the four readings or before acknowledgement
 discards the old proof. An emergency stop needs its own reset.
 
+Before checking a local **Restart XO3** request, the writer handles stops
+already queued by phone readers. A valid stop latches in the current run
+and prevents the restart. The cab keeps the same run ID and route locks.
+Check standstill and reset the emergency stop before requesting a restart
+again. The usual recovery and checkpoint checks still apply.
+
 [Process checks](../tests/maryport_operating_session_cli.rs) ·
 [Deterministic replay](../tests/maryport_xo3_nodes.rs) ·
 [TV and cab checks](../tools/gui-checks/xo3.spec.mjs)
