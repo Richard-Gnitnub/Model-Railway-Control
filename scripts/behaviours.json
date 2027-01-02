@@ -586,15 +586,29 @@
   {
     "requirement": "For #173, an authorised emergency stop in Ready supersedes earlier phone starts including signal, XO3 and AWS drills. Only a fresh start may run. Unpaired or stale stops cannot suppress it.",
     "reproducer": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
-    "accept": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::observer_requests_leave_only_the_cab_decisions_and_one_stop_latch",
     "reject": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
     "replay": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts"
   },
   {
     "requirement": "For #173, recheck stop priority before dispatch. A selected phone start and a local start already waiting at the listener must both yield to the stop in Ready.",
     "reproducer": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
-    "accept": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
+    "accept": "src/main.rs | maryport_http::phone::tests::a_start_behind_a_full_batch_of_local_views_is_still_superseded",
     "reject": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
     "replay": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch"
+  },
+  {
+    "requirement": "For #173, a local stop in Ready supersedes an earlier start still waiting at the paired phone listener and an earlier local manual goods start. Accept fresh starts under the existing authority checks.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener",
+    "accept": "src/main.rs | maryport_http::phone::tests::only_a_fresh_manual_goods_start_can_leave_ready_after_a_stop",
+    "reject": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener",
+    "replay": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener"
+  },
+  {
+    "requirement": "For #173 and #171, record a superseded reset against the controller revision reached by the intervening stop. Retain a separate decision and deterministic replay.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_superseded_reset_records_the_revision_of_the_intervening_stop",
+    "accept": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_superseded_reset_records_the_revision_of_the_intervening_stop",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_superseded_reset_records_the_revision_of_the_intervening_stop"
   }
 ]

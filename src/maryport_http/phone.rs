@@ -301,13 +301,13 @@ mod tests {
         (server, run, joined["credential"].as_str().unwrap().into())
     }
 
-    fn submit_stop(station: &mut PhoneStation, token: &str, audit: &Audit) -> TcpStream {
+    fn send_phone(station: &PhoneStation, token: &str, action: &str) -> TcpStream {
         use std::io::Write;
 
         let host = station.listener.local_addr().unwrap();
         let mut client = TcpStream::connect(host).unwrap();
         client.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
-        let body = json!({"action":"emergency_stop","client":"phone-1","run_id":12}).to_string();
+        let body = json!({"action":action,"client":"phone-1","run_id":12}).to_string();
         let message = format!(
             "POST /api/cab HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
              X-Maryport-Phone: {token}\r\nContent-Type: application/json\r\n\
@@ -315,6 +315,11 @@ mod tests {
             body.len()
         );
         client.write_all(message.as_bytes()).unwrap();
+        client
+    }
+
+    fn submit_stop(station: &mut PhoneStation, token: &str, audit: &Audit) -> TcpStream {
+        let client = send_phone(station, token, "emergency_stop");
         let (stream, _) = station.listener.accept().unwrap();
         station.start_worker(stream, audit, 0).unwrap();
         client
@@ -877,6 +882,133 @@ mod tests {
         let data = crate::audit_test::read(None, run, 5);
         assert!(!data.contains(&token));
         assert_eq!(data.matches("superseded_by_stop").count(), 2);
+    }
+
+    #[test]
+    fn local_stop_supersedes_a_start_waiting_on_the_phone_listener() -> Result<(), String> {
+        use crate::maryport_http::timeouts::{exchange, post};
+        use model_railway_control::maryport_live::{
+            LiveStatus, MaryportPilot, replay_operating_session, with_maryport_live_pilot,
+        };
+
+        let (mut server, _, token) = paired_server();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let ready = live.snapshot();
+            let local = |action| {
+                let body = json!({"action":action,"client":"cab","run_id":12});
+                post(&server, &body)
+            };
+            let stop = local("emergency_stop");
+            let start = local("start");
+            let phone = server.phone.as_ref().unwrap();
+            let waiting = send_phone(phone, &token, "start");
+            assert_eq!(exchange(&mut server, live, &stop, true).0, 409);
+
+            let station = server.phone.as_mut().unwrap();
+            let until = Instant::now() + RESPONSE_TIMEOUT;
+            let pending = loop {
+                if let Some(next) = station.poll(&server.audit, 0).unwrap() {
+                    break next;
+                }
+                assert!(Instant::now() < until);
+                thread::yield_now();
+            };
+            server.serve_request(pending.request, pending.reply, live)?;
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.snapshot().state, ready.state);
+            let reply = io::read_to_string(waiting).unwrap();
+            assert!(reply.contains("Command superseded by emergency stop."));
+            assert_eq!(exchange(&mut server, live, &start, true).0, 200);
+            assert_eq!(live.snapshot().status, LiveStatus::Running);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn only_a_fresh_manual_goods_start_can_leave_ready_after_a_stop() -> Result<(), String> {
+        use crate::maryport_http::{
+            tests::test_request,
+            timeouts::{exchange, post},
+        };
+        use model_railway_control::maryport_live::{
+            LiveFeatures, LiveStatus, MaryportPilot, replay_operating_session, with_maryport_plan,
+        };
+
+        let mut server = super::super::tests::test_server();
+        server.phone = None;
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        let features = LiveFeatures::default();
+        with_maryport_plan(12, None, pilot, features, true, |live| {
+            let goods = json!({
+                "action":"manual_goods","operation":"start","client":"cab","run_id":12
+            });
+            let earlier = test_request("/api/cab", Some(goods.clone()));
+            let client = TcpStream::connect(server.listener.local_addr().unwrap()).unwrap();
+            let (socket, _) = server.listener.accept().unwrap();
+            let stop = json!({"action":"emergency_stop","client":"cab","run_id":12});
+            let stop = post(&server, &stop);
+            let ready = live.snapshot();
+            assert_eq!(exchange(&mut server, live, &stop, true).0, 409);
+            server.serve_request(earlier, Responder::Local(socket), live)?;
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.snapshot().state, ready.state);
+            let reply = io::read_to_string(client).unwrap();
+            assert!(reply.contains("Command superseded by emergency stop."));
+            let fresh = post(&server, &goods);
+            assert_eq!(exchange(&mut server, live, &fresh, true).0, 200);
+            assert_eq!(live.snapshot().status, LiveStatus::Running);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_superseded_reset_records_the_revision_of_the_intervening_stop() -> Result<(), String> {
+        use crate::maryport_http::tests::test_request;
+        use model_railway_control::{
+            handover::Outcome,
+            maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
+        };
+
+        let (mut server, run, token) = paired_server();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        let revision = with_maryport_live_pilot(12, None, pilot, |live| {
+            let start = CabRequest::Start {
+                run_id: 12,
+                client: "local".into(),
+            };
+            assert_eq!(live.command(start, Instant::now())?, Outcome::Applied);
+            let reset = json!({
+                "action":"reset_emergency_stop","client":"phone-1","run_id":12,"stop_id":1
+            });
+            let mut request = test_request("/api/cab", Some(reset));
+            request.credential = Some(token.clone());
+            let before = live.revision();
+            let station = server.phone.as_mut().unwrap();
+            let stop = submit_stop(station, &token, &server.audit);
+            station.workers.pop().unwrap().join().unwrap();
+            let (reply, response) = mpsc::sync_channel(1);
+            server.serve_request(request, Responder::Phone(reply), live)?;
+            assert!(io::read_to_string(stop).unwrap().starts_with("HTTP/1.1 200"));
+            assert_eq!(response.try_recv().unwrap().status, "409 Conflict");
+            assert!(live.revision() > before);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(live.revision())
+        })?;
+        let data = crate::audit_test::read(None, run, 2);
+        let rows: Vec<Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[0]["revision"], revision);
+        assert_eq!(rows[1]["reason"], "superseded_by_stop");
+        assert_eq!(rows[1]["revision"], revision);
+        Ok(())
     }
 
     #[test]
