@@ -88,11 +88,20 @@ The [same test at `5e5e6e8`](https://github.com/Richard-Gnitnub/Model-Railway-Co
 confirmed refusal without changing the railway, then accepted a fresh
 request with the same lease and reproduced the session in replay.
 
+With eight pending phone replies and an unread local display the
+[listener stopped accepting connections at `c50cb0b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53232744871/job/164852890012).
+The [Rust regression passed at `63f52c3`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53234602202/job/164855610406).
+The paired stop reached standstill under lock before the display client
+read its full response. That revision [failed the branch coverage gate](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53234602202/job/164855610386).
+
 The [browser regression](../tools/gui-checks/radio-coverage.spec.mjs)
 [found the stop button disabled while awaiting a stop reply](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53222376802/job/164818535464).
 The [same test at `5576662`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53224518765/job/164825682248)
 checked that a second press reaches the same latch and that the cab shows
 verified standstill with the route locks retained.
+An [accepted start with its reply held at `02d1da1`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53235438166/job/164864738762)
+left the stop button hidden. The regression checks both start and reset
+against the running simulator before releasing either reply.
 
 ## Engine Driver emergency stops
 

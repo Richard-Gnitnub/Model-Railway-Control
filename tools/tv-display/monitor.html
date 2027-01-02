@@ -4972,8 +4972,10 @@
         || (retest && (!brakeReady || stage !== "passed"));
       reset.hidden = !completed;
       reset.disabled = !available || !completed;
-      emergencyStop.hidden = !running || stopLatched;
-      emergencyStop.disabled = !authorized() || !online || !running || stopLatched;
+      // Start or reset may have taken effect while the cab still shows the old state.
+      const starting = status === "ready" && (pending?.action.startsWith("start") || pending?.action === "manual_goods");
+      emergencyStop.hidden = !running && !starting && pending?.action !== "emergency_stop";
+      emergencyStop.disabled = !authorized() || !online || emergencyStop.hidden;
       resetEmergencyStop.hidden = !stopLatched;
       resetEmergencyStop.disabled = !available || emergencyStatus !== "standstill_verified";
       byId("live-recording").hidden = !online || !completed || (station?.enabled && !station.authorized);

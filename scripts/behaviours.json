@@ -561,5 +561,12 @@
     "accept": "src/main.rs | maryport_http::phone::tests::outstanding_phone_and_display_replies_leave_stop_admission_open",
     "reject": "src/main.rs | maryport_http::phone::tests::operator_listener_allows_only_explicit_private_ipv4",
     "replay": "src/main.rs | maryport_http::phone::tests::outstanding_phone_and_display_replies_leave_stop_admission_open"
+  },
+  {
+    "requirement": "For #173, a cab waiting for start or emergency reset can stop the running layout before receiving that reply. A late reply cannot clear the new stop.",
+    "reproducer": "radio-coverage.spec.mjs | Emergency stop stays available across accepted start and reset replies",
+    "accept": "radio-coverage.spec.mjs | Emergency stop stays available across accepted start and reset replies",
+    "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "replay": "src/main.rs | maryport_http::phone::tests::writer_latches_a_ready_stop_before_the_next_tick_and_queued_view"
   }
 ]

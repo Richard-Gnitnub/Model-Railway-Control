@@ -386,8 +386,8 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 4. Download the recording on completion. Use `replay` to verify the stop, held
    locks, rejected commands and reset.
 
-If the cab is still waiting for a reply, you can press **Emergency stop**
-again. Each valid stop reaches the controller. Repeating the stop keeps
+You can press **Emergency stop** while waiting for a start, stop or reset
+reply. Check the live indication even if a reply is lost. Repeating the stop keeps
 the latch and cancels any earlier reset still waiting in the phone queue.
 Use the live standstill indication before resetting.
 
