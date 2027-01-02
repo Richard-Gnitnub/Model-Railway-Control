@@ -196,10 +196,24 @@ current lease and leave the route locked while the train stops. Other
 negative speed values are invalid. Ordinary `V0` and idle `I` remain
 zero-speed requests in the [decision record](#review-private-command-decisions).
 
-The `V0` reply confirms zero demand. Check the observed speed on the TV
-before handing back control. Other trains can keep moving. Only the
+The `V0` reply confirms zero demand. Check the observed speed on the TV.
+After `X` or `V-1`, wait for standstill and release the locomotive to hand
+control back to automation. The gateway refuses positive speed on that
+selection even after an ordinary zero, a query or another selection of the
+same locomotive. A stock speed frame carries no proof that the driver sent
+it after the stop. An ordinary zero by itself does not impose this hold.
+Other trains can keep moving. Only the
 [browser cab emergency stop](protection.md#run-the-emergency-stop-drill)
 latches the whole layout.
+
+If the reply buffer overflows, the gateway checks complete stops in the
+current bounded read before disconnecting. It refuses further speed and
+release requests in that read. A disconnect can stop a train without
+proving that the gateway received the stop frame. Check the audit record.
+The gateway rejects positive speed buffered across a layout stop, even
+when the stop and reset both occur between gateway polls. A fresh frame
+still needs a valid selection and lease. The gateway cannot date a frame
+that first reaches it after reset.
 
 ## Run the Maryport driving physics comparison
 
@@ -310,5 +324,13 @@ The optional listener uses local HTTP for the virtual simulator on a trusted
 private network. The simulator computer's loopback listener remains available
 for local operation. The second listener requires a paired credential for
 commands. When enabled, it reserves phone identities for paired clients.
-Ordinary phone requests expire after two seconds in the queue. Emergency stops
-still require a paired client and current run ID even if delayed.
+Ordinary phone requests expire after two seconds in the queue. Decoded
+emergency stops have a separate queue and still require a paired client
+and the current run ID even if the reply times out. A stop takes priority
+over queued demands. If the cab reports that a stop superseded a reset,
+check the live state and wait for verified standstill before resetting.
+Only send a new manual throttle or cab drive demand after reset. The
+server refuses older demands even if the lease is still current.
+Pending replies do not occupy phone readers. Up to eight slow HTTP
+writes can finish in the background. If these slots fill, a reply can
+be incomplete even when the command took effect.

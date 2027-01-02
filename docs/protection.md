@@ -203,6 +203,12 @@ and relaunch with `--checkpoint` in place of `--new-checkpoint`. Keep the
 same path. Restarting during the four readings or before acknowledgement
 discards the old proof. An emergency stop needs its own reset.
 
+Before checking a local **Restart XO3** request, the writer handles stops
+already queued by phone readers. A valid stop latches in the current run
+and prevents the restart. The cab keeps the same run ID and route locks.
+Check standstill and reset the emergency stop before requesting a restart
+again. The usual recovery and checkpoint checks still apply.
+
 [Process checks](../tests/maryport_operating_session_cli.rs) ·
 [Deterministic replay](../tests/maryport_xo3_nodes.rs) ·
 [TV and cab checks](../tools/gui-checks/xo3.spec.mjs)
@@ -385,6 +391,42 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
    requires its own recovery.
 4. Download the recording on completion. Use `replay` to verify the stop, held
    locks, rejected commands and reset.
+
+You can press **Emergency stop** while waiting for a start, stop or reset
+reply. If the session is still **Ready**, a valid stop cancels earlier queued
+starts, including signal, XO3 and AWS drills and local manual goods.
+The cab can report that the session is not running. No stop is latched.
+Check the live state and send a fresh start only when you intend to run.
+If the session has already started, the usual layout stop applies.
+
+Before dispatching a start, emergency reset, positive speed or cab drive
+command, the writer checks both HTTP listeners for complete stops. A valid
+stop in that scan cancels earlier power demands before the next tick.
+A repeat stop waiting behind a reset keeps the same latch and cancels the
+earlier reset. The usual pairing, identity, run and target checks still
+apply. A partial request alone cannot latch a stop or block cab braking.
+
+**Start order is uncertain** or **Reset order is uncertain** means the
+request was refused. A full listener can hide a stop, a socket inspection
+can fail or a phone reader can still be identifying a request. Even a
+request sent after the stop reply can be refused while the backlog drains.
+Check the live state and wait for verified standstill before a fresh reset.
+There is no automatic retry. Sustained traffic can prevent a start or reset
+indefinitely.
+
+The writer normally checks up to eight waiting connections per listener.
+At stop and reset it can mark a ninth connection. The next check can
+inspect all nine. The audit records `superseded_by_stop` for a known
+earlier start or reset and `ordering_uncertain` when it cannot tell the order.
+A reset overtaken by a stop refers to that stop's revision in the audit,
+even if a cab disconnects before the reset is refused.
+The server cannot establish when a handset sent a request.
+
+Check the live indication even if a reply is lost. Repeating the stop keeps
+the latch and cancels any earlier reset still waiting in the phone queue.
+The cab sends throttle, desk power and reset without waiting for a heartbeat
+reply. A late heartbeat cannot submit those commands after another cab stops.
+Use the live standstill indication before resetting.
 
 Stock WiThrottle can continue to use port `12093`. The layout-wide stop and
 reset are browser cab actions. Positive speed requests, new leases and routes

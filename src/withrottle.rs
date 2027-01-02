@@ -90,6 +90,13 @@ pub fn serve_withrottle(
 /// The simulator owns movement authority and records operations for replay.
 pub trait ThrottleSession {
     fn throttle_revision(&self) -> usize;
+
+    /// Sequence of the last successful layout stop reset, initially zero.
+    /// Without reset history, treat any revision change as a possible reset.
+    fn throttle_reset_sequence(&self) -> usize {
+        self.throttle_revision()
+    }
+
     fn throttle_state(&self) -> HandoverState;
     fn throttle_apply(&mut self, event: HandoverEvent) -> HandoverStep;
 }
@@ -97,6 +104,10 @@ pub trait ThrottleSession {
 impl ThrottleSession for Session<'_> {
     fn throttle_revision(&self) -> usize {
         self.sequence()
+    }
+
+    fn throttle_reset_sequence(&self) -> usize {
+        self.last_emergency_reset()
     }
 
     fn throttle_state(&self) -> HandoverState {
@@ -169,6 +180,7 @@ pub struct Gateway {
     roster: Vec<RosterItem>,
     clients: Vec<Client>,
     next_client: u64,
+    last_reset: usize,
     display_name: &'static str,
     audit: Option<Audit>,
 }
@@ -201,6 +213,7 @@ impl Gateway {
             roster,
             clients: Vec::new(),
             next_client: 1,
+            last_reset: 0,
             display_name,
             audit: None,
         })
@@ -217,6 +230,7 @@ impl Gateway {
     /// Close sockets from a completed session when the host resets the simulation.
     pub fn reset_clients(&mut self) {
         self.clients.clear();
+        self.last_reset = 0;
     }
 
     /// Handle pending socket work without advancing the simulation clock.
@@ -240,8 +254,13 @@ impl Gateway {
             }
         }
 
+        // The entire stop and reset can occur between polls. Only old fragments cross it.
+        let reset = session.throttle_reset_sequence();
+        let reset_since_poll = reset != self.last_reset;
+        self.last_reset = reset;
         let audit = self.audit.as_ref();
         self.clients.retain_mut(|client| {
+            client.frame_during_stop |= reset_since_poll && !client.frame.is_empty();
             if client.poll(session, &self.roster, audit) {
                 true
             } else {
@@ -271,6 +290,7 @@ struct Selection {
     address: Address,
     epoch: u64,
     acquisition: Option<u64>,
+    emergency_stopped: bool,
     advertised_step: u8,
     advertised_direction: Direction,
 }
@@ -282,6 +302,7 @@ struct Client {
     quitting: bool,
     slots: BTreeMap<char, Selection>,
     frame: Vec<u8>,
+    frame_during_stop: bool,
     outgoing: Vec<u8>,
 }
 
@@ -301,6 +322,7 @@ impl Client {
             quitting: false,
             slots: BTreeMap::new(),
             frame: Vec::new(),
+            frame_during_stop: false,
             outgoing: Vec::new(),
         };
         client.line("VN2.0");
@@ -323,7 +345,7 @@ impl Client {
                 && self.flush()
                 && !self.outgoing.is_empty();
         }
-        if self.activity.elapsed() >= HEARTBEAT || self.outgoing.len() > MAX_PENDING_BYTES {
+        if self.activity.elapsed() >= HEARTBEAT {
             return false;
         }
 
@@ -347,6 +369,7 @@ impl Client {
                         };
                         frame.clear();
                         self.frame = frame;
+                        self.frame_during_stop = false;
                         if !connected {
                             // Q revokes the lease immediately. Drain any replies
                             // queued by preceding commands before closing TCP.
@@ -354,9 +377,6 @@ impl Client {
                             self.quitting = true;
                             self.slots.clear();
                             break;
-                        }
-                        if self.outgoing.len() > MAX_PENDING_BYTES {
-                            return false;
                         }
                     } else {
                         if self.frame.len() == MAX_FRAME_BYTES {
@@ -372,7 +392,9 @@ impl Client {
             Err(_) => return false,
         }
 
-        self.flush() && (!self.quitting || !self.outgoing.is_empty())
+        self.outgoing.len() <= MAX_PENDING_BYTES
+            && self.flush()
+            && (!self.quitting || !self.outgoing.is_empty())
     }
 
     fn reject_frame(
@@ -476,7 +498,14 @@ impl Client {
                     }
                     _ => None,
                 };
-                let result = self.throttle(slot, address, &command, session, roster);
+                // Finish stops in this bounded read before disconnecting a slow reader.
+                let result = if self.outgoing.len() > MAX_PENDING_BYTES
+                    && !matches!(command, ThrottleCommand::EmergencyStop)
+                {
+                    Err("WiThrottle reply buffer full")
+                } else {
+                    self.throttle(slot, address, &command, session, roster)
+                };
                 if let Err(error) = result {
                     self.alert(error);
                 }
@@ -553,6 +582,19 @@ impl Client {
         let client = self.id.clone();
         let epoch = selected.epoch;
 
+        // A late delimiter cannot make buffered traction a post-reset instruction.
+        if matches!(command, ThrottleCommand::Speed(1..))
+            && (selected.emergency_stopped || self.frame_during_stop)
+        {
+            let state = session.throttle_state();
+            self.motion(&state, entry, epoch)?;
+            if selected.emergency_stopped {
+                return Err("Emergency stop is active");
+            }
+            if state.emergency_stop.is_none() {
+                return Err("Speed superseded by emergency stop");
+            }
+        }
         let event = match command {
             ThrottleCommand::Release => HandoverEvent::Release {
                 locomotive,
@@ -613,6 +655,8 @@ impl Client {
                 self.slots.insert(
                     slot,
                     Selection {
+                        emergency_stopped: selected.emergency_stopped
+                            || matches!(command, ThrottleCommand::EmergencyStop),
                         advertised_step: speed,
                         advertised_direction: direction,
                         ..selected
@@ -669,7 +713,8 @@ impl Client {
             })
             .ok_or("Locomotive is not on the simulation roster")?;
 
-        let (epoch, state) = if let Some(selected) = self.slots.get(&slot) {
+        let previous = self.slots.get(&slot);
+        let (epoch, state) = if let Some(selected) = previous {
             if selected.address != address {
                 return Err("Release the current locomotive before selecting another");
             }
@@ -697,6 +742,7 @@ impl Client {
                 address,
                 epoch,
                 acquisition: None,
+                emergency_stopped: previous.is_some_and(|s| s.emergency_stopped),
                 advertised_step: speed,
                 advertised_direction: direction,
             },
@@ -743,6 +789,7 @@ impl Client {
     }
 
     fn announce_motion(&mut self, state: &HandoverState, roster: &[RosterItem]) {
+        self.frame_during_stop |= !self.frame.is_empty() && state.emergency_stop.is_some();
         for (&slot, &selected) in &self.slots.clone() {
             let Some(entry) = roster
                 .iter()
@@ -782,6 +829,9 @@ impl Client {
     }
 
     fn line(&mut self, line: &str) {
+        if self.outgoing.len() > MAX_PENDING_BYTES {
+            return;
+        }
         self.outgoing.extend_from_slice(line.as_bytes());
         self.outgoing.push(b'\n');
     }
@@ -817,6 +867,151 @@ mod tests {
 
     #[test]
     fn expired_throttle_discards_queued_heartbeat_speed_and_release() -> Result<(), String> {
+        let frames = b"*\nM0A*<;>V63\nM0-*<;>r\n";
+        queued_disconnect(frames, None)
+    }
+
+    #[test]
+    fn buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls() -> Result<(), String> {
+        use crate::{
+            handover::EmergencyStopState,
+            maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
+        };
+
+        let id = getrandom::u64().unwrap();
+        let pilot = Some(MaryportPilot::EngineDriverDemo);
+        with_maryport_live_pilot(1, None, pilot, |live| {
+            let start = CabRequest::Start {
+                run_id: 1,
+                client: "desk".into(),
+            };
+            let now = Instant::now();
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            for _ in 0..260 {
+                live.tick(now);
+                let trains = live.throttle_state().railway.locomotives;
+                if trains.iter().any(|train| {
+                    train.id == "shunter"
+                        && train.active_route.as_deref() == Some("shunt-to-siding")
+                        && train.speed_mm_per_tick > 0
+                }) {
+                    break;
+                }
+            }
+            let address = "127.0.0.1:0".parse().unwrap();
+            let mut gateway = Gateway::bind(address, live.roster(), live.locomotives())?;
+            gateway.set_audit(Audit::start(id));
+            let mut cab = TcpStream::connect(gateway.local_addr().unwrap()).unwrap();
+            cab.set_nodelay(true).unwrap();
+            cab.write_all(b"M0+S3<;>Eshunter\nM0A*<;>V63").unwrap();
+            // A selection reply alone cannot prove the trailing bytes reached the gateway.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                gateway.poll(live)?;
+                if let Some(client) = gateway.clients.first()
+                    && client.frame.as_slice() == b"M0A*<;>V63"
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "partial speed did not arrive");
+                thread::yield_now();
+            }
+            let moving = live.throttle_state();
+            assert_eq!(moving.leases["shunter"].owner, Owner::Manual);
+            assert!(moving.leases["shunter"].requested_speed_mm_per_tick > 0);
+            assert!(moving.railway.locks.contains_key("point:xo3-yard"));
+
+            // A paired stop, one due tick and a fresh local reset can fit between polls.
+            let stop = CabRequest::EmergencyStop {
+                run_id: 1,
+                client: "phone-1".into(),
+            };
+            assert_eq!(live.command(stop, now)?, Outcome::Applied);
+            live.tick(now);
+            let held = live.throttle_state();
+            let verified = EmergencyStopState::StandstillVerified;
+            assert_eq!(held.emergency_stop, Some(verified));
+            assert_eq!(held.leases["shunter"].requested_speed_mm_per_tick, 0);
+            assert_eq!(held.railway.locks, moving.railway.locks);
+            let reset = CabRequest::ResetEmergencyStop {
+                run_id: 1,
+                client: "desk".into(),
+                stop_id: held.emergency_stop_id.unwrap(),
+            };
+            assert_eq!(live.command(reset, now)?, Outcome::Applied);
+            let cleared = live.throttle_state();
+            assert!(cleared.emergency_stop.is_none());
+            assert_eq!(cleared.leases["shunter"], held.leases["shunter"]);
+            assert_eq!(cleared.railway.locks, held.railway.locks);
+
+            cab.write_all(b"\n").unwrap();
+            while !gateway.clients[0].frame.is_empty() {
+                assert!(Instant::now() < deadline, "delimiter did not arrive");
+                gateway.poll(live)?;
+                thread::yield_now();
+            }
+            let refused = live.throttle_state();
+            assert_eq!(refused.leases["shunter"].requested_speed_mm_per_tick, 0);
+            assert_eq!(refused.leases["shunter"], held.leases["shunter"]);
+            assert_eq!(refused.railway.locks, held.railway.locks);
+
+            cab.write_all(b"M0A*<;>V63\n").unwrap();
+            let fresh = loop {
+                gateway.poll(live)?;
+                let state = live.throttle_state();
+                if state.leases["shunter"].requested_speed_mm_per_tick > 0 {
+                    break state;
+                }
+                assert!(Instant::now() < deadline, "fresh speed was not accepted");
+                thread::yield_now();
+            };
+            assert_eq!(fresh.leases["shunter"].requested_speed_mm_per_tick, 120);
+            assert_eq!(fresh.leases["shunter"].epoch, held.leases["shunter"].epoch);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, id, 3);
+        let rows: Vec<serde_json::Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[0]["action"], "acquire");
+        assert_eq!(rows[1]["action"], "speed");
+        assert_eq!(rows[1]["decision"], "refused");
+        assert_eq!(rows[2]["action"], "speed");
+        assert_eq!(rows[2]["decision"], "accepted");
+        Ok(())
+    }
+
+    #[test]
+    fn pending_replies_cannot_hide_stops_before_disconnect() -> Result<(), String> {
+        let frames = b"M0A*<;>qV\nM0A*<;>V-1\nM0A*<;>V63\nM0A*<;>X\nM0-*<;>r\n";
+        for pending in [MAX_PENDING_BYTES, MAX_PENDING_BYTES + 1] {
+            let id = getrandom::u64().unwrap();
+            queued_disconnect(frames, Some((pending, id)))?;
+            let records = crate::audit_test::read(None, id, 5);
+            let rows: Vec<serde_json::Value> = records
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            let expected = [
+                ("emergency_stop", "accepted"),
+                ("speed", "refused"),
+                ("emergency_stop", "accepted"),
+                ("release", "refused"),
+                ("disconnect", "accepted"),
+            ];
+            assert_eq!(rows.len(), expected.len());
+            for (row, (action, decision)) in rows.iter().zip(expected) {
+                assert_eq!(row["action"], action);
+                assert_eq!(row["decision"], decision);
+            }
+        }
+        Ok(())
+    }
+
+    fn queued_disconnect(frames: &[u8], backlog: Option<(usize, u64)>) -> Result<(), String> {
         with_maryport_live(1, |live| {
             let start = CabRequest::Start {
                 run_id: 1,
@@ -845,8 +1040,7 @@ mod tests {
             assert!(moving.railway.locks.contains_key("point:xo3-yard"));
             let first = live.report().steps.len();
 
-            // Prove all frames are waiting on the socket before expiring the lease.
-            let frames = b"*\nM0A*<;>V63\nM0-*<;>r\n";
+            // All frames must be waiting on the socket before the next poll.
             cab.write_all(frames).unwrap();
             let client = &mut gateway.clients[0];
             let mut bytes = [0; 128];
@@ -861,7 +1055,12 @@ mod tests {
                 assert!(Instant::now() < deadline, "frames not queued");
                 thread::yield_now();
             }
-            client.activity = Instant::now() - HEARTBEAT;
+            if let Some((bytes, id)) = backlog {
+                client.outgoing.resize(bytes, b' ');
+                gateway.set_audit(Audit::start(id));
+            } else {
+                client.activity = Instant::now() - HEARTBEAT;
+            }
             gateway.poll(live)?;
             assert!(gateway.clients.is_empty());
             let suspended = live.throttle_state();
@@ -871,12 +1070,28 @@ mod tests {
             assert_eq!(lease.requested_speed_mm_per_tick, 0);
             assert_eq!(suspended.railway.locks, moving.railway.locks);
             let report = live.report();
-            assert_eq!(
-                report.scenario.events[first..],
-                [HandoverEvent::Disconnect {
-                    client: owner.client.clone().unwrap(),
-                }]
-            );
+            let mut expected = Vec::new();
+            if backlog.is_some() {
+                assert_eq!(report.steps.len() - first, 3, "two stops then disconnect");
+                for step in &report.steps[first..first + 2] {
+                    assert_eq!(step.outcome, Some(Outcome::Applied));
+                    let held = &step.state.leases["shunter"];
+                    assert_eq!(held.epoch, owner.epoch);
+                    assert_eq!(held.owner, Owner::Manual);
+                    assert_eq!(held.requested_speed_mm_per_tick, 0);
+                    assert_eq!(step.state.railway.locks, moving.railway.locks);
+                    expected.push(HandoverEvent::ManualSpeed {
+                        locomotive: "shunter".into(),
+                        client: owner.client.clone().unwrap(),
+                        epoch: owner.epoch,
+                        speed_step: 0,
+                    });
+                }
+            }
+            expected.push(HandoverEvent::Disconnect {
+                client: owner.client.clone().unwrap(),
+            });
+            assert_eq!(report.scenario.events[first..], expected);
             live.tick(now);
             let stopped = live.throttle_state();
             assert_eq!(stopped.railway.locomotives[0].speed_mm_per_tick, 0);

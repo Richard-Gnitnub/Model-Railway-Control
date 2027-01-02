@@ -45,6 +45,145 @@ fn invalid_cab_requests_cannot_start_or_record_a_session() -> Result<(), String>
 }
 
 #[test]
+fn local_stop_waiting_behind_start_prevents_running_before_the_first_tick() {
+    check_local_start(
+        0,
+        "Command superseded by emergency stop.",
+        "superseded_by_stop",
+    );
+}
+
+#[test]
+fn a_stop_beyond_a_full_listener_batch_cannot_be_beaten_by_a_start() {
+    check_local_start(
+        16,
+        "Start order is uncertain. Check the cab state.",
+        "ordering_uncertain",
+    );
+}
+
+fn check_local_start(views: usize, message: &str, reason: &str) {
+    let run = getrandom::u64().unwrap();
+    let mut server = test_server_for(run);
+    server.phone = None;
+    server.interval = Duration::from_millis(1);
+    let addr = server.listener.local_addr().unwrap();
+    let timeout = Duration::from_secs(3);
+    let send = |message: &str| {
+        let mut socket = TcpStream::connect(addr).unwrap();
+        socket.set_read_timeout(Some(timeout)).unwrap();
+        socket.write_all(message.as_bytes()).unwrap();
+        socket
+    };
+    let command = |action| post(&server, &json!({"action":action,"client":CAB,"run_id":RUN}));
+    let start = command("start");
+    let reset = command("reset");
+    let state = format!("GET /api/state HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+
+    // Both complete requests are on the same listener before the writer runs.
+    let earlier = send(&start);
+    let observers: Vec<_> = (0..views).map(|_| send(&state)).collect();
+    let stop = send(&command("emergency_stop"));
+    let worker = thread::spawn(move || {
+        let pilot = Some(MaryportPilot::Automatic);
+        let features = LiveFeatures::default();
+        with_maryport_plan(RUN, None, pilot, features, true, |live| {
+            let change = server.run(live, None)?;
+            assert!(matches!(change, SessionChange::Reset(_)));
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })
+    });
+
+    let read = |socket, status: &str| {
+        let text = io::read_to_string(socket).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with(status), "{head}");
+        serde_json::from_str::<Value>(body).unwrap()
+    };
+    let current = read(send(&state), "HTTP/1.1 200");
+    assert_eq!(current["status"], "ready");
+    for observer in observers {
+        assert_eq!(read(observer, "HTTP/1.1 200")["status"], "ready");
+    }
+    let held = read(stop, "HTTP/1.1 409");
+    assert_eq!(current["state"], held["snapshot"]["state"]);
+    assert_eq!(current["state"]["railway"]["tick"], 0);
+    let refused = read(earlier, "HTTP/1.1 409");
+    assert_eq!(refused["error"], message);
+    assert_eq!(read(send(&start), "HTTP/1.1 200")["outcome"], "applied");
+    let until = Instant::now() + Duration::from_secs(15);
+    while read(send(&state), "HTTP/1.1 200")["status"] != "complete" {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _reset = send(&reset);
+    worker.join().unwrap().unwrap();
+    let data = crate::audit_test::read(None, run, 4);
+    assert_eq!(data.matches(reason).count(), 1);
+    assert_eq!(data.matches("not_running").count(), 1);
+}
+
+#[test]
+fn only_fresh_local_drills_and_goods_can_start_after_a_waiting_stop() -> Result<(), String> {
+    use model_railway_control::maryport_live::CabKind;
+
+    let signals = MaryportPilot::SignalledTimetable;
+    let cab = MaryportPilot::LocomotiveCab(CabKind::Class37);
+    for (action, pilot) in [
+        ("start_drill", signals),
+        ("start_xo3_drill", signals),
+        ("start_aws_drill", cab),
+        ("manual_goods", signals),
+    ] {
+        let mut server = test_server();
+        server.phone = None;
+        let features = LiveFeatures::default();
+        with_maryport_plan(RUN, None, Some(pilot), features, true, |live| {
+            let ready = live.snapshot();
+            let mut body = json!({"action":action,"client":CAB,"run_id":RUN});
+            if action == "manual_goods" {
+                body["operation"] = json!("start");
+            }
+            let start = post(&server, &body);
+            let stop = json!({"action":"emergency_stop","client":CAB,"run_id":RUN});
+            let addr = server.listener.local_addr().unwrap();
+            let timeout = Some(Duration::from_secs(3));
+            let mut earlier = TcpStream::connect(addr).unwrap();
+            earlier.set_read_timeout(timeout).unwrap();
+            earlier.write_all(start.as_bytes()).unwrap();
+            let mut later = TcpStream::connect(addr).unwrap();
+            later.set_read_timeout(timeout).unwrap();
+            later.write_all(post(&server, &stop).as_bytes()).unwrap();
+            let (mut stream, _) = server.listener.accept().unwrap();
+            let request = read_request(
+                &mut stream,
+                &server.host,
+                &server.origin,
+                &server.audit,
+                "cab",
+                live.revision(),
+            )
+            .unwrap();
+            server.serve_request(request, Responder::Local(stream), live)?;
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.snapshot().state, ready.state);
+            let refused = io::read_to_string(earlier).unwrap();
+            assert!(refused.contains("Command superseded by emergency stop."));
+            let stop_reply = io::read_to_string(later).unwrap();
+            assert!(stop_reply.starts_with("HTTP/1.1 409"));
+            assert_eq!(exchange(&mut server, live, &start, true).0, 200);
+            assert_eq!(live.snapshot().status, LiveStatus::Running);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
 fn stale_reset_preserves_the_download_until_the_current_cab_resets() {
     let mut server = test_server();
     let address = server.listener.local_addr().unwrap();

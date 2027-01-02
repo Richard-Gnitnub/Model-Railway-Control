@@ -1603,12 +1603,7 @@ impl MaryportLive<'_, '_> {
         self.command_for(target, request, now)
     }
 
-    fn command_for(
-        &mut self,
-        locomotive: &'static str,
-        request: CabRequest,
-        now: Instant,
-    ) -> Result<Outcome, String> {
+    fn check_cab_identity(&self, request: &CabRequest) -> Result<(), String> {
         let (run_id, client) = request.context();
         if run_id != self.run_id {
             return Err("This session has changed. Reload the cab state.".to_owned());
@@ -1616,6 +1611,23 @@ impl MaryportLive<'_, '_> {
         if !valid_cab_client(client) {
             return Err("Invalid cab identifier.".to_owned());
         }
+        Ok(())
+    }
+
+    /// A valid stop in Ready cancels earlier starts without latching a running session.
+    pub fn stop_in_ready(&self, request: &CabRequest) -> bool {
+        self.status == LiveStatus::Ready
+            && matches!(request, CabRequest::EmergencyStop { .. })
+            && self.check_cab_identity(request).is_ok()
+    }
+
+    fn command_for(
+        &mut self,
+        locomotive: &'static str,
+        request: CabRequest,
+        now: Instant,
+    ) -> Result<Outcome, String> {
+        self.check_cab_identity(&request)?;
         if self.automatic_timetable && !automatic::valid_command(&request) {
             return Ok(Outcome::NoAuthority);
         }
@@ -3304,6 +3316,10 @@ impl MaryportLive<'_, '_> {
 impl ThrottleSession for MaryportLive<'_, '_> {
     fn throttle_revision(&self) -> usize {
         self.revision()
+    }
+
+    fn throttle_reset_sequence(&self) -> usize {
+        self.session.last_emergency_reset()
     }
 
     fn throttle_state(&self) -> HandoverState {

@@ -58,6 +58,137 @@ These preflight checks use synthetic builds and paths. See
 [installed checks and limits](verification.md#installed-simulator) for the
 separate runtime evidence required.
 
+## Emergency-stop priority
+
+Stage 1 of [Prevent repeated commands from producing duplicate effects](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/173)
+covers [selected locomotive stops](operations.md#stop-the-selected-locomotive)
+and the [layout emergency latch](protection.md#run-the-emergency-stop-drill).
+
+The [Engine Driver regression](../tests/maryport_engine_driver_cli.rs)
+[found a demand of 120 mm/tick after a stop](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53212585568/job/164784722055).
+The [same case passed at `ccb83b9`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53212757126/job/164787097771)
+with both encodings, separate audit decisions and byte-identical replay.
+The shunter stopped under lock and the passenger departed.
+At the reply limit the gateway [disconnected without applying either stop at `c27e983`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53229762534/job/164843508404).
+The [same case at `1ec7e3b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53231584923/job/164845834206)
+checked both stop events before disconnect, refusal of speed and release,
+standstill under lock, the reopened audit and deterministic replay.
+When the final delimiter arrived after layout reset, a buffered speed
+[restored 120 mm/tick at `d0cfa18`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53242187384/job/164881618238).
+The [same case at `7863466`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53243015057/job/164882467453)
+refused that payload and accepted a fresh frame on the original lease.
+
+The [paired phone regressions](../src/maryport_http/phone.rs)
+[exposed a lost stop behind observer requests](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53213549796/job/164787864301)
+and [passed the full queue case at `ef4e0ae`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53214392248/job/164790480493).
+A [queued reset could still clear a repeated stop](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53215502065/job/164798567236).
+The [reset case passed at `2585465`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53217989229/job/164801887102).
+The controller refused the older request and accepted a fresh reset after
+verified standstill. These checks cover simulation and server receipt order.
+They cannot establish handset intent, Wi-Fi timing or delivery before receipt.
+
+Both the shunter and Class 37 [accepted power queued during a stop at `0d802bb`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53227851895/job/164833801314).
+The [same test at `5e5e6e8`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53228871974/job/164837043354)
+confirmed refusal without changing the railway, then accepted a fresh
+request with the same lease and reproduced the session in replay.
+
+With eight pending phone replies and an unread local display the
+[listener stopped accepting connections at `c50cb0b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53232744871/job/164852890012).
+The [Rust regression passed at `63f52c3`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53234602202/job/164855610406).
+The paired stop reached standstill under lock before the display client
+read its full response. That revision [failed the branch coverage gate](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53234602202/job/164855610386).
+
+The [browser regression](../tools/gui-checks/radio-coverage.spec.mjs)
+[found the stop button disabled while awaiting a stop reply](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53222376802/job/164818535464).
+The [same test at `5576662`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53224518765/job/164825682248)
+checked that a second press reaches the same latch and that the cab shows
+verified standstill with the route locks retained.
+An [accepted start with its reply held at `02d1da1`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53235438166/job/164864738762)
+left the stop button hidden. The regression checks both start and reset
+against the running simulator before releasing either reply.
+The [browser cases](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53239339119/job/164875072012)
+and [writer loop with coverage](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53239339119/job/164872692069)
+passed at `a8180c2`. A separate [two-cab case at `4660d5b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53243245555/job/164885639481)
+found a delayed heartbeat dispatching 65% power after the other cab had
+stopped and reset the layout.
+The [same case at `8665f39`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53245275803/job/164892191731)
+kept power at zero and preserved the latest stop after the heartbeat
+returned. The [Rust cases](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53245275803/job/164889881010)
+checked fresh power on the same lease, emergency priority at the ordinary
+queue deadline, unavailable audit storage and a full audit queue.
+
+With both requests still queued, [the stop overtook the start at `ada21e8`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53286509826/job/165021214974).
+The writer refused the stop in Ready and then entered Running. The
+[paired phone regression](../src/maryport_http/phone.rs) requires the
+earlier start to leave the railway unchanged. It checks ordinary, signal,
+XO3 and AWS starts against the audit and replay. The [PR evidence](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/183)
+links the tested revisions.
+
+The [same queue order passed at `1acd9fa`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53287279879/job/165023646258).
+When a phone start had already left the queue and another start waited
+on the local listener, [the live endpoint reported Running at `13a371d`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53288337490/job/165026976542).
+The regression requires both refusals before a fresh start, then replays
+the completed timetable. A separate case puts eight local views first.
+
+[Both dispatch cases passed at `310c27b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53289103674/job/165029360379).
+With the listeners reversed, [a waiting phone start entered Running at `ac82bf7`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53291144316/job/165035757735).
+The same run exposed a queued manual goods start and a refused reset
+recorded against the revision before the intervening stop. The phone
+case uses loopback after the separately tested private network check.
+
+The [local request regressions](../src/maryport_http/tests/requests.rs)
+queue a start and a complete stop before the real writer runs. The session
+entered Running [on the same listener](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53304630949/job/165078082232)
+and [with sixteen views before the stop](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53306513406/job/165084247634).
+Both cases require Ready with zero ticks, a separate audit refusal and
+successful replay after a deliberate fresh start.
+
+[Rejecting a stale stop](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53312912788/job/165104292343)
+also let an earlier start run when the queue shortened. A separate
+[phone reader case](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53314881776/job/165110418909)
+held back the last byte and observed HTTP 200 for a competing start.
+The [intake rules](protection.md) require refusal when order is uncertain.
+These checks use synthetic loopback traffic. They do not measure handset
+delivery or physical response time.
+
+With a complete paired stop waiting at dispatch, [a queued reset cleared
+the latch](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53327401206/job/165149997885).
+The [reset regression](../src/maryport_http/phone.rs) requires HTTP 409,
+the original latch and locks, and a refusal recorded at the revision
+of the repeated stop. [The same case passed at `b7ca0f3`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53330319572/job/165159269824).
+A fresh reset still requires verified standstill.
+
+That run still restored a demand of 120 mm/tick
+when the stop, standstill and reset occurred between WiThrottle polls.
+The [gateway regression](../src/withrottle.rs) checks that only the final
+delimiter arrives after reset. The buffered demand must leave power at
+zero, while a fresh frame can request speed on the same lease.
+[Both regressions passed at `8b080bf`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53331250053/job/165162215850).
+
+When a cab expired between a repeated stop and refusal of an older reset,
+[the audit at `4dc73ed`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53333686715/job/165170047221)
+attributed the refusal to the disconnect at revision 10. The reset
+must refer to the stop at revision 9. The disconnect keeps its own
+ownership record. The latch and route locks remain in place.
+
+With a complete local stop waiting behind a speed request, the shunter
+[moved 19 mm before the stop took effect](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53341851013/job/165196175829).
+The [loopback regression](../src/maryport_http/timeouts.rs) verifies the
+stop bytes at the listener before dispatch. With one tick due before
+the next read, it requires refusal of the earlier speed request, zero
+movement, the original manual lease and route locks, and matching replay.
+[The same case passed at `dced2ff`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53346952569/job/165212494821).
+The Class 37 desk also applied the train brake with the power handle
+open while a phone reader waited for input.
+
+In that run, a local XO3 restart still replaced run 12 before the writer
+handled a paired stop. Run 13 refused the stop as stale. The recovery
+hold protected all five locks, but the emergency latch was absent.
+The [paired stop regression](../src/maryport_http/phone.rs) requires
+the writer to latch the stop in run 12 and refuse the restart. The
+[PR evidence](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/183)
+links the tested revisions and replay results.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)

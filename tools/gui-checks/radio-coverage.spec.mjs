@@ -266,6 +266,151 @@ test('The freight desk retains a stopped route when reverse power is refused', a
   }
 });
 
+test('The cab can repeat an emergency stop before the first reply arrives', async ({ page: cab }) => {
+  const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'], tickMs: 500 });
+  try {
+    await cab.addInitScript(() => {
+      const send = window.fetch;
+      let first = true;
+      window.fetch = async (...args) => {
+        const response = await send(...args);
+        if (first && args[0] === '/api/cab' && JSON.parse(args[1].body).action === 'emergency_stop') {
+          first = false;
+          await new Promise(resolve => { window.releaseStop = resolve; });
+        }
+        return response;
+      };
+    });
+    await visit(cab, live.origin + '/cab');
+    await controls(cab, '#live-start', 'start');
+    const acquired = await controls(cab, '#live-acquire', 'acquire', 'acquired');
+    const locks = passengerLocks(acquired);
+    expect(Object.keys(locks).length).toBeGreaterThan(0);
+    const button = cab.locator('#live-emergency-stop');
+    await button.click();
+    await cab.waitForFunction(() => Boolean(window.releaseStop));
+    const first = await live.state();
+    expect(passengerLocks(first)).toEqual(locks);
+    expect(await button.isEnabled()).toBe(true);
+    const repeated = await controls(cab, '#live-emergency-stop', 'emergency_stop');
+    expect(first.state.emergency_stop_id).toBeGreaterThan(0);
+    expect(repeated.state.emergency_stop_id).toBe(first.state.emergency_stop_id);
+    await cab.evaluate(() => window.releaseStop());
+    await expect(cab.locator('#emergency-detail')).toContainText('Standstill verified', { timeout: 10_000 });
+    const stopped = await live.state();
+    expect(stopped.state.emergency_stop_id).toBe(first.state.emergency_stop_id);
+    expect(stopped.state.railway.locks).toEqual(first.state.railway.locks);
+    expect(passengerLocks(stopped)).toEqual(locks);
+    expect(stopped.state.railway.locomotives.every(train => train.speed_mm_per_tick === 0)).toBe(true);
+  } finally {
+    await live.close();
+  }
+});
+
+test('Emergency stop stays available across accepted start and reset replies', async ({ page: cab }) => {
+  const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'], tickMs: 250 });
+  try {
+    await cab.addInitScript(() => {
+      const send = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await send(...args);
+        const action = args[0] === '/api/cab' && JSON.parse(args[1].body).action;
+        if (action === 'start' || action === 'reset_emergency_stop') {
+          await new Promise(resolve => { window.heldReply = { action, resolve }; });
+        }
+        return response;
+      };
+    });
+    await visit(cab, live.origin + '/cab');
+    let previous = 0;
+    for (const [action, selector] of [['start', '#live-start'], ['reset_emergency_stop', '#live-reset-emergency-stop']]) {
+      await cab.locator(selector).click();
+      await cab.waitForFunction(name => window.heldReply?.action === name, action);
+      const running = await live.state();
+      expect(running.status).toBe('running');
+      expect(running.state.emergency_stop).toBeFalsy();
+      const button = cab.locator('#live-emergency-stop');
+      expect(await button.isVisible()).toBe(true);
+      expect(await button.isEnabled()).toBe(true);
+      const stop = await controls(cab, '#live-emergency-stop', 'emergency_stop');
+      expect(stop.state.emergency_stop_id).toBeGreaterThan(previous);
+      previous = stop.state.emergency_stop_id;
+      await cab.evaluate(() => window.heldReply.resolve());
+      await expect(cab.locator('#emergency-detail')).toContainText('Standstill verified', { timeout: 10_000 });
+      const held = await live.state();
+      expect(held.state.emergency_stop_id).toBe(previous);
+      expect(held.state.railway.locomotives.every(train => train.speed_mm_per_tick === 0)).toBe(true);
+    }
+  } finally {
+    await live.close();
+  }
+});
+
+test('A late heartbeat cannot dispatch power or reset over another cab’s stop', async ({ page: cab, context }) => {
+  const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'], tickMs: 150 });
+  try {
+    const other = await context.newPage();
+    await cab.addInitScript(() => {
+      const send = window.fetch;
+      window.afterHeartbeat = [];
+      window.duringHeartbeat = [];
+      window.fetch = async (...args) => {
+        const action = args[0] === '/api/cab' && JSON.parse(args[1].body).action;
+        if (['cab_drive', 'reset_emergency_stop'].includes(action)) {
+          if (window.releaseHeartbeat) window.duringHeartbeat.push(action);
+          if (window.released) window.afterHeartbeat.push(action);
+        }
+        const response = await send(...args);
+        if (action === 'heartbeat' && window.holdNext) {
+          window.holdNext = false;
+          await new Promise(resolve => { window.releaseHeartbeat = resolve; });
+          delete window.releaseHeartbeat;
+        }
+        return response;
+      };
+    });
+    await Promise.all([visit(cab, live.origin + '/cab'), visit(other, live.origin + '/cab')]);
+    await controls(cab, '#live-start', 'start');
+    const taken = await controls(cab, '#live-acquire', 'acquire', 'acquired');
+    const locks = passengerLocks(taken);
+    expect(Object.keys(locks).length).toBeGreaterThan(0);
+    const hold = async () => {
+      await cab.evaluate(() => { window.holdNext = true; window.released = false; });
+      await cab.waitForFunction(() => Boolean(window.releaseHeartbeat));
+    };
+    const release = async () => {
+      const polled = cab.waitForResponse(response => response.url().endsWith('/api/state'));
+      await cab.evaluate(() => { window.released = true; window.releaseHeartbeat(); });
+      await polled;
+    };
+    await cab.locator('#desk-power').fill('65');
+    await hold();
+    await cab.locator('#desk-apply').click();
+    await controls(other, '#live-emergency-stop', 'emergency_stop');
+    await controls(other, '#live-reset-emergency-stop', 'reset_emergency_stop');
+    await release();
+    const reset = await live.state();
+    expect(reset.locomotive_cab.drive.power).toBe(0);
+    expect(reset.state.leases.passenger.requested_speed_mm_per_tick).toBe(0);
+    expect(passengerLocks(reset)).toEqual(locks);
+
+    await controls(other, '#live-emergency-stop', 'emergency_stop');
+    const clear = cab.locator('#live-reset-emergency-stop');
+    await expect(clear).toBeEnabled();
+    await hold();
+    await clear.click();
+    const repeated = await controls(other, '#live-emergency-stop', 'emergency_stop');
+    await release();
+    const latest = await live.state();
+    expect(latest.state.emergency_stop_id).toBe(repeated.state.emergency_stop_id);
+    expect(passengerLocks(latest)).toEqual(locks);
+    expect(await cab.evaluate(() => window.afterHeartbeat)).toEqual([]);
+    expect(await cab.evaluate(() => window.duringHeartbeat)).toEqual(['cab_drive', 'reset_emergency_stop']);
+  } finally {
+    await live.close();
+  }
+});
+
 test('An emergency stop preempts a queued horn during a slow heartbeat', async ({ page: cab }) => {
   const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'], tickMs: 500 });
   try {

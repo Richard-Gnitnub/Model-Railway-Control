@@ -1,11 +1,12 @@
 //! Local HTTP transport for the simulated Maryport cab and observer display.
 
 use std::{
+    collections::VecDeque,
     fs,
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
-    sync::{Arc, mpsc::SyncSender},
+    sync::Arc,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -16,8 +17,8 @@ use model_railway_control::{
     command_audit::{Audit, Decision},
     handover::Outcome,
     maryport_live::{
-        BrakingRates, CabRequest, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
-        MaryportPilot, with_maryport_plan,
+        BrakingRates, CabRequest, GoodsAction, LiveFeatures, LiveSnapshot, LiveStatus,
+        MaryportLive, MaryportPilot, with_maryport_plan,
     },
     withrottle::Gateway,
 };
@@ -36,6 +37,10 @@ const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_TIMED_OUT: Rejection = ("408 Request Timeout", "Request timed out.");
+const HEADER_TOO_LARGE: Rejection = (
+    "431 Request Header Fields Too Large",
+    "HTTP headers are too large.",
+);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json; charset=utf-8";
@@ -130,6 +135,7 @@ pub fn serve(
     let mut server = Server {
         audit: Audit::start(run_id),
         last_stop: None,
+        local_queue: Connections::default(),
         listener,
         phone: addresses.operator.map(PhoneStation::start).transpose()?,
         display: display.into(),
@@ -214,9 +220,106 @@ enum SessionChange {
     RestartXo3(Option<Responder>, SavedCheckpoint),
 }
 
+struct StopBarrier {
+    stopped_at: Instant,
+    revision: usize,
+    blocked_through: Instant,
+    // Only a running session has a latch ID and an original audit decision to link.
+    latch: Option<(usize, u64)>,
+}
+
+#[derive(Default)]
+struct Connections {
+    waiting: VecDeque<(TcpStream, SocketAddr, Instant)>,
+    backlogged: bool,
+    uncertain_through: Option<Instant>,
+}
+
+impl Connections {
+    // Both listeners are nonblocking. Mark waiting sockets without reading any request bodies.
+    fn collect(&mut self, listener: &TcpListener, at: Instant, limit: usize) -> io::Result<()> {
+        while self.waiting.len() < limit {
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    if self.backlogged {
+                        self.uncertain_through = Some(at);
+                    }
+                    self.waiting.push_back((stream, peer, at));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    self.backlogged = false;
+                    break;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    fn mark_waiting(&mut self, listener: &TcpListener, at: Instant) -> io::Result<()> {
+        // One lookahead distinguishes a start already behind eight views from later refills.
+        self.collect(listener, at, phone::CONNECTION_LIMIT + 1)?;
+        self.backlogged = self.waiting.len() > phone::CONNECTION_LIMIT;
+        Ok(())
+    }
+
+    fn uncertain(&self, started: Instant) -> bool {
+        self.uncertain_through.is_some_and(|end| started <= end)
+    }
+
+    fn collect_stops(
+        &mut self,
+        listener: &TcpListener,
+        host: &str,
+        origin: &str,
+        phone: bool,
+        stops: &mut Vec<(Request, Responder)>,
+    ) -> io::Result<bool> {
+        self.collect(listener, Instant::now(), phone::CONNECTION_LIMIT)?;
+        // Removing a stop or an invalid peer below cannot prove the backlog was empty.
+        let mut uncertain = self.waiting.len() >= phone::CONNECTION_LIMIT;
+        for _ in 0..self.waiting.len() {
+            let (mut stream, peer, at) = self.waiting.pop_front().unwrap();
+            if phone && !phone::private_ipv4(peer.ip()) {
+                continue;
+            }
+            match Request::waiting_stop(&mut stream, host, origin, at) {
+                Ok(Some(request)) => {
+                    let reply = if phone {
+                        Responder::PhoneSocket(stream)
+                    } else {
+                        Responder::Local(stream)
+                    };
+                    stops.push((request, reply));
+                }
+                Ok(None) => self.waiting.push_back((stream, peer, at)),
+                Err(_) => {
+                    uncertain = true;
+                    self.waiting.push_back((stream, peer, at));
+                }
+            }
+        }
+        Ok(uncertain)
+    }
+
+    fn next(
+        &mut self,
+        listener: &TcpListener,
+    ) -> io::Result<Option<(TcpStream, SocketAddr, Instant)>> {
+        self.collect(listener, Instant::now(), 1)?;
+        let next = self.waiting.pop_front();
+        if self.backlogged {
+            self.collect(listener, Instant::now(), phone::CONNECTION_LIMIT)?;
+        }
+        Ok(next)
+    }
+}
+
 struct Server {
     audit: Audit,
-    last_stop: Option<(usize, u64)>,
+    last_stop: Option<StopBarrier>,
+    local_queue: Connections,
     listener: TcpListener,
     phone: Option<PhoneStation>,
     display: Arc<[u8]>,
@@ -272,6 +375,15 @@ impl Server {
         Ok(())
     }
 
+    fn drain_stops(&mut self, live: &mut MaryportLive<'_, '_>) -> Result<bool, String> {
+        let mut handled = false;
+        while let Some(stop) = self.phone.as_ref().and_then(PhoneStation::next_stop) {
+            self.serve_request(stop.request, stop.reply, live)?;
+            handled = true;
+        }
+        Ok(handled)
+    }
+
     fn run(
         &mut self,
         live: &mut MaryportLive<'_, '_>,
@@ -285,9 +397,11 @@ impl Server {
             // Loss of contact takes precedence over a due movement tick, even
             // when the operator has selected a very slow simulation clock.
             self.poll_cab_timeouts(live, Instant::now())?;
+            self.drain_stops(live)?;
             if let Some(gateway) = &mut gateway {
                 gateway.poll(live)?;
                 self.persist(live)?;
+                self.drain_stops(live)?;
             }
             let now = Instant::now();
             if now >= next_tick {
@@ -297,28 +411,27 @@ impl Server {
                 next_tick = now + self.interval;
             }
             let mut handled_request = false;
-            match self.listener.accept() {
-                Ok((mut stream, _)) => {
-                    handled_request = true;
-                    if let Some(request) = read_request(
-                        &mut stream,
-                        &self.host,
-                        &self.origin,
-                        &self.audit,
-                        "cab",
-                        live.revision(),
-                    ) && let Some(change) =
+            let local = self
+                .local_queue
+                .next(&self.listener)
+                .map_err(|error| format!("Maryport listener failed: {error}"))?;
+            if let Some((mut stream, _, admitted)) = local {
+                handled_request = true;
+                if let Some(mut request) = read_request(
+                    &mut stream,
+                    &self.host,
+                    &self.origin,
+                    &self.audit,
+                    "cab",
+                    live.revision(),
+                ) {
+                    request.started = admitted;
+                    if let Some(change) =
                         self.serve_request(request, Responder::Local(stream), live)?
                     {
                         return Ok(change);
                     }
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) => {}
-                Err(error) => return Err(format!("Maryport listener failed: {error}")),
             }
             if let Some(phone) = &mut self.phone
                 && let Some(pending) = phone
@@ -326,9 +439,7 @@ impl Server {
                     .map_err(|error| format!("Maryport phone listener failed: {error}"))?
             {
                 handled_request = true;
-                if let Some(change) =
-                    self.serve_request(pending.request, Responder::Phone(pending.reply), live)?
-                {
+                if let Some(change) = self.serve_request(pending.request, pending.reply, live)? {
                     return Ok(change);
                 }
             }
@@ -346,7 +457,7 @@ impl Server {
     ) -> Result<Option<SessionChange>, String> {
         // Reading the request may have crossed a lease deadline. Apply the
         // disconnect before exposing state or validating a route request.
-        let now = Instant::now();
+        let mut now = Instant::now();
         self.poll_cab_timeouts(live, now)?;
         let local = matches!(responder, Responder::Local(_));
         let paired_client = (!local)
@@ -465,6 +576,7 @@ impl Server {
                 };
                 let reset = matches!(command, CabRequest::Reset { .. });
                 let stop = matches!(command, CabRequest::EmergencyStop { .. });
+                let clear_stop = matches!(command, CabRequest::ResetEmergencyStop { .. });
                 let restart = matches!(command, CabRequest::RestartXo3 { .. });
                 let client = command.client().to_owned();
                 if local && reserved(&client) {
@@ -488,6 +600,80 @@ impl Server {
                     responder.reject(rejection);
                     return Ok(None);
                 }
+                let start = matches!(
+                    command,
+                    CabRequest::Start { .. }
+                        | CabRequest::ManualGoods {
+                            operation: GoodsAction::Start,
+                            ..
+                        }
+                        | CabRequest::StartDrill { .. }
+                        | CabRequest::StartXo3Drill { .. }
+                        | CabRequest::StartAwsDrill { .. }
+                );
+                let traction = matches!(
+                    command,
+                    CabRequest::Speed {
+                        speed_step: 1..,
+                        ..
+                    } | CabRequest::CabDrive { .. }
+                );
+                if start || clear_stop || traction {
+                    let mut stops = Vec::new();
+                    let mut uncertain = self
+                        .local_queue
+                        .collect_stops(&self.listener, &self.host, &self.origin, false, &mut stops)
+                        .map_err(|error| format!("Maryport listener failed: {error}"))?;
+                    if let Some(phone) = &mut self.phone {
+                        uncertain |= phone
+                            .collect_stops(&mut stops)
+                            .map_err(|error| format!("Maryport phone listener failed: {error}"))?;
+                    }
+                    for (request, reply) in stops {
+                        self.serve_request(request, reply, live)?;
+                    }
+                    // A phone reader can publish a stop during the listener scan.
+                    self.drain_stops(live)?;
+                    now = Instant::now();
+                    self.poll_cab_timeouts(live, now)?;
+                    decision.revision = live.revision();
+                    let refill = if local {
+                        self.local_queue.uncertain(request.started)
+                    } else {
+                        self.phone
+                            .as_ref()
+                            .is_some_and(|phone| phone.uncertain(request.started))
+                    };
+                    let stale_traction = traction && refill;
+                    if let Some(last) = &self.last_stop
+                        && (request.started <= last.blocked_through || stale_traction)
+                    {
+                        // A later cab timeout has its own revision and audit decision.
+                        if clear_stop && request.started <= last.stopped_at {
+                            decision.revision = last.revision;
+                        }
+                        self.audit
+                            .record(decision.result(false, "superseded_by_stop"));
+                        responder.reject(("409 Conflict", "Command superseded by emergency stop."));
+                        return Ok(None);
+                    }
+                    // An unclassified request alone must not block a running cab's brakes.
+                    if (start || clear_stop) && (uncertain || refill) {
+                        self.audit
+                            .record(decision.result(false, "ordering_uncertain"));
+                        let message = if clear_stop {
+                            "Reset order is uncertain. Check the cab state."
+                        } else {
+                            "Start order is uncertain. Check the cab state."
+                        };
+                        responder.reject(("409 Conflict", message));
+                        return Ok(None);
+                    }
+                } else if restart && self.drain_stops(live)? {
+                    // Apply published stops in their original run before XO3 checks the latch.
+                    now = Instant::now();
+                    self.poll_cab_timeouts(live, now)?;
+                }
                 let before = live.handover_history().1.len();
                 if let CabRequest::LanguageCommand {
                     run_id,
@@ -508,6 +694,7 @@ impl Server {
                     );
                     return Ok(None);
                 }
+                let stop_in_ready = live.stop_in_ready(&command);
                 let outcome = match request.locomotive.as_deref() {
                     Some(locomotive) => live.operator_command(locomotive, command, now),
                     None => live.command(command, now),
@@ -536,19 +723,42 @@ impl Server {
                 } else {
                     None
                 };
-                let previous = self.last_stop.filter(|(id, _)| Some(*id) == latch);
-                if let Some((_, first)) = previous {
+                let previous = self
+                    .last_stop
+                    .as_ref()
+                    .and_then(|last| last.latch)
+                    .filter(|(id, _)| Some(*id) == latch)
+                    .map(|(_, first)| first);
+                if let Some(first) = previous {
                     decision.decision = "duplicate";
                     decision.reason = "already_latched".into();
                     decision.duplicate_of = Some(first);
                 }
                 let sequence = self.audit.record(decision);
-                if let Some(id) = latch
-                    && previous.is_none()
-                {
-                    self.last_stop = Some((id, sequence));
-                }
+                let at = Instant::now();
                 self.persist(live)?;
+                let stopped = stop_in_ready || latch.is_some();
+                if stopped || (clear_stop && outcome == Ok(Outcome::Applied)) {
+                    self.local_queue
+                        .mark_waiting(&self.listener, at)
+                        .map_err(|error| format!("Maryport listener failed: {error}"))?;
+                    if let Some(phone) = &mut self.phone {
+                        phone
+                            .mark_waiting(at)
+                            .map_err(|error| format!("Maryport phone listener failed: {error}"))?;
+                    }
+                    if stopped {
+                        self.last_stop = Some(StopBarrier {
+                            stopped_at: at,
+                            revision: live.revision(),
+                            blocked_through: at,
+                            latch: latch.map(|id| (id, previous.unwrap_or(sequence))),
+                        });
+                    } else if let Some(last) = &mut self.last_stop {
+                        // Only a demand admitted after reset can restore manual traction.
+                        last.blocked_through = at;
+                    }
+                }
                 match outcome {
                     Ok(Outcome::Applied) if reset => {
                         return Ok(Some(SessionChange::Reset(responder)));
@@ -624,6 +834,7 @@ fn view(live: &MaryportLive<'_, '_>, client: Option<&str>) -> LiveSnapshot {
 }
 
 struct Request {
+    started: Instant,
     post: bool,
     path: String,
     client: Option<String>,
@@ -633,19 +844,72 @@ struct Request {
 }
 
 impl Request {
+    fn is_stop(&self) -> bool {
+        self.post
+            && self.path == "/api/cab"
+            && matches!(
+                serde_json::from_slice(&self.body),
+                Ok(CabRequest::EmergencyStop { .. })
+            )
+    }
+
+    // Peek without consuming ordinary or incomplete requests, even on a slow connection.
+    fn waiting_stop(
+        stream: &mut TcpStream,
+        host: &str,
+        origin: &str,
+        at: Instant,
+    ) -> io::Result<Option<Self>> {
+        stream.set_nonblocking(true)?;
+        let mut bytes = vec![0; HEADER_LIMIT + BODY_LIMIT];
+        let size = match stream.peek(&mut bytes) {
+            Ok(size) => size,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        bytes.truncate(size);
+        let parsed = Self::parse(host, origin, &mut bytes, at, |_, _| Err(REQUEST_TIMED_OUT));
+        let Ok(request) = parsed else {
+            return Ok(None);
+        };
+        if !request.is_stop() {
+            return Ok(None);
+        }
+        // Consume the buffered input for the reply. A lost peer cannot retract a complete stop.
+        let _ = stream.read_exact(&mut bytes);
+        let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
+        Ok(Some(request))
+    }
+
     fn read(
         stream: &mut TcpStream,
         host: &str,
         origin: &str,
         bytes: &mut Vec<u8>,
     ) -> Result<Self, Rejection> {
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let started = Instant::now();
+        let deadline = started + REQUEST_TIMEOUT;
+        Self::parse(host, origin, bytes, started, |bytes, limit| {
+            read_more(stream, bytes, limit, deadline, Instant::now)
+        })
+    }
+
+    fn parse(
+        host: &str,
+        origin: &str,
+        bytes: &mut Vec<u8>,
+        started: Instant,
+        mut more: impl FnMut(&mut Vec<u8>, usize) -> Result<(), Rejection>,
+    ) -> Result<Self, Rejection> {
         let end = loop {
             if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                 break end;
             }
-            read_more(stream, bytes, HEADER_LIMIT, deadline, Instant::now)?;
+            more(bytes, HEADER_LIMIT)?;
         };
+        if end + 4 > HEADER_LIMIT {
+            return Err(HEADER_TOO_LARGE);
+        }
         let headers = std::str::from_utf8(&bytes[..end])
             .map_err(|_| ("400 Bad Request", "Invalid HTTP headers."))?;
         let mut lines = headers.split("\r\n");
@@ -688,6 +952,7 @@ impl Request {
                 return Err(("400 Bad Request", "GET requests do not carry a body."));
             }
             return Ok(Self {
+                started,
                 post,
                 path,
                 client,
@@ -721,9 +986,10 @@ impl Request {
         }
         let body_end = body_start + length;
         while bytes.len() < body_end {
-            read_more(stream, bytes, body_end, deadline, Instant::now)?;
+            more(bytes, body_end)?;
         }
         Ok(Self {
+            started,
             post,
             path,
             client,
@@ -742,10 +1008,7 @@ fn read_more(
     mut now: impl FnMut() -> Instant,
 ) -> Result<(), Rejection> {
     if bytes.len() >= limit {
-        return Err((
-            "431 Request Header Fields Too Large",
-            "HTTP headers are too large.",
-        ));
+        return Err(HEADER_TOO_LARGE);
     }
     let remaining = deadline.saturating_duration_since(now());
     if remaining.is_zero() {
@@ -816,13 +1079,16 @@ fn read_request(
 
 enum Responder {
     Local(TcpStream),
-    Phone(SyncSender<Response>),
+    PhoneSocket(TcpStream),
+    #[cfg(test)]
+    Phone(std::sync::mpsc::SyncSender<Response>),
 }
 
 impl Responder {
     fn send(self, response: Response) {
         match self {
-            Self::Local(mut stream) => response.write(&mut stream),
+            Self::Local(mut stream) | Self::PhoneSocket(mut stream) => response.write(&mut stream),
+            #[cfg(test)]
             Self::Phone(reply) => {
                 let _ = reply.send(response);
             }
@@ -859,9 +1125,13 @@ impl Response {
         Self::new(status, JSON, "", body.to_string().into_bytes().into())
     }
 
-    fn write(&self, stream: &mut TcpStream) {
-        let result = write!(
-            stream,
+    fn write(self, stream: &mut TcpStream) {
+        // A lost reply never changes the controller's decision.
+        let _ = self.try_write(stream);
+    }
+
+    fn try_write(self, stream: &mut TcpStream) -> io::Result<()> {
+        let header = format!(
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
              Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\
              Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
@@ -871,9 +1141,52 @@ impl Response {
             self.body.len(),
             self.extra
         );
-        if result.is_ok() {
-            let _ = stream.write_all(&self.body);
-        }
+        stream.set_nonblocking(true)?;
+        let parts = [
+            io::IoSlice::new(header.as_bytes()),
+            io::IoSlice::new(&self.body),
+        ];
+        let sent = match stream.write_vectored(&parts) {
+            Ok(n) if n == header.len() + self.body.len() => return Ok(()),
+            Ok(n) => n,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => 0,
+            Err(error) => return Err(error),
+        };
+        // Only a slow reader needs a worker. Never wait for capacity on the layout writer.
+        let slot = SlowReply::reserve().ok_or(io::ErrorKind::WouldBlock)?;
+        let mut socket = stream.try_clone()?;
+        thread::Builder::new()
+            .name("maryport-http-reply".into())
+            .spawn(move || {
+                let _slot = slot;
+                socket.set_nonblocking(false)?;
+                socket.write_all(&header.as_bytes()[sent.min(header.len())..])?;
+                socket.write_all(&self.body[sent.saturating_sub(header.len())..])
+            })?;
+        Ok(())
+    }
+}
+
+struct SlowReply;
+
+static SLOW_REPLIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl SlowReply {
+    fn reserve() -> Option<Self> {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        SLOW_REPLIES
+            .try_update(Relaxed, Relaxed, |n| {
+                (n < phone::CONNECTION_LIMIT).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for SlowReply {
+    fn drop(&mut self) {
+        SLOW_REPLIES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -888,6 +1201,7 @@ mod tests {
 
     pub(super) fn test_request(path: &str, body: Option<Value>) -> Request {
         Request {
+            started: Instant::now(),
             post: body.is_some(),
             path: path.into(),
             client: None,
@@ -901,7 +1215,7 @@ mod tests {
         test_server_for(getrandom::u64().unwrap())
     }
 
-    fn test_server_for(run: u64) -> Server {
+    pub(super) fn test_server_for(run: u64) -> Server {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let phone =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
@@ -909,6 +1223,7 @@ mod tests {
         Server {
             audit: Audit::start(run),
             last_stop: None,
+            local_queue: Connections::default(),
             listener,
             display: Arc::from([]),
             phone: Some(phone),
@@ -1019,6 +1334,7 @@ mod tests {
                 let before = live.snapshot();
                 assert!(!before.state.railway.locks.is_empty());
                 let request = Request {
+                    started: Instant::now(),
                     post: true,
                     path: "/api/cab".into(),
                     client: None,
@@ -1046,6 +1362,7 @@ mod tests {
                 let denied = local_reply(request)?;
                 assert!(denied.starts_with("HTTP/1.1 403 Forbidden"));
                 let view = local_reply(Request {
+                    started: Instant::now(),
                     post: false,
                     path: "/api/state".into(),
                     client: Some(client.into()),
@@ -1082,6 +1399,7 @@ mod tests {
             let mut call = |path: &str, credential: Option<&str>, payload: Value| {
                 let (reply, response) = mpsc::sync_channel(1);
                 let request = Request {
+                    started: Instant::now(),
                     post: true,
                     path: path.to_owned(),
                     client: None,

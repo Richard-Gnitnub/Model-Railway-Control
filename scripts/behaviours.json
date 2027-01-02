@@ -512,5 +512,185 @@
     "accept": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays",
     "reject": "src/lib.rs | withrottle::tests::gateway::malformed_frames_do_not_drive_the_selected_train_or_hide_the_next_query",
     "replay": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays"
+  },
+  {
+    "requirement": "For #173, keep a selected locomotive stopped under lock after V-1 or X despite pending replies, positive speed, ordinary zero or reselection. Preserve reconciled release and independent traffic.",
+    "reproducer": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop",
+    "accept": "tests/maryport_engine_driver_cli.rs | engine_driver_emergency_stop_alone_stops_the_shunter_under_lock_and_replays",
+    "reject": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop",
+    "replay": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop"
+  },
+  {
+    "requirement": "For #173, process paired emergency stops ahead of a full ordinary phone queue after a lost reply. Preserve authority checks, locks and the private decision.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost",
+    "accept": "src/main.rs | maryport_http::phone::tests::paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost",
+    "reject": "src/main.rs | maryport_http::phone::tests::late_stop_still_needs_pairing_and_current_run",
+    "replay": "src/main.rs | maryport_http::phone::tests::paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost"
+  },
+  {
+    "requirement": "For #173, a repeated stop supersedes a queued reset even when the latch ID matches. Retain the original decision and allow a fresh reset only at verified standstill.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "accept": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset",
+    "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "replay": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch"
+  },
+  {
+    "requirement": "For #173, allow another emergency stop while a previous reply is pending. Discard queued control and keep the same latch through verified standstill.",
+    "reproducer": "radio-coverage.spec.mjs | The cab can repeat an emergency stop before the first reply arrives",
+    "accept": "radio-coverage.spec.mjs | The cab can repeat an emergency stop before the first reply arrives",
+    "reject": "radio-coverage.spec.mjs | An emergency stop preempts a queued horn during a slow heartbeat",
+    "replay": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset"
+  },
+  {
+    "requirement": "For #173, refuse phone throttle and locomotive desk demands admitted before reset even with the current lease. Accept a fresh protected demand after reset.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset",
+    "accept": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset",
+    "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "replay": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset"
+  },
+  {
+    "requirement": "For #173, apply selected stops in the bounded WiThrottle read before disconnecting on reply overflow. Refuse further speed and release commands and retain route locks.",
+    "reproducer": "src/lib.rs | withrottle::tests::pending_replies_cannot_hide_stops_before_disconnect",
+    "accept": "src/lib.rs | withrottle::tests::pending_replies_cannot_hide_stops_before_disconnect",
+    "reject": "src/lib.rs | withrottle::tests::expired_throttle_discards_queued_heartbeat_speed_and_release",
+    "replay": "src/lib.rs | withrottle::tests::pending_replies_cannot_hide_stops_before_disconnect"
+  },
+  {
+    "requirement": "For #173, keep HTTP admission and paired stops effective while phone replies and local display output are pending. Preserve the address restriction and audit each decision.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::outstanding_phone_and_display_replies_leave_stop_admission_open",
+    "accept": "src/main.rs | maryport_http::phone::tests::outstanding_phone_and_display_replies_leave_stop_admission_open",
+    "reject": "src/main.rs | maryport_http::phone::tests::operator_listener_allows_only_explicit_private_ipv4",
+    "replay": "src/main.rs | maryport_http::phone::tests::outstanding_phone_and_display_replies_leave_stop_admission_open"
+  },
+  {
+    "requirement": "For #173, a cab waiting for start or emergency reset can stop the running layout before receiving that reply. A late reply cannot clear the new stop.",
+    "reproducer": "radio-coverage.spec.mjs | Emergency stop stays available across accepted start and reset replies",
+    "accept": "radio-coverage.spec.mjs | Emergency stop stays available across accepted start and reset replies",
+    "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "replay": "src/main.rs | maryport_http::phone::tests::writer_latches_a_ready_stop_before_the_next_tick_and_queued_view"
+  },
+  {
+    "requirement": "For #173, a WiThrottle speed payload buffered during a layout stop cannot restore power when its delimiter arrives after reset. Accept a fresh frame under the same authority.",
+    "reproducer": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset",
+    "accept": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset",
+    "reject": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop",
+    "replay": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset"
+  },
+  {
+    "requirement": "For #173, never defer throttle, cab drive or stop reset until a heartbeat reply that could arrive after another operator's stop. Preserve the independent horn control.",
+    "reproducer": "radio-coverage.spec.mjs | A late heartbeat cannot dispatch power or reset over another cab’s stop",
+    "accept": "radio-coverage.spec.mjs | An emergency stop preempts a queued horn during a slow heartbeat",
+    "reject": "radio-coverage.spec.mjs | A late heartbeat cannot dispatch power or reset over another cab’s stop",
+    "replay": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset"
+  },
+  {
+    "requirement": "For #173, an authorised emergency stop in Ready supersedes earlier phone starts including signal, XO3 and AWS drills. Only a fresh start may run. Unpaired or stale stops cannot suppress it.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::observer_requests_leave_only_the_cab_decisions_and_one_stop_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts"
+  },
+  {
+    "requirement": "For #173, recheck stop priority before dispatch. A selected phone start and a local start already waiting at the listener must both yield to the stop in Ready.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
+    "accept": "src/main.rs | maryport_http::phone::tests::a_start_behind_a_full_batch_of_local_views_is_still_superseded",
+    "reject": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
+    "replay": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch"
+  },
+  {
+    "requirement": "For #173, a local stop in Ready supersedes an earlier start still waiting at the phone listener. Accept a fresh start from a paired phone.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener",
+    "accept": "src/main.rs | maryport_http::phone::tests::fresh_paired_phone_start_runs_after_a_local_stop_in_ready",
+    "reject": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener",
+    "replay": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener"
+  },
+  {
+    "requirement": "For #173, a valid stop in Ready supersedes an earlier local manual goods start. Only a fresh manual goods start may run.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::only_a_fresh_manual_goods_start_can_leave_ready_after_a_stop",
+    "accept": "src/main.rs | maryport_http::tests::requests::only_fresh_local_drills_and_goods_can_start_after_a_waiting_stop",
+    "reject": "src/main.rs | maryport_http::phone::tests::only_a_fresh_manual_goods_start_can_leave_ready_after_a_stop",
+    "replay": "src/main.rs | maryport_http::phone::tests::only_a_fresh_manual_goods_start_can_leave_ready_after_a_stop"
+  },
+  {
+    "requirement": "For #173 and #171, record a superseded reset against the controller revision reached by the intervening stop. Retain a separate decision and deterministic replay.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_superseded_reset_records_the_revision_of_the_intervening_stop",
+    "accept": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_superseded_reset_records_the_revision_of_the_intervening_stop",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_superseded_reset_records_the_revision_of_the_intervening_stop"
+  },
+  {
+    "requirement": "For #173, a complete valid local stop waiting behind a start keeps the session Ready with no tick. Only a deliberate fresh start can begin a drill or manual goods.",
+    "reproducer": "src/main.rs | maryport_http::tests::requests::local_stop_waiting_behind_start_prevents_running_before_the_first_tick",
+    "accept": "src/main.rs | maryport_http::tests::requests::only_fresh_local_drills_and_goods_can_start_after_a_waiting_stop",
+    "reject": "src/main.rs | maryport_http::tests::requests::local_stop_waiting_behind_start_prevents_running_before_the_first_tick",
+    "replay": "src/main.rs | maryport_http::tests::requests::local_stop_waiting_behind_start_prevents_running_before_the_first_tick"
+  },
+  {
+    "requirement": "For #173, a full listener can hide a stop. Refuse a start whose order cannot be established, retain the stop and accept a deliberate start after intake drains.",
+    "reproducer": "src/main.rs | maryport_http::tests::requests::a_stop_beyond_a_full_listener_batch_cannot_be_beaten_by_a_start",
+    "accept": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
+    "reject": "src/main.rs | maryport_http::tests::requests::a_stop_beyond_a_full_listener_batch_cannot_be_beaten_by_a_start",
+    "replay": "src/main.rs | maryport_http::tests::requests::a_stop_beyond_a_full_listener_batch_cannot_be_beaten_by_a_start"
+  },
+  {
+    "requirement": "For #173, removing a stale stop must not make a backlog fresh. Audit ambiguous starts separately from known superseded starts across the stop reply.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::rejecting_a_stale_stop_cannot_make_ambiguous_starts_fresh",
+    "accept": "src/main.rs | maryport_http::phone::tests::a_start_behind_a_full_batch_of_local_views_is_still_superseded",
+    "reject": "src/main.rs | maryport_http::phone::tests::rejecting_a_stale_stop_cannot_make_ambiguous_starts_fresh",
+    "replay": "src/main.rs | maryport_http::phone::tests::rejecting_a_stale_stop_cannot_make_ambiguous_starts_fresh"
+  },
+  {
+    "requirement": "For #173, refuse a start when a phone reader holds an unclassified request. Only a complete authorised stop may establish stop priority. Accept a fresh start after classification.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request",
+    "accept": "src/main.rs | maryport_http::phone::tests::waiting_phone_stops_require_pairing_private_peer_and_current_run",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request"
+  },
+  {
+    "requirement": "For #173, preserve the verified latch and refuse an earlier queued reset when a complete authorised repeat stop is waiting at dispatch. Accept a fresh reset and retain separate audit decisions.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset",
+    "accept": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset",
+    "replay": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset"
+  },
+  {
+    "requirement": "For #173 and #181, a WiThrottle speed buffered before a layout stop must stay stale when stop, verified standstill and reset occur between polls. Accept a fresh frame on the same lease.",
+    "reproducer": "src/lib.rs | withrottle::tests::buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls",
+    "accept": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset",
+    "reject": "src/lib.rs | withrottle::tests::buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls",
+    "replay": "src/lib.rs | withrottle::tests::buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls"
+  },
+  {
+    "requirement": "For #173 and #171, retain the intervening stop revision on a superseded reset even when a later cab timeout changes ownership. Record the timeout separately.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_cab_timeout_cannot_relabel_the_stop_that_superseded_a_reset",
+    "accept": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_cab_timeout_cannot_relabel_the_stop_that_superseded_a_reset",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_cab_timeout_cannot_relabel_the_stop_that_superseded_a_reset"
+  },
+  {
+    "requirement": "For #173, refuse an emergency reset with uncertain order while a phone reader holds an incomplete request. Preserve the latch and locks, then allow a fresh reset after classification.",
+    "accept": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_reset_cannot_pass_an_unclassified_phone_request",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_reset_cannot_pass_an_unclassified_phone_request"
+  },
+  {
+    "requirement": "For #173, a complete waiting local emergency stop must preempt a positive speed request before a due tick. Preserve standstill, the lease and locks. Require fresh traction after reset.",
+    "reproducer": "src/main.rs | maryport_http::timeouts::a_complete_local_stop_preempts_traction_before_a_due_tick",
+    "accept": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset",
+    "reject": "src/main.rs | maryport_http::timeouts::a_complete_local_stop_preempts_traction_before_a_due_tick",
+    "replay": "src/main.rs | maryport_http::timeouts::a_complete_local_stop_preempts_traction_before_a_due_tick"
+  },
+  {
+    "requirement": "For #173, honour an already published paired stop before a local XO3 restart can replace the current run. Keep the latch, five locks, independent decisions and replay. Permit an eligible restart without a pending stop.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_published_phone_stop_cannot_be_lost_to_an_xo3_restart",
+    "accept": "tests/maryport_operating_session_cli.rs | xo3_cab_restart_rejects_missing_stale_and_damaged_journals_before_handoff",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_published_phone_stop_cannot_be_lost_to_an_xo3_restart",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_published_phone_stop_cannot_be_lost_to_an_xo3_restart"
+  },
+  {
+    "requirement": "For #173, distinguish a complete stop from a phone reader still awaiting input. Refuse the overtaken traction demand, but let the running desk apply brakes under lock while the reader is idle.",
+    "accept": "src/main.rs | maryport_http::phone::tests::an_unclassified_phone_request_does_not_block_desk_braking",
+    "reject": "src/main.rs | maryport_http::timeouts::a_complete_local_stop_preempts_traction_before_a_due_tick",
+    "replay": "src/main.rs | maryport_http::phone::tests::an_unclassified_phone_request_does_not_block_desk_braking"
   }
 ]
