@@ -1380,6 +1380,82 @@ mod tests {
     }
 
     #[test]
+    fn a_cab_timeout_cannot_relabel_the_stop_that_superseded_a_reset() -> Result<(), String> {
+        use crate::maryport_http::{
+            tests::test_request,
+            timeouts::{exchange, post},
+        };
+        use model_railway_control::{
+            handover::{EmergencyStopState, Outcome, Owner},
+            maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
+        };
+
+        let (mut server, run, token) = paired_server();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        let stopped_at = with_maryport_live_pilot(12, None, pilot, |live| {
+            let acquired = Instant::now() - Duration::from_secs(5);
+            let start = CabRequest::Start {
+                run_id: 12,
+                client: "local".into(),
+            };
+            assert_eq!(live.command(start, acquired)?, Outcome::Applied);
+            live.tick(acquired);
+            let take = CabRequest::Acquire {
+                run_id: 12,
+                client: "phone-1".into(),
+            };
+            let taken = live.operator_command("shunter", take, acquired)?;
+            assert_eq!(taken, Outcome::Acquired);
+            let stop = json!({"action":"emergency_stop","client":"local","run_id":12});
+            let message = post(&server, &stop);
+            assert_eq!(exchange(&mut server, live, &message, true).0, 200);
+            live.tick(Instant::now());
+            let held = live.snapshot().state;
+            assert_eq!(
+                held.emergency_stop,
+                Some(EmergencyStopState::StandstillVerified)
+            );
+            let reset = json!({
+                "action":"reset_emergency_stop","client":"phone-1","run_id":12,
+                "stop_id":held.emergency_stop_id.unwrap()
+            });
+            let mut request = test_request("/api/cab", Some(reset));
+            request.credential = Some(token.clone());
+            assert_eq!(exchange(&mut server, live, &message, true).0, 200);
+            let revision = live.revision();
+            server.poll_cab_timeouts(live, acquired + Duration::from_secs(6))?;
+            let expired = live.snapshot();
+            assert!(expired.revision > revision);
+            assert_eq!(expired.state.leases["shunter"].owner, Owner::Suspended);
+            assert_eq!(expired.state.emergency_stop_id, held.emergency_stop_id);
+            assert_eq!(expired.state.railway.locks, held.railway.locks);
+
+            let (reply, response) = mpsc::sync_channel(1);
+            server.serve_request(request, Responder::Phone(reply), live)?;
+            assert_eq!(response.try_recv().unwrap().status, "409 Conflict");
+            assert_eq!(live.snapshot().state, expired.state);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(revision)
+        })?;
+        let data = crate::audit_test::read(None, run, 4);
+        assert!(!data.contains(&token));
+        let rows: Vec<Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[1]["duplicate_of"], rows[0]["sequence"]);
+        assert_eq!(rows[1]["revision"], stopped_at);
+        assert_eq!(rows[2]["action"], "cab_timeout");
+        assert_eq!(rows[2]["revision"], stopped_at + 1);
+        assert_eq!(rows[3]["action"], "reset_emergency_stop");
+        assert_eq!(rows[3]["decision"], "refused");
+        assert_eq!(rows[3]["reason"], "superseded_by_stop");
+        assert_eq!(rows[3]["revision"], stopped_at);
+        Ok(())
+    }
+
+    #[test]
     fn traction_received_during_a_stop_cannot_run_after_reset() -> Result<(), String> {
         use crate::maryport_http::{
             Responder,
