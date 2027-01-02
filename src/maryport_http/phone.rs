@@ -952,13 +952,34 @@ mod tests {
         }
     }
 
+    fn waiting_phone_request(phone: &mut PhoneStation, message: &str) -> TcpStream {
+        use std::io::Write;
+
+        let mut client = TcpStream::connect(&phone.host).unwrap();
+        client.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+        client.write_all(message.as_bytes()).unwrap();
+        let (stream, _) = phone.listener.accept().unwrap();
+        stream.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+        let deadline = Instant::now() + RESPONSE_TIMEOUT;
+        let mut bytes = vec![0; message.len()];
+        while stream.peek(&mut bytes).unwrap() < message.len() {
+            assert!(Instant::now() < deadline, "incomplete phone request");
+            thread::yield_now();
+        }
+        assert!(bytes == message.as_bytes());
+        // Only the accepted peer address is synthetic. Traffic stays on loopback.
+        let peer = "192.168.0.2:1234".parse().unwrap();
+        let socket = (stream, peer, Instant::now());
+        phone.connections.waiting.push_back(socket);
+        client
+    }
+
     #[test]
     fn waiting_phone_stops_require_pairing_private_peer_and_current_run() -> Result<(), String> {
         use crate::maryport_http::timeouts::{exchange, post};
         use model_railway_control::maryport_live::{
             LiveStatus, MaryportPilot, replay_operating_session, with_maryport_live_pilot,
         };
-        use std::io::Write;
 
         let (mut server, run, token) = paired_server();
         let pilot = Some(MaryportPilot::SignalledTimetable);
@@ -966,20 +987,9 @@ mod tests {
             let ready = live.snapshot();
             let body = json!({"action":"start","client":"cab","run_id":12});
             let start = post(&server, &body);
-            let wait = |phone: &mut PhoneStation, message: &str| {
-                let mut client = TcpStream::connect(&phone.host).unwrap();
-                client.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
-                client.write_all(message.as_bytes()).unwrap();
-                let (stream, _) = phone.listener.accept().unwrap();
-                // Only the accepted peer address is synthetic. Traffic stays on loopback.
-                let peer = "192.168.0.2:1234".parse().unwrap();
-                let socket = (stream, peer, Instant::now());
-                phone.connections.waiting.push_back(socket);
-                client
-            };
             let phone = server.phone.as_mut().unwrap();
             let valid = phone_message(phone, &token, "emergency_stop");
-            let stop = wait(phone, &valid);
+            let stop = waiting_phone_request(phone, &valid);
             let (status, reply) = exchange(&mut server, live, &start, true);
             assert_eq!(status, 409);
             assert_eq!(reply["error"], "Command superseded by emergency stop.");
@@ -990,8 +1000,9 @@ mod tests {
 
             let phone = server.phone.as_mut().unwrap();
             let bad = phone_message(phone, "unpaired", "emergency_stop");
-            let unpaired = wait(phone, &bad);
-            let stale = wait(phone, &valid.replace("\"run_id\":12", "\"run_id\":11"));
+            let unpaired = waiting_phone_request(phone, &bad);
+            let stale = valid.replace("\"run_id\":12", "\"run_id\":11");
+            let stale = waiting_phone_request(phone, &stale);
             let _loopback = send_phone(phone, &token, "emergency_stop");
             assert_eq!(exchange(&mut server, live, &start, true).0, 200);
             let denied = io::read_to_string(unpaired).unwrap();
@@ -1225,6 +1236,15 @@ mod tests {
 
     #[test]
     fn repeated_stop_supersedes_a_queued_reset_of_the_same_latch() -> Result<(), String> {
+        check_queued_reset(false)
+    }
+
+    #[test]
+    fn complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset() -> Result<(), String> {
+        check_queued_reset(true)
+    }
+
+    fn check_queued_reset(waiting_on_phone: bool) -> Result<(), String> {
         use crate::maryport_http::{
             Responder,
             tests::test_request,
@@ -1289,17 +1309,32 @@ mod tests {
                         deadline: queued + RESPONSE_TIMEOUT,
                     })
                     .unwrap();
-                if stale {
-                    assert_eq!(exchange(&mut server, live, &message, true).0, 200);
-                }
+                let repeat = match (stale, waiting_on_phone) {
+                    (true, true) => {
+                        let phone = server.phone.as_mut().unwrap();
+                        let stop = phone_message(phone, token, "emergency_stop");
+                        Some(waiting_phone_request(phone, &stop))
+                    }
+                    (true, false) => {
+                        assert_eq!(exchange(&mut server, live, &message, true).0, 200);
+                        None
+                    }
+                    (false, _) => None,
+                };
                 let station = server.phone.as_ref().unwrap();
                 if let Some(next) = station.next_request(queued, &server.audit, live.revision()) {
                     server.serve_request(next.request, next.reply, live)?;
                 }
                 let reply = response.try_recv().unwrap();
                 if stale {
-                    assert_eq!(reply.status, "409 Conflict");
+                    let latch = live.snapshot().state.emergency_stop_id;
+                    let expected = ("409 Conflict", held.emergency_stop_id);
+                    assert_eq!((reply.status, latch), expected);
                     assert_eq!(live.snapshot().state, held);
+                    if let Some(socket) = repeat {
+                        let repeated = io::read_to_string(socket).unwrap();
+                        assert!(repeated.starts_with("HTTP/1.1 200"));
+                    }
                 } else {
                     assert_eq!(reply.status, "200 OK");
                     assert!(live.snapshot().state.emergency_stop.is_none());
