@@ -37,6 +37,10 @@ const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_TIMED_OUT: Rejection = ("408 Request Timeout", "Request timed out.");
+const HEADER_TOO_LARGE: Rejection = (
+    "431 Request Header Fields Too Large",
+    "HTTP headers are too large.",
+);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json; charset=utf-8";
@@ -243,6 +247,34 @@ impl Connections {
 
     fn mark_waiting(&mut self, listener: &TcpListener, at: Instant) -> io::Result<()> {
         self.collect(listener, at, phone::CONNECTION_LIMIT)
+    }
+
+    fn waiting_stops(
+        &mut self,
+        listener: &TcpListener,
+        host: &str,
+        origin: &str,
+        phone: bool,
+    ) -> io::Result<Vec<(Request, Responder)>> {
+        self.collect(listener, Instant::now(), phone::CONNECTION_LIMIT)?;
+        let mut stops = Vec::new();
+        for _ in 0..self.waiting.len() {
+            let (mut stream, peer, at) = self.waiting.pop_front().unwrap();
+            if phone && !phone::private_ipv4(peer.ip()) {
+                continue;
+            }
+            if let Some(request) = Request::waiting_stop(&mut stream, host, origin, at)? {
+                let reply = if phone {
+                    Responder::PhoneSocket(stream)
+                } else {
+                    Responder::Local(stream)
+                };
+                stops.push((request, reply));
+            } else {
+                self.waiting.push_back((stream, peer, at));
+            }
+        }
+        Ok(stops)
     }
 
     fn next(
@@ -545,7 +577,7 @@ impl Server {
                     responder.reject(rejection);
                     return Ok(None);
                 }
-                if matches!(
+                let start = matches!(
                     command,
                     CabRequest::Start { .. }
                         | CabRequest::ManualGoods {
@@ -555,15 +587,36 @@ impl Server {
                         | CabRequest::StartDrill { .. }
                         | CabRequest::StartXo3Drill { .. }
                         | CabRequest::StartAwsDrill { .. }
-                        | CabRequest::ResetEmergencyStop { .. }
-                        | CabRequest::Speed {
+                );
+                if start {
+                    let local = self
+                        .local_queue
+                        .waiting_stops(&self.listener, &self.host, &self.origin, false)
+                        .map_err(|error| format!("Maryport listener failed: {error}"))?;
+                    for (request, reply) in local {
+                        self.serve_request(request, reply, live)?;
+                    }
+                    if let Some(phone) = &mut self.phone {
+                        let stops = phone
+                            .waiting_stops()
+                            .map_err(|error| format!("Maryport phone listener failed: {error}"))?;
+                        for (request, reply) in stops {
+                            self.serve_request(request, reply, live)?;
+                        }
+                    }
+                }
+                if start
+                    || clear_stop
+                    || matches!(
+                        command,
+                        CabRequest::Speed {
                             speed_step: 1..,
                             ..
-                        }
-                        | CabRequest::CabDrive { .. }
-                ) {
+                        } | CabRequest::CabDrive { .. }
+                    )
+                {
                     // A stop can become ready during a local read or ordinary queue selection.
-                    if self.drain_stops(live)? {
+                    if self.drain_stops(live)? || start {
                         now = Instant::now();
                         self.poll_cab_timeouts(live, now)?;
                         decision.revision = live.revision();
@@ -747,6 +800,41 @@ struct Request {
 }
 
 impl Request {
+    fn is_stop(&self) -> bool {
+        self.post
+            && self.path == "/api/cab"
+            && matches!(
+                serde_json::from_slice(&self.body),
+                Ok(CabRequest::EmergencyStop { .. })
+            )
+    }
+
+    // Peek without consuming ordinary or incomplete requests, even on a slow connection.
+    fn waiting_stop(
+        stream: &mut TcpStream,
+        host: &str,
+        origin: &str,
+        at: Instant,
+    ) -> io::Result<Option<Self>> {
+        stream.set_nonblocking(true)?;
+        let mut bytes = vec![0; HEADER_LIMIT + BODY_LIMIT];
+        let Ok(size) = stream.peek(&mut bytes) else {
+            return Ok(None);
+        };
+        bytes.truncate(size);
+        let parsed = Self::parse(host, origin, &mut bytes, at, |_, _| Err(REQUEST_TIMED_OUT));
+        let Ok(request) = parsed else {
+            return Ok(None);
+        };
+        if !request.is_stop() {
+            return Ok(None);
+        }
+        // Consume the buffered input for the reply. A lost peer cannot retract a complete stop.
+        let _ = stream.read_exact(&mut bytes);
+        let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
+        Ok(Some(request))
+    }
+
     fn read(
         stream: &mut TcpStream,
         host: &str,
@@ -755,12 +843,27 @@ impl Request {
     ) -> Result<Self, Rejection> {
         let started = Instant::now();
         let deadline = started + REQUEST_TIMEOUT;
+        Self::parse(host, origin, bytes, started, |bytes, limit| {
+            read_more(stream, bytes, limit, deadline, Instant::now)
+        })
+    }
+
+    fn parse(
+        host: &str,
+        origin: &str,
+        bytes: &mut Vec<u8>,
+        started: Instant,
+        mut more: impl FnMut(&mut Vec<u8>, usize) -> Result<(), Rejection>,
+    ) -> Result<Self, Rejection> {
         let end = loop {
             if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                 break end;
             }
-            read_more(stream, bytes, HEADER_LIMIT, deadline, Instant::now)?;
+            more(bytes, HEADER_LIMIT)?;
         };
+        if end + 4 > HEADER_LIMIT {
+            return Err(HEADER_TOO_LARGE);
+        }
         let headers = std::str::from_utf8(&bytes[..end])
             .map_err(|_| ("400 Bad Request", "Invalid HTTP headers."))?;
         let mut lines = headers.split("\r\n");
@@ -837,7 +940,7 @@ impl Request {
         }
         let body_end = body_start + length;
         while bytes.len() < body_end {
-            read_more(stream, bytes, body_end, deadline, Instant::now)?;
+            more(bytes, body_end)?;
         }
         Ok(Self {
             started,
@@ -859,10 +962,7 @@ fn read_more(
     mut now: impl FnMut() -> Instant,
 ) -> Result<(), Rejection> {
     if bytes.len() >= limit {
-        return Err((
-            "431 Request Header Fields Too Large",
-            "HTTP headers are too large.",
-        ));
+        return Err(HEADER_TOO_LARGE);
     }
     let remaining = deadline.saturating_duration_since(now());
     if remaining.is_zero() {

@@ -104,6 +104,11 @@ impl PhoneStation {
         self.connections.mark_waiting(&self.listener, at)
     }
 
+    pub(super) fn waiting_stops(&mut self) -> io::Result<Vec<(Request, Responder)>> {
+        self.connections
+            .waiting_stops(&self.listener, &self.host, &self.origin, true)
+    }
+
     pub(super) fn poll(
         &mut self,
         audit: &Audit,
@@ -146,13 +151,7 @@ impl PhoneStation {
                     deadline: Instant::now() + RESPONSE_TIMEOUT,
                 };
                 // Only the worker may wait for stop capacity. The writer still checks authority.
-                let stop = pending.request.post
-                    && pending.request.path == "/api/cab"
-                    && matches!(
-                        serde_json::from_slice(&pending.request.body),
-                        Ok(CabRequest::EmergencyStop { .. })
-                    );
-                let sent = if stop {
+                let sent = if pending.request.is_stop() {
                     stop_queue
                         .send(pending)
                         .map_err(|error| TrySendError::Disconnected(error.0))
@@ -243,7 +242,7 @@ impl PhoneStation {
     }
 }
 
-fn private_ipv4(address: IpAddr) -> bool {
+pub(super) fn private_ipv4(address: IpAddr) -> bool {
     matches!(address, IpAddr::V4(address) if address.is_private())
 }
 
