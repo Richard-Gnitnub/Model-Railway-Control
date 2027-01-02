@@ -582,5 +582,12 @@
     "accept": "radio-coverage.spec.mjs | An emergency stop preempts a queued horn during a slow heartbeat",
     "reject": "radio-coverage.spec.mjs | A late heartbeat cannot dispatch power or reset over another cab’s stop",
     "replay": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset"
+  },
+  {
+    "requirement": "For #173, an authorised emergency stop in Ready supersedes earlier phone starts including signal, XO3 and AWS drills. Only a fresh start may run. Unpaired or stale stops cannot suppress it.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
+    "accept": "radio-coverage.spec.mjs | Emergency stop stays available across accepted start and reset replies",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts"
   }
 ]

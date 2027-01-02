@@ -691,6 +691,96 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts() -> Result<(), String> {
+        use crate::maryport_http::tests::test_request;
+        use model_railway_control::maryport_live::{
+            CabKind, LiveFeatures, LiveStatus, MaryportPilot, OperatingSessionInput as Input,
+            replay_operating_session, with_maryport_plan,
+        };
+
+        let signals = MaryportPilot::SignalledTimetable;
+        let cab = MaryportPilot::LocomotiveCab(CabKind::Class37);
+        for (action, pilot, input) in [
+            ("start", signals, Input::Start),
+            ("start_drill", signals, Input::StartSignalDrill),
+            ("start_xo3_drill", signals, Input::StartXo3Drill),
+            ("start_aws_drill", cab, Input::StartAwsDrill),
+        ] {
+            let (mut server, run, token) = paired_server();
+            let station = server.phone.as_mut().unwrap();
+            let queue = station.request_queue.clone();
+            let enqueue = || {
+                let body = json!({"action":action,"client":"phone-1","run_id":12});
+                let mut request = test_request("/api/cab", Some(body));
+                request.credential = Some(token.clone());
+                let (reply, response) = mpsc::sync_channel(1);
+                let pending = PendingRequest {
+                    request,
+                    reply: Responder::Phone(reply),
+                    deadline: Instant::now() + RESPONSE_TIMEOUT,
+                };
+                queue.try_send(pending).unwrap();
+                response
+            };
+            let now = Instant::now();
+            let old = enqueue();
+            let stop = submit_stop(station, &token, &server.audit);
+            station.workers.pop().unwrap().join().unwrap();
+            let features = LiveFeatures::default();
+            with_maryport_plan(12, None, Some(pilot), features, true, |live| {
+                let ready = live.snapshot();
+                for _ in 0..2 {
+                    let station = server.phone.as_ref().unwrap();
+                    let next = station.next_request(now, &server.audit, 0).unwrap();
+                    server.serve_request(next.request, next.reply, live)?;
+                }
+                let reply = io::read_to_string(stop).unwrap();
+                assert!(reply.starts_with("HTTP/1.1 409"));
+                assert_eq!(live.snapshot().status, LiveStatus::Ready, "{action}");
+                assert_eq!(live.snapshot().state, ready.state);
+                assert_eq!(old.try_recv().unwrap().status, "409 Conflict");
+
+                // Neither a stale run nor an unpaired stop can cancel this fresh start.
+                let fresh = enqueue();
+                for (id, credential, expected) in [
+                    (11, Some(token.clone()), "409 Conflict"),
+                    (12, None, "403 Forbidden"),
+                ] {
+                    let body = json!({"action":"emergency_stop","client":"phone-1","run_id":id});
+                    let mut request = test_request("/api/cab", Some(body));
+                    request.credential = credential;
+                    let (reply, response) = mpsc::sync_channel(1);
+                    server.serve_request(request, Responder::Phone(reply), live)?;
+                    assert_eq!(response.try_recv().unwrap().status, expected);
+                }
+                let station = server.phone.as_ref().unwrap();
+                let next = station.next_request(now, &server.audit, 0).unwrap();
+                server.serve_request(next.request, next.reply, live)?;
+                assert_eq!(fresh.try_recv().unwrap().status, "200 OK");
+                assert_eq!(live.snapshot().status, LiveStatus::Running);
+                let report = live.operating_session_report().unwrap();
+                assert_eq!(report.inputs, [input]);
+                assert_eq!(replay_operating_session(&report)?, report);
+                Ok(())
+            })?;
+            let data = crate::audit_test::read(None, run, 5);
+            assert!(!data.contains(&token));
+            let rows: Vec<Value> = data
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(rows[0]["reason"], "not_running");
+            assert_eq!(rows[1]["action"], action);
+            assert_eq!(rows[1]["reason"], "superseded_by_stop");
+            assert_eq!(rows[2]["reason"], "stale_session");
+            assert_eq!(rows[3]["reason"], "pairing_required");
+            assert_eq!(rows[4]["action"], action);
+            assert_eq!(rows[4]["decision"], "accepted");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn repeated_stop_supersedes_a_queued_reset_of_the_same_latch() -> Result<(), String> {
         use crate::maryport_http::{
             Responder,
