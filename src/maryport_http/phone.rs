@@ -299,6 +299,34 @@ fn qr_rows(url: &str) -> Result<Vec<String>, String> {
 mod tests {
     use super::*;
 
+    fn paired_server() -> (super::super::Server, u64, String) {
+        let run = getrandom::u64().unwrap();
+        let mut server = super::super::tests::test_server_for(run);
+        let station = server.phone.as_mut().unwrap();
+        let invitation = json!({"code": station.invitation}).to_string();
+        let joined = station.join(invitation.as_bytes()).unwrap();
+        (server, run, joined["credential"].as_str().unwrap().into())
+    }
+
+    fn submit_stop(station: &mut PhoneStation, token: &str, audit: &Audit) -> TcpStream {
+        use std::io::Write;
+
+        let host = station.listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(host).unwrap();
+        client.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+        let body = json!({"action":"emergency_stop","client":"phone-1","run_id":12}).to_string();
+        let message = format!(
+            "POST /api/cab HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+             X-Maryport-Phone: {token}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        client.write_all(message.as_bytes()).unwrap();
+        let (stream, _) = station.listener.accept().unwrap();
+        station.start_worker(stream, audit, 0).unwrap();
+        client
+    }
+
     #[test]
     fn local_invite_pairs_distinct_phones_without_disclosing_their_credentials() {
         let mut station =
@@ -422,23 +450,14 @@ mod tests {
 
     #[test]
     fn paired_stop_preempts_a_full_queue_even_after_the_reply_is_lost() -> Result<(), String> {
-        use crate::maryport_http::{
-            Responder,
-            tests::{test_request, test_server},
-        };
+        use crate::maryport_http::{Responder, tests::test_request};
         use model_railway_control::{
             handover::{EmergencyStopState, Outcome},
             maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
         };
-        use std::io::Write;
 
-        let mut server = test_server();
-        let run = getrandom::u64().unwrap();
-        server.audit = Audit::start(run);
+        let (mut server, run, token) = paired_server();
         let station = server.phone.as_mut().unwrap();
-        let invitation = json!({"code": station.invitation}).to_string();
-        let joined = station.join(invitation.as_bytes()).unwrap();
-        let token = joined["credential"].as_str().unwrap();
         let now = Instant::now();
         for _ in 0..CONNECTION_LIMIT {
             let pending = PendingRequest {
@@ -448,19 +467,7 @@ mod tests {
             };
             station.request_queue.try_send(pending).unwrap();
         }
-        let host = station.listener.local_addr().unwrap();
-        let mut client = TcpStream::connect(host).unwrap();
-        let body = json!({"action":"emergency_stop","client":"phone-1","run_id":12}).to_string();
-        let message = format!(
-            "POST /api/cab HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
-             X-Maryport-Phone: {token}\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        client.write_all(message.as_bytes()).unwrap();
-        let (stream, _) = station.listener.accept().unwrap();
-        station.start_worker(stream, &server.audit, 0).unwrap();
-        drop(client);
+        drop(submit_stop(station, &token, &server.audit));
         station.workers.pop().unwrap().join().unwrap();
 
         // Poll at the same logical instant so every ordinary request is still eligible.
@@ -493,9 +500,92 @@ mod tests {
             Ok(())
         })?;
         let data = crate::audit_test::read(None, run, 1);
-        assert!(!data.contains(token));
+        assert!(!data.contains(&token));
         let row: Value = serde_json::from_str(&data).unwrap();
         assert_eq!(row["operator"], "phone-1");
+        assert_eq!(row["action"], "emergency_stop");
+        assert_eq!(row["decision"], "accepted");
+        Ok(())
+    }
+
+    #[test]
+    fn outstanding_phone_and_display_replies_leave_stop_admission_open() -> Result<(), String> {
+        use crate::maryport_http::{REQUEST_TIMEOUT, Responder, tests::test_request};
+        use model_railway_control::{
+            handover::{EmergencyStopState, Outcome},
+            maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
+        };
+        use std::io::Write;
+
+        let (mut server, run, token) = paired_server();
+        server.display = vec![b'x'; 8 * 1024 * 1024].into();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let start = CabRequest::Start {
+                run_id: 12,
+                client: "local".into(),
+            };
+            let now = Instant::now();
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            live.tick(now);
+            let moving = live.snapshot().state;
+            assert!(moving.leases["shunter"].requested_speed_mm_per_tick > 0);
+            assert!(!moving.railway.locks.is_empty());
+
+            let station = server.phone.as_mut().unwrap();
+            let address = station.listener.local_addr().unwrap();
+            let get = format!("GET /api/state HTTP/1.1\r\nHost: {address}\r\n\r\n");
+            let mut held = Vec::new();
+            for _ in 0..CONNECTION_LIMIT {
+                let mut client = TcpStream::connect(address).unwrap();
+                client.write_all(get.as_bytes()).unwrap();
+                let (stream, _) = station.listener.accept().unwrap();
+                station.start_worker(stream, &server.audit, 0).unwrap();
+                let pending = station.responses.recv_timeout(RESPONSE_TIMEOUT).unwrap();
+                held.push((client, pending));
+            }
+            // A slow display cannot read its body until the cab has stopped the train.
+            let display = TcpStream::connect(server.listener.local_addr().unwrap()).unwrap();
+            display.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+            let (socket, _) = server.listener.accept().unwrap();
+            socket.set_write_timeout(Some(REQUEST_TIMEOUT)).unwrap();
+            let request = test_request("/cab", None);
+            server.serve_request(request, Responder::Local(socket), live)?;
+
+            // The public listener must still accept and reject a loopback peer.
+            // Send the paired request through the same reader after that address check.
+            let station = server.phone.as_mut().unwrap();
+            let _probe = TcpStream::connect(address).unwrap();
+            assert!(station.poll(&server.audit, 0).unwrap().is_none());
+            let admitted = match station.listener.accept() {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+                Ok(_) => false,
+                Err(error) => panic!("{error}"),
+            };
+            let phone = submit_stop(station, &token, &server.audit);
+            let stop = station.stops.recv_timeout(RESPONSE_TIMEOUT).unwrap();
+            server.serve_request(stop.request, Responder::Phone(stop.reply), live)?;
+            let response = io::read_to_string(phone).unwrap();
+            assert!(response.starts_with("HTTP/1.1 200"));
+            live.tick(Instant::now());
+            let stopped = live.snapshot().state;
+            assert_eq!(
+                stopped.emergency_stop,
+                Some(EmergencyStopState::StandstillVerified)
+            );
+            assert_eq!(stopped.railway.locks, moving.railway.locks);
+            assert_eq!(stopped.leases["shunter"].requested_speed_mm_per_tick, 0);
+            let page = io::read_to_string(display).unwrap();
+            let (_, body) = page.split_once("\r\n\r\n").unwrap();
+            assert_eq!((admitted, body.len()), (true, server.display.len()));
+            assert!(body.as_bytes() == server.display.as_ref());
+            drop(held);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, run, 1);
+        let row: Value = serde_json::from_str(&data).unwrap();
         assert_eq!(row["action"], "emergency_stop");
         assert_eq!(row["decision"], "accepted");
         Ok(())
@@ -505,7 +595,7 @@ mod tests {
     fn repeated_stop_supersedes_a_queued_reset_of_the_same_latch() -> Result<(), String> {
         use crate::maryport_http::{
             Responder,
-            tests::{test_request, test_server},
+            tests::test_request,
             timeouts::{exchange, post},
         };
         use model_railway_control::{
@@ -513,14 +603,9 @@ mod tests {
             maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
         };
 
-        let mut server = test_server();
-        let run = getrandom::u64().unwrap();
-        server.audit = Audit::start(run);
-        let station = server.phone.as_mut().unwrap();
-        let invitation = json!({"code": station.invitation}).to_string();
-        let joined = station.join(invitation.as_bytes()).unwrap();
-        let token = joined["credential"].as_str().unwrap();
-        let queue = station.request_queue.clone();
+        let (mut server, run, token) = paired_server();
+        let token = token.as_str();
+        let queue = server.phone.as_ref().unwrap().request_queue.clone();
         let pilot = Some(MaryportPilot::SignalledTimetable);
         with_maryport_live_pilot(12, None, pilot, |live| {
             let start = CabRequest::Start {
@@ -625,7 +710,7 @@ mod tests {
     fn traction_received_during_a_stop_cannot_run_after_reset() -> Result<(), String> {
         use crate::maryport_http::{
             Responder,
-            tests::{test_request, test_server},
+            tests::test_request,
             timeouts::{exchange, post},
         };
         use model_railway_control::{
@@ -641,11 +726,7 @@ mod tests {
             ("shunter", MaryportPilot::SignalledTimetable),
             ("passenger", MaryportPilot::LocomotiveCab(CabKind::Class37)),
         ] {
-            let mut server = test_server();
-            let station = server.phone.as_mut().unwrap();
-            let invitation = json!({"code": station.invitation}).to_string();
-            let joined = station.join(invitation.as_bytes()).unwrap();
-            let token = joined["credential"].as_str().unwrap();
+            let (mut server, _, token) = paired_server();
             with_maryport_live_pilot(12, None, Some(pilot), |live| {
                 let now = Instant::now();
                 let start = CabRequest::Start {
@@ -698,7 +779,7 @@ mod tests {
                                "epoch":epoch,"drive":drive})
                     };
                     let mut request = test_request("/api/cab", Some(body));
-                    request.credential = Some(token.into());
+                    request.credential = Some(token.clone());
                     request.locomotive = Some(train.into());
                     request
                 };

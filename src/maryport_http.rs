@@ -949,7 +949,7 @@ mod tests {
         test_server_for(getrandom::u64().unwrap())
     }
 
-    fn test_server_for(run: u64) -> Server {
+    pub(super) fn test_server_for(run: u64) -> Server {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let phone =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
