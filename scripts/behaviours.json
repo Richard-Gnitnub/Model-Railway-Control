@@ -672,5 +672,12 @@
     "accept": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset",
     "reject": "src/main.rs | maryport_http::phone::tests::a_reset_cannot_pass_an_unclassified_phone_request",
     "replay": "src/main.rs | maryport_http::phone::tests::a_reset_cannot_pass_an_unclassified_phone_request"
+  },
+  {
+    "requirement": "For #173, a complete waiting local emergency stop must preempt a positive speed request before a due tick. Preserve standstill, the lease and locks. Require fresh traction after reset.",
+    "reproducer": "src/main.rs | maryport_http::timeouts::a_complete_local_stop_preempts_traction_before_a_due_tick",
+    "accept": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset",
+    "reject": "src/main.rs | maryport_http::timeouts::a_complete_local_stop_preempts_traction_before_a_due_tick",
+    "replay": "src/main.rs | maryport_http::timeouts::a_complete_local_stop_preempts_traction_before_a_due_tick"
   }
 ]

@@ -146,6 +146,115 @@ const FEATURES: LiveFeatures = LiveFeatures {
 const SILENCE: Duration = Duration::from_secs(6);
 
 #[test]
+fn a_complete_local_stop_preempts_traction_before_a_due_tick() -> Result<(), String> {
+    let run = getrandom::u64().unwrap();
+    let mut server = tests::test_server_for(run);
+    server.phone = None;
+    with_maryport_live_features(RUN, None, None, FEATURES, |live| {
+        let now = Instant::now();
+        let moving = moving_shunter(live, now)?;
+        let epoch = moving.state.leases["shunter"].epoch;
+        let zero = CabRequest::Speed {
+            run_id: RUN,
+            client: CAB.into(),
+            epoch,
+            speed_step: 0,
+        };
+        assert_eq!(live.command(zero, now)?, Outcome::Applied);
+        let index = moving
+            .state
+            .railway
+            .locomotives
+            .iter()
+            .position(|train| train.id == "shunter")
+            .unwrap();
+        for _ in 0..20 {
+            live.tick(now);
+            if live.snapshot().state.railway.locomotives[index].speed_mm_per_tick == 0 {
+                break;
+            }
+        }
+        let before = live.snapshot().state;
+        let parked = &before.railway.locomotives[index];
+        assert_eq!(parked.speed_mm_per_tick, 0);
+        assert_eq!(before.leases["shunter"].requested_speed_mm_per_tick, 0);
+        assert!(before.railway.locks.contains_key("point:xo3-yard"));
+        assert!(before.emergency_stop.is_none());
+
+        // Both complete commands are on the local listener before the writer selects speed.
+        let send = |body| {
+            let mut socket = TcpStream::connect(&server.host).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            socket.write_all(post(&server, &body).as_bytes()).unwrap();
+            socket
+        };
+        let speed = send(json!({
+            "action":"speed","client":CAB,"run_id":RUN,"epoch":epoch,"speed_step":10
+        }));
+        let stop = send(json!({"action":"emergency_stop","client":CAB,"run_id":RUN}));
+        fn dispatch(server: &mut Server, live: &mut MaryportLive<'_, '_>) -> Result<(), String> {
+            let next = server.local_queue.next(&server.listener).unwrap();
+            let (mut stream, _, admitted) = next.unwrap();
+            let mut request = read_request(
+                &mut stream,
+                &server.host,
+                &server.origin,
+                &server.audit,
+                "cab",
+                live.revision(),
+            )
+            .unwrap();
+            request.started = admitted;
+            let change = server.serve_request(request, Responder::Local(stream), live)?;
+            assert!(change.is_none());
+            Ok(())
+        }
+        dispatch(&mut server, live)?;
+        let first = live.snapshot().state;
+        // Model the next writer iteration with a tick due before its next local read.
+        assert!(server.tick(live, Instant::now())?.is_none());
+        let after = live.snapshot().state;
+        if first.emergency_stop.is_none() {
+            dispatch(&mut server, live)?;
+        }
+        let stopped = live.snapshot().state;
+        assert!(stopped.emergency_stop.is_some());
+        assert_eq!(stopped.railway.locks, before.railway.locks);
+        assert_eq!(stopped.leases["shunter"].epoch, epoch);
+        assert_eq!(stopped.leases["shunter"].requested_speed_mm_per_tick, 0);
+        let reply = io::read_to_string(stop).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200"));
+        let reply = io::read_to_string(speed).unwrap();
+        let report = live.operating_session_report().unwrap();
+        assert_eq!(replay_operating_session(&report)?, report);
+        let data = crate::audit_test::read(None, run, 2);
+        let rows: Vec<Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let train = &after.railway.locomotives[index];
+        let observed = (
+            reply.lines().next().unwrap(),
+            first.leases["shunter"].requested_speed_mm_per_tick,
+            train.speed_mm_per_tick,
+            train.position_mm,
+        );
+        let expected = ("HTTP/1.1 409 Conflict", 0, 0, parked.position_mm);
+        assert_eq!(observed, expected, "speed reply, demand, speed and position");
+        assert_eq!(train.block, parked.block);
+        assert!(first.emergency_stop.is_some());
+        assert_eq!(rows[0]["action"], "emergency_stop");
+        assert_eq!(rows[0]["decision"], "accepted");
+        assert_eq!(rows[1]["action"], "speed");
+        assert_eq!(rows[1]["decision"], "refused");
+        assert_eq!(rows[1]["reason"], "superseded_by_stop");
+        Ok(())
+    })
+}
+
+#[test]
 fn cab_loss_precedes_dispatch_of_a_previously_valid_language_command() {
     let cases = [
         ("text", Duration::ZERO),
