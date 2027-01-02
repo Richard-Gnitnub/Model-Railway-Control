@@ -540,5 +540,12 @@
     "accept": "radio-coverage.spec.mjs | The cab can repeat an emergency stop before the first reply arrives",
     "reject": "radio-coverage.spec.mjs | An emergency stop preempts a queued horn during a slow heartbeat",
     "replay": "tests/drill_withrottle_cli.rs | maryport_emergency_stop_keeps_both_routes_locked_until_cab_reset"
+  },
+  {
+    "requirement": "For #173, refuse phone throttle and locomotive desk demands admitted before reset even with the current lease. Accept a fresh protected demand after reset.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset",
+    "accept": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset",
+    "reject": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "replay": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset"
   }
 ]

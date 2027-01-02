@@ -217,7 +217,7 @@ enum SessionChange {
 struct LatchedStop {
     id: usize,
     first_decision: u64,
-    latest: Instant,
+    barrier: Instant,
 }
 
 struct Server {
@@ -475,6 +475,7 @@ impl Server {
                 };
                 let reset = matches!(command, CabRequest::Reset { .. });
                 let stop = matches!(command, CabRequest::EmergencyStop { .. });
+                let clear_stop = matches!(command, CabRequest::ResetEmergencyStop { .. });
                 let restart = matches!(command, CabRequest::RestartXo3 { .. });
                 let client = command.client().to_owned();
                 if local && reserved(&client) {
@@ -502,7 +503,7 @@ impl Server {
                 if self
                     .last_stop
                     .as_ref()
-                    .is_some_and(|last| request.started <= last.latest)
+                    .is_some_and(|last| request.started <= last.barrier)
                     && matches!(
                         command,
                         CabRequest::ResetEmergencyStop { .. }
@@ -581,8 +582,14 @@ impl Server {
                     self.last_stop = Some(LatchedStop {
                         id,
                         first_decision: previous.unwrap_or(sequence),
-                        latest: Instant::now(),
+                        barrier: Instant::now(),
                     });
+                } else if clear_stop
+                    && outcome == Ok(Outcome::Applied)
+                    && let Some(last) = &mut self.last_stop
+                {
+                    // Only a demand admitted after reset can restore manual traction.
+                    last.barrier = Instant::now();
                 }
                 self.persist(live)?;
                 match outcome {

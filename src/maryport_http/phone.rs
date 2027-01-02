@@ -127,6 +127,8 @@ impl PhoneStation {
         audit: &Audit,
         revision: usize,
     ) -> io::Result<()> {
+        // A delayed reader must not turn an earlier admission into fresh driver input.
+        let admitted = Instant::now();
         let host = self.host.clone();
         let origin = self.origin.clone();
         let request_queue = self.request_queue.clone();
@@ -135,11 +137,12 @@ impl PhoneStation {
         let worker = thread::Builder::new()
             .name("maryport-phone-http".into())
             .spawn(move || {
-                let Some(request) =
+                let Some(mut request) =
                     read_request(&mut stream, &host, &origin, &audit, "phone", revision)
                 else {
                     return;
                 };
+                request.started = admitted;
                 let (reply, response) = mpsc::sync_channel(1);
                 let deadline = Instant::now() + RESPONSE_TIMEOUT;
                 let pending = PendingRequest {
