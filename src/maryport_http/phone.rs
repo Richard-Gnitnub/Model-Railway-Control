@@ -1059,6 +1059,49 @@ mod tests {
     }
 
     #[test]
+    fn fresh_paired_phone_start_runs_after_a_local_stop_in_ready() -> Result<(), String> {
+        use crate::maryport_http::timeouts::{exchange, post};
+        use model_railway_control::maryport_live::{
+            LiveStatus, MaryportPilot, OperatingSessionInput, replay_operating_session,
+            with_maryport_live_pilot,
+        };
+
+        let (mut server, run, token) = paired_server();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let ready = live.snapshot();
+            let body = json!({"action":"emergency_stop","client":"cab","run_id":12});
+            let stop = post(&server, &body);
+            assert_eq!(exchange(&mut server, live, &stop, true).0, 409);
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.snapshot().state, ready.state);
+
+            let phone = server.phone.as_mut().unwrap();
+            let fresh = send_phone(phone, &token, "start");
+            admit_loopback(phone, &server.audit);
+            let pending = phone.responses.recv_timeout(RESPONSE_TIMEOUT).unwrap();
+            server.serve_request(pending.request, pending.reply, live)?;
+            let reply = io::read_to_string(fresh).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200"));
+            assert_eq!(live.snapshot().status, LiveStatus::Running);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(report.inputs, [OperatingSessionInput::Start]);
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, run, 2);
+        let rows: Vec<Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[0]["reason"], "not_running");
+        assert_eq!(rows[1]["operator"], "phone-1");
+        assert_eq!(rows[1]["decision"], "accepted");
+        assert!(!data.contains(&token));
+        Ok(())
+    }
+
+    #[test]
     fn local_stop_supersedes_a_start_waiting_on_the_phone_listener() -> Result<(), String> {
         use crate::maryport_http::timeouts::{exchange, post};
         use model_railway_control::maryport_live::{

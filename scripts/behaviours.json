@@ -600,14 +600,14 @@
   {
     "requirement": "For #173, a local stop in Ready supersedes an earlier start still waiting at the phone listener. Accept a fresh start from a paired phone.",
     "reproducer": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener",
-    "accept": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay",
+    "accept": "src/main.rs | maryport_http::phone::tests::fresh_paired_phone_start_runs_after_a_local_stop_in_ready",
     "reject": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener",
     "replay": "src/main.rs | maryport_http::phone::tests::local_stop_supersedes_a_start_waiting_on_the_phone_listener"
   },
   {
     "requirement": "For #173, a valid stop in Ready supersedes an earlier local manual goods start. Only a fresh manual goods start may run.",
     "reproducer": "src/main.rs | maryport_http::phone::tests::only_a_fresh_manual_goods_start_can_leave_ready_after_a_stop",
-    "accept": "tests/maryport_manual_goods.rs | manual_goods_drives_all_four_legs_under_automatic_signals",
+    "accept": "src/main.rs | maryport_http::tests::requests::only_fresh_local_drills_and_goods_can_start_after_a_waiting_stop",
     "reject": "src/main.rs | maryport_http::phone::tests::only_a_fresh_manual_goods_start_can_leave_ready_after_a_stop",
     "replay": "src/main.rs | maryport_http::phone::tests::only_a_fresh_manual_goods_start_can_leave_ready_after_a_stop"
   },
