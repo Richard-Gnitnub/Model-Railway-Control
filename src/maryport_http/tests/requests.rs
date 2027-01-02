@@ -45,6 +45,65 @@ fn invalid_cab_requests_cannot_start_or_record_a_session() -> Result<(), String>
 }
 
 #[test]
+fn local_stop_waiting_behind_start_prevents_running_before_the_first_tick() {
+    let run = getrandom::u64().unwrap();
+    let mut server = test_server_for(run);
+    server.phone = None;
+    server.interval = Duration::from_millis(1);
+    let addr = server.listener.local_addr().unwrap();
+    let timeout = Duration::from_secs(3);
+    let send = |message: &str| {
+        let mut socket = TcpStream::connect(addr).unwrap();
+        socket.set_read_timeout(Some(timeout)).unwrap();
+        socket.write_all(message.as_bytes()).unwrap();
+        socket
+    };
+    let command = |action| post(&server, &json!({"action":action,"client":CAB,"run_id":RUN}));
+    let start = command("start");
+    let reset = command("reset");
+    let state = format!("GET /api/state HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+
+    // Both complete requests are on the same listener before the writer runs.
+    let earlier = send(&start);
+    let stop = send(&command("emergency_stop"));
+    let worker = thread::spawn(move || {
+        let pilot = Some(MaryportPilot::Automatic);
+        let features = LiveFeatures::default();
+        with_maryport_plan(RUN, None, pilot, features, true, |live| {
+            let change = server.run(live, None)?;
+            assert!(matches!(change, SessionChange::Reset(_)));
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })
+    });
+
+    let read = |socket, status: &str| {
+        let text = io::read_to_string(socket).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with(status), "{head}");
+        serde_json::from_str::<Value>(body).unwrap()
+    };
+    let current = read(send(&state), "HTTP/1.1 200");
+    assert_eq!(current["status"], "ready");
+    let held = read(stop, "HTTP/1.1 409");
+    assert_eq!(current["state"], held["snapshot"]["state"]);
+    assert_eq!(current["state"]["railway"]["tick"], 0);
+    let refused = read(earlier, "HTTP/1.1 409");
+    assert_eq!(refused["error"], "Command superseded by emergency stop.");
+    assert_eq!(read(send(&start), "HTTP/1.1 200")["outcome"], "applied");
+    let until = Instant::now() + Duration::from_secs(15);
+    while read(send(&state), "HTTP/1.1 200")["status"] != "complete" {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _reset = send(&reset);
+    worker.join().unwrap().unwrap();
+    let data = crate::audit_test::read(None, run, 4);
+    assert_eq!(data.matches("superseded_by_stop").count(), 1);
+}
+
+#[test]
 fn stale_reset_preserves_the_download_until_the_current_cab_resets() {
     let mut server = test_server();
     let address = server.listener.local_addr().unwrap();
