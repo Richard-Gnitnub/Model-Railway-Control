@@ -353,10 +353,12 @@ test('A late heartbeat cannot dispatch power or reset over another cab’s stop'
     await cab.addInitScript(() => {
       const send = window.fetch;
       window.afterHeartbeat = [];
+      window.duringHeartbeat = [];
       window.fetch = async (...args) => {
         const action = args[0] === '/api/cab' && JSON.parse(args[1].body).action;
-        if (window.released && ['cab_drive', 'reset_emergency_stop'].includes(action)) {
-          window.afterHeartbeat.push(action);
+        if (['cab_drive', 'reset_emergency_stop'].includes(action)) {
+          if (window.releaseHeartbeat) window.duringHeartbeat.push(action);
+          if (window.released) window.afterHeartbeat.push(action);
         }
         const response = await send(...args);
         if (action === 'heartbeat' && window.holdNext) {
@@ -403,6 +405,7 @@ test('A late heartbeat cannot dispatch power or reset over another cab’s stop'
     expect(latest.state.emergency_stop_id).toBe(repeated.state.emergency_stop_id);
     expect(passengerLocks(latest)).toEqual(locks);
     expect(await cab.evaluate(() => window.afterHeartbeat)).toEqual([]);
+    expect(await cab.evaluate(() => window.duringHeartbeat)).toEqual(['cab_drive', 'reset_emergency_stop']);
   } finally {
     await live.close();
   }

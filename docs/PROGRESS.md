@@ -111,6 +111,11 @@ and [writer loop with coverage](https://github.com/Richard-Gnitnub/Model-Railway
 passed at `a8180c2`. A separate [two-cab case at `4660d5b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53243245555/job/164885639481)
 found a delayed heartbeat dispatching 65% power after the other cab had
 stopped and reset the layout.
+The [same case at `8665f39`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53245275803/job/164892191731)
+kept power at zero and preserved the latest stop after the heartbeat
+returned. The [Rust cases](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53245275803/job/164889881010)
+checked fresh power on the same lease, emergency priority at the ordinary
+queue deadline, unavailable audit storage and a full audit queue.
 
 ## Engine Driver emergency stops
 
