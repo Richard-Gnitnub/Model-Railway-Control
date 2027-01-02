@@ -1982,6 +1982,8 @@ mod tests {
             };
             assert_eq!(live.command(take, now)?, Outcome::Acquired);
             let moving = live.snapshot().state;
+            let locks = &moving.railway.locks;
+            assert!(locks.values().any(|lock| lock.locomotive == "passenger"));
             let speed = moving.railway.locomotives[index].speed_mm_per_tick;
             assert!(speed > 0);
             let epoch = moving.leases["passenger"].epoch;
