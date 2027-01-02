@@ -104,9 +104,12 @@ impl PhoneStation {
         self.connections.mark_waiting(&self.listener, at)
     }
 
-    pub(super) fn waiting_stops(&mut self) -> io::Result<Vec<(Request, Responder)>> {
+    pub(super) fn collect_stops(
+        &mut self,
+        stops: &mut Vec<(Request, Responder)>,
+    ) -> io::Result<bool> {
         self.connections
-            .waiting_stops(&self.listener, &self.host, &self.origin, true)
+            .collect_stops(&self.listener, &self.host, &self.origin, true, stops)
     }
 
     pub(super) fn poll(

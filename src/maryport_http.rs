@@ -249,15 +249,17 @@ impl Connections {
         self.collect(listener, at, phone::CONNECTION_LIMIT)
     }
 
-    fn waiting_stops(
+    fn collect_stops(
         &mut self,
         listener: &TcpListener,
         host: &str,
         origin: &str,
         phone: bool,
-    ) -> io::Result<Vec<(Request, Responder)>> {
+        stops: &mut Vec<(Request, Responder)>,
+    ) -> io::Result<bool> {
         self.collect(listener, Instant::now(), phone::CONNECTION_LIMIT)?;
-        let mut stops = Vec::new();
+        // Removing a stop or an invalid peer below cannot prove the backlog was empty.
+        let full = self.waiting.len() == phone::CONNECTION_LIMIT;
         for _ in 0..self.waiting.len() {
             let (mut stream, peer, at) = self.waiting.pop_front().unwrap();
             if phone && !phone::private_ipv4(peer.ip()) {
@@ -274,7 +276,7 @@ impl Connections {
                 self.waiting.push_back((stream, peer, at));
             }
         }
-        Ok(stops)
+        Ok(full)
     }
 
     fn next(
@@ -588,21 +590,20 @@ impl Server {
                         | CabRequest::StartXo3Drill { .. }
                         | CabRequest::StartAwsDrill { .. }
                 );
+                let mut uncertain = false;
                 if start {
-                    let local = self
+                    let mut stops = Vec::new();
+                    uncertain = self
                         .local_queue
-                        .waiting_stops(&self.listener, &self.host, &self.origin, false)
+                        .collect_stops(&self.listener, &self.host, &self.origin, false, &mut stops)
                         .map_err(|error| format!("Maryport listener failed: {error}"))?;
-                    for (request, reply) in local {
-                        self.serve_request(request, reply, live)?;
-                    }
                     if let Some(phone) = &mut self.phone {
-                        let stops = phone
-                            .waiting_stops()
+                        uncertain |= phone
+                            .collect_stops(&mut stops)
                             .map_err(|error| format!("Maryport phone listener failed: {error}"))?;
-                        for (request, reply) in stops {
-                            self.serve_request(request, reply, live)?;
-                        }
+                    }
+                    for (request, reply) in stops {
+                        self.serve_request(request, reply, live)?;
                     }
                 }
                 if start
@@ -629,6 +630,15 @@ impl Server {
                         self.audit
                             .record(decision.result(false, "superseded_by_stop"));
                         responder.reject(("409 Conflict", "Command superseded by emergency stop."));
+                        return Ok(None);
+                    }
+                    if uncertain {
+                        self.audit
+                            .record(decision.result(false, "ordering_uncertain"));
+                        responder.reject((
+                            "409 Conflict",
+                            "Start order is uncertain. Check the cab state.",
+                        ));
                         return Ok(None);
                     }
                 }
