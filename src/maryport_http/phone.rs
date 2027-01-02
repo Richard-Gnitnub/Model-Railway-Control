@@ -957,7 +957,11 @@ mod tests {
                 reply: Responder::Phone(reply),
                 deadline,
             };
-            station.request_queue.try_send(pending).unwrap();
+            if action == "emergency_stop" {
+                station.stop_queue.try_send(pending).unwrap();
+            } else {
+                station.request_queue.try_send(pending).unwrap();
+            }
         }
         let next = || {
             let pending = station.next_request(now, &audit, 7).unwrap();

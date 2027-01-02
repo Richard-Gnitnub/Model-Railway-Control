@@ -575,5 +575,12 @@
     "accept": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset",
     "reject": "tests/maryport_engine_driver_cli.rs | delayed_traction_cannot_override_a_selected_emergency_stop",
     "replay": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset"
+  },
+  {
+    "requirement": "For #173, never defer throttle, cab drive or stop reset until a heartbeat reply that could arrive after another operator's stop. Preserve the independent horn control.",
+    "reproducer": "radio-coverage.spec.mjs | A late heartbeat cannot dispatch power or reset over another cab’s stop",
+    "accept": "radio-coverage.spec.mjs | An emergency stop preempts a queued horn during a slow heartbeat",
+    "reject": "radio-coverage.spec.mjs | A late heartbeat cannot dispatch power or reset over another cab’s stop",
+    "replay": "src/main.rs | maryport_http::phone::tests::traction_received_during_a_stop_cannot_run_after_reset"
   }
 ]

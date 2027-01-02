@@ -5298,6 +5298,10 @@
           // Never cancel an earlier stop in flight. Only the latest reply can update the cab.
           queued = null;
           if (pending.action !== "emergency_stop") pending.controller.abort();
+        } else if (pending.action === "heartbeat" && !queued
+          && ["speed", "cab_drive", "reset_emergency_stop"].includes(action)) {
+          // Another cab can stop and reset the layout before this heartbeat returns.
+          pending.controller.abort();
         } else {
           if (pending.action === "heartbeat" && !heartbeat && !queued) {
             queued = { action, parameters, runId };

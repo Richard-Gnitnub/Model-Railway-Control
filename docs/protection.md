@@ -389,6 +389,8 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 You can press **Emergency stop** while waiting for a start, stop or reset
 reply. Check the live indication even if a reply is lost. Repeating the stop keeps
 the latch and cancels any earlier reset still waiting in the phone queue.
+The cab sends throttle, desk power and reset without waiting for a heartbeat
+reply. A late heartbeat cannot submit those commands after another cab stops.
 Use the live standstill indication before resetting.
 
 Stock WiThrottle can continue to use port `12093`. The layout-wide stop and

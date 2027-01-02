@@ -73,6 +73,10 @@ At the reply limit the gateway [disconnected without applying either stop at `c2
 The [same case at `1ec7e3b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53231584923/job/164845834206)
 checked both stop events before disconnect, refusal of speed and release,
 standstill under lock, the reopened audit and deterministic replay.
+When the final delimiter arrived after layout reset, a buffered speed
+[restored 120 mm/tick at `d0cfa18`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53242187384/job/164881618238).
+The [same case at `7863466`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53243015057/job/164882467453)
+refused that payload and accepted a fresh frame on the original lease.
 
 The [paired phone regressions](../src/maryport_http/phone.rs)
 [exposed a lost stop behind observer requests](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53213549796/job/164787864301)
@@ -102,6 +106,11 @@ verified standstill with the route locks retained.
 An [accepted start with its reply held at `02d1da1`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53235438166/job/164864738762)
 left the stop button hidden. The regression checks both start and reset
 against the running simulator before releasing either reply.
+The [browser cases](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53239339119/job/164875072012)
+and [writer loop with coverage](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53239339119/job/164872692069)
+passed at `a8180c2`. A separate [two-cab case at `4660d5b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53243245555/job/164885639481)
+found a delayed heartbeat dispatching 65% power after the other cab had
+stopped and reset the layout.
 
 ## Engine Driver emergency stops
 
