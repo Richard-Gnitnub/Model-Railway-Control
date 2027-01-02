@@ -2,7 +2,11 @@ use std::{
     fmt::Write as _,
     io,
     net::{IpAddr, SocketAddr, TcpListener, TcpStream},
-    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{self, Receiver, SyncSender, TrySendError},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -32,6 +36,15 @@ pub(super) struct PhoneStation {
     stops: Receiver<PendingRequest>,
     stop_queue: SyncSender<PendingRequest>,
     workers: Vec<JoinHandle<()>>,
+    reading: Arc<AtomicUsize>,
+}
+
+struct PendingRead(Arc<AtomicUsize>);
+
+impl Drop for PendingRead {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
 }
 
 pub(super) struct PendingRequest {
@@ -93,6 +106,7 @@ impl PhoneStation {
             stops,
             stop_queue,
             workers: Vec::new(),
+            reading: Arc::default(),
         })
     }
 
@@ -112,8 +126,11 @@ impl PhoneStation {
         &mut self,
         stops: &mut Vec<(Request, Responder)>,
     ) -> io::Result<bool> {
-        self.connections
-            .collect_stops(&self.listener, &self.host, &self.origin, true, stops)
+        let uncertain = self
+            .connections
+            .collect_stops(&self.listener, &self.host, &self.origin, true, stops)?;
+        // The writer drains published stops after checking for readers still holding one.
+        Ok(uncertain || self.reading.load(Ordering::Acquire) != 0)
     }
 
     pub(super) fn poll(
@@ -143,6 +160,8 @@ impl PhoneStation {
         let request_queue = self.request_queue.clone();
         let stop_queue = self.stop_queue.clone();
         let audit = audit.clone();
+        self.reading.fetch_add(1, Ordering::Relaxed);
+        let reading = PendingRead(Arc::clone(&self.reading));
         let worker = thread::Builder::new()
             .name("maryport-phone-http".into())
             .spawn(move || {
@@ -163,6 +182,8 @@ impl PhoneStation {
                         .send(pending)
                         .map_err(|error| TrySendError::Disconnected(error.0))
                 } else {
+                    // An ordinary start must not count its own reader against it.
+                    drop(reading);
                     request_queue.try_send(pending)
                 };
                 if let Err(error) = sent {

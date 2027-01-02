@@ -617,5 +617,33 @@
     "accept": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
     "reject": "src/main.rs | maryport_http::phone::tests::a_superseded_reset_records_the_revision_of_the_intervening_stop",
     "replay": "src/main.rs | maryport_http::phone::tests::a_superseded_reset_records_the_revision_of_the_intervening_stop"
+  },
+  {
+    "requirement": "For #173, a complete valid local stop waiting behind a start keeps the session Ready with no tick. Only a deliberate fresh start can begin a drill or manual goods.",
+    "reproducer": "src/main.rs | maryport_http::tests::requests::local_stop_waiting_behind_start_prevents_running_before_the_first_tick",
+    "accept": "src/main.rs | maryport_http::tests::requests::only_fresh_local_drills_and_goods_can_start_after_a_waiting_stop",
+    "reject": "src/main.rs | maryport_http::tests::requests::local_stop_waiting_behind_start_prevents_running_before_the_first_tick",
+    "replay": "src/main.rs | maryport_http::tests::requests::local_stop_waiting_behind_start_prevents_running_before_the_first_tick"
+  },
+  {
+    "requirement": "For #173, a full listener can hide a stop. Refuse a start whose order cannot be established, retain the stop and accept a deliberate start after intake drains.",
+    "reproducer": "src/main.rs | maryport_http::tests::requests::a_stop_beyond_a_full_listener_batch_cannot_be_beaten_by_a_start",
+    "accept": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
+    "reject": "src/main.rs | maryport_http::tests::requests::a_stop_beyond_a_full_listener_batch_cannot_be_beaten_by_a_start",
+    "replay": "src/main.rs | maryport_http::tests::requests::a_stop_beyond_a_full_listener_batch_cannot_be_beaten_by_a_start"
+  },
+  {
+    "requirement": "For #173, removing a stale stop must not make a backlog fresh. Audit ambiguous starts separately from known superseded starts across the stop reply.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::rejecting_a_stale_stop_cannot_make_ambiguous_starts_fresh",
+    "accept": "src/main.rs | maryport_http::phone::tests::a_start_behind_a_full_batch_of_local_views_is_still_superseded",
+    "reject": "src/main.rs | maryport_http::phone::tests::rejecting_a_stale_stop_cannot_make_ambiguous_starts_fresh",
+    "replay": "src/main.rs | maryport_http::phone::tests::rejecting_a_stale_stop_cannot_make_ambiguous_starts_fresh"
+  },
+  {
+    "requirement": "For #173, refuse a start when a phone reader holds an unclassified request. Only a complete authorised stop may establish stop priority. Accept a fresh start after classification.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request",
+    "accept": "src/main.rs | maryport_http::tests::audit_decisions::paired_phone_attempts_survive_reopening_without_changing_replay",
+    "reject": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request",
+    "replay": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request"
   }
 ]

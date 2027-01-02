@@ -393,12 +393,23 @@ The cab can report that the session is not running. No stop is latched.
 Check the live state and send a fresh start only when you intend to run.
 If the session has already started, the usual layout stop applies.
 
-The writer checks for stops again before dispatch. On stop and reset it
-marks connections waiting at the local and phone listeners in batches of
-eight without waiting for request bodies. If a batch fills, further starts
-on that listener count as earlier requests until its backlog drains. Check
-the live state before trying again. The server cannot establish when a
-handset sent a request.
+Before dispatching a start the writer checks both HTTP listeners for
+complete stops, including a local stop waiting behind that start. The
+usual pairing, identity, run and target checks still apply. A partial
+request cannot latch a stop.
+
+If you see **Start order is uncertain**, the start was refused. A full
+listener can hide a stop, a socket inspection can fail or a phone reader
+can still be identifying a request. Even a start sent after the stop
+reply can be refused while the backlog drains. Check the live state.
+Send a new start only when you intend to run. There is no automatic retry.
+Sustained traffic can prevent starting indefinitely.
+
+The writer inspects batches of eight per listener. At stop and reset it
+also marks one more waiting connection to distinguish a known earlier
+request from later arrivals. The audit records `superseded_by_stop` for
+a known earlier start and `ordering_uncertain` for an uncertain start.
+The server cannot establish when a handset sent a request.
 
 Check the live indication even if a reply is lost. Repeating the stop keeps
 the latch and cancels any earlier reset still waiting in the phone queue.

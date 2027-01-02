@@ -136,6 +136,21 @@ The same run exposed a queued manual goods start and a refused reset
 recorded against the revision before the intervening stop. The phone
 case uses loopback after the separately tested private network check.
 
+The [local request regressions](../src/maryport_http/tests/requests.rs)
+queue a start and a complete stop before the real writer runs. The session
+entered Running [on the same listener](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53304630949/job/165078082232)
+and [with sixteen views before the stop](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53306513406/job/165084247634).
+Both cases require Ready with zero ticks, a separate audit refusal and
+successful replay after a deliberate fresh start.
+
+[Rejecting a stale stop](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53312912788/job/165104292343)
+also let an earlier start run when the queue shortened. A separate
+[phone reader case](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53314881776/job/165110418909)
+held back the last byte and observed HTTP 200 for a competing start.
+The [intake rules](protection.md) require refusal when order is uncertain.
+These checks use synthetic loopback traffic. They do not measure handset
+delivery or physical response time.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)
