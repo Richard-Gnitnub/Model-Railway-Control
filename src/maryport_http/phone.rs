@@ -993,7 +993,8 @@ mod tests {
             station.workers.pop().unwrap().join().unwrap();
             let (reply, response) = mpsc::sync_channel(1);
             server.serve_request(request, Responder::Phone(reply), live)?;
-            assert!(io::read_to_string(stop).unwrap().starts_with("HTTP/1.1 200"));
+            let reply = io::read_to_string(stop).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200"));
             assert_eq!(response.try_recv().unwrap().status, "409 Conflict");
             assert!(live.revision() > before);
             let report = live.operating_session_report().unwrap();
