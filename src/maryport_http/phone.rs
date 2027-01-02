@@ -847,7 +847,10 @@ mod tests {
         assert_eq!(current["status"], "ready");
         assert_eq!(current["state"], stopped["snapshot"]["state"]);
         assert_eq!(phone.status, "409 Conflict");
-        assert_eq!(local_reply["error"], "Command superseded by emergency stop.");
+        assert_eq!(
+            local_reply["error"],
+            "Command superseded by emergency stop."
+        );
         let fresh = read(send(&start));
         assert_eq!(fresh["outcome"], "applied");
         assert_eq!(fresh["snapshot"]["status"], "running");
