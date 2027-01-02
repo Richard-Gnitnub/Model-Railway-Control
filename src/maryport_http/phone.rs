@@ -1813,6 +1813,123 @@ mod tests {
     }
 
     #[test]
+    fn a_published_phone_stop_cannot_be_lost_to_an_xo3_restart() -> Result<(), String> {
+        use crate::maryport_http::{CheckpointStore, SessionChange, timeouts::post};
+        use model_railway_control::{
+            handover::{Outcome, Xo3Phase},
+            maryport_live::{
+                LiveFeatures, MaryportPilot, replay_operating_session, with_maryport_plan,
+            },
+        };
+        use std::{fs, io::Write};
+
+        let (mut server, run, token) = paired_server();
+        let dir = std::env::temp_dir().join(format!("maryport-stop-{run}"));
+        fs::create_dir(&dir).unwrap();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        let features = LiveFeatures {
+            session_recovery: true,
+            ..LiveFeatures::default()
+        };
+        let result = with_maryport_plan(12, None, pilot, features, true, |live| {
+            server.checkpoint = Some(CheckpointStore::open(&dir.join("session.json"))?);
+            let now = Instant::now();
+            let start = CabRequest::StartXo3Drill {
+                run_id: 12,
+                client: "local".into(),
+            };
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            for _ in 0..4 {
+                live.tick(now);
+            }
+            server.persist(live)?;
+            assert!(server.xo3_checkpoint(live).is_ok());
+            let held = live.snapshot().state;
+            let nodes = held.xo3.as_ref().unwrap();
+            assert_eq!(nodes.phase, Xo3Phase::Held);
+            assert!(nodes.standstill_verified && !nodes.yard.online);
+            assert!(!held.recovery_required && held.emergency_stop.is_none());
+            for key in [
+                "block:up-east",
+                "block:xo3-lead",
+                "block:goods-siding",
+                "point:xo3-main",
+                "point:xo3-yard",
+            ] {
+                assert_eq!(held.railway.locks[key].locomotive, "shunter");
+            }
+
+            let body = json!({"action":"restart_xo3","client":"local","run_id":12});
+            let mut desk = TcpStream::connect(&server.host).unwrap();
+            desk.write_all(post(&server, &body).as_bytes()).unwrap();
+            let (mut stream, _) = server.listener.accept().unwrap();
+            let request = read_request(
+                &mut stream,
+                &server.host,
+                &server.origin,
+                &server.audit,
+                "cab",
+                live.revision(),
+            )
+            .unwrap();
+            // The local restart has been selected. Finish publishing the paired stop first.
+            let phone = server.phone.as_mut().unwrap();
+            let stop = submit_stop(phone, &token, &server.audit);
+            phone.workers.pop().unwrap().join().unwrap();
+            let change = server.serve_request(request, Responder::Local(stream), live)?;
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            let (current, data) = match change {
+                None => {
+                    assert!(server.xo3_checkpoint(live).is_ok());
+                    (live.snapshot(), crate::audit_test::read(None, run, 2))
+                }
+                Some(SessionChange::RestartXo3(_, saved)) => {
+                    // Observe the pending stop in the run restored from this checkpoint.
+                    let next = getrandom::u64().unwrap();
+                    server.audit = Audit::start(next);
+                    let fresh = with_maryport_plan(13, None, pilot, features, true, |fresh| {
+                        saved.restore(fresh)?;
+                        server.persist(fresh)?;
+                        assert!(server.drain_stops(fresh)?);
+                        let report = fresh.operating_session_report().unwrap();
+                        assert_eq!(replay_operating_session(&report)?, report);
+                        Ok(fresh.snapshot())
+                    })?;
+                    assert!(fresh.state.recovery_required);
+                    let mut data = crate::audit_test::read(None, run, 1);
+                    data.push_str(&crate::audit_test::read(None, next, 1));
+                    (fresh, data)
+                }
+                Some(SessionChange::Reset(_)) => panic!("unexpected session reset"),
+            };
+            assert_eq!(current.state.railway.locks, held.railway.locks);
+            assert!(!data.contains(&token));
+            let reply = io::read_to_string(stop).unwrap();
+            Ok((current, reply, data))
+        });
+        fs::remove_dir_all(dir).unwrap();
+        let (current, reply, data) = result?;
+        let rows: Vec<Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let stop = rows.iter().find(|row| row["action"] == "emergency_stop");
+        let stop = stop.expect("paired stop decision");
+        let observed = (
+            current.run_id,
+            reply.lines().next().unwrap(),
+            stop["reason"].as_str().unwrap(),
+            current.state.emergency_stop.is_some(),
+        );
+        assert_eq!(observed, (12, "HTTP/1.1 200 OK", "applied", true));
+        assert_eq!(rows[0]["decision"], "accepted");
+        assert_eq!(rows[1]["action"], "restart_xo3");
+        assert_eq!(rows[1]["decision"], "refused");
+        Ok(())
+    }
+
+    #[test]
     fn operator_listener_allows_only_explicit_private_ipv4() {
         for rejected in [
             "0.0.0.0",
