@@ -82,6 +82,7 @@ radio-coverage.spec.mjs | The Class 37 horn and AWS warning follow the cab while
 radio-coverage.spec.mjs | The freight desk retains a stopped route when reverse power is refused
 radio-coverage.spec.mjs | An emergency stop preempts a queued horn during a slow heartbeat
 radio-coverage.spec.mjs | The cab can repeat an emergency stop before the first reply arrives
+radio-coverage.spec.mjs | Emergency stop stays available across accepted start and reset replies
 r13-automatic.spec.mjs | R13 starts once, runs both directions with freight and completes on cab and TV
 r13-automatic.spec.mjs | R13 holds the opening Up for a delayed shunt before resuming the five-minute timetable
 r13-automatic.spec.mjs | R13 automated cab and TV show emergency stop, fresh recovery and lost connection

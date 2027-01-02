@@ -283,11 +283,14 @@ test('The cab can repeat an emergency stop before the first reply arrives', asyn
     });
     await visit(cab, live.origin + '/cab');
     await controls(cab, '#live-start', 'start');
-    await controls(cab, '#live-acquire', 'acquire', 'acquired');
+    const acquired = await controls(cab, '#live-acquire', 'acquire', 'acquired');
+    const locks = passengerLocks(acquired);
+    expect(Object.keys(locks).length).toBeGreaterThan(0);
     const button = cab.locator('#live-emergency-stop');
     await button.click();
     await cab.waitForFunction(() => Boolean(window.releaseStop));
     const first = await live.state();
+    expect(passengerLocks(first)).toEqual(locks);
     expect(await button.isEnabled()).toBe(true);
     const repeated = await controls(cab, '#live-emergency-stop', 'emergency_stop');
     expect(first.state.emergency_stop_id).toBeGreaterThan(0);
@@ -297,7 +300,47 @@ test('The cab can repeat an emergency stop before the first reply arrives', asyn
     const stopped = await live.state();
     expect(stopped.state.emergency_stop_id).toBe(first.state.emergency_stop_id);
     expect(stopped.state.railway.locks).toEqual(first.state.railway.locks);
+    expect(passengerLocks(stopped)).toEqual(locks);
     expect(stopped.state.railway.locomotives.every(train => train.speed_mm_per_tick === 0)).toBe(true);
+  } finally {
+    await live.close();
+  }
+});
+
+test('Emergency stop stays available across accepted start and reset replies', async ({ page: cab }) => {
+  const live = await launchMaryport({ args: ['--locomotive-cab', 'class-37'], tickMs: 250 });
+  try {
+    await cab.addInitScript(() => {
+      const send = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await send(...args);
+        const action = args[0] === '/api/cab' && JSON.parse(args[1].body).action;
+        if (action === 'start' || action === 'reset_emergency_stop') {
+          await new Promise(resolve => { window.heldReply = { action, resolve }; });
+        }
+        return response;
+      };
+    });
+    await visit(cab, live.origin + '/cab');
+    let previous = 0;
+    for (const [action, selector] of [['start', '#live-start'], ['reset_emergency_stop', '#live-reset-emergency-stop']]) {
+      await cab.locator(selector).click();
+      await cab.waitForFunction(name => window.heldReply?.action === name, action);
+      const running = await live.state();
+      expect(running.status).toBe('running');
+      expect(running.state.emergency_stop).toBeFalsy();
+      const button = cab.locator('#live-emergency-stop');
+      expect(await button.isVisible()).toBe(true);
+      expect(await button.isEnabled()).toBe(true);
+      const stop = await controls(cab, '#live-emergency-stop', 'emergency_stop');
+      expect(stop.state.emergency_stop_id).toBeGreaterThan(previous);
+      previous = stop.state.emergency_stop_id;
+      await cab.evaluate(() => window.heldReply.resolve());
+      await expect(cab.locator('#emergency-detail')).toContainText('Standstill verified', { timeout: 10_000 });
+      const held = await live.state();
+      expect(held.state.emergency_stop_id).toBe(previous);
+      expect(held.state.railway.locomotives.every(train => train.speed_mm_per_tick === 0)).toBe(true);
+    }
   } finally {
     await live.close();
   }
