@@ -920,7 +920,10 @@ mod tests {
                 stop_id: held.emergency_stop_id.unwrap(),
             };
             assert_eq!(live.command(reset, now)?, Outcome::Applied);
-            assert!(live.throttle_state().emergency_stop.is_none());
+            let cleared = live.throttle_state();
+            assert!(cleared.emergency_stop.is_none());
+            assert_eq!(cleared.leases["shunter"], held.leases["shunter"]);
+            assert_eq!(cleared.railway.locks, held.railway.locks);
 
             cab.write_all(b"\n").unwrap();
             while !gateway.clients[0].frame.is_empty() {

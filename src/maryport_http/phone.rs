@@ -1259,7 +1259,7 @@ mod tests {
         let token = token.as_str();
         let queue = server.phone.as_ref().unwrap().request_queue.clone();
         let pilot = Some(MaryportPilot::SignalledTimetable);
-        with_maryport_live_pilot(12, None, pilot, |live| {
+        let revision = with_maryport_live_pilot(12, None, pilot, |live| {
             let start = CabRequest::Start {
                 run_id: 12,
                 client: "local".into(),
@@ -1297,6 +1297,7 @@ mod tests {
                 "action":"reset_emergency_stop","client":"phone-1","run_id":12,
                 "stop_id":held.emergency_stop_id.unwrap()
             });
+            let mut repeated_at = None;
             for stale in [true, false] {
                 let mut request = test_request("/api/cab", Some(reset.clone()));
                 request.credential = Some(token.into());
@@ -1331,6 +1332,7 @@ mod tests {
                     let expected = ("409 Conflict", held.emergency_stop_id);
                     assert_eq!((reply.status, latch), expected);
                     assert_eq!(live.snapshot().state, held);
+                    repeated_at = Some(live.revision());
                     if let Some(socket) = repeat {
                         let repeated = io::read_to_string(socket).unwrap();
                         assert!(repeated.starts_with("HTTP/1.1 200"));
@@ -1355,7 +1357,7 @@ mod tests {
             assert!(resumed.leases["shunter"].requested_speed_mm_per_tick > 0);
             let report = live.operating_session_report().unwrap();
             assert_eq!(replay_operating_session(&report)?, report);
-            Ok(())
+            Ok(repeated_at.unwrap())
         })?;
         let data = crate::audit_test::read(None, run, 6);
         assert!(!data.contains(token));
@@ -1363,9 +1365,13 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
+        assert_eq!(rows[1]["decision"], "duplicate");
         assert_eq!(rows[1]["duplicate_of"], rows[0]["sequence"]);
+        assert_eq!(rows[1]["revision"], revision);
         assert_eq!(rows[2]["action"], "reset_emergency_stop");
         assert_eq!(rows[2]["decision"], "refused");
+        assert_eq!(rows[2]["reason"], "superseded_by_stop");
+        assert_eq!(rows[2]["revision"], revision);
         assert_eq!(rows[3]["decision"], "accepted");
         assert_eq!(rows[4]["action"], "speed");
         assert_eq!(rows[4]["reason"], "superseded_by_stop");
