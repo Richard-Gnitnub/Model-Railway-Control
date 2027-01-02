@@ -126,9 +126,13 @@ impl PhoneStation {
         &mut self,
         stops: &mut Vec<(Request, Responder)>,
     ) -> io::Result<bool> {
-        let uncertain = self
-            .connections
-            .collect_stops(&self.listener, &self.host, &self.origin, true, stops)?;
+        let uncertain = self.connections.collect_stops(
+            &self.listener,
+            &self.host,
+            &self.origin,
+            true,
+            stops,
+        )?;
         // The writer drains published stops after checking for readers still holding one.
         Ok(uncertain || self.reading.load(Ordering::Acquire) != 0)
     }
