@@ -17,8 +17,8 @@ use model_railway_control::{
     command_audit::{Audit, Decision},
     handover::Outcome,
     maryport_live::{
-        BrakingRates, CabRequest, GoodsAction, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
-        MaryportPilot, with_maryport_plan,
+        BrakingRates, CabRequest, GoodsAction, LiveFeatures, LiveSnapshot, LiveStatus,
+        MaryportLive, MaryportPilot, with_maryport_plan,
     },
     withrottle::Gateway,
 };
