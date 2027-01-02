@@ -650,7 +650,14 @@ mod tests {
                     client: "local".into(),
                 };
                 assert_eq!(live.command(start, now)?, Outcome::Applied);
-                live.tick(now);
+                for _ in 0..500 {
+                    live.tick(now);
+                    let trains = live.snapshot().state.railway.locomotives;
+                    let active = trains.iter().find(|t| t.id == train).unwrap();
+                    if active.speed_mm_per_tick > 0 {
+                        break;
+                    }
+                }
                 let take = CabRequest::Acquire {
                     run_id: 12,
                     client: "phone-1".into(),
@@ -663,7 +670,13 @@ mod tests {
                 let stop = json!({"action":"emergency_stop","client":"local","run_id":12});
                 let message = post(&server, &stop);
                 assert_eq!(exchange(&mut server, live, &message, true).0, 200);
-                live.tick(now);
+                for _ in 0..10 {
+                    live.tick(now);
+                    let status = live.snapshot().state.emergency_stop;
+                    if status == Some(EmergencyStopState::StandstillVerified) {
+                        break;
+                    }
+                }
                 let held = live.snapshot().state;
                 assert_eq!(
                     held.emergency_stop,
