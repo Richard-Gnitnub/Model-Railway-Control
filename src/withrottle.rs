@@ -827,6 +827,38 @@ mod tests {
 
     #[test]
     fn expired_throttle_discards_queued_heartbeat_speed_and_release() -> Result<(), String> {
+        let frames = b"*\nM0A*<;>V63\nM0-*<;>r\n";
+        queued_disconnect(frames, None)
+    }
+
+    #[test]
+    fn pending_replies_cannot_hide_stops_before_disconnect() -> Result<(), String> {
+        let frames = b"M0A*<;>qV\nM0A*<;>V-1\nM0A*<;>V63\nM0A*<;>X\nM0-*<;>r\n";
+        for pending in [MAX_PENDING_BYTES, MAX_PENDING_BYTES + 1] {
+            let id = getrandom::u64().unwrap();
+            queued_disconnect(frames, Some((pending, id)))?;
+            let records = crate::audit_test::read(None, id, 5);
+            let rows: Vec<serde_json::Value> = records
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            let expected = [
+                ("emergency_stop", "accepted"),
+                ("speed", "refused"),
+                ("emergency_stop", "accepted"),
+                ("release", "refused"),
+                ("disconnect", "accepted"),
+            ];
+            assert_eq!(rows.len(), expected.len());
+            for (row, (action, decision)) in rows.iter().zip(expected) {
+                assert_eq!(row["action"], action);
+                assert_eq!(row["decision"], decision);
+            }
+        }
+        Ok(())
+    }
+
+    fn queued_disconnect(frames: &[u8], backlog: Option<(usize, u64)>) -> Result<(), String> {
         with_maryport_live(1, |live| {
             let start = CabRequest::Start {
                 run_id: 1,
@@ -855,8 +887,7 @@ mod tests {
             assert!(moving.railway.locks.contains_key("point:xo3-yard"));
             let first = live.report().steps.len();
 
-            // Prove all frames are waiting on the socket before expiring the lease.
-            let frames = b"*\nM0A*<;>V63\nM0-*<;>r\n";
+            // All frames must be waiting on the socket before the next poll.
             cab.write_all(frames).unwrap();
             let client = &mut gateway.clients[0];
             let mut bytes = [0; 128];
@@ -871,7 +902,12 @@ mod tests {
                 assert!(Instant::now() < deadline, "frames not queued");
                 thread::yield_now();
             }
-            client.activity = Instant::now() - HEARTBEAT;
+            if let Some((bytes, id)) = backlog {
+                client.outgoing.resize(bytes, b' ');
+                gateway.set_audit(Audit::start(id));
+            } else {
+                client.activity = Instant::now() - HEARTBEAT;
+            }
             gateway.poll(live)?;
             assert!(gateway.clients.is_empty());
             let suspended = live.throttle_state();
@@ -881,12 +917,28 @@ mod tests {
             assert_eq!(lease.requested_speed_mm_per_tick, 0);
             assert_eq!(suspended.railway.locks, moving.railway.locks);
             let report = live.report();
-            assert_eq!(
-                report.scenario.events[first..],
-                [HandoverEvent::Disconnect {
-                    client: owner.client.clone().unwrap(),
-                }]
-            );
+            let mut expected = Vec::new();
+            if backlog.is_some() {
+                assert_eq!(report.steps.len() - first, 3, "two stops then disconnect");
+                for step in &report.steps[first..first + 2] {
+                    assert_eq!(step.outcome, Some(Outcome::Applied));
+                    let held = &step.state.leases["shunter"];
+                    assert_eq!(held.epoch, owner.epoch);
+                    assert_eq!(held.owner, Owner::Manual);
+                    assert_eq!(held.requested_speed_mm_per_tick, 0);
+                    assert_eq!(step.state.railway.locks, moving.railway.locks);
+                    expected.push(HandoverEvent::ManualSpeed {
+                        locomotive: "shunter".into(),
+                        client: owner.client.clone().unwrap(),
+                        epoch: owner.epoch,
+                        speed_step: 0,
+                    });
+                }
+            }
+            expected.push(HandoverEvent::Disconnect {
+                client: owner.client.clone().unwrap(),
+            });
+            assert_eq!(report.scenario.events[first..], expected);
             live.tick(now);
             let stopped = live.throttle_state();
             assert_eq!(stopped.railway.locomotives[0].speed_mm_per_tick, 0);
