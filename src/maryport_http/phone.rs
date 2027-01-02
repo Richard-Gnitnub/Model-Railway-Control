@@ -21,6 +21,7 @@ const BAD_INVITATION: Rejection = ("403 Forbidden", "Scan the pairing code on th
 
 pub(super) struct PhoneStation {
     listener: TcpListener,
+    connections: super::Connections,
     host: String,
     origin: String,
     invitation: String,
@@ -81,6 +82,7 @@ impl PhoneStation {
         let (stop_queue, stops) = mpsc::sync_channel(CONNECTION_LIMIT);
         Ok(Self {
             listener,
+            connections: super::Connections::default(),
             host,
             origin,
             invitation,
@@ -98,25 +100,21 @@ impl PhoneStation {
         &self.origin
     }
 
+    pub(super) fn mark_waiting(&mut self, at: Instant) -> io::Result<()> {
+        self.connections.mark_waiting(&self.listener, at)
+    }
+
     pub(super) fn poll(
         &mut self,
         audit: &Audit,
         revision: usize,
     ) -> io::Result<Option<PendingRequest>> {
         self.workers.retain(|worker| !worker.is_finished());
-        if self.workers.len() < CONNECTION_LIMIT {
-            match self.listener.accept() {
-                Ok((stream, peer)) if private_ipv4(peer.ip()) => {
-                    self.start_worker(stream, audit, revision)?;
-                }
-                Ok(_) => {}
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) => {}
-                Err(error) => return Err(error),
-            }
+        if self.workers.len() < CONNECTION_LIMIT
+            && let Some((stream, peer, admitted)) = self.connections.next(&self.listener)?
+            && private_ipv4(peer.ip())
+        {
+            self.start_worker(stream, admitted, audit, revision)?;
         }
         Ok(self.next_request(Instant::now(), audit, revision))
     }
@@ -124,11 +122,10 @@ impl PhoneStation {
     fn start_worker(
         &mut self,
         mut stream: TcpStream,
+        admitted: Instant,
         audit: &Audit,
         revision: usize,
     ) -> io::Result<()> {
-        // A delayed reader must not turn an earlier admission into fresh driver input.
-        let admitted = Instant::now();
         let host = self.host.clone();
         let origin = self.origin.clone();
         let request_queue = self.request_queue.clone();
@@ -326,8 +323,9 @@ mod tests {
 
     // Exercise the paired reader after the separately tested private IPv4 restriction.
     fn admit_loopback(station: &mut PhoneStation, audit: &Audit) {
-        let (stream, _) = station.listener.accept().unwrap();
-        station.start_worker(stream, audit, 0).unwrap();
+        let accepted = station.connections.next(&station.listener).unwrap();
+        let (stream, _, admitted) = accepted.unwrap();
+        station.start_worker(stream, admitted, audit, 0).unwrap();
     }
 
     #[test]
@@ -391,7 +389,7 @@ mod tests {
             client.set_read_timeout(Some(RESPONSE_TIMEOUT))?;
             client.write_all(message.as_bytes())?;
             let (stream, _) = station.listener.accept()?;
-            station.start_worker(stream, &audit, 5)?;
+            station.start_worker(stream, Instant::now(), &audit, 5)?;
             Ok(client)
         };
         let view = format!("GET /api/operator HTTP/1.1\r\nHost: {host}\r\n\r\n");
@@ -539,8 +537,7 @@ mod tests {
             for _ in 0..CONNECTION_LIMIT {
                 let mut client = TcpStream::connect(address).unwrap();
                 client.write_all(get.as_bytes()).unwrap();
-                let (stream, _) = station.listener.accept().unwrap();
-                station.start_worker(stream, &server.audit, 0).unwrap();
+                admit_loopback(station, &server.audit);
                 let pending = station.responses.recv_timeout(RESPONSE_TIMEOUT).unwrap();
                 held.push((client, pending));
             }

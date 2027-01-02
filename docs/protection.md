@@ -388,16 +388,17 @@ target/release/model-railway-control serve-maryport target/tv-display/index.html
 
 You can press **Emergency stop** while waiting for a start, stop or reset
 reply. If the session is still **Ready**, a valid stop cancels earlier queued
-starts, including signal, XO3 and AWS drills. The cab can report that the
-session is not running. No stop is latched. Check the live state and send a
-fresh start only when you intend to run. If the session has already started,
-the usual layout stop applies.
+starts, including signal, XO3 and AWS drills and local manual goods.
+The cab can report that the session is not running. No stop is latched.
+Check the live state and send a fresh start only when you intend to run.
+If the session has already started, the usual layout stop applies.
 
-The writer checks for stops again before dispatch. In Ready it marks
-waiting local connections in batches of eight without waiting for their
-request bodies. If a batch fills, the writer treats further queued starts
-as earlier requests until the local listener drains. Check the live state
-before trying again. This cannot establish when a handset sent a request.
+The writer checks for stops again before dispatch. On stop and reset it
+marks connections waiting at the local and phone listeners in batches of
+eight without waiting for request bodies. If a batch fills, further starts
+on that listener count as earlier requests until its backlog drains. Check
+the live state before trying again. The server cannot establish when a
+handset sent a request.
 
 Check the live indication even if a reply is lost. Repeating the stop keeps
 the latch and cancels any earlier reset still waiting in the phone queue.

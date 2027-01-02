@@ -17,7 +17,7 @@ use model_railway_control::{
     command_audit::{Audit, Decision},
     handover::Outcome,
     maryport_live::{
-        BrakingRates, CabRequest, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
+        BrakingRates, CabRequest, GoodsAction, LiveFeatures, LiveSnapshot, LiveStatus, MaryportLive,
         MaryportPilot, with_maryport_plan,
     },
     withrottle::Gateway,
@@ -131,7 +131,7 @@ pub fn serve(
     let mut server = Server {
         audit: Audit::start(run_id),
         last_stop: None,
-        local_queue: VecDeque::new(),
+        local_queue: Connections::default(),
         listener,
         phone: addresses.operator.map(PhoneStation::start).transpose()?,
         display: display.into(),
@@ -222,10 +222,49 @@ struct StopBarrier {
     latch: Option<(usize, u64)>,
 }
 
+#[derive(Default)]
+struct Connections {
+    waiting: VecDeque<(TcpStream, SocketAddr, Instant)>,
+}
+
+impl Connections {
+    // Both listeners are nonblocking. Mark waiting sockets without reading any request bodies.
+    fn collect(&mut self, listener: &TcpListener, at: Instant, limit: usize) -> io::Result<()> {
+        while self.waiting.len() < limit {
+            match listener.accept() {
+                Ok((stream, peer)) => self.waiting.push_back((stream, peer, at)),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    fn mark_waiting(&mut self, listener: &TcpListener, at: Instant) -> io::Result<()> {
+        self.collect(listener, at, phone::CONNECTION_LIMIT)
+    }
+
+    fn next(
+        &mut self,
+        listener: &TcpListener,
+    ) -> io::Result<Option<(TcpStream, SocketAddr, Instant)>> {
+        self.collect(listener, Instant::now(), 1)?;
+        let next = self.waiting.pop_front();
+        // A full batch cannot prove the next connection arrived after the stop.
+        if let Some((_, _, admitted)) = &next
+            && self.waiting.len() == phone::CONNECTION_LIMIT - 1
+        {
+            self.mark_waiting(listener, *admitted)?;
+        }
+        Ok(next)
+    }
+}
+
 struct Server {
     audit: Audit,
     last_stop: Option<StopBarrier>,
-    local_queue: VecDeque<(TcpStream, Instant)>,
+    local_queue: Connections,
     listener: TcpListener,
     phone: Option<PhoneStation>,
     display: Arc<[u8]>,
@@ -281,24 +320,13 @@ impl Server {
         Ok(())
     }
 
-    fn drain_stops(&mut self, live: &mut MaryportLive<'_, '_>) -> Result<(), String> {
+    fn drain_stops(&mut self, live: &mut MaryportLive<'_, '_>) -> Result<bool, String> {
+        let mut handled = false;
         while let Some(stop) = self.phone.as_ref().and_then(PhoneStation::next_stop) {
             self.serve_request(stop.request, stop.reply, live)?;
+            handled = true;
         }
-        Ok(())
-    }
-
-    // Only accept on the nonblocking listener here. Never wait for a request body on a stop.
-    fn admit_local(&mut self, limit: usize, admitted: Instant) -> Result<(), String> {
-        while self.local_queue.len() < limit {
-            match self.listener.accept() {
-                Ok((stream, _)) => self.local_queue.push_back((stream, admitted)),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(format!("Maryport listener failed: {error}")),
-            }
-        }
-        Ok(())
+        Ok(handled)
     }
 
     fn run(
@@ -328,13 +356,12 @@ impl Server {
                 next_tick = now + self.interval;
             }
             let mut handled_request = false;
-            self.admit_local(1, Instant::now())?;
-            if let Some((mut stream, admitted)) = self.local_queue.pop_front() {
+            let local = self
+                .local_queue
+                .next(&self.listener)
+                .map_err(|error| format!("Maryport listener failed: {error}"))?;
+            if let Some((mut stream, _, admitted)) = local {
                 handled_request = true;
-                // A full batch cannot prove the next connection arrived after the stop.
-                if self.local_queue.len() == phone::CONNECTION_LIMIT - 1 {
-                    self.admit_local(phone::CONNECTION_LIMIT, admitted)?;
-                }
                 if let Some(mut request) = read_request(
                     &mut stream,
                     &self.host,
@@ -375,7 +402,7 @@ impl Server {
     ) -> Result<Option<SessionChange>, String> {
         // Reading the request may have crossed a lease deadline. Apply the
         // disconnect before exposing state or validating a route request.
-        let now = Instant::now();
+        let mut now = Instant::now();
         self.poll_cab_timeouts(live, now)?;
         let local = matches!(responder, Responder::Local(_));
         let paired_client = (!local)
@@ -521,6 +548,10 @@ impl Server {
                 if matches!(
                     command,
                     CabRequest::Start { .. }
+                        | CabRequest::ManualGoods {
+                            operation: GoodsAction::Start,
+                            ..
+                        }
                         | CabRequest::StartDrill { .. }
                         | CabRequest::StartXo3Drill { .. }
                         | CabRequest::StartAwsDrill { .. }
@@ -532,7 +563,11 @@ impl Server {
                         | CabRequest::CabDrive { .. }
                 ) {
                     // A stop can become ready during a local read or ordinary queue selection.
-                    self.drain_stops(live)?;
+                    if self.drain_stops(live)? {
+                        now = Instant::now();
+                        self.poll_cab_timeouts(live, now)?;
+                        decision.revision = live.revision();
+                    }
                     if self
                         .last_stop
                         .as_ref()
@@ -605,20 +640,26 @@ impl Server {
                     decision.duplicate_of = Some(first);
                 }
                 let sequence = self.audit.record(decision);
-                if stop_in_ready {
-                    self.admit_local(phone::CONNECTION_LIMIT, Instant::now())?;
-                }
-                if stop_in_ready || latch.is_some() {
-                    self.last_stop = Some(StopBarrier {
-                        at: Instant::now(),
-                        latch: latch.map(|id| (id, previous.unwrap_or(sequence))),
-                    });
-                } else if clear_stop
-                    && outcome == Ok(Outcome::Applied)
-                    && let Some(last) = &mut self.last_stop
-                {
-                    // Only a demand admitted after reset can restore manual traction.
-                    last.at = Instant::now();
+                let stopped = stop_in_ready || latch.is_some();
+                if stopped || (clear_stop && outcome == Ok(Outcome::Applied)) {
+                    let at = Instant::now();
+                    self.local_queue
+                        .mark_waiting(&self.listener, at)
+                        .map_err(|error| format!("Maryport listener failed: {error}"))?;
+                    if let Some(phone) = &mut self.phone {
+                        phone
+                            .mark_waiting(at)
+                            .map_err(|error| format!("Maryport phone listener failed: {error}"))?;
+                    }
+                    if stopped {
+                        self.last_stop = Some(StopBarrier {
+                            at,
+                            latch: latch.map(|id| (id, previous.unwrap_or(sequence))),
+                        });
+                    } else if let Some(last) = &mut self.last_stop {
+                        // Only a demand admitted after reset can restore manual traction.
+                        last.at = at;
+                    }
                 }
                 self.persist(live)?;
                 match outcome {
@@ -1036,7 +1077,7 @@ mod tests {
         Server {
             audit: Audit::start(run),
             last_stop: None,
-            local_queue: VecDeque::new(),
+            local_queue: Connections::default(),
             listener,
             display: Arc::from([]),
             phone: Some(phone),

@@ -130,6 +130,12 @@ on the local listener, [the live endpoint reported Running at `13a371d`](https:/
 The regression requires both refusals before a fresh start, then replays
 the completed timetable. A separate case puts eight local views first.
 
+[Both dispatch cases passed at `310c27b`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53289103674/job/165029360379).
+With the listeners reversed, [a waiting phone start entered Running at `ac82bf7`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53291144316/job/165035757735).
+The same run exposed a queued manual goods start and a refused reset
+recorded against the revision before the intervening stop. The phone
+case uses loopback after the separately tested private network check.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)
