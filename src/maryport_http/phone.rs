@@ -1859,8 +1859,17 @@ mod tests {
                 assert_eq!(held.railway.locks[key].locomotive, "shunter");
             }
 
+            // The phone reader is already admitted when the writer checks for stops.
+            let phone = server.phone.as_mut().unwrap();
+            let message = phone_message(phone, &token, "emergency_stop");
+            let mut stop = TcpStream::connect(&phone.host).unwrap();
+            stop.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+            admit_loopback(phone, &server.audit);
+            assert!(!server.drain_stops(live)?);
+
             let body = json!({"action":"restart_xo3","client":"local","run_id":12});
             let mut desk = TcpStream::connect(&server.host).unwrap();
+            desk.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
             desk.write_all(post(&server, &body).as_bytes()).unwrap();
             let (mut stream, _) = server.listener.accept().unwrap();
             let request = read_request(
@@ -1873,14 +1882,22 @@ mod tests {
             )
             .unwrap();
             // The local restart has been selected. Finish publishing the paired stop first.
+            stop.write_all(message.as_bytes()).unwrap();
             let phone = server.phone.as_mut().unwrap();
-            let stop = submit_stop(phone, &token, &server.audit);
             phone.workers.pop().unwrap().join().unwrap();
             let change = server.serve_request(request, Responder::Local(stream), live)?;
             let report = live.operating_session_report().unwrap();
             assert_eq!(replay_operating_session(&report)?, report);
             let (current, data) = match change {
                 None => {
+                    let reply = io::read_to_string(desk).unwrap();
+                    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+                    let body: Value = serde_json::from_str(body).unwrap();
+                    let conflict = head.starts_with("HTTP/1.1 409");
+                    let refused = conflict && body["error"].is_string();
+                    let ok = head.starts_with("HTTP/1.1 200");
+                    let denied = ok && body["outcome"] == "no_authority";
+                    assert!(refused || denied);
                     assert!(server.xo3_checkpoint(live).is_ok());
                     (live.snapshot(), crate::audit_test::read(None, run, 2))
                 }

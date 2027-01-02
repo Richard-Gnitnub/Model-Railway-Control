@@ -193,7 +193,22 @@ fn a_complete_local_stop_preempts_traction_before_a_due_tick() -> Result<(), Str
         let speed = send(json!({
             "action":"speed","client":CAB,"run_id":RUN,"epoch":epoch,"speed_step":10
         }));
-        let stop = send(json!({"action":"emergency_stop","client":CAB,"run_id":RUN}));
+        let body = json!({"action":"emergency_stop","client":CAB,"run_id":RUN});
+        let message = post(&server, &body);
+        let stop = send(body);
+        // Witness the complete second request at the server without consuming its bytes.
+        let queue = &mut server.local_queue;
+        queue.collect(&server.listener, Instant::now(), 2).unwrap();
+        let stream = &queue.waiting[1].0;
+        stream.set_read_timeout(Some(REQUEST_TIMEOUT)).unwrap();
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let mut bytes = vec![0; message.len()];
+        while stream.peek(&mut bytes).unwrap() < message.len() {
+            assert!(Instant::now() < deadline, "incomplete local stop");
+            thread::yield_now();
+        }
+        assert_eq!(bytes, message.as_bytes());
+
         fn dispatch(server: &mut Server, live: &mut MaryportLive<'_, '_>) -> Result<(), String> {
             let next = server.local_queue.next(&server.listener).unwrap();
             let (mut stream, _, admitted) = next.unwrap();
@@ -222,6 +237,8 @@ fn a_complete_local_stop_preempts_traction_before_a_due_tick() -> Result<(), Str
         let stopped = live.snapshot().state;
         assert!(stopped.emergency_stop.is_some());
         assert_eq!(stopped.railway.locks, before.railway.locks);
+        assert_eq!(stopped.leases["shunter"].owner, Owner::Manual);
+        assert_eq!(stopped.leases["shunter"].client.as_deref(), Some(CAB));
         assert_eq!(stopped.leases["shunter"].epoch, epoch);
         assert_eq!(stopped.leases["shunter"].requested_speed_mm_per_tick, 0);
         let reply = io::read_to_string(stop).unwrap();
