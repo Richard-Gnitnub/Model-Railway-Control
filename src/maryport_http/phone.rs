@@ -781,6 +781,89 @@ mod tests {
     }
 
     #[test]
+    fn only_a_fresh_start_runs_after_a_stop_at_dispatch() {
+        use crate::maryport_http::{SessionChange, tests::test_request, timeouts::post};
+        use model_railway_control::maryport_live::{
+            LiveFeatures, MaryportPilot, replay_operating_session, with_maryport_plan,
+        };
+        use std::io::Write;
+
+        let (mut server, run, token) = paired_server();
+        server.interval = Duration::from_millis(1);
+        let addr = server.listener.local_addr().unwrap();
+        let send = |message: &str| {
+            let mut socket = TcpStream::connect(addr).unwrap();
+            socket.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+            socket.write_all(message.as_bytes()).unwrap();
+            socket
+        };
+        let local = |action| {
+            let body = json!({"action":action,"client":"cab","run_id":12});
+            post(&server, &body)
+        };
+        let start = local("start");
+        let reset = local("reset");
+        let state = format!("GET /api/state HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+
+        // One start has left the ordinary queue. Another waits in the local listener.
+        let station = server.phone.as_mut().unwrap();
+        let body = json!({"action":"start","client":"phone-1","run_id":12});
+        let mut request = test_request("/api/cab", Some(body));
+        request.credential = Some(token.clone());
+        let (reply, response) = mpsc::sync_channel(1);
+        let now = Instant::now();
+        let pending = PendingRequest {
+            request,
+            reply: Responder::Phone(reply),
+            deadline: now + RESPONSE_TIMEOUT,
+        };
+        station.request_queue.try_send(pending).unwrap();
+        let selected = station.next_request(now, &server.audit, 0).unwrap();
+        let waiting = send(&start);
+        let stop = submit_stop(station, &token, &server.audit);
+        station.workers.pop().unwrap().join().unwrap();
+        let worker = thread::spawn(move || {
+            let pilot = Some(MaryportPilot::Automatic);
+            let features = LiveFeatures::default();
+            with_maryport_plan(12, None, pilot, features, true, |live| {
+                server.serve_request(selected.request, selected.reply, live)?;
+                let change = server.run(live, None)?;
+                assert!(matches!(change, SessionChange::Reset(_)));
+                let report = live.operating_session_report().unwrap();
+                assert_eq!(replay_operating_session(&report)?, report);
+                Ok(())
+            })
+        });
+
+        let read = |socket| {
+            let text = io::read_to_string(socket).unwrap();
+            let (_, body) = text.split_once("\r\n\r\n").unwrap();
+            serde_json::from_str::<Value>(body).unwrap()
+        };
+        let stopped = read(stop);
+        let phone = response.recv_timeout(RESPONSE_TIMEOUT).unwrap();
+        let local_reply = read(waiting);
+        let current = read(send(&state));
+        assert_eq!(current["status"], "ready");
+        assert_eq!(current["state"], stopped["snapshot"]["state"]);
+        assert_eq!(phone.status, "409 Conflict");
+        assert_eq!(local_reply["error"], "Command superseded by emergency stop.");
+        let fresh = read(send(&start));
+        assert_eq!(fresh["outcome"], "applied");
+        assert_eq!(fresh["snapshot"]["status"], "running");
+        let until = Instant::now() + Duration::from_secs(15);
+        while read(send(&state))["status"] != "complete" {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+        let _reset = send(&reset);
+        worker.join().unwrap().unwrap();
+        let data = crate::audit_test::read(None, run, 5);
+        assert!(!data.contains(&token));
+        assert_eq!(data.matches("superseded_by_stop").count(), 2);
+    }
+
+    #[test]
     fn repeated_stop_supersedes_a_queued_reset_of_the_same_latch() -> Result<(), String> {
         use crate::maryport_http::{
             Responder,

@@ -586,8 +586,15 @@
   {
     "requirement": "For #173, an authorised emergency stop in Ready supersedes earlier phone starts including signal, XO3 and AWS drills. Only a fresh start may run. Unpaired or stale stops cannot suppress it.",
     "reproducer": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
-    "accept": "radio-coverage.spec.mjs | Emergency stop stays available across accepted start and reset replies",
+    "accept": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
     "reject": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
     "replay": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts"
+  },
+  {
+    "requirement": "For #173, recheck stop priority before dispatch. A selected phone start and a local start already waiting at the listener must both yield to the stop in Ready.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
+    "accept": "src/main.rs | maryport_http::phone::tests::a_stop_in_ready_supersedes_queued_starts_but_allows_fresh_starts",
+    "reject": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch",
+    "replay": "src/main.rs | maryport_http::phone::tests::only_a_fresh_start_runs_after_a_stop_at_dispatch"
   }
 ]
