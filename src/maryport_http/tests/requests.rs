@@ -46,6 +46,23 @@ fn invalid_cab_requests_cannot_start_or_record_a_session() -> Result<(), String>
 
 #[test]
 fn local_stop_waiting_behind_start_prevents_running_before_the_first_tick() {
+    check_local_start(
+        0,
+        "Command superseded by emergency stop.",
+        "superseded_by_stop",
+    );
+}
+
+#[test]
+fn a_stop_beyond_a_full_listener_batch_cannot_be_beaten_by_a_start() {
+    check_local_start(
+        16,
+        "Start order is uncertain. Check the cab state.",
+        "ordering_uncertain",
+    );
+}
+
+fn check_local_start(views: usize, message: &str, reason: &str) {
     let run = getrandom::u64().unwrap();
     let mut server = test_server_for(run);
     server.phone = None;
@@ -65,6 +82,7 @@ fn local_stop_waiting_behind_start_prevents_running_before_the_first_tick() {
 
     // Both complete requests are on the same listener before the writer runs.
     let earlier = send(&start);
+    let observers: Vec<_> = (0..views).map(|_| send(&state)).collect();
     let stop = send(&command("emergency_stop"));
     let worker = thread::spawn(move || {
         let pilot = Some(MaryportPilot::Automatic);
@@ -86,11 +104,14 @@ fn local_stop_waiting_behind_start_prevents_running_before_the_first_tick() {
     };
     let current = read(send(&state), "HTTP/1.1 200");
     assert_eq!(current["status"], "ready");
+    for observer in observers {
+        assert_eq!(read(observer, "HTTP/1.1 200")["status"], "ready");
+    }
     let held = read(stop, "HTTP/1.1 409");
     assert_eq!(current["state"], held["snapshot"]["state"]);
     assert_eq!(current["state"]["railway"]["tick"], 0);
     let refused = read(earlier, "HTTP/1.1 409");
-    assert_eq!(refused["error"], "Command superseded by emergency stop.");
+    assert_eq!(refused["error"], message);
     assert_eq!(read(send(&start), "HTTP/1.1 200")["outcome"], "applied");
     let until = Instant::now() + Duration::from_secs(15);
     while read(send(&state), "HTTP/1.1 200")["status"] != "complete" {
@@ -100,7 +121,8 @@ fn local_stop_waiting_behind_start_prevents_running_before_the_first_tick() {
     let _reset = send(&reset);
     worker.join().unwrap().unwrap();
     let data = crate::audit_test::read(None, run, 4);
-    assert_eq!(data.matches("superseded_by_stop").count(), 1);
+    assert_eq!(data.matches(reason).count(), 1);
+    assert_eq!(data.matches("not_running").count(), 1);
 }
 
 #[test]
