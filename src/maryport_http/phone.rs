@@ -320,9 +320,14 @@ mod tests {
 
     fn submit_stop(station: &mut PhoneStation, token: &str, audit: &Audit) -> TcpStream {
         let client = send_phone(station, token, "emergency_stop");
+        admit_loopback(station, audit);
+        client
+    }
+
+    // Exercise the paired reader after the separately tested private IPv4 restriction.
+    fn admit_loopback(station: &mut PhoneStation, audit: &Audit) {
         let (stream, _) = station.listener.accept().unwrap();
         station.start_worker(stream, audit, 0).unwrap();
-        client
     }
 
     #[test]
@@ -906,14 +911,8 @@ mod tests {
             assert_eq!(exchange(&mut server, live, &stop, true).0, 409);
 
             let station = server.phone.as_mut().unwrap();
-            let until = Instant::now() + RESPONSE_TIMEOUT;
-            let pending = loop {
-                if let Some(next) = station.poll(&server.audit, 0).unwrap() {
-                    break next;
-                }
-                assert!(Instant::now() < until);
-                thread::yield_now();
-            };
+            admit_loopback(station, &server.audit);
+            let pending = station.responses.recv_timeout(RESPONSE_TIMEOUT).unwrap();
             server.serve_request(pending.request, pending.reply, live)?;
             assert_eq!(live.snapshot().status, LiveStatus::Ready);
             assert_eq!(live.snapshot().state, ready.state);
