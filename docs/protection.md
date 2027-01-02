@@ -393,6 +393,12 @@ session is not running. No stop is latched. Check the live state and send a
 fresh start only when you intend to run. If the session has already started,
 the usual layout stop applies.
 
+The writer checks for stops again before dispatch. In Ready it marks
+waiting local connections in batches of eight without waiting for their
+request bodies. If a batch fills, the writer treats further queued starts
+as earlier requests until the local listener drains. Check the live state
+before trying again. This cannot establish when a handset sent a request.
+
 Check the live indication even if a reply is lost. Repeating the stop keeps
 the latch and cancels any earlier reset still waiting in the phone queue.
 The cab sends throttle, desk power and reset without waiting for a heartbeat

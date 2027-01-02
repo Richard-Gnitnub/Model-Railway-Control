@@ -124,6 +124,12 @@ earlier start to leave the railway unchanged. It checks ordinary, signal,
 XO3 and AWS starts against the audit and replay. The [PR evidence](https://github.com/Richard-Gnitnub/Model-Railway-Control/pull/183)
 links the tested revisions.
 
+The [same queue order passed at `1acd9fa`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53287279879/job/165023646258).
+When a phone start had already left the queue and another start waited
+on the local listener, [the live endpoint reported Running at `13a371d`](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53288337490/job/165026976542).
+The regression requires both refusals before a fresh start, then replays
+the completed timetable. A separate case puts eight local views first.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)

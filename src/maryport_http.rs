@@ -1,6 +1,7 @@
 //! Local HTTP transport for the simulated Maryport cab and observer display.
 
 use std::{
+    collections::VecDeque,
     fs,
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -130,6 +131,7 @@ pub fn serve(
     let mut server = Server {
         audit: Audit::start(run_id),
         last_stop: None,
+        local_queue: VecDeque::new(),
         listener,
         phone: addresses.operator.map(PhoneStation::start).transpose()?,
         display: display.into(),
@@ -223,6 +225,7 @@ struct StopBarrier {
 struct Server {
     audit: Audit,
     last_stop: Option<StopBarrier>,
+    local_queue: VecDeque<(TcpStream, Instant)>,
     listener: TcpListener,
     phone: Option<PhoneStation>,
     display: Arc<[u8]>,
@@ -278,6 +281,26 @@ impl Server {
         Ok(())
     }
 
+    fn drain_stops(&mut self, live: &mut MaryportLive<'_, '_>) -> Result<(), String> {
+        while let Some(stop) = self.phone.as_ref().and_then(PhoneStation::next_stop) {
+            self.serve_request(stop.request, stop.reply, live)?;
+        }
+        Ok(())
+    }
+
+    // Only accept on the nonblocking listener here. Never wait for a request body on a stop.
+    fn admit_local(&mut self, limit: usize, admitted: Instant) -> Result<(), String> {
+        while self.local_queue.len() < limit {
+            match self.listener.accept() {
+                Ok((stream, _)) => self.local_queue.push_back((stream, admitted)),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(format!("Maryport listener failed: {error}")),
+            }
+        }
+        Ok(())
+    }
+
     fn run(
         &mut self,
         live: &mut MaryportLive<'_, '_>,
@@ -291,13 +314,11 @@ impl Server {
             // Loss of contact takes precedence over a due movement tick, even
             // when the operator has selected a very slow simulation clock.
             self.poll_cab_timeouts(live, Instant::now())?;
-            // Drain ready stops before another movement tick or a blocking local read.
-            while let Some(stop) = self.phone.as_ref().and_then(PhoneStation::next_stop) {
-                self.serve_request(stop.request, stop.reply, live)?;
-            }
+            self.drain_stops(live)?;
             if let Some(gateway) = &mut gateway {
                 gateway.poll(live)?;
                 self.persist(live)?;
+                self.drain_stops(live)?;
             }
             let now = Instant::now();
             if now >= next_tick {
@@ -307,28 +328,28 @@ impl Server {
                 next_tick = now + self.interval;
             }
             let mut handled_request = false;
-            match self.listener.accept() {
-                Ok((mut stream, _)) => {
-                    handled_request = true;
-                    if let Some(request) = read_request(
-                        &mut stream,
-                        &self.host,
-                        &self.origin,
-                        &self.audit,
-                        "cab",
-                        live.revision(),
-                    ) && let Some(change) =
+            self.admit_local(1, Instant::now())?;
+            if let Some((mut stream, admitted)) = self.local_queue.pop_front() {
+                handled_request = true;
+                // A full batch cannot prove the next connection arrived after the stop.
+                if self.local_queue.len() == phone::CONNECTION_LIMIT - 1 {
+                    self.admit_local(phone::CONNECTION_LIMIT, admitted)?;
+                }
+                if let Some(mut request) = read_request(
+                    &mut stream,
+                    &self.host,
+                    &self.origin,
+                    &self.audit,
+                    "cab",
+                    live.revision(),
+                ) {
+                    request.started = admitted;
+                    if let Some(change) =
                         self.serve_request(request, Responder::Local(stream), live)?
                     {
                         return Ok(change);
                     }
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) => {}
-                Err(error) => return Err(format!("Maryport listener failed: {error}")),
             }
             if let Some(phone) = &mut self.phone
                 && let Some(pending) = phone
@@ -497,29 +518,31 @@ impl Server {
                     responder.reject(rejection);
                     return Ok(None);
                 }
-                // A stop can overtake a queued start while the session is still Ready.
-                if self
-                    .last_stop
-                    .as_ref()
-                    .is_some_and(|last| request.started <= last.at)
-                    && matches!(
-                        command,
-                        CabRequest::Start { .. }
-                            | CabRequest::StartDrill { .. }
-                            | CabRequest::StartXo3Drill { .. }
-                            | CabRequest::StartAwsDrill { .. }
-                            | CabRequest::ResetEmergencyStop { .. }
-                            | CabRequest::Speed {
-                                speed_step: 1..,
-                                ..
-                            }
-                            | CabRequest::CabDrive { .. }
-                    )
-                {
-                    self.audit
-                        .record(decision.result(false, "superseded_by_stop"));
-                    responder.reject(("409 Conflict", "Command superseded by emergency stop."));
-                    return Ok(None);
+                if matches!(
+                    command,
+                    CabRequest::Start { .. }
+                        | CabRequest::StartDrill { .. }
+                        | CabRequest::StartXo3Drill { .. }
+                        | CabRequest::StartAwsDrill { .. }
+                        | CabRequest::ResetEmergencyStop { .. }
+                        | CabRequest::Speed {
+                            speed_step: 1..,
+                            ..
+                        }
+                        | CabRequest::CabDrive { .. }
+                ) {
+                    // A stop can become ready during a local read or ordinary queue selection.
+                    self.drain_stops(live)?;
+                    if self
+                        .last_stop
+                        .as_ref()
+                        .is_some_and(|last| request.started <= last.at)
+                    {
+                        self.audit
+                            .record(decision.result(false, "superseded_by_stop"));
+                        responder.reject(("409 Conflict", "Command superseded by emergency stop."));
+                        return Ok(None);
+                    }
                 }
                 let before = live.handover_history().1.len();
                 if let CabRequest::LanguageCommand {
@@ -582,6 +605,9 @@ impl Server {
                     decision.duplicate_of = Some(first);
                 }
                 let sequence = self.audit.record(decision);
+                if stop_in_ready {
+                    self.admit_local(phone::CONNECTION_LIMIT, Instant::now())?;
+                }
                 if stop_in_ready || latch.is_some() {
                     self.last_stop = Some(StopBarrier {
                         at: Instant::now(),
@@ -1010,6 +1036,7 @@ mod tests {
         Server {
             audit: Audit::start(run),
             last_stop: None,
+            local_queue: VecDeque::new(),
             listener,
             display: Arc::from([]),
             phone: Some(phone),

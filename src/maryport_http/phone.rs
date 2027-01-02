@@ -782,6 +782,15 @@ mod tests {
 
     #[test]
     fn only_a_fresh_start_runs_after_a_stop_at_dispatch() {
+        check_waiting_starts(0);
+    }
+
+    #[test]
+    fn a_start_behind_a_full_batch_of_local_views_is_still_superseded() {
+        check_waiting_starts(CONNECTION_LIMIT);
+    }
+
+    fn check_waiting_starts(views: usize) {
         use crate::maryport_http::{SessionChange, tests::test_request, timeouts::post};
         use model_railway_control::maryport_live::{
             LiveFeatures, MaryportPilot, replay_operating_session, with_maryport_plan,
@@ -819,6 +828,7 @@ mod tests {
         };
         station.request_queue.try_send(pending).unwrap();
         let selected = station.next_request(now, &server.audit, 0).unwrap();
+        let observers: Vec<_> = (0..views).map(|_| send(&state)).collect();
         let waiting = send(&start);
         let stop = submit_stop(station, &token, &server.audit);
         station.workers.pop().unwrap().join().unwrap();
@@ -842,6 +852,9 @@ mod tests {
         };
         let stopped = read(stop);
         let phone = response.recv_timeout(RESPONSE_TIMEOUT).unwrap();
+        for observer in observers {
+            assert_eq!(read(observer)["status"], "ready");
+        }
         let local_reply = read(waiting);
         let current = read(send(&state));
         assert_eq!(current["status"], "ready");
