@@ -393,22 +393,23 @@ The cab can report that the session is not running. No stop is latched.
 Check the live state and send a fresh start only when you intend to run.
 If the session has already started, the usual layout stop applies.
 
-Before dispatching a start the writer checks both HTTP listeners for
-complete stops, including a local stop waiting behind that start. The
-usual pairing, identity, run and target checks still apply. A partial
-request cannot latch a stop.
+Before dispatching a start or emergency reset, the writer checks both HTTP
+listeners for complete stops. A repeat stop waiting behind a reset keeps
+the same latch and cancels the earlier reset. The usual pairing, identity,
+run and target checks still apply. A partial request cannot latch a stop.
 
-If you see **Start order is uncertain**, the start was refused. A full
-listener can hide a stop, a socket inspection can fail or a phone reader
-can still be identifying a request. Even a start sent after the stop
-reply can be refused while the backlog drains. Check the live state.
-Send a new start only when you intend to run. There is no automatic retry.
-Sustained traffic can prevent starting indefinitely.
+**Start order is uncertain** or **Reset order is uncertain** means the
+request was refused. A full listener can hide a stop, a socket inspection
+can fail or a phone reader can still be identifying a request. Even a
+request sent after the stop reply can be refused while the backlog drains.
+Check the live state and wait for verified standstill before a fresh reset.
+There is no automatic retry. Sustained traffic can prevent a start or reset
+indefinitely.
 
 The writer normally checks up to eight waiting connections per listener.
 At stop and reset it can mark a ninth connection. The next check can
 inspect all nine. The audit records `superseded_by_stop` for a known
-earlier start and `ordering_uncertain` for an uncertain start.
+earlier start or reset and `ordering_uncertain` when it cannot tell the order.
 The server cannot establish when a handset sent a request.
 
 Check the live indication even if a reply is lost. Repeating the stop keeps

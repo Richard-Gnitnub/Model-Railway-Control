@@ -151,6 +151,12 @@ The [intake rules](protection.md) require refusal when order is uncertain.
 These checks use synthetic loopback traffic. They do not measure handset
 delivery or physical response time.
 
+With a complete paired stop waiting at dispatch, [a queued reset cleared
+the latch](https://github.com/Richard-Gnitnub/Model-Railway-Control/actions/runs/53327401206/job/165149997885).
+The [reset regression](../src/maryport_http/phone.rs) requires HTTP 409,
+the original latch and locks, and a refusal recorded at the revision
+of the repeated stop. A fresh reset still requires verified standstill.
+
 ## Engine Driver emergency stops
 
 [Accept emergency stops from stock Engine Driver 2.44.237](https://github.com/Richard-Gnitnub/Model-Railway-Control/issues/181)

@@ -609,8 +609,9 @@ impl Server {
                         | CabRequest::StartXo3Drill { .. }
                         | CabRequest::StartAwsDrill { .. }
                 );
+                let check_intake = start || clear_stop;
                 let mut uncertain = false;
-                if start {
+                if check_intake {
                     let mut stops = Vec::new();
                     uncertain = self
                         .local_queue
@@ -625,8 +626,7 @@ impl Server {
                         self.serve_request(request, reply, live)?;
                     }
                 }
-                if start
-                    || clear_stop
+                if check_intake
                     || matches!(
                         command,
                         CabRequest::Speed {
@@ -636,7 +636,7 @@ impl Server {
                     )
                 {
                     // A stop can become ready during a local read or ordinary queue selection.
-                    if self.drain_stops(live)? || start {
+                    if self.drain_stops(live)? || check_intake {
                         now = Instant::now();
                         self.poll_cab_timeouts(live, now)?;
                         decision.revision = live.revision();
@@ -648,23 +648,26 @@ impl Server {
                             .as_ref()
                             .is_some_and(|phone| phone.uncertain(request.started))
                     };
+                    let stale_traction = !check_intake && refill;
                     if self
                         .last_stop
                         .as_ref()
-                        .is_some_and(|last| request.started <= last.at || (!start && refill))
+                        .is_some_and(|last| request.started <= last.at || stale_traction)
                     {
                         self.audit
                             .record(decision.result(false, "superseded_by_stop"));
                         responder.reject(("409 Conflict", "Command superseded by emergency stop."));
                         return Ok(None);
                     }
-                    if start && (uncertain || refill) {
+                    if check_intake && (uncertain || refill) {
                         self.audit
                             .record(decision.result(false, "ordering_uncertain"));
-                        responder.reject((
-                            "409 Conflict",
-                            "Start order is uncertain. Check the cab state.",
-                        ));
+                        let message = if clear_stop {
+                            "Reset order is uncertain. Check the cab state."
+                        } else {
+                            "Start order is uncertain. Check the cab state."
+                        };
+                        responder.reject(("409 Conflict", message));
                         return Ok(None);
                     }
                 }
