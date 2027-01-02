@@ -619,6 +619,105 @@ mod tests {
     }
 
     #[test]
+    fn traction_received_during_a_stop_cannot_run_after_reset() -> Result<(), String> {
+        use crate::maryport_http::{
+            Responder,
+            tests::{test_request, test_server},
+            timeouts::{exchange, post},
+        };
+        use model_railway_control::{
+            handover::{EmergencyStopState, Outcome},
+            maryport_live::{
+                CabKind, MaryportPilot, replay_operating_session, with_maryport_live_pilot,
+            },
+            shunting::CabDriveDemand,
+        };
+
+        let mut replies = Vec::new();
+        for (train, pilot) in [
+            ("shunter", MaryportPilot::SignalledTimetable),
+            ("passenger", MaryportPilot::LocomotiveCab(CabKind::Class37)),
+        ] {
+            let mut server = test_server();
+            let station = server.phone.as_mut().unwrap();
+            let invitation = json!({"code": station.invitation}).to_string();
+            let joined = station.join(invitation.as_bytes()).unwrap();
+            let token = joined["credential"].as_str().unwrap();
+            with_maryport_live_pilot(12, None, Some(pilot), |live| {
+                let now = Instant::now();
+                let start = CabRequest::Start {
+                    run_id: 12,
+                    client: "local".into(),
+                };
+                assert_eq!(live.command(start, now)?, Outcome::Applied);
+                live.tick(now);
+                let take = CabRequest::Acquire {
+                    run_id: 12,
+                    client: "phone-1".into(),
+                };
+                let taken = live.operator_command(train, take, now)?;
+                assert_eq!(taken, Outcome::Acquired);
+                let moving = live.snapshot().state;
+                assert!(!moving.railway.locks.is_empty());
+                let epoch = moving.leases[train].epoch;
+                let stop = json!({"action":"emergency_stop","client":"local","run_id":12});
+                let message = post(&server, &stop);
+                assert_eq!(exchange(&mut server, live, &message, true).0, 200);
+                live.tick(now);
+                let held = live.snapshot().state;
+                assert_eq!(
+                    held.emergency_stop,
+                    Some(EmergencyStopState::StandstillVerified)
+                );
+                let drive = CabDriveDemand {
+                    power: 50,
+                    ..CabDriveDemand::default()
+                };
+                let demand = || {
+                    let body = if train == "shunter" {
+                        json!({"action":"speed","client":"phone-1","run_id":12,
+                               "epoch":epoch,"speed_step":10})
+                    } else {
+                        json!({"action":"cab_drive","client":"phone-1","run_id":12,
+                               "epoch":epoch,"drive":drive})
+                    };
+                    let mut request = test_request("/api/cab", Some(body));
+                    request.credential = Some(token.into());
+                    request.locomotive = Some(train.into());
+                    request
+                };
+                let queued = demand();
+                let reset = json!({"action":"reset_emergency_stop","client":"local",
+                                   "run_id":12,"stop_id":held.emergency_stop_id.unwrap()});
+                let message = post(&server, &reset);
+                assert_eq!(exchange(&mut server, live, &message, true).0, 200);
+                let reset = live.snapshot().state;
+                assert!(reset.emergency_stop.is_none());
+                assert_eq!(reset.railway.locks, moving.railway.locks);
+                for request in [queued, demand()] {
+                    let (reply, response) = mpsc::sync_channel(1);
+                    server.serve_request(request, Responder::Phone(reply), live)?;
+                    let status = response.try_recv().unwrap().status;
+                    replies.push((train, status, live.snapshot().state == reset));
+                }
+                let report = live.operating_session_report().unwrap();
+                assert_eq!(replay_operating_session(&report)?, report);
+                Ok(())
+            })?;
+        }
+        assert_eq!(
+            replies,
+            [
+                ("shunter", "409 Conflict", true),
+                ("shunter", "200 OK", false),
+                ("passenger", "409 Conflict", true),
+                ("passenger", "200 OK", false)
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn queued_requests_expire_at_deadline_except_for_emergency_stop() {
         let mut station =
             PhoneStation::from_listener(listen("127.0.0.1:0".parse().unwrap()).unwrap()).unwrap();
