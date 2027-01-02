@@ -791,15 +791,20 @@ mod tests {
 
     #[test]
     fn only_a_fresh_start_runs_after_a_stop_at_dispatch() {
-        check_waiting_starts(0);
+        check_waiting_starts(0, false);
     }
 
     #[test]
     fn a_start_behind_a_full_batch_of_local_views_is_still_superseded() {
-        check_waiting_starts(CONNECTION_LIMIT);
+        check_waiting_starts(CONNECTION_LIMIT, false);
     }
 
-    fn check_waiting_starts(views: usize) {
+    #[test]
+    fn rejecting_a_stale_stop_cannot_make_ambiguous_starts_fresh() {
+        check_waiting_starts(CONNECTION_LIMIT, true);
+    }
+
+    fn check_waiting_starts(views: usize, refill: bool) {
         use crate::maryport_http::{SessionChange, tests::test_request, timeouts::post};
         use model_railway_control::maryport_live::{
             LiveFeatures, MaryportPilot, replay_operating_session, with_maryport_plan,
@@ -821,6 +826,8 @@ mod tests {
         };
         let start = local("start");
         let reset = local("reset");
+        let stale = json!({"action":"emergency_stop","client":"cab","run_id":11});
+        let stale = refill.then(|| send(&post(&server, &stale)));
         let state = format!("GET /api/state HTTP/1.1\r\nHost: {addr}\r\n\r\n");
 
         // One start has left the ordinary queue. Another waits in the local listener.
@@ -841,10 +848,16 @@ mod tests {
         let waiting = send(&start);
         let stop = submit_stop(station, &token, &server.audit);
         station.workers.pop().unwrap().join().unwrap();
+        let (resume, gate) = mpsc::sync_channel(1);
         let worker = thread::spawn(move || {
             let pilot = Some(MaryportPilot::Automatic);
             let features = LiveFeatures::default();
             with_maryport_plan(12, None, pilot, features, true, |live| {
+                if refill {
+                    // Keep both sides of the stop reply in the same undrained backlog.
+                    server.drain_stops(live)?;
+                    gate.recv_timeout(RESPONSE_TIMEOUT).unwrap();
+                }
                 server.serve_request(selected.request, selected.reply, live)?;
                 let change = server.run(live, None)?;
                 assert!(matches!(change, SessionChange::Reset(_)));
@@ -860,6 +873,11 @@ mod tests {
             serde_json::from_str::<Value>(body).unwrap()
         };
         let stopped = read(stop);
+        let late = refill.then(|| {
+            let socket = send(&start);
+            resume.send(()).unwrap();
+            socket
+        });
         let phone = response.recv_timeout(RESPONSE_TIMEOUT).unwrap();
         for observer in observers {
             assert_eq!(read(observer)["status"], "ready");
@@ -869,10 +887,17 @@ mod tests {
         assert_eq!(current["status"], "ready");
         assert_eq!(current["state"], stopped["snapshot"]["state"]);
         assert_eq!(phone.status, "409 Conflict");
-        assert_eq!(
-            local_reply["error"],
-            "Command superseded by emergency stop."
-        );
+        if let Some(late) = late {
+            let message = "Start order is uncertain. Check the cab state.";
+            assert_eq!(local_reply["error"], message);
+            assert_eq!(read(late)["error"], message);
+            assert!(read(stale.unwrap())["error"].is_string());
+        } else {
+            assert_eq!(
+                local_reply["error"],
+                "Command superseded by emergency stop."
+            );
+        }
         let fresh = read(send(&start));
         assert_eq!(fresh["outcome"], "applied");
         assert_eq!(fresh["snapshot"]["status"], "running");
@@ -883,9 +908,15 @@ mod tests {
         }
         let _reset = send(&reset);
         worker.join().unwrap().unwrap();
-        let data = crate::audit_test::read(None, run, 5);
+        let data = crate::audit_test::read(None, run, if refill { 7 } else { 5 });
         assert!(!data.contains(&token));
-        assert_eq!(data.matches("superseded_by_stop").count(), 2);
+        if refill {
+            assert_eq!(data.matches("stale_session").count(), 1);
+            assert_eq!(data.matches("superseded_by_stop").count(), 1);
+            assert_eq!(data.matches("ordering_uncertain").count(), 2);
+        } else {
+            assert_eq!(data.matches("superseded_by_stop").count(), 2);
+        }
     }
 
     #[test]
