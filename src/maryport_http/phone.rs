@@ -304,19 +304,23 @@ mod tests {
         (server, run, joined["credential"].as_str().unwrap().into())
     }
 
-    fn send_phone(station: &PhoneStation, token: &str, action: &str) -> TcpStream {
-        use std::io::Write;
-
+    fn phone_message(station: &PhoneStation, token: &str, action: &str) -> String {
         let host = station.listener.local_addr().unwrap();
-        let mut client = TcpStream::connect(host).unwrap();
-        client.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
         let body = json!({"action":action,"client":"phone-1","run_id":12}).to_string();
-        let message = format!(
+        format!(
             "POST /api/cab HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
              X-Maryport-Phone: {token}\r\nContent-Type: application/json\r\n\
              Content-Length: {}\r\n\r\n{body}",
             body.len()
-        );
+        )
+    }
+
+    fn send_phone(station: &PhoneStation, token: &str, action: &str) -> TcpStream {
+        use std::io::Write;
+
+        let mut client = TcpStream::connect(&station.host).unwrap();
+        client.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+        let message = phone_message(station, token, action);
         client.write_all(message.as_bytes()).unwrap();
         client
     }
@@ -921,6 +925,53 @@ mod tests {
         } else {
             assert_eq!(data.matches("superseded_by_stop").count(), 2);
         }
+    }
+
+    #[test]
+    fn a_start_cannot_pass_an_unclassified_phone_request() -> Result<(), String> {
+        use crate::maryport_http::timeouts::{exchange, post};
+        use model_railway_control::maryport_live::{
+            LiveStatus, MaryportPilot, replay_operating_session, with_maryport_live_pilot,
+        };
+        use std::io::Write;
+
+        let (mut server, run, token) = paired_server();
+        let pilot = Some(MaryportPilot::SignalledTimetable);
+        with_maryport_live_pilot(12, None, pilot, |live| {
+            let ready = live.snapshot();
+            let body = json!({"action":"start","client":"cab","run_id":12});
+            let start = post(&server, &body);
+            let phone = server.phone.as_mut().unwrap();
+            let message = phone_message(phone, &token, "emergency_stop");
+            let mut socket = TcpStream::connect(&phone.host).unwrap();
+            socket.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
+            let (prefix, tail) = message.as_bytes().split_at(message.len() - 1);
+            socket.write_all(prefix).unwrap();
+            admit_loopback(phone, &server.audit);
+
+            let (status, reply) = exchange(&mut server, live, &start, true);
+            assert_eq!(status, 409);
+            let message = "Start order is uncertain. Check the cab state.";
+            assert_eq!(reply["error"], message);
+            assert_eq!(live.snapshot().state, ready.state);
+            socket.write_all(tail).unwrap();
+            let phone = server.phone.as_mut().unwrap();
+            phone.workers.pop().unwrap().join().unwrap();
+            assert!(server.drain_stops(live)?);
+            let stop = io::read_to_string(socket).unwrap();
+            assert!(stop.starts_with("HTTP/1.1 409"));
+            assert_eq!(live.snapshot().status, LiveStatus::Ready);
+            assert_eq!(live.snapshot().state, ready.state);
+            assert_eq!(exchange(&mut server, live, &start, true).0, 200);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, run, 3);
+        assert_eq!(data.matches("ordering_uncertain").count(), 1);
+        assert_eq!(data.matches("not_running").count(), 1);
+        assert!(!data.contains(&token));
+        Ok(())
     }
 
     #[test]
