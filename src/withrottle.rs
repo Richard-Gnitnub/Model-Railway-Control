@@ -853,6 +853,116 @@ mod tests {
     }
 
     #[test]
+    fn buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls() -> Result<(), String> {
+        use crate::{
+            handover::EmergencyStopState,
+            maryport_live::{MaryportPilot, replay_operating_session, with_maryport_live_pilot},
+        };
+
+        let id = getrandom::u64().unwrap();
+        let pilot = Some(MaryportPilot::EngineDriverDemo);
+        with_maryport_live_pilot(1, None, pilot, |live| {
+            let start = CabRequest::Start {
+                run_id: 1,
+                client: "desk".into(),
+            };
+            let now = Instant::now();
+            assert_eq!(live.command(start, now)?, Outcome::Applied);
+            for _ in 0..260 {
+                live.tick(now);
+                let trains = live.throttle_state().railway.locomotives;
+                if trains.iter().any(|train| {
+                    train.id == "shunter"
+                        && train.active_route.as_deref() == Some("shunt-to-siding")
+                        && train.speed_mm_per_tick > 0
+                }) {
+                    break;
+                }
+            }
+            let address = "127.0.0.1:0".parse().unwrap();
+            let mut gateway = Gateway::bind(address, live.roster(), live.locomotives())?;
+            gateway.set_audit(Audit::start(id));
+            let mut cab = TcpStream::connect(gateway.local_addr().unwrap()).unwrap();
+            cab.set_nodelay(true).unwrap();
+            cab.write_all(b"M0+S3<;>Eshunter\nM0A*<;>V63").unwrap();
+            // A selection reply alone cannot prove the trailing bytes reached the gateway.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                gateway.poll(live)?;
+                if let Some(client) = gateway.clients.first()
+                    && client.frame.as_slice() == b"M0A*<;>V63"
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "partial speed did not arrive");
+                thread::yield_now();
+            }
+            let moving = live.throttle_state();
+            assert_eq!(moving.leases["shunter"].owner, Owner::Manual);
+            assert!(moving.leases["shunter"].requested_speed_mm_per_tick > 0);
+            assert!(moving.railway.locks.contains_key("point:xo3-yard"));
+
+            // A paired stop, one due tick and a fresh local reset can fit between polls.
+            let stop = CabRequest::EmergencyStop {
+                run_id: 1,
+                client: "phone-1".into(),
+            };
+            assert_eq!(live.command(stop, now)?, Outcome::Applied);
+            live.tick(now);
+            let held = live.throttle_state();
+            let verified = EmergencyStopState::StandstillVerified;
+            assert_eq!(held.emergency_stop, Some(verified));
+            assert_eq!(held.leases["shunter"].requested_speed_mm_per_tick, 0);
+            assert_eq!(held.railway.locks, moving.railway.locks);
+            let reset = CabRequest::ResetEmergencyStop {
+                run_id: 1,
+                client: "desk".into(),
+                stop_id: held.emergency_stop_id.unwrap(),
+            };
+            assert_eq!(live.command(reset, now)?, Outcome::Applied);
+            assert!(live.throttle_state().emergency_stop.is_none());
+
+            cab.write_all(b"\n").unwrap();
+            while !gateway.clients[0].frame.is_empty() {
+                assert!(Instant::now() < deadline, "delimiter did not arrive");
+                gateway.poll(live)?;
+                thread::yield_now();
+            }
+            let refused = live.throttle_state();
+            assert_eq!(refused.leases["shunter"].requested_speed_mm_per_tick, 0);
+            assert_eq!(refused.leases["shunter"], held.leases["shunter"]);
+            assert_eq!(refused.railway.locks, held.railway.locks);
+
+            cab.write_all(b"M0A*<;>V63\n").unwrap();
+            let fresh = loop {
+                gateway.poll(live)?;
+                let state = live.throttle_state();
+                if state.leases["shunter"].requested_speed_mm_per_tick > 0 {
+                    break state;
+                }
+                assert!(Instant::now() < deadline, "fresh speed was not accepted");
+                thread::yield_now();
+            };
+            assert_eq!(fresh.leases["shunter"].requested_speed_mm_per_tick, 120);
+            assert_eq!(fresh.leases["shunter"].epoch, held.leases["shunter"].epoch);
+            let report = live.operating_session_report().unwrap();
+            assert_eq!(replay_operating_session(&report)?, report);
+            Ok(())
+        })?;
+        let data = crate::audit_test::read(None, id, 3);
+        let rows: Vec<serde_json::Value> = data
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[0]["action"], "acquire");
+        assert_eq!(rows[1]["action"], "speed");
+        assert_eq!(rows[1]["decision"], "refused");
+        assert_eq!(rows[2]["action"], "speed");
+        assert_eq!(rows[2]["decision"], "accepted");
+        Ok(())
+    }
+
+    #[test]
     fn pending_replies_cannot_hide_stops_before_disconnect() -> Result<(), String> {
         let frames = b"M0A*<;>qV\nM0A*<;>V-1\nM0A*<;>V63\nM0A*<;>X\nM0-*<;>r\n";
         for pending in [MAX_PENDING_BYTES, MAX_PENDING_BYTES + 1] {

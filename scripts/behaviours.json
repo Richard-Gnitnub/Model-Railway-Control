@@ -645,5 +645,19 @@
     "accept": "src/main.rs | maryport_http::phone::tests::waiting_phone_stops_require_pairing_private_peer_and_current_run",
     "reject": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request",
     "replay": "src/main.rs | maryport_http::phone::tests::a_start_cannot_pass_an_unclassified_phone_request"
+  },
+  {
+    "requirement": "For #173, preserve the verified latch and refuse an earlier queued reset when a complete authorised repeat stop is waiting at dispatch. Accept a fresh reset and retain separate audit decisions.",
+    "reproducer": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset",
+    "accept": "src/main.rs | maryport_http::phone::tests::repeated_stop_supersedes_a_queued_reset_of_the_same_latch",
+    "reject": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset",
+    "replay": "src/main.rs | maryport_http::phone::tests::complete_phone_stop_waiting_at_dispatch_supersedes_a_queued_reset"
+  },
+  {
+    "requirement": "For #173 and #181, a WiThrottle speed buffered before a layout stop must stay stale when stop, verified standstill and reset occur between polls. Accept a fresh frame on the same lease.",
+    "reproducer": "src/lib.rs | withrottle::tests::buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls",
+    "accept": "tests/maryport_engine_driver_cli.rs | buffered_throttle_payload_cannot_become_fresh_by_ending_after_reset",
+    "reject": "src/lib.rs | withrottle::tests::buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls",
+    "replay": "src/lib.rs | withrottle::tests::buffered_speed_cannot_cross_a_layout_stop_between_gateway_polls"
   }
 ]
